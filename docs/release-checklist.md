@@ -91,6 +91,8 @@ GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`�
 | 五平台 GitHub 候选产物 | 通过 | [手动候选构建](https://github.com/lengyuqu/ifg/actions/runs/42681756618)，源码 `1f31c8b`；Unix、Windows、checksums 均成功，`publish` 明确跳过。4 个 tar.gz、1 个 zip、统一 SHA256SUMS 已下载复核，与实际执行的安装包字节一致 |
 | 候选安装与运行 | 通过 | macOS x86_64 在 Intel runner、Windows x86_64 在 Windows runner 解压后运行 `--version` 并检查 man 页；macOS arm64 在本机、Linux arm64/amd64 在干净 Alpine 3.21 容器执行 `--version` 与 Bash completions；两个 Linux 包的 `/dev/full` 写入均返回错误及退出码 1。容器执行不代表物理 Linux 桌面验收 |
 
+> 注：CNB 仓库已从 `zdzso/ifg` 迁移至 [`lengyuqu/ifg`](https://cnb.cool/lengyuqu/ifg)。上表 CNB 构建日志链接指向历史仓库，作为既往验收证据保留。
+
 五个包的文件名、SHA-256 与执行方式见 [产物验收明细](release-evidence-2026-11-10.json)。GitHub 合并制品名为 `candidate-1f31c8b08efe765d0fe8af00667bb547987e0933`；本机副本位于被 Git 忽略的 `dist/github-1f31c8b/`，包含官方 `SHA256SUMS` 和 `VALIDATION.json`。GitHub 构建缓存保存成功后，工作流完整结束为成功。
 
 候选构建不能代表正式发布。负责人选择本轮仅完成自动验证：Windows GUI、SmartScreen、浏览器与编辑器交互明确列为后续实机待办，不标记为通过。
