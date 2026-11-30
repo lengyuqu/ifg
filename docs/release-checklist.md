@@ -25,6 +25,13 @@
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.9.2 发布验收（2026-12-01）
+
+- `v0.9.2` 指向 `93056f3354b8edf6a330f2697956e1e0b6e2b41d`。Linux 检查、Windows 检查和固定基线 E2E 均通过。Linux 首轮的临时编辑器测试遇到 `Text file busy`，同一提交重跑失败任务后通过。 [GitHub CI](https://github.com/lengyuqu/ifg/actions/runs/46459356963)
+- 候选和正式发布的五个归档均下载并逐个匹配各自的 `SHA256SUMS`。macOS arm64 在本机、Linux arm64 与 amd64 在 Alpine 容器、macOS x86_64 与 Windows x86_64 在 GitHub 原生 runner 验证了归档中的 `ifg 0.9.2`。五个归档均含对应版本的 man 页。 [候选构建](https://github.com/lengyuqu/ifg/actions/runs/46459372145) · [正式发布工作流](https://github.com/lengyuqu/ifg/actions/runs/46464810466) · [GitHub Release](https://github.com/lengyuqu/ifg/releases/tag/v0.9.2)
+- 源码构建以及候选和正式发布的 macOS arm64 二进制，分别在隔离的 IronForge `v0.5.2` 容器通过 11 项常规 E2E 和 1 项 fork 恢复专项。服务端使用官方镜像 `sha256:e0fd86c905fe8dda071c7c8eaa76707f713512335c9606a6e9a34788f835312d`，OCI 源码标签为 `ca3ddd021a691b8b84ac21e2e304d93a12484a38`。 [IronForge 发布](https://github.com/lengyuqu/ironforge/releases/tag/v0.5.2)
+- Homebrew 已同步四架构 URL 和哈希，并在隔离的 macOS arm64 前缀完成安装与 `brew test`。Scoop 已同步 Windows ZIP 的 URL 与哈希，清单与正式发布附件一致。 [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/41c5c17858f1efca6e4145331513ece78cc446e8) · [Scoop](https://github.com/lengyuqu/scoop-ifg/commit/72ab8ea4aa81689f281ba27fb23f67d75692dbc3)
+
 ## 候选验收（2026-11-22）
 
 候选取自 GitHub `main` 的 `b22df177bdf933208003bb087599d278ad93cce9`，工作区版本为 `0.9.0`。[该提交的 CI](https://github.com/lengyuqu/ifg/actions/runs/44882595879) 中 Linux `check`、Windows 检查和固定基线 Docker E2E 全部通过。
