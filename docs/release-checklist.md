@@ -25,6 +25,13 @@
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.10.0 发布验收（2026-12-01）
+
+- `v0.10.0` 指向 `38086e77d068f552e152902e2b35d3feeca3fad2`。Linux 检查、Windows 检查和固定基线 E2E 均通过。自托管 E2E 首次在 Rust 工具链下载时遇到镜像站 HTTP 504，重跑失败任务后通过。[GitHub CI](https://github.com/lengyuqu/ifg/actions/runs/46619588404)
+- 候选和正式发布的五个归档均已下载，逐个匹配各自的 `SHA256SUMS`，随包 man 页与源码一致。macOS arm64 在本机、Linux arm64 与 amd64 在 Alpine 容器、macOS x86_64 与 Windows x86_64 在 GitHub 原生 runner 验证了归档中的 `ifg 0.10.0`。[候选构建](https://github.com/lengyuqu/ifg/actions/runs/46619597041) · [正式发布工作流](https://github.com/lengyuqu/ifg/actions/runs/46623468699) · [GitHub Release](https://github.com/lengyuqu/ifg/releases/tag/v0.10.0)
+- 干净检出通过固定基线 IronForge 0.2.0 的 11 项 E2E，以及 IronForge 0.5.3 的 fork 恢复专项。源码构建、候选包和正式包分别在隔离的 0.5.3 实例验证了受限 PAT 登录与撤销、fork 与分支和标签查询、SSH 公钥、Webhook、团队仓库权限和 Git 仓库导入。Git 导入通过隔离来源验收，外部 GitHub 来源的试跑在该实例的服务端克隆阶段失败。CNB 部分重试由模拟测试覆盖。[IronForge 0.5.3 发布](https://github.com/lengyuqu/ironforge/releases/tag/v0.5.3)
+- Homebrew 已同步四个归档的 URL 和哈希，并在隔离的 macOS arm64 前缀完成安装与 `brew test`。Scoop 清单已同步并匹配正式发布的 Windows ZIP。[Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/a7565a194931c002bfcfc19eed9c2f9c2eebeb06) · [Scoop](https://github.com/lengyuqu/scoop-ifg/commit/b2f0e86022644b9598831fe3e743bc6da310be40)
+
 ## v0.9.2 发布验收（2026-12-01）
 
 - `v0.9.2` 指向 `93056f3354b8edf6a330f2697956e1e0b6e2b41d`。Linux 检查、Windows 检查和固定基线 E2E 均通过。Linux 首轮的临时编辑器测试遇到 `Text file busy`，同一提交重跑失败任务后通过。 [GitHub CI](https://github.com/lengyuqu/ifg/actions/runs/46459356963)
