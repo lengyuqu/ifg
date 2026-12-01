@@ -12,7 +12,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::cli::Cli;
-use crate::cmd::bootstrap;
+use crate::cmd::{bootstrap, CommandContext};
 use crate::config;
 use crate::context::{self, resolve_repo, ResolvedHost};
 use crate::error::AppError;
@@ -117,17 +117,21 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
         checks.push(token_check(&ctx.host));
         checks.push(server_check(ctx).await);
 
-        if ctx.host.token.is_some() {
-            let (account, username) = account_check(ctx).await;
-            checks.push(account);
-            // Without a known account the authenticated scope probe would
-            // just repeat the account failure above.
-            if let Some(username) = username {
-                checks.push(scope_check(ctx, &username).await);
+        if let Some(repo) = saved_validation_repo(ctx) {
+            checks.push(scoped_repo_check(cli, ctx, repo).await);
+        } else {
+            if ctx.host.token.is_some() {
+                let (account, username) = account_check(ctx).await;
+                checks.push(account);
+                // Without a known account the authenticated scope probe would
+                // just repeat the account failure above.
+                if let Some(username) = username {
+                    checks.push(scope_check(ctx, &username).await);
+                }
+                checks.push(streaming_check(ctx).await);
             }
-            checks.push(streaming_check(ctx).await);
+            checks.push(repo_check(cli, ctx).await);
         }
-        checks.push(repo_check(cli, ctx).await);
         checks.push(git_helper_check(&ctx.host));
     }
 
@@ -407,7 +411,36 @@ async fn streaming_check(ctx: &crate::cmd::CommandContext) -> Check {
     }
 }
 
-async fn repo_check(cli: &Cli, ctx: &crate::cmd::CommandContext) -> Check {
+fn saved_validation_repo(ctx: &CommandContext) -> Option<&str> {
+    ctx.host.token.as_ref()?;
+    if context::env_pat().is_some() {
+        return None;
+    }
+    let entry = ctx.config.hosts.get(ctx.host.name.as_deref()?)?;
+    if config::same_base_url(&entry.url, &ctx.host.url) {
+        entry.validated_repo.as_deref()
+    } else {
+        None
+    }
+}
+
+async fn scoped_repo_check(cli: &Cli, ctx: &CommandContext, saved_repo: &str) -> Check {
+    let target = cli.repo.as_deref().unwrap_or(saved_repo);
+    let repo = match resolve_repo(Some(target), &ctx.host) {
+        Ok(repo) => repo,
+        Err(error) => return Check::fail("repo", error.to_string(), "pass `-R OWNER/NAME`"),
+    };
+    match ctx.client.repos().starred(&repo.owner, &repo.name).await {
+        Ok(_) => Check::ok("repo", format!("authenticated read access to {repo}")),
+        Err(error) => Check::fail(
+            "repo",
+            format!("{repo} — {error}"),
+            "check that the PAT is active and has `repo:read` access to this repository",
+        ),
+    }
+}
+
+async fn repo_check(cli: &Cli, ctx: &CommandContext) -> Check {
     match resolve_repo(cli.repo.as_deref(), &ctx.host) {
         Ok(repo) => match ctx.client.repos().get(&repo.owner, &repo.name).await {
             Ok(_) => Check::ok("repo", format!("{repo}")),

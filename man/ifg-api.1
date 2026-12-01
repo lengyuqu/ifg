@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH ifg-api 1  "ifg-api 0.9.2"
+.TH ifg-api 1  "ifg-api 0.10.0"
 .SH NAME
 ifg\-api \- Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .SH SYNOPSIS
@@ -8,7 +8,7 @@ ifg\-api \- Raw pass\-through to the IronForge REST API (paths relative to /api/
 .SH DESCRIPTION
 Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .PP
-Long\-tail endpoints (wiki, webhooks, packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a JSON field, `\-\-input file` sends a raw body, and `\-\-paginate` merges the `data` arrays of every page into one array (GET only).
+Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a JSON field, `\-\-input file` sends a raw body, and `\-\-paginate` merges the `data` arrays of every page into one array (GET only).
 .SH OPTIONS
 .TP
 \fB\-X\fR, \fB\-\-method\fR \fI<METHOD>\fR [default: GET]
@@ -38,4 +38,4 @@ Print version
 <\fIPATH\fR>
 Path relative to /api/v1/, e.g. "users/me"
 .SH VERSION
-v0.9.2
+v0.10.0

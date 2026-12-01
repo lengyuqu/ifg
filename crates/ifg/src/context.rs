@@ -409,6 +409,7 @@ mod tests {
                 crate::config::HostEntry {
                     url: (*url).into(),
                     user: Some("alice".into()),
+                    validated_repo: None,
                     token: Some(format!("ifp_{name}")),
                     git_protocol: None,
                 },

@@ -13,6 +13,7 @@ pub mod commit;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+pub mod imports;
 pub mod issue;
 pub mod label;
 pub mod mcp;
@@ -24,8 +25,11 @@ pub mod release;
 pub mod repo;
 pub mod schema;
 pub mod search;
+pub mod ssh_key;
 pub mod status;
+pub mod team;
 pub mod version;
+pub mod webhook;
 pub mod wiki;
 
 use clap::ArgMatches;
@@ -93,11 +97,15 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "agent",
     "draft",
     "auth status",
+    "ssh-key",
+    "webhook",
     "repo collaborators",
     "repo list",
     "repo view",
     "repo edit",
     "repo create",
+    "repo fork",
+    "repo import",
     "issue list",
     "issue view",
     "issue create",
@@ -120,7 +128,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr readiness",
     "pr update-branch",
     "commit",
-    "branch delete",
+    "branch",
+    "tag",
     "ci run",
     "ci wait",
     "ci runs",

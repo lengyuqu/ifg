@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH ifg 1  "ifg 0.9.2"
+.TH ifg 1  "ifg 0.10.0"
 .SH NAME
 ifg \- Work with IronForge repositories, issues, pull requests, CI and releases from the terminal
 .SH SYNOPSIS
@@ -63,6 +63,9 @@ Print version
 ifg\-auth(1)
 Manage credentials for IronForge hosts
 .TP
+ifg\-ssh\-key(1)
+Manage SSH public keys on your account
+.TP
 ifg\-api(1)
 Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .TP
@@ -80,6 +83,12 @@ Write commits on the server without a local checkout
 .TP
 ifg\-branch(1)
 Work with repository branches
+.TP
+ifg\-tag(1)
+Inspect repository tags
+.TP
+ifg\-webhook(1)
+Manage repository webhooks
 .TP
 ifg\-agent(1)
 Manage the agent accounts you own and their tokens
@@ -161,4 +170,4 @@ ENVIRONMENT:
 Run `ifg help <command>` for the full description of one command,
 or `man ifg` / `man ifg\-<command>` when the man pages are installed.
 .SH VERSION
-v0.9.2
+v0.10.0

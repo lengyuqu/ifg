@@ -4,7 +4,7 @@
 
 The command-line client for [IronForge](https://github.com/lengyuqu/ironforge): work with repositories, issues, PRs, CI and releases from the terminal over the REST API, the way GitHub's `gh` and Gitea's `tea` do for those services.
 
-> Status: v0.9.2 includes the full `auth` / `api` / `repo` / `issue` / `pr` / `ci` / `release` command set, with streaming upload/download, SHA-256 verification, the git credential helper, terminal-aware output (color / pager / relative time) and shell completions.
+> v0.10.0 adds repository-restricted PAT login, repository forks and imports, branch and tag listing, and commands for SSH keys, webhooks, and organization teams.
 
 ## What is IronForge, and where does `ifg` fit?
 
@@ -60,7 +60,7 @@ Manual installation:
 
 ```bash
 # Download the tar.gz for your architecture and the SHA256SUMS from the same Release
-archive='ifg-0.9.2-<target>.tar.gz'  # replace with the actual file name
+archive='ifg-0.10.0-<target>.tar.gz'  # replace with the actual file name
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ifg-0.9.2-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.10.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw 'no unique checksum entry found; not installing' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -214,7 +214,32 @@ ifg completions zsh  > ~/.zfunc/_ifg      # or bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
 
+### Repository and organization management
+
+```bash
+ifg repo fork upstream/demo --remote fork         # create a personal fork and add a Git remote in the current checkout
+ifg branch list -R yourname/demo
+ifg tag list -R yourname/demo
+ifg repo import start https://git.example.com/team/legacy.git --platform git --wait
+ifg repo import status 42
+ifg repo import retry 42 --wait                   # retry failed CNB items on IronForge 0.5.3 or newer
+ifg ssh-key add ~/.ssh/id_ed25519.pub --title laptop
+ifg webhook create -R yourname/demo --url https://hooks.example.com/ironforge --event push
+ifg org team list your-team
+ifg org team set-repos your-team 3 --repo-id 17 --yes
+```
+
+Pass `--source-token-file FILE` to an import or `--secret-file FILE` to a webhook write to read credentials from a file. Both options accept `-` for stdin. Import `--wait` exits nonzero on `partial`, `failed`, or timeout. `org team set-repos` replaces the entire mapping. Use `--all-repos` to grant access to every repository in the organization.
+
 ## Configuration and credentials
+
+Sign in with a repository-restricted PAT by passing a repository it can read, or by running login from a checkout on the same host.
+
+```bash
+ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat.txt
+```
+
+If the PAT lacks the `user` scope, ifg verifies authenticated `repo:read` access before saving the token. `auth status` and `doctor` recheck the saved repository. Repository commands still use `-R` or the current Git checkout.
 
 - The config directory is chosen by priority: `IRONFORGE_CONFIG_DIR` (when non-empty it is the config directory, and `hosts.toml` sits directly inside it) > `$XDG_CONFIG_HOME/ironforge` > the platform default (`$HOME/.config/ironforge`; `%APPDATA%\ironforge` on Windows). An empty value counts as unset. The config file is `hosts.toml` (the POSIX 0600 warning does not apply to Windows, where permissions are governed by the user-directory ACL). Writes are "temp file + atomic replace" under an exclusive lock on `.hosts.toml.lock` in the same directory, so concurrent `ifg auth` runs cannot overwrite each other
 - Several agents on one machine can each use their own config directory; each directory's token lives only in its own `hosts.toml` (0600), and requests carry only the token of the directory in use:

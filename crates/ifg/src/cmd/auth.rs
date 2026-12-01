@@ -68,6 +68,16 @@ fn clean_token(raw: &str) -> String {
 async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
     let config = config::load_stored()?;
     let (key, url) = login_host(&cli.host, &config)?;
+    let host = context::ResolvedHost {
+        name: Some(key.clone()),
+        url: url.clone(),
+        token: None,
+    };
+    let explicit_repo = cli
+        .repo
+        .as_deref()
+        .map(|target| context::resolve_repo(Some(target), &host))
+        .transpose()?;
 
     let token = read_token(with_token)?;
     if token.is_empty() {
@@ -79,7 +89,22 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
         .token(Secret::new(&token))
         .user_agent(super::user_agent())
         .build()?;
-    let me = client.users().me().await?;
+    let (username, validated_repo) = match client.users().me().await {
+        Ok(me) => (Some(me.username), None),
+        Err(error) if error.status() == Some(403) => {
+            let repo = explicit_repo
+                .or_else(|| context::resolve_repo(None, &host).ok())
+                .ok_or_else(|| {
+                    AppError::Usage(
+                        "the token cannot read the account profile. Pass -R OWNER/NAME to verify repository access".into(),
+                    )
+                })?;
+            // Star status requires an authenticated repository reader.
+            client.repos().starred(&repo.owner, &repo.name).await?;
+            (None, Some(repo.to_string()))
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     // The keychain write happens outside the config lock: it can block on a
     // system prompt and must not hold up other `ifg auth` runs.
@@ -93,7 +118,8 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
 
     let write_key = key.clone();
     let write_url = url.clone();
-    let write_user = me.username.clone();
+    let write_user = username.clone();
+    let write_repo = validated_repo.clone();
     config::update(move |config| {
         {
             let entry = config
@@ -101,7 +127,8 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
                 .entry(write_key.clone())
                 .or_insert_with(|| HostEntry::new(write_url.clone()));
             entry.url = write_url;
-            entry.user = Some(write_user);
+            entry.user = write_user;
+            entry.validated_repo = write_repo;
         }
         if stored_in_keyring {
             config.clear_token(&write_key);
@@ -121,7 +148,11 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
         );
     }
 
-    output::line!("Logged in to {url} as {}", me.username);
+    if let Some(username) = username {
+        output::line!("Logged in to {url} as {username}");
+    } else if let Some(repo) = validated_repo {
+        output::line!("Logged in to {url} with access verified for {repo}");
+    }
     if stored_in_keyring {
         output::line!("Token stored in the system keychain (token_store = \"keyring\").");
     }
@@ -198,6 +229,7 @@ struct ListedHost {
     name: String,
     url: String,
     user: Option<String>,
+    validated_repo: Option<String>,
     token: Option<String>,
 }
 
@@ -215,6 +247,7 @@ fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
             name,
             url,
             user: None,
+            validated_repo: None,
             token: context::env_pat(),
         }]);
     }
@@ -226,6 +259,7 @@ fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
             name: name.clone(),
             url: entry.url.clone(),
             user: entry.user.clone(),
+            validated_repo: entry.validated_repo.clone(),
             token: entry.token.clone(),
         })
         .collect())
@@ -257,14 +291,28 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
         }
         let client = builder.build()?;
 
-        // Scope probes: /repos/explore needs `repo` (the middleware 403s a
-        // PAT without it, while anonymous browse is allowed — the PAT
-        // presence is what triggers enforcement), /users/me needs `user`.
-        let repo_scope = probe(
-            client
-                .raw(ifg_client::Method::GET, "repos/explore?per_page=1", None)
-                .await,
-        );
+        // Recheck scoped credentials on their saved repository. The general
+        // probe relies on the scope middleware on /repos/explore.
+        let repo_scope = if let Some(repo) = &host.validated_repo {
+            let resolved = context::ResolvedHost {
+                name: Some(host.name.clone()),
+                url: host.url.clone(),
+                token: None,
+            };
+            match context::resolve_repo(Some(repo), &resolved) {
+                Ok(repo) => match client.repos().starred(&repo.owner, &repo.name).await {
+                    Err(error) if error.is_not_found() => Scope::Denied,
+                    result => probe(result),
+                },
+                Err(_) => Scope::Denied,
+            }
+        } else {
+            probe(
+                client
+                    .raw(ifg_client::Method::GET, "repos/explore?per_page=1", None)
+                    .await,
+            )
+        };
         let user_probe = client.users().me().await;
         let user_scope = match &user_probe {
             Ok(_) => Scope::Ok,
@@ -288,12 +336,15 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
             host.url.clone(),
             username.clone(),
             token_display.clone(),
-            repo_scope.glyph().to_string(),
+            match &host.validated_repo {
+                Some(repo) => format!("{} {repo}", repo_scope.glyph()),
+                None => repo_scope.glyph().to_string(),
+            },
             user_scope.glyph().to_string(),
             server.clone(),
             source.to_string(),
         ]);
-        json_rows.push(json!({
+        let mut row = json!({
             "host": host.name,
             "url": host.url,
             "user": username,
@@ -303,7 +354,11 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
             "server_version": server,
             "source": source,
             "config_dir": dir_text,
-        }));
+        });
+        if let Some(repo) = &host.validated_repo {
+            row["validated_repo"] = json!(repo);
+        }
+        json_rows.push(row);
     }
 
     if cli.json || cli.template.is_some() {
@@ -331,7 +386,7 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
     Ok(())
 }
 
-fn probe(result: Result<Vec<u8>, ifg_client::Error>) -> Scope {
+fn probe<T>(result: Result<T, ifg_client::Error>) -> Scope {
     match result {
         Ok(_) => Scope::Ok,
         Err(err) if err.is_unauthorized() || err.is_forbidden() => Scope::Denied,

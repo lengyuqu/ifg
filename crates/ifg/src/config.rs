@@ -68,6 +68,10 @@ pub struct HostEntry {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Repository used to verify a credential without account scope.
+    /// Used by authentication diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validated_repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +83,7 @@ impl std::fmt::Debug for HostEntry {
         f.debug_struct("HostEntry")
             .field("url", &self.url)
             .field("user", &self.user)
+            .field("validated_repo", &self.validated_repo)
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .field("git_protocol", &self.git_protocol)
             .finish()
@@ -90,6 +95,7 @@ impl HostEntry {
         Self {
             url: url.into(),
             user: None,
+            validated_repo: None,
             token: None,
             git_protocol: None,
         }
@@ -669,6 +675,7 @@ mod tests {
                 HostEntry {
                     url: "https://forge.example.com".into(),
                     user: Some("alice".into()),
+                    validated_repo: None,
                     token: Some("ifp_x".into()),
                     git_protocol: Some("https".into()),
                 },

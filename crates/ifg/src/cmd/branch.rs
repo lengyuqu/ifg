@@ -1,20 +1,28 @@
 //! `ifg branch …`: repository branches.
 
 use super::bootstrap;
-use crate::cli::{BranchCommand, Cli};
+use crate::cli::{BranchCommand, Cli, TagCommand};
 use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
 
 pub async fn run(command: &BranchCommand, cli: &Cli) -> Result<(), AppError> {
+    let ctx = bootstrap(cli)?;
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let BranchCommand::Delete {
         name,
         expected_sha,
         dry_run,
         yes,
-    } = command;
-    let ctx = bootstrap(cli)?;
-    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    } = command
+    else {
+        let names = ctx
+            .client
+            .repos()
+            .list_branches(&repo.owner, &repo.name)
+            .await?;
+        return show_names(cli, names, "No branches.");
+    };
     // A dry run deletes nothing, so there is nothing to confirm.
     if !*dry_run
         && !*yes
@@ -46,6 +54,31 @@ pub async fn run(command: &BranchCommand, cli: &Cli) -> Result<(), AppError> {
     match sha {
         Some(sha) => output::line!("Deleted branch {} ({sha}).", output::sanitize(name)),
         None => output::line!("Deleted branch {}.", output::sanitize(name)),
+    }
+    Ok(())
+}
+
+pub async fn run_tag(command: &TagCommand, cli: &Cli) -> Result<(), AppError> {
+    let TagCommand::List = command;
+    let ctx = bootstrap(cli)?;
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    let names = ctx
+        .client
+        .repos()
+        .list_tags(&repo.owner, &repo.name)
+        .await?;
+    show_names(cli, names, "No tags.")
+}
+
+fn show_names(cli: &Cli, names: Vec<String>, empty: &str) -> Result<(), AppError> {
+    if cli.json || cli.template.is_some() {
+        super::show(cli, &serde_json::json!(names));
+    } else if names.is_empty() {
+        output::line!("{empty}");
+    } else {
+        for name in names {
+            output::line!("{}", output::sanitize(&name));
+        }
     }
     Ok(())
 }

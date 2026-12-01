@@ -151,9 +151,14 @@ pub enum Command {
         #[command(subcommand)]
         command: AuthCommand,
     },
+    /// Manage SSH public keys on your account
+    SshKey {
+        #[command(subcommand)]
+        command: SshKeyCommand,
+    },
     /// Raw pass-through to the IronForge REST API (paths relative to /api/v1/)
     ///
-    /// Long-tail endpoints (wiki, webhooks, packages, secrets, runners) work
+    /// Long-tail endpoints (packages, secrets, runners) work
     /// here until they get first-class commands. `-f key=value` sends a JSON
     /// field, `--input file` sends a raw body, and `--paginate` merges the
     /// `data` arrays of every page into one array (GET only).
@@ -199,6 +204,16 @@ pub enum Command {
     Branch {
         #[command(subcommand)]
         command: BranchCommand,
+    },
+    /// Inspect repository tags
+    Tag {
+        #[command(subcommand)]
+        command: TagCommand,
+    },
+    /// Manage repository webhooks
+    Webhook {
+        #[command(subcommand)]
+        command: WebhookCommand,
     },
     /// Manage the agent accounts you own and their tokens
     ///
@@ -1090,7 +1105,11 @@ pub enum McpClient {
 
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
-    /// Log in with a personal access token (validates it against /users/me)
+    /// Log in with a personal access token
+    ///
+    /// Tokens with account scope are validated against /users/me. For a
+    /// repository-scoped token, pass -R OWNER/NAME or run from a checkout
+    /// on the selected host to verify authenticated repository access.
     Login {
         /// Read the token from stdin instead of an interactive prompt
         #[arg(long)]
@@ -1112,6 +1131,78 @@ pub enum AuthCommand {
     GitCredential {
         /// The helper action git asks for: get / store / erase
         action: String,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct WebhookOptions {
+    /// Webhook destination URL
+    #[arg(long)]
+    pub url: Option<String>,
+    /// Event to deliver (repeatable, replaces the event list on edit)
+    #[arg(long = "event", value_name = "EVENT")]
+    pub events: Vec<String>,
+    #[arg(long, value_parser = ["json", "form"])]
+    pub content_type: Option<String>,
+    /// Read the signing secret from a file or stdin (-)
+    #[arg(long, value_name = "FILE|-")]
+    pub secret_file: Option<String>,
+    /// Enable delivery
+    #[arg(long, conflicts_with = "disable")]
+    pub enable: bool,
+    /// Disable delivery
+    #[arg(long)]
+    pub disable: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WebhookCommand {
+    /// List repository webhooks
+    List,
+    /// Show a webhook
+    View {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Create a webhook (requires --url and at least one --event)
+    Create {
+        #[command(flatten)]
+        options: WebhookOptions,
+    },
+    /// Update webhook settings
+    Edit {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[command(flatten)]
+        options: WebhookOptions,
+    },
+    /// Delete a webhook (asks for confirmation unless --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SshKeyCommand {
+    /// List SSH public keys registered on your account
+    List,
+    /// Add an OpenSSH public key
+    Add {
+        /// Public key file or stdin (-)
+        #[arg(value_name = "FILE|-")]
+        file: String,
+        #[arg(long)]
+        title: String,
+    },
+    /// Delete an SSH key by ID (asks for confirmation unless --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 
@@ -1202,6 +1293,20 @@ pub enum RepoCommand {
         #[arg(long, value_name = "BRANCH")]
         default_branch: Option<String>,
     },
+    /// Fork a repository into the authenticated account
+    Fork {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Add the fork URL as a new Git remote in the current checkout
+        #[arg(long, value_name = "NAME")]
+        remote: Option<String>,
+    },
+    /// Import repositories and retry failed CNB items
+    Import {
+        #[command(subcommand)]
+        command: RepoImportCommand,
+    },
     /// Clone a repository (HTTPS by default)
     Clone {
         /// OWNER/NAME
@@ -1222,6 +1327,66 @@ pub enum RepoCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoImportCommand {
+    /// Start an import from another server or a Git URL
+    Start {
+        /// Source repository URL
+        source_url: String,
+        #[arg(long, value_parser = ["github", "gitlab", "gitea", "cnb", "git"])]
+        platform: String,
+        /// Target user or organization (default: the authenticated account)
+        #[arg(long)]
+        owner: Option<String>,
+        /// Target repository name (default: the source repository name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Read the source server token from a file or stdin (-)
+        #[arg(long, value_name = "FILE|-")]
+        source_token_file: Option<String>,
+        /// Import Git objects without platform metadata
+        #[arg(long)]
+        git_only: bool,
+        /// Include wiki pages on platforms that support them
+        #[arg(long, conflicts_with = "git_only")]
+        wiki: bool,
+        #[command(flatten)]
+        wait: ImportWaitOptions,
+    },
+    /// List recent import tasks owned by the authenticated account
+    List,
+    /// Show an import task and any failed items
+    Status {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Wait for an import to finish (exit nonzero on failure or partial success)
+    Wait {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Maximum time to wait in seconds
+        #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+    },
+    /// Retry the failed items of a partial CNB import
+    Retry {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[command(flatten)]
+        wait: ImportWaitOptions,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ImportWaitOptions {
+    /// Wait for a terminal import result
+    #[arg(long)]
+    pub wait: bool,
+    /// Maximum time to wait in seconds
+    #[arg(long, default_value_t = 600, requires = "wait", value_parser = clap::value_parser!(u64).range(1..))]
+    pub timeout: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1559,6 +1724,8 @@ pub enum CommitCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum BranchCommand {
+    /// List repository branches
+    List,
     /// Delete a branch (asks for confirmation unless --yes)
     ///
     /// The server refuses the default branch, a protected branch and a branch
@@ -1578,6 +1745,12 @@ pub enum BranchCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TagCommand {
+    /// List repository tags
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -2033,4 +2206,84 @@ pub enum OrgCommand {
     },
     /// Remove a member by username
     RemoveMember { name: String, username: String },
+    /// Manage organization teams and repository access
+    Team {
+        #[command(subcommand)]
+        command: TeamCommand,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct TeamTarget {
+    /// Organization name
+    pub org: String,
+    /// Numeric team ID from `ifg org team list`
+    #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+    pub id: i64,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TeamCommand {
+    /// List teams in an organization
+    List { org: String },
+    /// Show a team
+    View {
+        #[command(flatten)]
+        team: TeamTarget,
+    },
+    /// Create a team
+    Create {
+        org: String,
+        name: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long, value_parser = ["read", "write", "admin"])]
+        permission: Option<String>,
+    },
+    /// Delete a team (asks for confirmation unless --yes)
+    Delete {
+        #[command(flatten)]
+        team: TeamTarget,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// List members of a team
+    Members {
+        #[command(flatten)]
+        team: TeamTarget,
+    },
+    /// Add a team member by username
+    AddMember {
+        #[command(flatten)]
+        team: TeamTarget,
+        username: String,
+        #[arg(long, value_parser = ["member", "maintainer"])]
+        role: Option<String>,
+    },
+    /// Remove a team member (asks for confirmation unless --yes)
+    RemoveMember {
+        #[command(flatten)]
+        team: TeamTarget,
+        username: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Show the repositories a team can access
+    Repos {
+        #[command(flatten)]
+        team: TeamTarget,
+    },
+    /// Replace a team's repository access (asks for confirmation unless --yes)
+    SetRepos {
+        #[command(flatten)]
+        team: TeamTarget,
+        /// Repository ID to include (repeatable)
+        #[arg(long = "repo-id", required_unless_present = "all_repos", conflicts_with = "all_repos", value_parser = clap::value_parser!(i64).range(1..))]
+        repo_ids: Vec<i64>,
+        /// Give the team access to all repositories in the organization
+        #[arg(long)]
+        all_repos: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }

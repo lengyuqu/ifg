@@ -98,6 +98,11 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             };
             create(&ctx, cli, &args).await
         }
+        RepoCommand::Fork { target, remote } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            fork(&ctx, cli, &repo, remote.as_deref()).await
+        }
+        RepoCommand::Import { command } => super::imports::run(&ctx, command, cli).await,
         RepoCommand::Clone { target, dir, ssh } => clone(&ctx, target, dir.clone(), *ssh),
         RepoCommand::Delete { target, yes } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
@@ -235,7 +240,7 @@ fn cached_user(ctx: &CommandContext) -> Option<String> {
 }
 
 /// A cached username is tied to the stored credential, not an overriding PAT.
-async fn account_name(ctx: &CommandContext) -> Result<String, AppError> {
+pub(crate) async fn account_name(ctx: &CommandContext) -> Result<String, AppError> {
     if crate::context::env_pat().is_none() {
         if let Some(user) = cached_user(ctx) {
             return Ok(user);
@@ -429,6 +434,104 @@ async fn display_owner(ctx: &CommandContext, org: Option<&str>) -> Owner {
     }
 }
 
+async fn fork(
+    ctx: &CommandContext,
+    cli: &Cli,
+    source: &RepoContext,
+    remote: Option<&str>,
+) -> Result<(), AppError> {
+    let remote_account = if let Some(remote) = remote {
+        validate_new_remote(remote)?;
+        Some(ctx.client.users().me().await?)
+    } else {
+        None
+    };
+    let value = ctx.client.repos().fork(&source.owner, &source.name).await?;
+    let name = value["name"].as_str().ok_or_else(|| {
+        AppError::Other("fork was accepted, but its response lacks a name".into())
+    })?;
+
+    if let Some((remote, account)) = remote.zip(remote_account) {
+        if value["owner_id"].as_i64() != Some(account.id) {
+            return Err(AppError::Other(
+                "fork was accepted, but its response does not identify the authenticated account"
+                    .into(),
+            ));
+        }
+        let target = resolve_repo(Some(&format!("{}/{name}", account.username)), &ctx.host)?;
+        let url = http_clone_url(&ctx.host.url, &target);
+        let status = crate::git::command()
+            .args(["remote", "add", "--", remote, &url])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|error| {
+                AppError::Other(format!(
+                    "fork {target} was created, but git remote add could not run: {error}"
+                ))
+            })?;
+        if !status.success() {
+            return Err(AppError::Other(format!(
+                "fork {target} was created, but adding Git remote '{}' failed",
+                output::sanitize(remote)
+            )));
+        }
+        if !cli.json && cli.template.is_none() {
+            output::line!(
+                "Created fork {target} and added remote {}.",
+                output::sanitize(remote)
+            );
+        }
+    } else if !cli.json && cli.template.is_none() {
+        match display_owner(ctx, None).await {
+            Owner::Known(owner) => output::line!(
+                "Created fork {}/{}.",
+                output::sanitize(&owner),
+                output::sanitize(name)
+            ),
+            Owner::Unknown => {
+                output::line!("Created fork {} in your account.", output::sanitize(name))
+            }
+        }
+    }
+    if cli.json || cli.template.is_some() {
+        super::show(cli, &value);
+    }
+    Ok(())
+}
+
+fn validate_new_remote(name: &str) -> Result<(), AppError> {
+    let valid = crate::git::command()
+        .args(["check-ref-format", &format!("refs/remotes/{name}/HEAD")])
+        .output()
+        .map_err(|error| AppError::Other(format!("could not check Git remote name: {error}")))?;
+    if name.starts_with('-') || !valid.status.success() {
+        return Err(AppError::Usage("provide a valid Git remote name".into()));
+    }
+    let remotes = crate::git::command()
+        .arg("remote")
+        .output()
+        .map_err(|error| AppError::Other(format!("could not list Git remotes: {error}")))?;
+    if !remotes.status.success() {
+        return Err(AppError::Usage(
+            "--remote requires a local Git checkout".into(),
+        ));
+    }
+    if String::from_utf8_lossy(&remotes.stdout)
+        .lines()
+        .any(|remote| remote == name)
+    {
+        return Err(AppError::Usage(format!(
+            "Git remote '{}' already exists",
+            output::sanitize(name)
+        )));
+    }
+    Ok(())
+}
+
+fn http_clone_url(host: &str, repo: &RepoContext) -> String {
+    format!("{host}/git/{repo}.git")
+}
+
 fn clone(
     ctx: &CommandContext,
     target: &str,
@@ -439,7 +542,7 @@ fn clone(
     let url = if ssh {
         ssh_clone_url(&ctx.host.url, &repo)?
     } else {
-        format!("{}/git/{}.git", ctx.host.url, repo)
+        http_clone_url(&ctx.host.url, &repo)
     };
     output::line!("Cloning {url}");
     let mut command = crate::git::command();

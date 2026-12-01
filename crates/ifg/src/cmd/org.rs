@@ -9,6 +9,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let orgs = ctx.client.orgs();
     match command {
+        OrgCommand::Team { command } => super::team::run(&ctx.client, command, cli).await,
         OrgCommand::List => {
             if cli.json || cli.template.is_some() {
                 let value = orgs.list_raw().await?;

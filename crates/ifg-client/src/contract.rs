@@ -8,6 +8,33 @@
 
 /// (method, path) pairs used by `ifg-client` and the CLI/e2e flows.
 pub const USED_PATHS: &[(&str, &str)] = &[
+    // Authenticated repository read used to validate scoped PATs.
+    ("GET", "/repos/{owner}/{name}/starred"),
+    // Non-CI repository and account management.
+    ("POST", "/repos/{owner}/{name}/fork"),
+    ("GET", "/repos/{owner}/{name}/branches"),
+    ("GET", "/repos/{owner}/{name}/tags"),
+    ("POST", "/imports"),
+    ("GET", "/imports"),
+    ("GET", "/imports/{id}"),
+    ("POST", "/imports/{id}/retry"),
+    ("GET", "/users/ssh-keys"),
+    ("POST", "/users/ssh-keys"),
+    ("DELETE", "/users/ssh-keys/{id}"),
+    ("GET", "/repos/{owner}/{name}/hooks"),
+    ("POST", "/repos/{owner}/{name}/hooks"),
+    ("GET", "/repos/{owner}/{name}/hooks/{id}"),
+    ("PATCH", "/repos/{owner}/{name}/hooks/{id}"),
+    ("DELETE", "/repos/{owner}/{name}/hooks/{id}"),
+    ("GET", "/orgs/{name}/teams"),
+    ("POST", "/orgs/{name}/teams"),
+    ("GET", "/orgs/{name}/teams/{team_id}"),
+    ("DELETE", "/orgs/{name}/teams/{team_id}"),
+    ("GET", "/orgs/{name}/teams/{team_id}/members"),
+    ("POST", "/orgs/{name}/teams/{team_id}/members"),
+    ("DELETE", "/orgs/{name}/teams/{team_id}/members/{user_id}"),
+    ("GET", "/orgs/{name}/teams/{team_id}/repositories"),
+    ("PUT", "/orgs/{name}/teams/{team_id}/repositories"),
     // Branch deletion: first used by the fork-mirror E2E setup, now also
     // `ifg branch delete`. Absent from the canonical 7d27c2d snapshot.
     ("DELETE", "/repos/{owner}/{name}/branches/{branch}"),

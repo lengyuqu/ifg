@@ -128,6 +128,7 @@ fn positional_target(command: &Command) -> Option<String> {
     match command {
         RepoCommand::View { target, .. }
         | RepoCommand::Edit { target, .. }
+        | RepoCommand::Fork { target, .. }
         | RepoCommand::Delete { target, .. } => target.clone(),
         RepoCommand::Clone { target, .. } => Some(target.clone()),
         _ => None,
@@ -174,12 +175,15 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
     }
     let result = match &cli.command {
         Command::Auth { command } => cmd::auth::run(command, &cli).await,
+        Command::SshKey { command } => cmd::ssh_key::run(command, &cli).await,
         Command::Api { args } => cmd::api::run(args, &cli).await,
         Command::Repo { command } => cmd::repo::run(command, &cli).await,
         Command::Issue { command } => cmd::issue::run(command, &cli).await,
         Command::Pr { command } => cmd::pr::run(command, &cli).await,
         Command::Commit { command } => cmd::commit::run(command, &cli).await,
         Command::Branch { command } => cmd::branch::run(command, &cli).await,
+        Command::Tag { command } => cmd::branch::run_tag(command, &cli).await,
+        Command::Webhook { command } => cmd::webhook::run(command, &cli).await,
         Command::Ci { command } => cmd::ci::run(command, &cli).await,
         Command::Events { command } => cmd::events::run(command, &cli).await,
         Command::Collab {

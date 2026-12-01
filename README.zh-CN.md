@@ -4,7 +4,7 @@
 
 [IronForge](https://github.com/lengyuqu/ironforge) 的命令行客户端：在终端里通过 REST API 操作仓库、Issue、PR、CI 和 Release，定位类似 GitHub 的 `gh`、Gitea 的 `tea`。
 
-> v0.9.2 提供 `auth` / `api` / `repo` / `issue` / `pr` / `ci` / `release` 全套命令，含流式上传下载、SHA-256 校验、git credential helper、终端感知输出（颜色 / 分页器 / 相对时间）与命令补全。
+> v0.10.0 新增仓库受限 PAT 登录、仓库 fork 与导入、分支与标签列表，以及 SSH 公钥、Webhook 和组织团队管理命令。
 
 ## IronForge 是什么？`ifg` 在其中的位置
 
@@ -60,7 +60,7 @@ SSH 克隆：`ifg repo clone OWNER/NAME --ssh`（`ssh://git@HOST:2222/...`，端
 
 ```bash
 # 下载对应架构的 tar.gz 与同一 Release 的 SHA256SUMS
-archive='ifg-0.9.2-<target>.tar.gz'  # 替换为实际文件名
+archive='ifg-0.10.0-<target>.tar.gz'  # 替换为实际文件名
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows（PowerShell）：
 
 ```powershell
-$archive = 'ifg-0.9.2-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.10.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw '找不到唯一的校验记录，停止安装' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -214,7 +214,32 @@ ifg completions zsh  > ~/.zfunc/_ifg      # 或 bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
 
+### 仓库和组织管理
+
+```bash
+ifg repo fork upstream/demo --remote fork         # 创建个人 fork，并在当前检出目录添加 Git remote
+ifg branch list -R yourname/demo
+ifg tag list -R yourname/demo
+ifg repo import start https://git.example.com/team/legacy.git --platform git --wait
+ifg repo import status 42
+ifg repo import retry 42 --wait                   # 仅补导 CNB 失败项，需要 IronForge 0.5.3 或更新版本
+ifg ssh-key add ~/.ssh/id_ed25519.pub --title laptop
+ifg webhook create -R yourname/demo --url https://hooks.example.com/ironforge --event push
+ifg org team list your-team
+ifg org team set-repos your-team 3 --repo-id 17 --yes
+```
+
+导入支持 `--source-token-file FILE`，Webhook 写入支持 `--secret-file FILE`，两者都可以用 `-` 从标准输入读取。导入等待遇到 `partial`、`failed` 或超时时返回非零。`org team set-repos` 会替换整份团队仓库授权，使用 `--all-repos` 可授予组织内全部仓库的访问权限。
+
 ## 配置与凭据
+
+用仓库受限 PAT 登录时，可以指定一个该令牌有权读取的仓库，也可以在同一实例的 Git 工作目录中登录。
+
+```bash
+ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat.txt
+```
+
+如果 PAT 缺少 `user` scope，ifg 会先验证令牌对该仓库的 `repo:read` 权限，再保存凭据。`auth status` 和 `doctor` 会复查已记录的仓库。仓库命令仍通过 `-R` 或当前 Git 工作目录选择目标。
 
 - 配置目录按优先级选择：`IRONFORGE_CONFIG_DIR`（非空时即为配置目录，`hosts.toml` 直接放在其中）> `$XDG_CONFIG_HOME/ironforge` > 平台默认（`$HOME/.config/ironforge`；Windows 为 `%APPDATA%\ironforge`）。空值视为未设置。配置文件为 `hosts.toml`（POSIX 的 0600 告警不适用于 Windows，权限由用户目录 ACL 控制）。写入是「临时文件 + 原子替换」，并对同目录的 `.hosts.toml.lock` 加排他锁，多个 `ifg auth` 并发执行不会互相覆盖
 - 同一台机器上的多个 Agent 可以各用一个配置目录；每个目录的令牌只保存在它自己的 `hosts.toml` 中（0600），请求只携带所用目录的令牌：

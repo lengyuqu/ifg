@@ -81,6 +81,54 @@ impl Client {
 }
 
 impl Repos<'_> {
+    /// Read whether the authenticated caller starred the repository.
+    pub async fn starred(&self, owner: &str, name: &str) -> Result<bool, Error> {
+        #[derive(Deserialize)]
+        struct StarStatus {
+            starred: bool,
+        }
+
+        let response: StarStatus = self
+            .client
+            .send(
+                crate::Method::GET,
+                &format!("{}/starred", repo_path(owner, name)),
+                None,
+            )
+            .await?;
+        Ok(response.starred)
+    }
+
+    pub async fn fork(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/fork", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    pub async fn list_branches(&self, owner: &str, name: &str) -> Result<Vec<String>, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/branches", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    pub async fn list_tags(&self, owner: &str, name: &str) -> Result<Vec<String>, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/tags", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
     pub async fn collaborators(&self, owner: &str, name: &str) -> Result<Vec<Collaborator>, Error> {
         self.client
             .send(

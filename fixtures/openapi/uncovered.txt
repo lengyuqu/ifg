@@ -27,3 +27,5 @@ PATCH /repos/{owner}/{name}/agent-drafts/{id}
 DELETE /repos/{owner}/{name}/agent-drafts/{id}
 GET /user/notification-preferences
 PUT /user/notification-preferences
+# Failed-item CNB import retries were added in IronForge 0.5.3.
+POST /imports/{id}/retry

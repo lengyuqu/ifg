@@ -8,11 +8,13 @@ use assert_cmd::Command;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use wiremock::{
-    matchers::{any, header, path},
+    matchers::{any, header, method, path},
     Mock, MockServer, ResponseTemplate,
 };
 
 const USER_PATH: &str = "/api/v1/users/me";
+const SCOPED_REPO: &str = "agent/demo";
+const STAR_STATUS_PATH: &str = "/api/v1/repos/agent/demo/starred";
 
 /// `ifg` with every ifg-related variable removed, so the developer's shell
 /// cannot leak a host, token or config directory into the test.
@@ -226,6 +228,124 @@ async fn login_with_config_dir_writes_only_under_that_dir() {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn scoped_login_saves_and_rechecks_authenticated_repo_access() {
+    let server = MockServer::start().await;
+    let (key, url) = host_of(&server);
+    let token = "ifp_scoped_login_test_value";
+    let authorization = format!("Bearer {token}");
+    Mock::given(path(USER_PATH))
+        .and(header("authorization", authorization.as_str()))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(STAR_STATUS_PATH))
+        .and(header("authorization", authorization.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"starred": false})))
+        .expect(3)
+        .mount(&server)
+        .await;
+    Mock::given(path("/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "0.5.3"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let work = TempDir::new().unwrap();
+    let dir = work.path();
+    write_hosts(dir, &key, &url, Some("ifp_previous_token"), None, 0o600);
+    let command = || {
+        let mut cmd = ifg(dir, dir);
+        cmd.env("IRONFORGE_CONFIG_DIR", dir).current_dir(dir);
+        cmd
+    };
+
+    command()
+        .args([
+            "auth",
+            "login",
+            "--host",
+            &url,
+            "-R",
+            SCOPED_REPO,
+            "--with-token",
+        ])
+        .write_stdin(token)
+        .assert()
+        .success();
+    let stored = std::fs::read_to_string(dir.join("hosts.toml")).unwrap();
+    let config: toml::Value = stored.parse().unwrap();
+    let host = &config["hosts"][&key];
+    assert_eq!(host["token"].as_str(), Some(token));
+    assert_eq!(host["validated_repo"].as_str(), Some(SCOPED_REPO));
+    assert!(
+        host.get("user").is_none(),
+        "the cached username belongs to the old token"
+    );
+
+    let status = command()
+        .args(["auth", "status", "--json"])
+        .assert()
+        .success();
+    let stdout = &status.get_output().stdout;
+    assert!(!String::from_utf8_lossy(stdout).contains(token));
+    let rows: Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(rows[0]["user"], "?");
+    assert_eq!(rows[0]["validated_repo"], SCOPED_REPO);
+    assert_eq!(rows[0]["repo_scope"], "ok");
+    assert_eq!(rows[0]["user_scope"], "denied");
+
+    let report = command().args(["doctor", "--json"]).assert().success();
+    let checks: Vec<Value> = serde_json::from_slice(&report.get_output().stdout).unwrap();
+    assert_eq!(check(&checks, "repo").unwrap()["status"], "ok");
+}
+
+#[tokio::test]
+async fn failed_repo_login_keeps_the_saved_credentials() {
+    for profile_status in [401, 403] {
+        let server = MockServer::start().await;
+        let (key, url) = host_of(&server);
+        Mock::given(path(USER_PATH))
+            .respond_with(ResponseTemplate::new(profile_status))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path(STAR_STATUS_PATH))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(u64::from(profile_status == 403))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/repos/agent/demo"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let work = TempDir::new().unwrap();
+        let dir = work.path();
+        write_hosts(dir, &key, &url, Some("ifp_previous_token"), None, 0o600);
+        let file = dir.join("hosts.toml");
+        let before = std::fs::read(&file).unwrap();
+        ifg(dir, dir)
+            .env("IRONFORGE_CONFIG_DIR", dir)
+            .args([
+                "auth",
+                "login",
+                "--host",
+                &url,
+                "-R",
+                SCOPED_REPO,
+                "--with-token",
+            ])
+            .write_stdin("ifp_unusable_token")
+            .assert()
+            .code(4);
+        assert_eq!(std::fs::read(file).unwrap(), before);
     }
 }
 
