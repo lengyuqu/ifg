@@ -6,9 +6,12 @@
 # four-architecture release stay on GitHub (.github/workflows/), untouched:
 # `ring` needs each platform's own C toolchain, so they cannot move here.
 #
-# Toolchain: the image tag is pinned to the exact patch release and must agree
-# with rust-toolchain.toml. The `rustc --version` assertion turns a silently
-# re-tagged image into a red build instead of drift.
+# Toolchain: unified on the `stable` channel — the image tag, RUST_TOOLCHAIN
+# and rust-toolchain.toml all say `stable`. Because a channel name cannot be
+# compared against a concrete `rustc --version`, scripts/ci/toolchain.sh only
+# asserts the version string is well-formed when a channel is requested.
+# Pinning an exact patch release again means changing all three places and the
+# assertion reverts to an exact match.
 #
 # Volumes: cache the two directories cargo actually writes, `$CARGO_HOME/registry`
 # (crate sources) and `$CARGO_HOME/git` (git dependencies). Never mount
@@ -50,13 +53,13 @@ main:
         key: ci
         cancel-in-progress: true
       docker:
-        image: rust:1.99.1-bookworm
+        image: rust:stable-bookworm
         volumes:
           # Node-local, overlayfs so concurrent pipelines share one copy.
           - /usr/local/cargo/registry:copy-on-write
           - /usr/local/cargo/git:copy-on-write
       env:
-        RUST_TOOLCHAIN: "1.99.1"
+        RUST_TOOLCHAIN: "stable"
         RUSTUP_HOME: /usr/local/rustup
         CARGO_HOME: /usr/local/cargo
       stages:
@@ -82,14 +85,14 @@ main:
         key: ci-pr
         cancel-in-progress: true
       docker:
-        image: rust:1.99.1-bookworm
+        image: rust:stable-bookworm
         volumes:
           # Declared read-only as the intent, but see the header: it mounts rw
           # and comes up empty, so nothing is shared either way.
           - /usr/local/cargo/registry:copy-on-write-read-only
           - /usr/local/cargo/git:copy-on-write-read-only
       env:
-        RUST_TOOLCHAIN: "1.99.1"
+        RUST_TOOLCHAIN: "stable"
         RUSTUP_HOME: /usr/local/rustup
         CARGO_HOME: /usr/local/cargo
       stages:
