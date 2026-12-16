@@ -14,6 +14,8 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
+2026-12-16 原镜像在 runner 上丢失后，从 IronForge 提交 `7d27c2d519674194ab016bcfb8f13f235fe4ed81` 的 `git archive` 和该提交的 Dockerfile 重建，构建参数为 `IRONFORGE_BUILD_COMMIT=7d27c2d519674194ab016bcfb8f13f235fe4ed81`、`IRONFORGE_BUILD_DIRTY=false`，本地标签为 `ironforge:ifg-baseline-rebuilt`。新镜像 ID 为 `sha256:08314c61950fa603aaf5a8378f8ab2dcc5ed8ff37a85cd06d4819483f6bbe38d`；认证获取的 OpenAPI JSON 与现有快照排序后完全一致，11 项隔离 E2E 全部通过。重建会产生新的镜像 ID，需再次核对快照和测试结果，不能假设 ID 可复现。
+
 ## 2. 注册与开关
 
 通过 GitHub 仓库 Settings → Actions → Runners 注册机器，添加 `ifg-e2e` 标签。检查在线状态：
