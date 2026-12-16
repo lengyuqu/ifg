@@ -395,3 +395,348 @@ async fn teams_resolve_members_and_make_all_repository_access_explicit() {
         json!({"repo_ids":[]})
     );
 }
+
+fn ifg_text(server: &MockServer) -> Command {
+    let mut command = Command::cargo_bin("ifg").unwrap();
+    command
+        .env("IRONFORGE_URL", server.uri())
+        .env("IRONFORGE_PAT", "ifp_test")
+        .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
+        .args(["--no-input", "--no-color"]);
+    command
+}
+
+fn all_full_flags() -> Value {
+    json!({
+        "platform": "github",
+        "source_url": "https://github.com/acme/demo",
+        "target_owner": "acme",
+        "import_issues": true,
+        "import_pull_requests": true,
+        "import_releases": true,
+        "import_labels": true,
+        "import_milestones": true,
+        "import_wiki": true,
+        "import_webhooks": true,
+        "import_release_assets": true
+    })
+}
+
+#[tokio::test]
+async fn import_full_preset_enables_every_metadata_family_including_wiki() {
+    let server = MockServer::start().await;
+    let task = json!({"id": 7, "status": "pending"});
+    exchange(
+        "POST",
+        "/api/v1/imports",
+        201,
+        all_full_flags(),
+        task.clone(),
+    )
+    .mount(&server)
+    .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+            "--full",
+        ])),
+        task
+    );
+
+    // `--all` is the visible alias of `--full`.
+    let server = MockServer::start().await;
+    response("POST", "/api/v1/imports", 201, task.clone())
+        .mount(&server)
+        .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+            "--all",
+        ])),
+        task
+    );
+}
+
+#[tokio::test]
+async fn import_granular_flags_and_preset_overrides_build_the_expected_body() {
+    let server = MockServer::start().await;
+    let task = json!({"id": 8, "status": "pending"});
+
+    // Explicit per-family flags win over the `--full` preset.
+    let mut overridden = all_full_flags();
+    overridden["import_issues"] = json!(false);
+    overridden["import_webhooks"] = json!(false);
+    exchange("POST", "/api/v1/imports", 201, overridden, task.clone())
+        .mount(&server)
+        .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+            "--full",
+            "--no-issues",
+            "--no-webhooks",
+        ])),
+        task
+    );
+
+    // Without a preset only the families named on the command line are sent.
+    exchange(
+        "POST",
+        "/api/v1/imports",
+        201,
+        json!({
+            "platform": "github",
+            "source_url": "https://github.com/acme/demo",
+            "target_owner": "acme",
+            "import_releases": false,
+            "import_wiki": true,
+            "import_webhooks": true
+        }),
+        task.clone(),
+    )
+    .mount(&server)
+    .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+            "--no-releases",
+            "--wiki",
+            "--webhooks",
+        ])),
+        task
+    );
+
+    // Existing behaviour without new flags stays minimal (server defaults).
+    exchange(
+        "POST",
+        "/api/v1/imports",
+        201,
+        json!({
+            "platform": "github",
+            "source_url": "https://github.com/acme/demo",
+            "target_owner": "acme"
+        }),
+        task.clone(),
+    )
+    .mount(&server)
+    .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+        ])),
+        task
+    );
+
+    // `--git-only` turns every metadata family off explicitly.
+    exchange(
+        "POST",
+        "/api/v1/imports",
+        201,
+        json!({
+            "platform": "github",
+            "source_url": "https://github.com/acme/demo",
+            "target_owner": "acme",
+            "import_issues": false,
+            "import_pull_requests": false,
+            "import_releases": false,
+            "import_labels": false,
+            "import_milestones": false,
+            "import_wiki": false,
+            "import_webhooks": false,
+            "import_release_assets": false
+        }),
+        task.clone(),
+    )
+    .mount(&server)
+    .await;
+    assert_eq!(
+        output(ifg(&server).args([
+            "repo",
+            "import",
+            "start",
+            "https://github.com/acme/demo",
+            "--platform",
+            "github",
+            "--owner",
+            "acme",
+            "--git-only",
+        ])),
+        task
+    );
+}
+
+fn stats_task(id: i64, status: &str) -> Value {
+    let stats = json!({
+        "repo_cloned": true,
+        "repo_metadata_fields_applied": 5,
+        "labels_imported": 3,
+        "milestones_imported": 1,
+        "issues_imported": 5,
+        "issue_comments_imported": 9,
+        "prs_imported": 2,
+        "pr_reviews_imported": 4,
+        "prs_skipped_unmapped_source": 1,
+        "releases_imported": 2,
+        "release_assets_imported": 6,
+        "release_assets_skipped": 1,
+        "webhooks_imported": 1,
+        "webhooks_secret_reentry_required": 1,
+        "wiki_pages_imported": 2,
+        "failures": [
+            {"object": "release_asset", "source_number": 502, "reason": "download"},
+            {"object": "webhook", "source_number": 77, "reason": "write"}
+        ]
+    })
+    .to_string();
+    json!({
+        "id": id,
+        "platform": "github",
+        "source_url": "https://github.com/acme/demo",
+        "target_owner": "acme",
+        "target_name": "demo",
+        "status": status,
+        "progress": 100,
+        "stage": "Import finished with errors",
+        "stats": stats
+    })
+}
+
+#[tokio::test]
+async fn import_text_status_wait_and_list_show_stats_counts_and_failures() {
+    for subcommand in ["status", "wait"] {
+        let server = MockServer::start().await;
+        let task = stats_task(42, "partial");
+        response("GET", "/api/v1/imports/42", 200, task)
+            .mount(&server)
+            .await;
+        let mut command = ifg_text(&server);
+        command.args(["repo", "import", subcommand, "42"]);
+        let assertion = if subcommand == "wait" {
+            command.assert().failure()
+        } else {
+            command.assert().success()
+        };
+        let stdout = String::from_utf8_lossy(&assertion.get_output().stdout);
+        assert!(
+            stdout.contains("Import 42 for acme/demo is partial."),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(
+                "Imported: labels=3 milestones=1 issues=5 comments=9 pull_requests=2 reviews=4 releases=2 release_assets=6 webhooks=1 wiki_pages=2"
+            ),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("Skipped: pull_requests=1 release_assets=1"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("Failed: 2"), "{stdout}");
+        assert!(
+            stdout.contains("Repository metadata fields applied: 5"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("Webhook secrets to re-enter manually: 1"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("release_asset") && stdout.contains("download"),
+            "{stdout}"
+        );
+    }
+
+    let server = MockServer::start().await;
+    response(
+        "GET",
+        "/api/v1/imports",
+        200,
+        json!([stats_task(42, "partial")]),
+    )
+    .mount(&server)
+    .await;
+    let assertion = ifg_text(&server)
+        .args(["repo", "import", "list"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&assertion.get_output().stdout);
+    assert!(stdout.contains("IMPORTED"), "{stdout}");
+    assert!(stdout.contains("SKIPPED"), "{stdout}");
+    assert!(stdout.contains("FAILED"), "{stdout}");
+    assert!(
+        stdout.contains("labels=3") && stdout.contains("release_assets=6"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("partial"), "{stdout}");
+    assert!(stdout.contains("pull_requests=1"), "{stdout}");
+}
+
+#[tokio::test]
+async fn import_help_documents_full_preset_granular_toggles_and_retry() {
+    let start = Command::cargo_bin("ifg")
+        .unwrap()
+        .args(["repo", "import", "start", "--help"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&start.get_output().stdout);
+    for flag in [
+        "--full",
+        "--git-only",
+        "--issues",
+        "--no-issues",
+        "--no-pull-requests",
+        "--no-releases",
+        "--no-labels",
+        "--no-milestones",
+        "--no-wiki",
+        "--webhooks",
+        "--no-webhooks",
+        "--release-assets",
+        "--no-release-assets",
+    ] {
+        assert!(stdout.contains(flag), "missing {flag}: {stdout}");
+    }
+    let retry = Command::cargo_bin("ifg")
+        .unwrap()
+        .args(["repo", "import", "retry", "--help"])
+        .assert()
+        .success();
+    let retry_stdout = String::from_utf8_lossy(&retry.get_output().stdout);
+    assert!(retry_stdout.contains("partial import"), "{retry_stdout}");
+    assert!(!retry_stdout.contains("CNB"), "{retry_stdout}");
+}

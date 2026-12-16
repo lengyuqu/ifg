@@ -220,9 +220,10 @@ ifg completions bash > /etc/bash_completion.d/ifg
 ifg repo fork upstream/demo --remote fork         # 创建个人 fork，并在当前检出目录添加 Git remote
 ifg branch list -R yourname/demo
 ifg tag list -R yourname/demo
-ifg repo import start https://git.example.com/team/legacy.git --platform git --wait
+ifg repo import start https://github.com/acme/demo --platform github --full --wait  # 完整迁移：包含 wiki、webhook、发布资源在内的全部元数据族
+ifg repo import start https://github.com/acme/demo --platform github --issues --no-pull-requests --releases  # 单项开关覆盖预设
 ifg repo import status 42
-ifg repo import retry 42 --wait                   # 仅补导 CNB 失败项，需要 IronForge 0.5.3 或更新版本
+ifg repo import retry 42 --wait                   # 补导任意平台 partial 任务的失败项
 ifg ssh-key add ~/.ssh/id_ed25519.pub --title laptop
 ifg webhook create -R yourname/demo --url https://hooks.example.com/ironforge --event push
 ifg org team list your-team
@@ -230,6 +231,8 @@ ifg org team set-repos your-team 3 --repo-id 17 --yes
 ```
 
 导入支持 `--source-token-file FILE`，Webhook 写入支持 `--secret-file FILE`，两者都可以用 `-` 从标准输入读取。导入等待遇到 `partial`、`failed` 或超时时返回非零。`org team set-repos` 会替换整份团队仓库授权，使用 `--all-repos` 可授予组织内全部仓库的访问权限。
+
+完整迁移：`--full`（别名 `--all`）打开全部元数据族（issue、PR、release、label、milestone、wiki、webhook、发布资源）；`--git-only` 关闭全部元数据族。单项开关（`--issues/--no-issues`、`--pull-requests/--no-pull-requests`、`--releases/--no-releases`、`--labels/--no-labels`、`--milestones/--no-milestones`、`--wiki/--no-wiki`、`--webhooks/--no-webhooks`、`--release-assets/--no-release-assets`）优先于预设；未使用预设且未指定的族不会出现在请求体中，由服务端默认值决定（webhook 默认关闭，发布资源默认开启）。`repo import status`、`wait`、`list` 的文本输出会打印 `stats` 中的已导入/跳过/失败计数；`--json` 仍返回服务端原始字段。`repo import retry` 支持任意平台的 `partial` 任务，只补导缺失项。
 
 ## 配置与凭据
 

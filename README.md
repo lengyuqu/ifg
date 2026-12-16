@@ -220,9 +220,10 @@ ifg completions bash > /etc/bash_completion.d/ifg
 ifg repo fork upstream/demo --remote fork         # create a personal fork and add a Git remote in the current checkout
 ifg branch list -R yourname/demo
 ifg tag list -R yourname/demo
-ifg repo import start https://git.example.com/team/legacy.git --platform git --wait
+ifg repo import start https://github.com/acme/demo --platform github --full --wait  # full migration: all metadata families incl. wiki, webhooks, release assets
+ifg repo import start https://github.com/acme/demo --platform github --issues --no-pull-requests --releases  # granular toggles override the preset
 ifg repo import status 42
-ifg repo import retry 42 --wait                   # retry failed CNB items on IronForge 0.5.3 or newer
+ifg repo import retry 42 --wait                   # retry failed items of a partial import (any platform)
 ifg ssh-key add ~/.ssh/id_ed25519.pub --title laptop
 ifg webhook create -R yourname/demo --url https://hooks.example.com/ironforge --event push
 ifg org team list your-team
@@ -230,6 +231,8 @@ ifg org team set-repos your-team 3 --repo-id 17 --yes
 ```
 
 Pass `--source-token-file FILE` to an import or `--secret-file FILE` to a webhook write to read credentials from a file. Both options accept `-` for stdin. Import `--wait` exits nonzero on `partial`, `failed`, or timeout. `org team set-repos` replaces the entire mapping. Use `--all-repos` to grant access to every repository in the organization.
+
+Full migrations: `--full` (alias `--all`) enables every metadata family — issues, pull requests, releases, labels, milestones, wiki, webhooks and release assets. `--git-only` turns every metadata family off. Per-family flags (`--issues/--no-issues`, `--pull-requests/--no-pull-requests`, `--releases/--no-releases`, `--labels/--no-labels`, `--milestones/--no-milestones`, `--wiki/--no-wiki`, `--webhooks/--no-webhooks`, `--release-assets/--no-release-assets`) override the preset; families left unset without a preset are omitted so the server defaults apply (webhooks default off, release assets default on). `repo import status`, `wait` and `list` text output prints the imported/skipped/failed counts from `stats`; `--json` still returns the raw server fields. `repo import retry` works for a partial import on any platform and only fills in what is missing.
 
 ## Configuration and credentials
 

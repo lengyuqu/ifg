@@ -1,4 +1,4 @@
-//! `ifg repo import …` — import tasks and partial CNB retries.
+//! `ifg repo import …` — import tasks, full-migration flags and partial retries.
 
 use std::time::Duration;
 
@@ -27,7 +27,23 @@ pub(crate) async fn run(
             name,
             source_token_file,
             git_only,
+            full,
+            issues,
+            no_issues,
+            pull_requests,
+            no_pull_requests,
+            releases,
+            no_releases,
+            labels,
+            no_labels,
+            milestones,
+            no_milestones,
             wiki,
+            no_wiki,
+            webhooks,
+            no_webhooks,
+            release_assets,
+            no_release_assets,
             wait,
         } => {
             if has_url_credentials(source_url) {
@@ -51,20 +67,36 @@ pub(crate) async fn run(
                 }
                 body["auth_token"] = json!(secret.trim());
             }
-            if *git_only {
-                for field in [
-                    "import_issues",
-                    "import_pull_requests",
-                    "import_releases",
-                    "import_labels",
-                    "import_milestones",
-                ] {
-                    body[field] = json!(false);
+            // A preset supplies the base value for every metadata family;
+            // explicit per-family flags win over it. Without a preset, unset
+            // families are omitted so the server's own defaults apply.
+            let preset = if *git_only {
+                Some(false)
+            } else if *full {
+                Some(true)
+            } else {
+                None
+            };
+            let mut family = |field: &str, on: bool, off: bool| {
+                let value = if on {
+                    Some(true)
+                } else if off {
+                    Some(false)
+                } else {
+                    preset
+                };
+                if let Some(value) = value {
+                    body[field] = json!(value);
                 }
-            }
-            if *wiki {
-                body["import_wiki"] = json!(true);
-            }
+            };
+            family("import_issues", *issues, *no_issues);
+            family("import_pull_requests", *pull_requests, *no_pull_requests);
+            family("import_releases", *releases, *no_releases);
+            family("import_labels", *labels, *no_labels);
+            family("import_milestones", *milestones, *no_milestones);
+            family("import_wiki", *wiki, *no_wiki);
+            family("import_webhooks", *webhooks, *no_webhooks);
+            family("import_release_assets", *release_assets, *no_release_assets);
             let task = task_request(client, Method::POST, "imports", Some(&body)).await?;
             if wait.wait {
                 return wait_for_import(client, cli, task_id(&task)?, Some(task), wait.timeout)
@@ -85,15 +117,33 @@ pub(crate) async fn run(
                 let rows = tasks
                     .iter()
                     .map(|task| {
+                        let stats = task_stats(task);
                         vec![
                             task["id"].to_string(),
                             field(task, "platform"),
                             target(task),
                             field(task, "status"),
+                            stats.as_ref().map(imported_counts).unwrap_or_default(),
+                            stats.as_ref().map(skipped_counts).unwrap_or_default(),
+                            stats
+                                .as_ref()
+                                .map(|stats| failure_count(stats).to_string())
+                                .unwrap_or_default(),
                         ]
                     })
                     .collect::<Vec<_>>();
-                output::print_table(&["ID", "PLATFORM", "REPOSITORY", "STATUS"], &rows);
+                output::print_table(
+                    &[
+                        "ID",
+                        "PLATFORM",
+                        "REPOSITORY",
+                        "STATUS",
+                        "IMPORTED",
+                        "SKIPPED",
+                        "FAILED",
+                    ],
+                    &rows,
+                );
             }
         }
         RepoImportCommand::Status { id } => show_task(cli, &get_task(client, *id).await?),
@@ -231,6 +281,50 @@ fn target(task: &Value) -> String {
     )
 }
 
+/// The task's `stats` is a JSON string on current servers and may already be
+/// an object on older/newer shapes; both are accepted.
+fn task_stats(task: &Value) -> Option<Value> {
+    match &task["stats"] {
+        Value::String(value) => serde_json::from_str(value).ok(),
+        Value::Object(_) => Some(task["stats"].clone()),
+        _ => None,
+    }
+}
+
+fn stat(stats: &Value, key: &str) -> u64 {
+    stats[key].as_u64().unwrap_or(0)
+}
+
+fn imported_counts(stats: &Value) -> String {
+    format!(
+        "labels={} milestones={} issues={} comments={} pull_requests={} reviews={} releases={} release_assets={} webhooks={} wiki_pages={}",
+        stat(stats, "labels_imported"),
+        stat(stats, "milestones_imported"),
+        stat(stats, "issues_imported"),
+        stat(stats, "issue_comments_imported"),
+        stat(stats, "prs_imported"),
+        stat(stats, "pr_reviews_imported"),
+        stat(stats, "releases_imported"),
+        stat(stats, "release_assets_imported"),
+        stat(stats, "webhooks_imported"),
+        stat(stats, "wiki_pages_imported"),
+    )
+}
+
+fn skipped_counts(stats: &Value) -> String {
+    format!(
+        "pull_requests={} release_assets={}",
+        stat(stats, "prs_skipped_unmapped_source"),
+        stat(stats, "release_assets_skipped"),
+    )
+}
+
+fn failure_count(stats: &Value) -> usize {
+    stats["failures"]
+        .as_array()
+        .map_or(0, |failures| failures.len())
+}
+
 fn show_task(cli: &Cli, task: &Value) {
     if cli.json || cli.template.is_some() {
         show(cli, task);
@@ -248,30 +342,39 @@ fn show_task(cli: &Cli, task: &Value) {
     if let Some(error) = task["error"].as_str() {
         output::line!("{}", output::sanitize(error));
     }
-    let stats = match &task["stats"] {
-        Value::String(value) => serde_json::from_str(value).ok(),
-        Value::Object(_) => Some(task["stats"].clone()),
-        _ => None,
-    };
-    if let Some(failures) = stats
-        .as_ref()
-        .and_then(|stats| stats["failures"].as_array())
-    {
-        let rows = failures
-            .iter()
-            .map(|failure| {
-                vec![
-                    field(failure, "object"),
-                    failure["source_number"]
-                        .as_i64()
-                        .map(|number| number.to_string())
-                        .unwrap_or_default(),
-                    field(failure, "reason"),
-                ]
-            })
-            .collect::<Vec<_>>();
-        if !rows.is_empty() {
-            output::print_table(&["OBJECT", "SOURCE NUMBER", "REASON"], &rows);
+    if let Some(stats) = task_stats(task) {
+        output::line!("Imported: {}", imported_counts(&stats));
+        output::line!("Skipped: {}", skipped_counts(&stats));
+        output::line!("Failed: {}", failure_count(&stats));
+        if stat(&stats, "repo_metadata_fields_applied") > 0 {
+            output::line!(
+                "Repository metadata fields applied: {}",
+                stat(&stats, "repo_metadata_fields_applied")
+            );
+        }
+        if stat(&stats, "webhooks_secret_reentry_required") > 0 {
+            output::line!(
+                "Webhook secrets to re-enter manually: {}",
+                stat(&stats, "webhooks_secret_reentry_required")
+            );
+        }
+        if let Some(failures) = stats["failures"].as_array() {
+            let rows = failures
+                .iter()
+                .map(|failure| {
+                    vec![
+                        field(failure, "object"),
+                        failure["source_number"]
+                            .as_i64()
+                            .map(|number| number.to_string())
+                            .unwrap_or_default(),
+                        field(failure, "reason"),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            if !rows.is_empty() {
+                output::print_table(&["OBJECT", "SOURCE NUMBER", "REASON"], &rows);
+            }
         }
     }
 }

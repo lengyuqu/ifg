@@ -1346,18 +1346,66 @@ pub enum RepoImportCommand {
         /// Read the source server token from a file or stdin (-)
         #[arg(long, value_name = "FILE|-")]
         source_token_file: Option<String>,
-        /// Import Git objects without platform metadata
+        /// Import Git objects only: every metadata family off (explicit family flags override)
         #[arg(long)]
         git_only: bool,
-        /// Include wiki pages on platforms that support them
-        #[arg(long, conflicts_with = "git_only")]
+        /// Full-migration preset: enable every metadata family including wiki, webhooks and release assets
+        #[arg(long, visible_alias = "all", conflicts_with = "git_only")]
+        full: bool,
+        /// Import issues
+        #[arg(long, overrides_with = "no_issues")]
+        issues: bool,
+        /// Skip issues
+        #[arg(long = "no-issues", overrides_with = "issues")]
+        no_issues: bool,
+        /// Import pull requests
+        #[arg(long, overrides_with = "no_pull_requests")]
+        pull_requests: bool,
+        /// Skip pull requests
+        #[arg(long = "no-pull-requests", overrides_with = "pull_requests")]
+        no_pull_requests: bool,
+        /// Import releases
+        #[arg(long, overrides_with = "no_releases")]
+        releases: bool,
+        /// Skip releases
+        #[arg(long = "no-releases", overrides_with = "releases")]
+        no_releases: bool,
+        /// Import labels
+        #[arg(long, overrides_with = "no_labels")]
+        labels: bool,
+        /// Skip labels
+        #[arg(long = "no-labels", overrides_with = "labels")]
+        no_labels: bool,
+        /// Import milestones
+        #[arg(long, overrides_with = "no_milestones")]
+        milestones: bool,
+        /// Skip milestones
+        #[arg(long = "no-milestones", overrides_with = "milestones")]
+        no_milestones: bool,
+        /// Import wiki pages
+        #[arg(long, overrides_with = "no_wiki")]
         wiki: bool,
+        /// Skip wiki pages
+        #[arg(long = "no-wiki", overrides_with = "wiki")]
+        no_wiki: bool,
+        /// Recreate source webhooks without secrets
+        #[arg(long, overrides_with = "no_webhooks")]
+        webhooks: bool,
+        /// Skip source webhooks
+        #[arg(long = "no-webhooks", overrides_with = "webhooks")]
+        no_webhooks: bool,
+        /// Download and re-upload release assets
+        #[arg(long, overrides_with = "no_release_assets")]
+        release_assets: bool,
+        /// Skip release assets
+        #[arg(long = "no-release-assets", overrides_with = "release_assets")]
+        no_release_assets: bool,
         #[command(flatten)]
         wait: ImportWaitOptions,
     },
     /// List recent import tasks owned by the authenticated account
     List,
-    /// Show an import task and any failed items
+    /// Show an import task, its imported counts and any failed items
     Status {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         id: i64,
@@ -1370,7 +1418,7 @@ pub enum RepoImportCommand {
         #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
     },
-    /// Retry the failed items of a partial CNB import
+    /// Retry the failed items of a partial import
     Retry {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         id: i64,
