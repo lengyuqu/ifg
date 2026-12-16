@@ -24,10 +24,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Prebuilt action: no per-run source build of cargo-audit.
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      # Run the audit directly so fork PRs do not need checks:write permission.
+      - name: install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
 
       - name: checks (fmt, clippy, test, dependency boundary)
         run: bash scripts/check.sh
