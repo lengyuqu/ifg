@@ -4,24 +4,45 @@
 .SH NAME
 ifg\-api \- Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .SH SYNOPSIS
-\fBifg api\fR [\fB\-X\fR|\fB\-\-method\fR] [\fB\-f\fR|\fB\-\-field\fR] [\fB\-\-input\fR] [\fB\-\-paginate\fR] [\fB\-\-jq\fR] [\fB\-\-jq\-raw\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIPATH\fR>
+\fBifg api\fR [\fB\-X\fR|\fB\-\-method\fR] [\fB\-f\fR|\fB\-\-field\fR] [\fB\-F\fR|\fB\-\-typed\-field\fR] [\fB\-\-input\fR] [\fB\-H\fR|\fB\-\-header\fR] [\fB\-i\fR|\fB\-\-include\fR] [\fB\-\-silent\fR] [\fB\-\-paginate\fR] [\fB\-\-slurp\fR] [\fB\-\-cache\fR] [\fB\-\-no\-cache\fR] [\fB\-\-jq\fR] [\fB\-\-jq\-raw\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIPATH\fR>
 .SH DESCRIPTION
 Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .PP
-Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a JSON field, `\-\-input file` sends a raw body, and `\-\-paginate` merges the `data` arrays of every page into one array (GET only).
+Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a string field, `\-F key=value` adds typed/nested values, `\-H \*(AqName: value\*(Aq` adds headers, and `\-\-input file` sends a raw JSON body. `{owner}`, `{repo}` and `{branch}` in the path are resolved from the repository context. `\-\-paginate` merges page `data` arrays (or `items` cursor pages) and `\-\-slurp` keeps page boundaries; `\-\-cache DURATION` opts in to a local cache for anonymous public GETs.
 .SH OPTIONS
 .TP
 \fB\-X\fR, \fB\-\-method\fR \fI<METHOD>\fR [default: GET]
 HTTP method (default GET)
 .TP
 \fB\-f\fR, \fB\-\-field\fR \fI<KEY=VALUE>\fR
-Add a field. With GET these become query parameters; with other methods they form a JSON body of strings
+Add a string field. With GET these become query parameters; with other methods they form a JSON body of strings
+.TP
+\fB\-F\fR, \fB\-\-typed\-field\fR \fI<KEY=VALUE>\fR
+Add a typed field: booleans, integers, null, @file or @\- (stdin), nested objects (`key[sub]=value`) and arrays (`key[]=value`). With GET, only scalar values become query text; nested containers are rejected
 .TP
 \fB\-\-input\fR \fI<FILE>\fR
 Read the JSON request body from a file ("\-" for stdin)
 .TP
+\fB\-H\fR, \fB\-\-header\fR \fI<NAME: VALUE>\fR
+Add a request header in NAME: VALUE format (repeatable). Headers ifg manages itself (Authorization, session, Host, framing, Idempotency\-Key) are rejected
+.TP
+\fB\-i\fR, \fB\-\-include\fR
+Include the HTTP status line and response headers before the body
+.TP
+\fB\-\-silent\fR
+Do not print the response body (with \-\-include, only status and headers)
+.TP
 \fB\-\-paginate\fR
-Follow pagination and merge all `data` arrays into one JSON array
+Follow pagination: page\-number `data`/`pagination` responses, explicit `items`/`next_cursor` responses, or one plain JSON array page
+.TP
+\fB\-\-slurp\fR
+With \-\-paginate, print an array of per\-page item arrays instead of one merged array
+.TP
+\fB\-\-cache\fR \fI<DURATION>\fR
+Opt in to the local HTTP cache for an anonymous public GET success response (e.g. 60s, 30m, 1h); credentialed, cookie, custom\-header and server\-prohibited responses bypass it
+.TP
+\fB\-\-no\-cache\fR
+Skip cache reads and writes (overrides \-\-cache)
 .TP
 \fB\-\-jq\fR \fI<EXPRESSION>\fR
 Filter a GET response with the system jq executable
@@ -37,5 +58,7 @@ Print version
 .TP
 <\fIPATH\fR>
 Path relative to /api/v1/, e.g. "users/me"
+
+`{owner}`, `{repo}` and `{branch}` are replaced with the selected repository and current branch; each path segment is percent\-encoded.
 .SH VERSION
 v0.10.0

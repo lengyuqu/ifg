@@ -8,6 +8,9 @@
 
 mod agents;
 mod ai;
+mod api;
+mod api_paginate;
+mod api_path;
 mod boards;
 mod caches;
 mod ci;
@@ -42,6 +45,9 @@ pub use ai::{
     Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
     TreeQuery,
 };
+pub use api::{is_reserved_request_header, ApiRequest, ApiResponse, RESERVED_REQUEST_HEADERS};
+pub use api_paginate::{paginate_api, ApiPagination, ApiPaginationError, MAX_API_PAGES};
+pub use api_path::{placeholder_needs, resolve_api_path, PathNeeds, PathPlaceholders};
 pub use boards::{
     Board, BoardCard, BoardCardFull, BoardColumn, BoardColumnFull, BoardFull, Boards,
     UpdateBoardOptions, UpdateCardOptions, UpdateColumnOptions,
@@ -78,7 +84,9 @@ pub use releases::{
     UpdateReleaseOptions,
 };
 pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
+pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
+pub use reqwest::Version;
 pub use search::{CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};

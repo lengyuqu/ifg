@@ -218,6 +218,53 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 `ifg api` prints the server's raw bytes by default, appending no newline, and does **not** sanitize terminal control characters (its purpose is piping into jq or redirecting to a file). With an explicit `--json` or `--template` the response is parsed as JSON, a non-JSON response returns nonzero, and a valid empty response becomes `null`; templates render arrays item by item. Other subcommands strip control sequences such as `ESC` so a repository's body text cannot hijack the terminal; when viewing untrusted raw responses directly, use `--jq` or `| cat -v`.
 
+**Raw API options (`ifg api`).** Existing scripts keep working: the default method is still GET, `-f/--field` values stay strings, `--input` keeps its JSON-body rule, and default output is still raw response bytes. New options are explicit:
+
+| Option | Compatibility and behavior |
+| --- | --- |
+| `<path>` | Relative to `/api/v1/`; leading `/` and `api/v1/` are tolerated. `{owner}`, `{repo}` and `{branch}` are resolved from `-R`/the checkout and percent-encoded per path segment (a branch with `/` stays one segment). Parent segments, schemes, backslashes and fragments exit 2 before any request. |
+| `-X/--method` | Default GET. Adding fields does **not** switch to POST; pass `-X POST`/`PATCH`/etc. explicitly. |
+| `-f/--field KEY=VALUE` | Repeatable string field. GET appends query parameters; other methods create a JSON object of strings. Duplicate keys are rejected. |
+| `-F/--typed-field KEY=VALUE` | Converts literal `true`/`false`/`null` and base-10 i64 integers; other literals stay strings. `@file` and `@-` (stdin) read file/text content as a string. Nest with `key[sub]=value` and arrays with repeated `key[]=value` (empty `key[]` creates `[]`). GET accepts scalar fields only and sends them as query text (`null` becomes `null`); nested containers are rejected before any request. Duplicate/type conflicts and more than one stdin consumer (`--input -` or multiple `@-`) exit 2 before reading stdin or sending. |
+| `--input FILE` | Existing rules: non-GET only, mutually exclusive with `-f`/`-F`; JSON body; `-` reads stdin. `-H 'Content-Type: …'` overrides the default `application/json`. |
+| `-H/--header NAME: VALUE` | Repeatable request header. Authorization/session, `Host`, framing and `Idempotency-Key` headers are reserved and exit 2. Header values and bodies are never logged, and errors never echo header values. |
+| `-i/--include` | Writes the HTTP status line and response headers, a blank line, then the raw body. With `--silent` it prints only the status line and headers. Conflicts with `--json`, `--template`, `--jq`, `--paginate`, `--slurp` and active `--cache`. |
+| `--silent` | Suppresses the body (and `--include` body); with no `--include` stdout is empty. Conflicts with `--jq` and `--template`; allowed with `--json`, pagination and cache (no stdout). |
+| `--paginate` | GET only; keeps merging `data` arrays from `data`+`pagination.has_next` responses and supports plain single-page arrays and explicit `items`+`next_cursor` pages. Empty pages and repeated cursors stop with a stderr warning instead of looping; more than 200 pages is an error; a failed page exits nonzero with no partial stdout. Arbitrary JSON (including search `results`/`total`) is never guessed as a next page. |
+| `--slurp` | Requires `--paginate`; emits an array of per-page item arrays (`[[…],[…]]`; a single plain array page becomes `[[…]]`). Conflicts with `--jq`, `--template`, `--include` and active `--cache`. |
+| `--jq/--jq-raw` | GET only; with `--paginate` it receives the merged array; with `--slurp` rejected; conflicts with `--silent`, `--template` and `--include`. |
+| `--cache DURATION`, `--no-cache` | Opt-in local cache under the config directory for anonymous public GET 200 responses only (no token configured/sent). `30s`, `60m`, `1h`, `7d`, `250ms`, composites such as `1h30m` are accepted. Requests with credentials, `Cookie`, custom non-representation headers, or responses with `Set-Cookie`, `Cache-Control: no-store/private/no-cache/max-age=0`, `Pragma: no-cache` or untracked `Vary` bypass the cache. Cache keys include instance, path, canonical query, `Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` and CORS preflight headers when the server declares them in `Vary`, and the config directory; entries are bounded (4 MiB each, 16 MiB total), written atomically and expired entries are removed. `--no-cache` skips reads and writes and overrides `--cache`. Cache does not change write retry or idempotency rules. |
+
+Compatibility matrix for output and pagination:
+
+| Combination | Result |
+| --- | --- |
+| `--json` / `--template` + `--paginate` | Merged item array / template per merged item (existing behavior). |
+| `--json` + `--paginate --slurp` | Array of per-page item arrays. `--template` + `--slurp` exits 2. |
+| `--jq` + `--paginate` | jq receives the merged array; `--jq` + `--slurp` exits 2. |
+| `--include` + non-paginated GET/POST | Status line/headers + body; `--include --silent` header block only. |
+| `--include` + `--json`/`--template`/`--jq`/`--paginate`/`--cache` | Exits 2 before any request. |
+| `--silent` + output filters | Plain `--silent` prints nothing; with `--include` headers only; `--silent --jq/--template` exits 2; `--silent --json/paginate` still validates and fetches but prints nothing. |
+| `--cache` + `--include`/`--paginate`/`--slurp` | Exits 2 before any request; `--no-cache` disables caching. Cache hits run the same `--jq`/`--json`/`--template`/raw conversion as network responses. |
+
+```sh
+# Existing scripts keep working
+ifg api users/me --jq '.username' --jq-raw
+ifg api search/issues -f q='repo:alice/demo is:open' --paginate
+ifg api repos/alice/demo/issues -X POST -f title='Crash on start' -f body='steps'
+
+# New: placeholders, headers, include/silent
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches/{branch}' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F priority=2 -F draft=false -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F 'files[main.rs][content]=@main.rs'
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F body=@-
+ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
+IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
+ifg api repos/explore --cache 30m --no-cache   # force network, skip cache reads/writes
+```
+
+Unsupported server behavior: `--paginate` exits 1 with an unsupported-shape message (and no partial stdout) when the response is neither a JSON array, `data`+`pagination.has_next`, nor `items`+`next_cursor`; search `results`/`total` envelopes belong to `ifg search`. A server that ignores `cursor`/`page` repeats pages until the duplicate-cursor/empty-page stop or the 200-page cap, which is reported instead of looping. Caching is local and needs no server support; routes that require authentication or forbid caching always bypass it, and HTTP errors keep the normal exit codes (401/403 → 4, 404 → 8, others → 1).
+
 `ifg status --json` returns an aggregate object: `repository` is `OWNER/NAME`, `branch` is the current branch, `pull` is the matching PR's raw object (`null` when there is none), `runs` is an array of the raw objects of up to the last 5 pipeline runs for the branch, and `scanned_runs` is how many runs this check examined (at most the last 500). `--template` can read the same object, e.g. `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`. Both short branch names and the `refs/heads/` form match; a same-named `refs/tags/` does not count.
 
 `ifg release create --json` and `--template` both support attaching assets; when assets are given, the result object's `assets` array contains the raw fields of the assets uploaded in this run. Progress goes to stderr; stdout prints the result once, after everything succeeded. If an upload fails, the command returns nonzero, stderr keeps the created Release's number, and the Release and already-uploaded assets are not deleted automatically.
