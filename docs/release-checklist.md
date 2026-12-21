@@ -6,10 +6,12 @@
 
 - [ ] 从 GitHub `main` 选定候选 SHA，确认本地验收使用该提交的干净检出。记录该 SHA 的 GitHub Actions `ci` 运行，确认 Linux `check`、`windows` 和 `e2e` 的实际结果。
 - [ ] 用 `bash scripts/e2e-docker.sh` 验证固定服务端基线。GitHub `e2e` 未运行时，在干净检出本地执行。记录构建提交、镜像 ID 和测试结果，确认契约快照对应基线。镜像元数据缺失时记录来源及限制。
-- [ ] 按本轮变更在隔离容器中验证固定基线尚未提供的新版接口。从可核对的提交构建或选用镜像，用 `IFG_E2E_IMAGE` 显式指定镜像，并记录新增命令的验收结果。涉及 fork 恢复时执行 [fork 镜像专项](ci-e2e-runner.md#3-较新服务端的-fork-镜像专项)。
+- [ ] 按本轮变更在隔离容器中验证固定基线尚未提供的新版接口。从可核对的提交构建或选用镜像，用 `IFG_E2E_IMAGE` 显式指定镜像，并记录新增命令的验收结果。涉及 fork 恢复或工作流时执行[对应专项](ci-e2e-runner.md#3-fork-恢复与工作流专项)。
 - [ ] 按 [JSON 兼容契约](json-compatibility.md) 检查机器输出回归测试与服务端版本边界；1.x 不得无迁移方案引入列出的破坏性变更。
 
 ## 2. 候选打包与验收
+
+本地运行 `bash scripts/release.sh`（Windows 加 `--windows`）时，可设置 `CARGO_TARGET_DIR` 隔离构建目录。脚本会保留 `dist/` 中其他版本的归档和验收记录。以本次生成的 `dist/SHA256SUMS` 为准，避免混入历史文件。
 
 - [ ] 在 GitHub 手动运行 [release workflow](../.github/workflows/release.yml)，例如 `gh workflow run release.yml -R lengyuqu/ifg --ref main`。确认 `headSha` 与候选 SHA 一致，`unix`、`windows`、`checksums` 成功，`publish` 为 `skipped`。
 - [ ] 下载 `candidate-<完整 SHA>`，核对 macOS 和 Linux 各两种架构的 tar.gz、Windows x86_64 ZIP 及合并的 `SHA256SUMS`。确认文件名与工作区版本一致，逐个校验哈希。

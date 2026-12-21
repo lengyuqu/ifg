@@ -17,6 +17,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 step "man pages are generated"
 bash scripts/gen-man.sh --check
 
+step "release packaging"
+bash scripts/ci/test-release.sh
+
 step "cargo test"
 cargo test --workspace --locked
 
