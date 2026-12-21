@@ -289,10 +289,42 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
         Command::Status => cmd::status::run(&cli).await,
         Command::Search {
+            command,
             query,
             search_type,
             limit,
-        } => cmd::search::run(&cli, query, search_type, *limit).await,
+            repo,
+            author,
+            state,
+            label,
+            sort,
+            order,
+        } => match (command, query) {
+            (Some(_), _) => cmd::search::run(command.as_deref(), &cli).await,
+            (None, Some(query)) => {
+                cmd::search::run_legacy(
+                    &cli,
+                    cmd::search::LegacySearch {
+                        query,
+                        search_type,
+                        limit: *limit,
+                        repo: repo.as_deref(),
+                        author: author.as_deref(),
+                        state: state.as_deref(),
+                        label,
+                        sort: sort.as_deref(),
+                        order: order.as_deref(),
+                    },
+                )
+                .await
+            }
+            // Clap reports a missing required argument; this is the belt to
+            // that braces, so a future edit cannot silently search for "".
+            (None, None) => Err(crate::error::AppError::Usage(
+                "ifg search needs a QUERY or a subcommand (repos, issues, prs, wiki, code, commits)"
+                    .to_string(),
+            )),
+        },
         Command::Context { command } => cmd::ai_context::run(command, &cli).await,
         Command::Agent { command } => cmd::agent::run(command, &cli).await,
         Command::Draft { command } => cmd::draft::run(command, &cli).await,

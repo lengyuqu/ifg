@@ -151,7 +151,12 @@ ifg schema pr merge                                    # JSON description of the
 ifg mcp config --client claude-code                    # print an MCP client config (without the token; export IRONFORGE_PAT yourself)
 ifg mcp doctor                                         # self-check whether the MCP server can be used here (server declaration, binary, IRONFORGE_PAT); never runs it
 ifg status                                             # the current branch's PR + recent pipeline runs
-ifg search "login timeout" --type issue                # global search (repo / issue / wiki)
+ifg search "login timeout" --type issue                # global search (repo / issue / wiki); unchanged legacy form
+ifg search issues "timeout" --state open --label bug   # one type, with the filters that type has; also repos / prs / wiki
+ifg search prs "retry" --state merged --author @me     # merged PRs only: merged is distinct from closed, and from an issue with the same number
+ifg search -- code                                     # a query spelled like a subcommand needs the `--` escape
+ifg search commits "fix" --ref main --path src/        # commits of one repository (needs -R or a checkout); --path uses git history simplification
+ifg search code "needle" --language rust               # code of one repository, default branch only (needs -R or a checkout)
 ifg context repo                                       # AI context: repository summary (--json prints the server object unchanged)
 ifg context tree src --ref main                        # one page of the file tree; continue with --cursor
 ifg context search "retry" --limit 10                  # code search (default branch only)

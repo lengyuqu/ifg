@@ -359,20 +359,53 @@ pub enum Command {
     /// open PR whose head is this branch, and the last few pipeline runs for
     /// it. Must be run inside a git checkout.
     Status,
-    /// Search repositories, issues and wiki pages
+    /// Search repositories, issues, pull requests, wiki pages and code
     ///
-    /// `--type` narrows to repo/issue/wiki (default: all). The server
-    /// understands qualifiers such as `repo:owner/name` and `state:open` in
-    /// the query text.
+    /// Without a subcommand, `ifg search QUERY` keeps its original meaning:
+    /// repositories, issues and wiki pages in one table, narrowed by `--type`.
+    /// The subcommands add the per-type entry points and the types the combined
+    /// search deliberately leaves out (pull requests and code), each with the
+    /// filters that type actually supports.
+    ///
+    /// A query spelled like a subcommand is ambiguous: `ifg search code` means
+    /// "search code", so searching for the word `code` needs the `--` escape —
+    /// `ifg search -- code`, or `ifg search --type issues -- code` to keep the
+    /// old combined search. This is the same escape `gh search` uses for
+    /// queries that start with a hyphen.
     Search {
-        /// Query text (the server understands repo:/state: qualifiers)
-        query: String,
+        #[command(subcommand)]
+        command: Option<Box<SearchCommand>>,
+        /// Query text for the combined search (legacy form)
+        ///
+        /// The server understands qualifiers such as `repo:owner/name` and
+        /// `state:open` here. Use `--` before a query that is spelled like a
+        /// subcommand: `ifg search -- code`.
+        #[arg(value_name = "QUERY")]
+        query: Option<String>,
         /// all / repo / issue / wiki
         #[arg(long = "type", default_value = "all")]
         search_type: String,
         /// Stop after N hits (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Repository filter, OWNER/NAME (same as repo: in the query)
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Author filter: a username, or @me for yourself
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// Issue or pull request state: open / closed / merged
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// Sort key: created / updated / stars / forks / name
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// Sort direction: asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
     },
     /// Read AI-oriented project context: summary, tree, map, symbols, code search, PR
     ///
@@ -449,6 +482,199 @@ pub enum Command {
     },
 }
 
+/// `ifg search <type>` — one entry point per result type.
+///
+/// Each variant carries only the filters that type understands, so
+/// `ifg search repos --label bug` is a usage error rather than a silently
+/// ignored flag. `--limit` is the page size the caller asked for; the command
+/// keeps fetching pages until it has that many hits or the result set ends.
+#[derive(Debug, Subcommand)]
+pub enum SearchCommand {
+    /// Search repositories
+    Repos {
+        /// Query text (qualifiers such as owner: are understood)
+        query: Option<String>,
+        /// Owner filter, a username or an organization name
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// public / private
+        #[arg(long, value_name = "VISIBILITY")]
+        visibility: Option<String>,
+        /// true / false
+        #[arg(long, value_name = "BOOL")]
+        archived: Option<String>,
+        /// created / updated / stars / forks / name
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter (YYYY-MM-DD, >=DATE, <DATE or A..B)
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search issues
+    Issues {
+        /// Query text
+        query: Option<String>,
+        /// Repository filter, OWNER/NAME
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// Assignee filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        assignee: Option<String>,
+        /// open / closed
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search pull requests
+    ///
+    /// A pull request and an issue can share a number, so `prs` searches only
+    /// pull requests: `--state merged` is a merged PR, `--state closed` is a
+    /// closed one that was never merged, and `--draft true` narrows to drafts.
+    Prs {
+        /// Query text
+        query: Option<String>,
+        /// Repository filter, OWNER/NAME
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// open / closed / merged
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// true / false
+        #[arg(long, value_name = "BOOL")]
+        draft: Option<String>,
+        /// Base branch
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
+        /// Head branch
+        #[arg(long, value_name = "BRANCH")]
+        head: Option<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Merged-date filter
+        #[arg(long, value_name = "DATE")]
+        merged: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search wiki pages
+    Wiki {
+        /// Query text
+        query: Option<String>,
+        /// Repository filter, OWNER/NAME
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search code in one repository
+    ///
+    /// Code search is repository-scoped: the index covers one repository's
+    /// default branch, so there is no global code search and `-R` (or a git
+    /// checkout) is required. A commit that was never indexed cannot be
+    /// searched; `ifg context index` builds the index.
+    Code {
+        /// Query text
+        query: String,
+        /// Branch, tag or commit SHA (default: the default branch)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Only files under this path
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// Language filter, e.g. rust
+        #[arg(long, value_name = "LANG")]
+        language: Option<String>,
+        /// File name filter
+        #[arg(long, value_name = "NAME")]
+        filename: Option<String>,
+        /// Stop after N hits (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search commits in one repository
+    ///
+    /// Commit search walks one ref's history, so `-R` (or a git checkout) is
+    /// required. `--path` narrows to commits that changed a file or directory,
+    /// which uses git's own history simplification.
+    Commits {
+        /// Query text matched against the commit subject
+        query: Option<String>,
+        /// Branch, tag or commit SHA (default: the default branch)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Only commits touching this path
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// Author filter: a name or email substring
+        #[arg(long, value_name = "AUTHOR")]
+        author: Option<String>,
+        /// created / updated (both are the author date)
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Stop after N hits (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+}
 #[derive(Debug, Subcommand)]
 pub enum ContextCommand {
     /// Repository summary: default branch, description, counts, dates
