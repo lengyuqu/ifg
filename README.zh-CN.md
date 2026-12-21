@@ -118,6 +118,16 @@ ifg branch delete feature/old --expected-sha <SHA> --yes                        
 ifg ci logs 7 --follow                                 # WebSocket 流式日志（断线自动续传；无 WS 时退回轮询）
 ifg ci run --ref refs/heads/main --wait --timeout 600  # 触发并等待；也可传提交 SHA
 ifg ci wait 7 --timeout 600                            # 等待已有流水线
+ifg ci artifacts 7 -R yourname/demo                    # 列出流水线制品（ID、名称、大小、作业）
+ifg ci download 7 report.txt --dir ./out -R yourname/demo  # 按 ID 或精确名称流式下载到目录；不加 --clobber 不覆盖已有文件
+ifg ci artifact delete 7 report.txt --yes -R yourname/demo  # 删除该流水线的单个制品（按 ID 或精确名称）
+ifg secret set DEPLOY_TOKEN --file ./token.txt -R yourname/demo  # 值仅来自文件/stdin/隐藏输入，任何输出都不回显
+ifg secret list -R yourname/demo                       # 仅显示 Secret 名称与时间
+ifg variable set MODE prod --environment production -R yourname/demo  # 普通配置；环境作用域覆盖仓库作用域
+ifg variable get MODE --environment production -R yourname/demo
+ifg variable delete MODE --environment production --yes -R yourname/demo
+ifg cache list -R yourname/demo                        # 仓库管理员操作；显示缓存 ID、key SHA-256 与大小
+ifg cache delete 4 --yes -R yourname/demo               # 仓库管理员操作；Runner 令牌会被拒绝
 ifg events list -R yourname/demo --since 40            # 仓库事件：读一次 --since 之后的事件，next cursor 在 stderr
 ifg label create bug -c ff0000 -d "坏了"                # 标签
 ifg milestone create v1 --due 2026-12-31               # 里程碑
@@ -179,13 +189,21 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
 
-CI 的取消、重试和审批、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
+CI 的取消、重试和审批、CI 制品列表/下载/删除、Secret、Variable、缓存、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
 以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/sync/set-default`, `browse`, `alias set/delete`, `config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
 
 `pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端；固定基线仅为同仓 PR 提供镜像。
 
 Wiki 的 `edit` 替换整个页面，并使用服务端版本进行并发保护；正文基于较早读取时应显式传入当时的 `--expected-version`。固定基线已修复单条历史版本接口的跨仓库授权问题；`history` 列出当前授权仓库中该页面的历史。旧服务端可能仍受影响，应先更新部署。
+
+`ci artifacts` 列出目标流水线接口返回的制品；`ci download` 与 `ci artifact delete` 会先在同一个流水线的制品列表里解析选择器（数字 ID 或精确名称），因此其他流水线或其他仓库的 ID 会被拒绝；同名制品有多个时必须传 ID。`ci download` 在 `--dir` 不存在时创建目录，先流式写入独占的临时 `.part` 文件，只有字节数与 `Content-Length`（响应带该头时）和制品记录大小都一致后才重命名落盘，失败不会留下半成品；目标文件已存在时需要 `--clobber`。服务端返回的含路径分隔符或 `..` 的文件名会被拒绝。`ci artifact delete` 需要 `--yes`，非交互运行绝不默认同意。
+
+Secret 值只能来自 `--file FILE`（`-` 表示 stdin）、`--stdin`、重定向的 stdin，或终端上的隐藏输入；`--no-input` 会拒绝隐藏输入并提示改传 `--file`/`--stdin`。值不能作为命令行参数传入，也不会出现在输出、JSON、`--template`、日志或错误信息中。Secret 值长度 4–65536 字节；名称必须匹配 `[A-Z_][A-Z0-9_]*`（最多 100 字符），且不能使用 Runner 保留名（`CI`、`IRONFORGE`、`CI_PIPELINE_ID`、`CI_COMMIT_SHA`、`CI_SHA`、`CI_REF`、`CI_EVENT`、`CI_JOB_TOKEN`、`CI_OIDC_TOKEN_URL`、`HOME`、`PATH`）或 `IRONFORGE_CI_OUTPUT_` 前缀。列表需要仓库读权限；写入和删除需要仓库管理员权限。
+
+Variable 是普通、可见的配置。`--environment NAME` 把值限定到指定部署环境的作业，省略表示仓库级。作业运行时优先级为：工作流/作业内配置变量 < 仓库变量 < 环境作用域变量 < Secret，因此与 Secret 同名时 Secret 始终生效。Variable 名称规则与 Secret 相同，值长度 0–65536 字节且不能含 NUL；写入需要仓库管理员，读取需要仓库读权限。`ifg secret`/`variable`/`cache` 遇到这些路由的 404 时会以未找到退出，并提示资源可能不存在或服务端版本较旧尚未提供该命令。
+
+`cache list` 与 `cache delete` 都需要仓库管理员权限，Runner 令牌或 CI 作业令牌不能代替用户令牌。`cache list` 返回缓存 ID、key 的 SHA-256、实际大小与时间戳，会清理已过期或归档文件缺失的元数据，并按文件实际大小修正记录；`cache delete` 先确认条目属于目标仓库且存储路径就是受管理的归档路径，再在 Runner 读写共用的每 key 锁下同时删除文件与元数据。原始缓存 key 不会存储，只保存其哈希。每小时清理任务和 `actions/retention/expired` 会一并清理过期缓存文件与记录。
 
 `ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。人工门禁可先用 `ci view` 查看作业并按服务端流程处理。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
 
@@ -301,7 +319,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`repo collaborators remove`、`wiki delete`、`release delete`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不删除任何内容。
+- 破坏性命令（`repo delete`、`repo collaborators remove`、`wiki delete`、`release delete`、`label delete`、`milestone delete`、`branch delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不删除任何内容。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。

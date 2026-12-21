@@ -265,9 +265,38 @@ pub enum Command {
     /// from the last printed line when the connection drops; servers without
     /// WebSocket support fall back to polling. `ci approve` clears an
     /// environment gate; `ci retry` re-runs a finished pipeline.
+    /// `ci artifacts` lists a pipeline's artifacts, `ci download` streams one
+    /// into a directory (by id or name), and `ci artifact delete` removes one.
     Ci {
         #[command(subcommand)]
         command: CiCommand,
+    },
+    /// Manage repository CI secrets
+    ///
+    /// Secret values are only read from a hidden terminal prompt, `--file` or
+    /// stdin; they are never accepted as arguments and never printed in
+    /// output, logs or errors. Managing secrets needs repository admin.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
+    /// Manage repository CI variables (plain configuration)
+    ///
+    /// Variables are injected as environment variables into pipeline jobs.
+    /// `--environment` scopes a value to jobs that name that deployment
+    /// environment; an environment value overrides the repository value, and
+    /// a secret with the same name overrides both at job runtime.
+    Variable {
+        #[command(subcommand)]
+        command: VariableCommand,
+    },
+    /// List and delete repository CI caches
+    ///
+    /// Cache archives are listed by opaque id and the SHA-256 of their key.
+    /// Both commands need repository admin; a runner token is not accepted.
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
     },
     /// Read the repository event log by cursor
     ///
@@ -1981,6 +2010,127 @@ pub enum CiCommand {
         id: i64,
         /// Job id or name
         job: String,
+    },
+    /// List artifacts produced by a pipeline
+    Artifacts { id: i64 },
+    /// Download one pipeline artifact (by id or name) into a directory
+    ///
+    /// The artifact is looked up in the pipeline's artifact list first, so an
+    /// id from another repository or pipeline is refused. The body streams to
+    /// an exclusive temporary file and is renamed only after the byte count
+    /// matches the artifact metadata; a failed transfer leaves no `.part` file.
+    Download {
+        /// Pipeline id
+        id: i64,
+        /// Artifact id or exact name
+        artifact: String,
+        /// Directory to write into (created when missing)
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        dir: std::path::PathBuf,
+        /// Overwrite an existing file with the same name
+        #[arg(long)]
+        clobber: bool,
+    },
+    /// Manage a single pipeline artifact
+    Artifact {
+        #[command(subcommand)]
+        command: CiArtifactCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiArtifactCommand {
+    /// Delete one pipeline artifact (by id or name); asks for --yes
+    Delete {
+        /// Pipeline id
+        id: i64,
+        /// Artifact id or exact name
+        artifact: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretCommand {
+    /// List CI secret names and timestamps (values are never returned)
+    List,
+    /// Create or replace a CI secret
+    ///
+    /// The value is read from --file (use - for stdin), from redirected stdin,
+    /// or from a hidden prompt on a terminal.
+    Set {
+        /// Secret name: [A-Z_][A-Z0-9_]*, at most 100 characters
+        name: String,
+        /// Read the value from FILE; '-' reads stdin
+        #[arg(long, value_name = "FILE|-", conflicts_with = "stdin")]
+        file: Option<String>,
+        /// Read the value from stdin
+        #[arg(long, conflicts_with = "file")]
+        stdin: bool,
+    },
+    /// Delete a CI secret (asks for confirmation unless --yes)
+    Delete {
+        name: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VariableCommand {
+    /// List CI variables in every scope or one environment scope
+    List {
+        /// Only show variables in this deployment environment scope
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Show one CI variable
+    Get {
+        name: String,
+        /// Environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Create or replace a CI variable
+    Set {
+        /// Variable name: [A-Z_][A-Z0-9_]*, at most 100 characters
+        name: String,
+        /// Value to store
+        value: String,
+        /// Deployment environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Delete a CI variable (asks for confirmation unless --yes)
+    Delete {
+        name: String,
+        /// Environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    /// List CI cache entries for the repository (repository admin)
+    List {
+        /// Stop after N entries
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Delete one CI cache entry by id (repository admin; asks for --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 

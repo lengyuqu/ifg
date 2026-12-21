@@ -71,6 +71,9 @@ const WRITE: &[&str] = &[
     "ci cancel",
     "ci retry",
     "ci approve",
+    "ci download",
+    "secret set",
+    "variable set",
     "release create",
     "release edit",
     "release upload",
@@ -133,6 +136,10 @@ const DESTRUCTIVE: &[&str] = &[
     "notifications delete",
     "agent token revoke",
     "draft close",
+    "ci artifact delete",
+    "secret delete",
+    "variable delete",
+    "cache delete",
 ];
 
 /// Print the document for `command_path` (empty: every command) to stdout.

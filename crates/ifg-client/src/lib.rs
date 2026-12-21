@@ -8,6 +8,7 @@
 
 mod agents;
 mod ai;
+mod caches;
 mod ci;
 mod collab;
 mod commits;
@@ -28,8 +29,10 @@ mod releases;
 mod repos;
 mod search;
 mod secret;
+mod secrets;
 mod text;
 mod users;
+mod variables;
 mod wiki;
 
 pub use agents::{AgentTokenRequest, Agents};
@@ -37,7 +40,8 @@ pub use ai::{
     Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
     TreeQuery,
 };
-pub use ci::{Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
+pub use caches::{CacheEntry as CiCacheEntry, Caches};
+pub use ci::{Artifact, Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
 /// Untrusted segments must never be able to change the route, so every
 /// user-supplied segment goes through the same encoder as collaboration IDs.
@@ -65,6 +69,8 @@ pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
 pub use reqwest::Method;
 pub use search::{Search, SearchHit, SearchPage};
 pub use secret::Secret;
+pub use secrets::{SecretEntry, Secrets};
 pub use text::sanitize;
 pub use users::{has_scope, TokenInfo, UserProfile, Users};
+pub use variables::{CiVariable, Variables};
 pub use wiki::Wiki;

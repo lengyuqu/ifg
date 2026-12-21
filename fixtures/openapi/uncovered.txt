@@ -29,3 +29,10 @@ GET /user/notification-preferences
 PUT /user/notification-preferences
 # Failed-item CNB import retries were added in IronForge 0.5.3.
 POST /imports/{id}/retry
+# CI variables and user-facing cache management added in IronForge after the baseline.
+GET /repos/{owner}/{name}/actions/variables
+GET /repos/{owner}/{name}/actions/variables/{variable_name}
+PUT /repos/{owner}/{name}/actions/variables/{variable_name}
+DELETE /repos/{owner}/{name}/actions/variables/{variable_name}
+GET /repos/{owner}/{name}/actions/caches
+DELETE /repos/{owner}/{name}/actions/caches/{cache_id}

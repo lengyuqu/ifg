@@ -6,6 +6,7 @@ pub mod ai_context;
 pub mod api;
 pub mod auth;
 pub mod branch;
+pub mod cache;
 pub mod capabilities;
 pub mod ci;
 pub mod collab;
@@ -26,9 +27,11 @@ pub mod release;
 pub mod repo;
 pub mod schema;
 pub mod search;
+pub mod secret;
 pub mod ssh_key;
 pub mod status;
 pub mod team;
+pub mod variable;
 pub mod version;
 pub mod webhook;
 pub mod wiki;
@@ -142,6 +145,12 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "ci cancel",
     "ci retry",
     "ci approve",
+    "ci artifacts",
+    "ci download",
+    "ci artifact",
+    "secret",
+    "variable",
+    "cache",
     "events list",
     "release list",
     "release view",
@@ -295,6 +304,86 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         Err(AppError::Usage(
             "this command does not support --json or --template".into(),
         ))
+    }
+}
+
+/// Reserved environment names the runner owns; secrets and variables may not
+/// use them.
+const RESERVED_CI_NAMES: &[&str] = &[
+    "CI",
+    "IRONFORGE",
+    "CI_PIPELINE_ID",
+    "CI_COMMIT_SHA",
+    "CI_SHA",
+    "CI_REF",
+    "CI_EVENT",
+    "CI_JOB_TOKEN",
+    "CI_OIDC_TOKEN_URL",
+    "HOME",
+    "PATH",
+];
+
+/// Validate a CI secret/variable name before any request is made.
+pub(crate) fn validate_ci_name(what: &str, name: &str) -> Result<(), AppError> {
+    let mut chars = name.chars();
+    let valid = matches!(chars.next(), Some('_' | 'A'..='Z'))
+        && chars.all(|ch| matches!(ch, '_' | 'A'..='Z' | '0'..='9'))
+        && name.len() <= 100
+        && !name.starts_with("IRONFORGE_CI_OUTPUT_")
+        && !RESERVED_CI_NAMES.contains(&name);
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::Usage(format!(
+            "{what} name '{name}' is invalid: use [A-Z_][A-Z0-9_]*, at most 100 characters, \
+             and avoid reserved CI names ({}) and the IRONFORGE_CI_OUTPUT_ prefix",
+            RESERVED_CI_NAMES.join(", ")
+        )))
+    }
+}
+
+/// Normalize an `--environment` argument. Absent stays `None` (repository
+/// scope for variable commands); an explicit value must be 1-255 printable
+/// characters with no control characters.
+pub(crate) fn normalize_environment(value: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 255 || trimmed.chars().any(char::is_control) {
+        return Err(AppError::Usage(format!(
+            "environment '{raw}' is invalid: use 1-255 printable characters with no control characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Validate a CI variable value locally before sending it.
+pub(crate) fn validate_variable_value(value: &str) -> Result<(), AppError> {
+    if value.len() > 65_536 {
+        return Err(AppError::Usage(
+            "variable value must be at most 65536 bytes".into(),
+        ));
+    }
+    if value.contains('\0') {
+        return Err(AppError::Usage(
+            "variable value must not contain NUL bytes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Map a 404 (or 405) from a recently added CI resource route to a message
+/// that names both possibilities: the resource is missing, or the server is
+/// older than this command.
+pub(crate) fn map_ci_not_found(error: ifg_client::Error, feature: &str, what: &str) -> AppError {
+    if error.is_not_found() || error.status() == Some(405) {
+        AppError::NotFound(format!(
+            "{what} was not found: the resource may not exist, or the server may predate {feature}              (the API answered {}); {error}",
+            error.status().unwrap_or(404)
+        ))
+    } else {
+        AppError::Client(error)
     }
 }
 

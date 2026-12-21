@@ -118,6 +118,16 @@ ifg branch delete feature/old --expected-sha <SHA> --yes                        
 ifg ci logs 7 --follow                                 # streaming WebSocket log (resumes after a drop; falls back to polling without WS)
 ifg ci run --ref refs/heads/main --wait --timeout 600  # trigger and wait; a commit SHA also works
 ifg ci wait 7 --timeout 600                            # wait for an existing pipeline
+ifg ci artifacts 7 -R yourname/demo                    # list a pipeline's artifacts (id, name, size, job)
+ifg ci download 7 report.txt --dir ./out -R yourname/demo  # stream one artifact by id or exact name; refuses overwrite without --clobber
+ifg ci artifact delete 7 report.txt --yes -R yourname/demo  # delete one artifact of that pipeline (by id or exact name)
+ifg secret set DEPLOY_TOKEN --file ./token.txt -R yourname/demo  # value from file/stdin/hidden prompt; never printed
+ifg secret list -R yourname/demo                       # secret names and timestamps only
+ifg variable set MODE prod --environment production -R yourname/demo  # plain config; environment scope overrides repository scope
+ifg variable get MODE --environment production -R yourname/demo
+ifg variable delete MODE --environment production --yes -R yourname/demo
+ifg cache list -R yourname/demo                        # repository admin; cache id, key SHA-256 and size
+ifg cache delete 4 --yes -R yourname/demo               # repository admin; runner tokens are refused
 ifg events list -R yourname/demo --since 40            # repository events: one read of events after --since; next cursor goes to stderr
 ifg label create bug -c ff0000 -d "Broken"             # labels
 ifg milestone create v1 --due 2026-12-31               # milestones
@@ -179,13 +189,21 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 `ifg release create --json` and `--template` both support attaching assets; when assets are given, the result object's `assets` array contains the raw fields of the assets uploaded in this run. Progress goes to stderr; stdout prints the result once, after everything succeeded. If an upload fails, the command returns nonzero, stderr keeps the created Release's number, and the Release and already-uploaded assets are not deleted automatically.
 
-CI cancel, retry and approve, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
+CI cancel, retry and approve, CI artifacts/download/delete, secrets, variables, caches, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
 
 The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/sync/set-default`, `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
 
 `pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server; the pinned baseline only provides the mirror for same-repo PRs.
 
 Wiki `edit` replaces the whole page and uses the server version for concurrency protection; when the body is based on an earlier read, pass the `--expected-version` from that read explicitly. The pinned baseline has fixed a cross-repository authorization issue in the single-history-version endpoint; `history` lists this page's history within the currently authorized repository. Older servers may still be affected and should be updated first.
+
+`ci artifacts` lists the artifacts returned by the target pipeline's endpoint, and `ci download` / `ci artifact delete` first resolve the selector (a numeric id or an exact name) inside that same list, so an id from another pipeline or repository is refused. If several artifacts share a name, pass the id. `ci download` creates `--dir` when missing, streams into an exclusive temporary `.part` file and only renames it after the byte count matches both `Content-Length` (when sent) and the artifact's recorded size; an existing file needs `--clobber`. Server-supplied names containing separators or `..` are refused. `ci artifact delete` requires `--yes` (non-interactive runs never assume it).
+
+CI secrets accept their value only from `--file FILE` (use `-` for stdin), `--stdin`, redirected stdin, or a hidden prompt on a terminal; `--no-input` refuses the prompt and names `--file`/`--stdin`. The value is never accepted as an argument and is never written to output, JSON, `--template`, logs or error messages. Secret values are 4-65536 bytes; names must match `[A-Z_][A-Z0-9_]*` (at most 100 characters) and avoid the reserved runner names (`CI`, `IRONFORGE`, `CI_PIPELINE_ID`, `CI_COMMIT_SHA`, `CI_SHA`, `CI_REF`, `CI_EVENT`, `CI_JOB_TOKEN`, `CI_OIDC_TOKEN_URL`, `HOME`, `PATH`) and the `IRONFORGE_CI_OUTPUT_` prefix. Listing needs repository read access; setting and deleting need repository admin.
+
+CI variables are ordinary, visible configuration. `--environment NAME` scopes a value to jobs that name that deployment environment; omitting it means repository-wide. At job runtime the precedence is workflow/job-configured variables < repository variables < environment-scoped variables < secrets, so a secret with the same name always wins over a variable. Variable names follow the same rule as secret names, values are 0-65536 bytes without NUL bytes, writes need repository admin, and reads need repository read. `ifg secret`/`variable`/`cache` report a 404 from these routes as a not-found error that also notes the server may predate the command.
+
+`cache list` and `cache delete` are repository-admin operations; a runner token or CI job token is never accepted in place of a user token. `cache list` reports id, key SHA-256, actual size and timestamps, removes metadata for expired or missing archives, and corrects a size drift from the file. `cache delete` verifies the entry belongs to the target repository and that its stored path is the managed archive path before removing both file and metadata, under the same per-key lock runner reads/writes use. The original cache key is not stored, only its hash. The hourly retention cleanup and `actions/retention/expired` remove expired cache files and rows together.
 
 `ci run`'s ref is resolved by the IronForge server; when omitted, the server default `refs/heads/main` is used. `ci runs --branch feature` matches both the short name and `refs/heads/feature`, and does not count a same-named tag; `--branch refs/tags/feature` matches only that tag. `ci wait` or `ci run --wait` returns 0 only when the pipeline succeeds; failures, cancellations, manual gates, unknown states and timeouts all return nonzero. For a manual gate, inspect the job with `ci view` first and follow the server's process. A successful trigger is not cancelled even if the wait times out; the pipeline number is printed to stderr.
 
@@ -301,7 +319,7 @@ If the PAT lacks the `user` scope, ifg verifies authenticated `repo:read` access
 
 Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-line flag wins over the environment variable), and ifg will never wait for human input. Everywhere a person would be asked a question, it exits at once with a usage error (exit code 2) and names the flag to use instead:
 
-- Destructive commands (`repo delete`, `repo collaborators remove`, `wiki delete`, `release delete`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and delete nothing.
+- Destructive commands (`repo delete`, `repo collaborators remove`, `wiki delete`, `release delete`, `label delete`, `milestone delete`, `branch delete`, `ci artifact delete`, `secret delete`, `variable delete`, `cache delete`; `branch delete` with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and delete nothing.
 - `auth login` no longer reads the no-echo prompt or implicit stdin; use `auth login --with-token` and pipe the PAT in.
 - `issue create --editor` and `pr create --editor` do not start `$EDITOR`; use `-t`/`-b` (and `--body-file` for `issue create`) instead.
 - The pager is not started; output is printed directly.

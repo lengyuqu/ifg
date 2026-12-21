@@ -45,6 +45,20 @@ where
 }
 
 /// A stage inside a pipeline detail.
+/// A CI artifact listed for a pipeline.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Artifact {
+    pub id: i64,
+    pub job_id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Stage {
     pub id: i64,
@@ -226,6 +240,50 @@ impl Ci<'_> {
     /// `POST …/pipelines/{id}/cancel`.
     pub async fn cancel(&self, id: i64) -> Result<Value, Error> {
         self.action(id, "cancel").await
+    }
+
+    /// `GET …/pipelines/{id}/artifacts` — raw list of artifact objects.
+    pub async fn artifacts_raw(&self, pipeline_id: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/artifacts", self.pipeline_path(pipeline_id)),
+                None,
+            )
+            .await
+    }
+
+    /// Typed twin of [`Ci::artifacts_raw`].
+    pub async fn artifacts(&self, pipeline_id: i64) -> Result<Vec<Artifact>, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/artifacts", self.pipeline_path(pipeline_id)),
+                None,
+            )
+            .await
+    }
+
+    /// `GET /artifacts/{id}/download` — the un-read response so the caller can
+    /// stream it to a temporary file.
+    pub async fn download_artifact(&self, artifact_id: i64) -> Result<reqwest::Response, Error> {
+        self.client
+            .download_response(&format!("artifacts/{artifact_id}/download"))
+            .await
+    }
+
+    /// `DELETE /artifacts/{id}`. The server answers 204, so the result is
+    /// `null`.
+    pub async fn delete_artifact_raw(&self, artifact_id: i64) -> Result<Value, Error> {
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!("artifacts/{artifact_id}"),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)
     }
 
     /// `POST …/jobs/{job_id}/play` — release a manual job.
