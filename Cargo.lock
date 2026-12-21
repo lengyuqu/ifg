@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "ifg"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "ifg-client"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "httpdate",
  "reqwest",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "ifg-e2e"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "assert_cmd",
  "ifg-client",
