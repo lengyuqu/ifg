@@ -269,6 +269,35 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "GET",
         "/repos/{owner}/{name}/releases/assets/{asset_id}/download",
     ),
+    // repository boards (Kanban): the 13 existing server operations
+    ("GET", "/repos/{owner}/{name}/boards"),
+    ("POST", "/repos/{owner}/{name}/boards"),
+    ("GET", "/repos/{owner}/{name}/boards/{id}"),
+    ("PATCH", "/repos/{owner}/{name}/boards/{id}"),
+    ("DELETE", "/repos/{owner}/{name}/boards/{id}"),
+    ("POST", "/repos/{owner}/{name}/boards/{id}/columns"),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/boards/{id}/columns/{col_id}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/boards/{id}/columns/{col_id}",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/boards/{id}/columns/{col_id}/cards",
+    ),
+    ("PATCH", "/repos/{owner}/{name}/boards/{id}/cards/{card_id}"),
+    (
+        "POST",
+        "/repos/{owner}/{name}/boards/{id}/cards/{card_id}/move",
+    ),
+    ("POST", "/repos/{owner}/{name}/boards/{id}/cards/reorder"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/boards/{id}/cards/{card_id}",
+    ),
     // labels
     ("GET", "/repos/{owner}/{name}/labels"),
     ("POST", "/repos/{owner}/{name}/labels"),

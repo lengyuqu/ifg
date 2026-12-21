@@ -8,6 +8,7 @@
 
 mod agents;
 mod ai;
+mod boards;
 mod caches;
 mod ci;
 mod collab;
@@ -40,6 +41,10 @@ pub use agents::{AgentTokenRequest, Agents};
 pub use ai::{
     Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
     TreeQuery,
+};
+pub use boards::{
+    Board, BoardCard, BoardCardFull, BoardColumn, BoardColumnFull, BoardFull, Boards,
+    UpdateBoardOptions, UpdateCardOptions, UpdateColumnOptions,
 };
 pub use caches::{CacheEntry as CiCacheEntry, Caches};
 pub use ci::{Artifact, Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};

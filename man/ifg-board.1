@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-board 1  "ifg-board 0.10.0"
+.SH NAME
+ifg\-board \- Manage repository boards, columns and cards (Kanban)
+.SH SYNOPSIS
+\fBifg board\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Manage repository boards, columns and cards (Kanban)
+.PP
+Every command is repository\-scoped: it reads and writes the boards of the repository chosen with \-R (or inferred from git). Organization Projects, custom fields and cross\-repository boards are not supported. Board, column and card selectors accept the numeric id or an exact name (a card\*(Aqs note text for cards); ambiguous names are refused with the candidate ids instead of guessing. Positions are 0\-based and match the web board: 0 is the first slot and the number of cards in the target column appends. `\-\-issue NUMBER` refers to an issue number of this repository, resolved to its database id before the card request. `ifg project` is an alias for this command.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-board\-list(1)
+List boards in the repository
+.TP
+ifg\-board\-view(1)
+Show a board with its columns, cards and linked issues
+.TP
+ifg\-board\-create(1)
+Create a board (the server also creates To Do, In Progress and Done)
+.TP
+ifg\-board\-edit(1)
+Change a board\*(Aqs name or description
+.TP
+ifg\-board\-delete(1)
+Delete a board and its columns and cards (asks for confirmation)
+.TP
+ifg\-board\-column(1)
+Work with the columns of a board
+.TP
+ifg\-board\-card(1)
+Work with the cards of a board
+.TP
+ifg\-board\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.10.0

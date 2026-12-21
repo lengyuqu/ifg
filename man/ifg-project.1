@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-project 1  "ifg-project 0.10.0"
+.SH NAME
+ifg\-project \- Alias for `ifg board`: manage repository boards
+.SH SYNOPSIS
+\fBifg project\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Alias for `ifg board`: manage repository boards
+.PP
+Kept for `gh project` habits. It behaves exactly like `ifg board` and is repository\-scoped; organization\-level Projects, custom fields and cross\-repository boards are not supported.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-project\-list(1)
+List boards in the repository
+.TP
+ifg\-project\-view(1)
+Show a board with its columns, cards and linked issues
+.TP
+ifg\-project\-create(1)
+Create a board (the server also creates To Do, In Progress and Done)
+.TP
+ifg\-project\-edit(1)
+Change a board\*(Aqs name or description
+.TP
+ifg\-project\-delete(1)
+Delete a board and its columns and cards (asks for confirmation)
+.TP
+ifg\-project\-column(1)
+Work with the columns of a board
+.TP
+ifg\-project\-card(1)
+Work with the cards of a board
+.TP
+ifg\-project\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.10.0
