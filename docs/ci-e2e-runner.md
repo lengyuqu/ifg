@@ -54,6 +54,8 @@ Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢�
 
 自托管 E2E 优先用 `$HOME/.cargo/bin/rustup which --toolchain stable rustc` 定位已安装的 stable 工具链。确认同一目录下的 rustc 和 cargo 均可执行后，仅将该目录加入当前任务的 PATH，避免 mise 在临时 CARGO_HOME 中重复下载 rustup。找不到可用工具链时仍通过 `dtolnay/rust-toolchain@stable` 安装。Runner 维护者可定期更新本机 stable，GitHub 托管的 Linux 和 Windows 检查仍安装当前 stable。
 
+仅设置 `CARGO_HOME` 不能隔离 Cargo 从工作目录祖先读取的 `.cargo/config.toml`。自托管任务在文件系统根目录使用显式 `--manifest-path`，先按 `Cargo.lock` 为本机目标获取依赖，再以 `IFG_E2E_ISOLATE_CARGO=1` 和 `CARGO_NET_OFFLINE=true` 构建并运行测试。这样即使检出目录位于用户主目录下，构建和测试也不会继承用户配置的镜像源。本地直接运行脚本仍沿用原有 Cargo 配置。
+
 CI 不执行 `docker compose up`，不替换已有部署，不复用个人 PAT。所有新建账号、仓库和测试 Release 都位于隔离容器的临时数据目录内。
 
 自托管 job 的 `CARGO_HOME` 指向 runner 临时目录，使用独立缓存前缀。缓存清理不得作用于用户的 `~/.cargo`，否则会清除已有 Cargo 工具和注册表凭据。

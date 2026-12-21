@@ -97,8 +97,17 @@ jobs:
         with:
           prefix-key: ifg-isolated-v1
 
-      - name: build the CLI the tests drive
-        run: cargo build -p ifg --locked
+      # Cargo reads .cargo/config.toml from ancestors of its working
+      # directory even with CARGO_HOME set. Do not inherit a user mirror.
+      - name: Fetch locked E2E dependencies outside the runner checkout
+        shell: bash
+        run: |
+          cd /
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          cargo fetch --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --target "$host"
 
-      - name: isolated Docker e2e (full chain, fork checkout, metadata + status)
+      - name: Build and test the CLI with the isolated Docker baseline
+        env:
+          IFG_E2E_ISOLATE_CARGO: "1"
+          CARGO_NET_OFFLINE: "true"
         run: bash scripts/e2e-docker.sh
