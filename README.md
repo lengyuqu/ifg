@@ -488,7 +488,7 @@ ifg extension remove hello              # asks first; --yes for scripts
 
 **Trust boundary.** An extension is a third-party program running with your own local permissions. ifg injects no token, no `IRONFORGE_*` variable and no collaboration session key, so it has no more server access than any other process you start; a program that needs the API runs `ifg` itself. Anything already in your shell environment stays visible to it. Global flags before the name (`-R`, `--host`, `--json`, …) are ifg's and are not forwarded; everything from the name onward belongs to the program, including a later `--json`.
 
-**Local versus remote.** A local install copies the file (and its directory) and records `source = local`; there is no release to fetch, so `extension upgrade` reports that and stops. A remote install reads an IronForge release, picks exactly one asset for this machine, verifies the recorded SHA-256, and records `origin` and `tag` so it can be upgraded later.
+**Local versus remote.** A local install copies only the selected file or the explicitly selected package directory and records `source = local`; there is no release to fetch, so `extension upgrade` reports that and stops. A remote install reads an IronForge release, picks exactly one asset for this machine, verifies the recorded SHA-256, and records `origin` and `tag` so it can be upgraded later.
 
 **Remote asset naming.** One asset must match: `ifg-<name>-<target>` (also `-<version>-<target>`, and a `.tar.gz` of the same), where `<target>` is a Rust target triple such as `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`. The triple is matched exactly, never as a substring. No matching asset exits 8; two matching assets is an error rather than a guess; an asset with no recorded digest, or one whose digest does not match, is refused. Every failure leaves the installed version runnable.
 
@@ -496,7 +496,7 @@ ifg extension remove hello              # asks first; --yes for scripts
 
 **A broken directory is visible, not run.** Metadata that does not parse, an `executable` that is not a plain file name inside the directory, a symlinked program, or a missing execute bit is listed with the reason in `error` and refused with exit 1 — it is never executed and never silently disappears from `extension list`.
 
-**Platform rules.** On Windows the program must be a `.exe`; `.cmd`/`.bat` files cannot carry arguments through unchanged and are refused at install time. On Unix the program must have an execute bit. `schema`, `--help` and `completions` never execute an extension.
+**Platform rules.** On Windows, `extension create hello` writes a Rust template. Build it with `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe` before installing it. Prebuilt extensions do not need Rust. On Windows the program must be a `.exe`; `.cmd`/`.bat` files cannot carry arguments through unchanged and are refused at install time. On Unix the program must have an execute bit. `schema`, `--help` and `completions` never execute an extension.
 ## Server-side commits and merge preflight
 
 `commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. The pinned baseline includes both endpoints. Older servers may return 404.

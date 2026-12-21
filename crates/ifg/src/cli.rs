@@ -733,8 +733,8 @@ pub enum ExtensionCommand {
     List,
     /// Install an extension from a local file or from OWNER/REPO
     ///
-    /// A local path copies that program (and its directory) into the config
-    /// directory; the file must be executable and named `ifg-<name>` unless
+    /// A file installs only that program. Select a directory with extension.toml
+    /// to install a whole package. A standalone file must be executable and named `ifg-<name>` unless
     /// `--name` is given. `OWNER/REPO` reads an IronForge release: exactly one
     /// asset named `ifg-<name>-<target>` (optionally `-<version>-`, optionally
     /// `.tar.gz`) must match this machine, and its recorded SHA-256 must match.
@@ -772,6 +772,8 @@ pub enum ExtensionCommand {
         yes: bool,
     },
     /// Create a minimal extension in ./ifg-<name> (nothing is installed)
+    ///
+    /// Windows creates a Rust source template and prints the rustc build command.
     Create {
         /// Command name for the new extension
         name: String,
