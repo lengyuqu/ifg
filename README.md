@@ -214,7 +214,7 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 CI cancel, retry and approve, CI artifacts/download/delete, secrets, variables, caches, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
 
-The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
+The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `extension install/exec/remove/create/upgrade` (`extension list` does support them), `version` and `completions`, as well as commands using `--web`.
 
 `pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server. The pinned baseline also supports recovery from fork PR mirrors.
 
@@ -402,6 +402,40 @@ ifg workflow run release --input target=staging --wait --timeout 600   # then fo
 ifg workflow disable release            # asks first; --yes for scripts
 ifg workflow enable release
 ```
+
+## Extensions
+
+`ifg extension` installs and runs `ifg-<name>` programs you chose to trust. The model follows `gh extension`: an extension is one executable that receives your arguments and returns its own exit status. ifg does not verify, sign or endorse an extension — installing one is the trust decision. Nothing is run at install time and no install hook is executed.
+
+```bash
+ifg extension create hello              # writes ./ifg-hello (nothing installed)
+ifg extension install ./ifg-hello       # copy a local program
+ifg hello one two                       # shorthand
+ifg extension exec hello -- one two     # the same program, always
+ifg extension list                      # --json for scripts
+ifg extension install OWNER/ifg-hello   # from an IronForge release
+ifg extension upgrade hello             # newest release (--tag to pin)
+ifg extension upgrade --all --dry-run   # report only
+ifg extension remove hello              # asks first; --yes for scripts
+```
+
+**Where extensions live.** `<config>/extensions/<name>/` holds `extension.toml` (`name`, `version`, `executable`, `source`, and for remote installs `origin` and `tag`) and the program. That directory is the only place ifg looks: a same-named program on `PATH` or in the current directory is never discovered. Two config directories (`IRONFORGE_CONFIG_DIR`) never see each other's extensions.
+
+**Resolution order.** `ifg NAME ARGS` runs, in order: a built-in command, a user alias, then an installed extension. A built-in name can never be installed as an extension, and an alias shadows an extension of the same name — `ifg extension exec NAME` always reaches the program. A misspelt name stays a usage error (exit 2); it never runs something else.
+
+**How a program is run.** Spawned directly, never through a shell, with every argument passed as its own value: spaces, Chinese text, a leading `-` and shell metacharacters arrive byte for byte, and quoting is never re-interpreted. Stdin, stdout and stderr are inherited, so streaming and prompts behave normally; the exit status becomes ifg's, so an extension that returns 7 makes `ifg` return 7. ifg prints nothing of its own around the program.
+
+**Trust boundary.** An extension is a third-party program running with your own local permissions. ifg injects no token, no `IRONFORGE_*` variable and no collaboration session key, so it has no more server access than any other process you start; a program that needs the API runs `ifg` itself. Anything already in your shell environment stays visible to it. Global flags before the name (`-R`, `--host`, `--json`, …) are ifg's and are not forwarded; everything from the name onward belongs to the program, including a later `--json`.
+
+**Local versus remote.** A local install copies the file (and its directory) and records `source = local`; there is no release to fetch, so `extension upgrade` reports that and stops. A remote install reads an IronForge release, picks exactly one asset for this machine, verifies the recorded SHA-256, and records `origin` and `tag` so it can be upgraded later.
+
+**Remote asset naming.** One asset must match: `ifg-<name>-<target>` (also `-<version>-<target>`, and a `.tar.gz` of the same), where `<target>` is a Rust target triple such as `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`. The triple is matched exactly, never as a substring. No matching asset exits 8; two matching assets is an error rather than a guess; an asset with no recorded digest, or one whose digest does not match, is refused. Every failure leaves the installed version runnable.
+
+**Atomic upgrades.** An install is staged in `extensions/.staging-*` and moved into place by a rename under a lock file, so an interrupted download, a failed checksum, or two concurrent upgrades cannot leave a half-installed version or a stale temporary directory. `.staging-*` and `.backup-*` directories are never listed or discovered.
+
+**A broken directory is visible, not run.** Metadata that does not parse, an `executable` that is not a plain file name inside the directory, a symlinked program, or a missing execute bit is listed with the reason in `error` and refused with exit 1 — it is never executed and never silently disappears from `extension list`.
+
+**Platform rules.** On Windows the program must be a `.exe`; `.cmd`/`.bat` files cannot carry arguments through unchanged and are refused at install time. On Unix the program must have an execute bit. `schema`, `--help` and `completions` never execute an extension.
 ## Server-side commits and merge preflight
 
 `commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. The pinned baseline includes both endpoints. Older servers may return 404.

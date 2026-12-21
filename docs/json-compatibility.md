@@ -41,6 +41,7 @@
 | `repo sync --fork` | 服务端 fork sync 响应对象，原样保留（`source_repository`/`target_repository`、`branch`、`status`、`updated`、`source_sha`、`previous_sha`、`target_sha` 等）。`status` 为 `synced`、`up_to_date` 或 `ahead`；分叉历史或分支保护返回 409，已归档/无权限返回 403，不是 fork 返回 400。 |
 | `repo import` | `list` 返回任务数组，其余命令返回任务对象。省略来源令牌字段，并遮蔽含凭据的来源 URL。等待遇到 `partial` 或 `failed` 时输出终态任务，并返回非零。 |
 | `ssh-key`、`webhook`、`org team` | 读取和写入返回对应资源的数组或对象。Webhook 输出省略 `secret`。删除和移除成员成功时返回带资源标识和 `deleted` 或 `removed` 的对象。 |
+| `extension list` | 已安装扩展的数组，每项含字符串 `name`、`path`，以及 `version`、`source`（`"local"`/`"remote"`）、`origin`、`tag`、`executable`（未安装对应信息时为 `null`）和 `error`（可用时为 `null`，否则为不可运行的原因字符串）。损坏的目录同样列出，不会静默消失。读取本地配置目录，不访问网络。 |
 | `schema` | 命令树描述对象，见下节。本地生成，不访问网络，不读取配置或令牌。 |
 
 ## `ifg schema` 文档

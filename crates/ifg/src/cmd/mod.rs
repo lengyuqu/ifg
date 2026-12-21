@@ -14,6 +14,9 @@ pub mod commit;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+pub mod extension;
+pub mod extension_asset;
+pub mod extension_exec;
 pub mod imports;
 pub mod issue;
 pub mod label;
@@ -134,6 +137,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "config list",
     "config get",
     "alias list",
+    "extension list",
     "pr view",
     "pr create",
     "pr merge",

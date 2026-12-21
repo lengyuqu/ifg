@@ -31,6 +31,12 @@ const WRITE: &[&str] = &[
     "config set",
     "alias set",
     "alias delete",
+    "extension install",
+    "extension upgrade",
+    "extension create",
+    // `exec` runs a third-party program the user installed, so it is not a
+    // read: what it does to local or remote state is up to that program.
+    "extension exec",
     "repo set-default",
     "repo sync",
     "auth logout",
@@ -136,6 +142,7 @@ const WRITE: &[&str] = &[
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
     "repo delete",
+    "extension remove",
     "branch delete",
     "ssh-key delete",
     "webhook delete",

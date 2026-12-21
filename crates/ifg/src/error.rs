@@ -106,6 +106,11 @@ pub enum AppError {
     /// Everything else; exit code 1.
     #[error("{0}")]
     Other(String),
+    /// A child process (an installed extension) already reported the failure.
+    /// The CLI exits with this code and prints nothing of its own, so the
+    /// program's own diagnostics and status pass through unchanged.
+    #[error("extension exited with code {0}")]
+    Exit(i32),
 }
 
 impl AppError {
@@ -116,9 +121,11 @@ impl AppError {
             AppError::Auth(_) => ErrorKind::Auth,
             AppError::NotFound(_) => ErrorKind::NotFound,
             AppError::Client(err) => client_kind(err),
-            AppError::Pending | AppError::Config(_) | AppError::Io(_) | AppError::Other(_) => {
-                ErrorKind::Other
-            }
+            AppError::Pending
+            | AppError::Config(_)
+            | AppError::Io(_)
+            | AppError::Other(_)
+            | AppError::Exit(_) => ErrorKind::Other,
         }
     }
 
@@ -164,6 +171,7 @@ impl AppError {
             AppError::Usage(_) => EXIT_USAGE,
             AppError::Auth(_) => EXIT_AUTH,
             AppError::Pending | AppError::NotFound(_) => EXIT_NOT_FOUND,
+            AppError::Exit(code) => *code,
             AppError::Io(_) | AppError::Config(_) | AppError::Other(_) => EXIT_GENERAL,
             AppError::Client(err) => {
                 if err.is_unauthorized() || err.is_forbidden() {

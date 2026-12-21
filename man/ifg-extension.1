@@ -1,0 +1,46 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-extension 1  "ifg-extension 0.10.0"
+.SH NAME
+ifg\-extension \- Install and run `ifg\-<name>` extensions of your own choosing
+.SH SYNOPSIS
+\fBifg extension\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Install and run `ifg\-<name>` extensions of your own choosing
+.PP
+An extension is a program you chose to trust; ifg does not verify, sign or endorse one. Only a program inside `<config>/extensions/<name>/` is ever run: it gets your arguments exactly as typed (never through a shell), inherits the terminal, and its exit status becomes ifg\*(Aqs. No token or session key is added to its environment.
+.PP
+`ifg extension exec NAME \-\- ARGS` always runs the program. `ifg NAME ARGS` does too, unless NAME is a built\-in command or an alias, which always win. Extensions cannot take over a built\-in name.
+.PP
+A local install copies a file you already have and cannot be upgraded. A remote install (`OWNER/REPO`) reads an IronForge release, matches one asset for this machine, verifies its SHA\-256 and records the tag, so `extension upgrade` can move it forward.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-extension\-list(1)
+List installed extensions
+.TP
+ifg\-extension\-install(1)
+Install an extension from a local file or from OWNER/REPO
+.TP
+ifg\-extension\-exec(1)
+Run an installed extension (the escape hatch when an alias shadows it)
+.TP
+ifg\-extension\-remove(1)
+Remove an installed extension
+.TP
+ifg\-extension\-create(1)
+Create a minimal extension in ./ifg\-<name> (nothing is installed)
+.TP
+ifg\-extension\-upgrade(1)
+Upgrade one extension, or every remote one with \-\-all
+.TP
+ifg\-extension\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.10.0

@@ -57,6 +57,9 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 rpassword = "7"
 sha2 = "0.10"
+# Extension assets ship as .tar.gz; unpack in-process, never via a shell.
+flate2 = "1"
+tar = "0.4"
 
 # Testing
 assert_cmd = "2"
