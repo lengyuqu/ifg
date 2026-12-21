@@ -554,7 +554,30 @@ async fn cache_metadata_and_logs_never_contain_query_credentials_or_body_fragmen
         .get_output()
         .clone();
     assert_eq!(second.stdout, b"public-body");
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    assert!(cache_files(&home).is_empty());
+    anonymous(&server, &home)
+        .args([
+            "api",
+            "public",
+            "-f",
+            "API-Key=test-value",
+            "--cache",
+            "60s",
+        ])
+        .assert()
+        .success();
+    anonymous(&server, &home)
+        .args(["api", "public?access%5Ftoken=test", "--cache", "60s"])
+        .assert()
+        .success();
+    assert!(cache_files(&home).is_empty());
+
+    // Ordinary anonymous queries are cached without the request URL.
+    anonymous(&server, &home)
+        .args(["api", &format!("public?q={marker}"), "--cache", "60s"])
+        .assert()
+        .success();
 
     let files = cache_files(&home);
     assert_eq!(files.len(), 1);

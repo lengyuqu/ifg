@@ -27,6 +27,35 @@ const MAX_TTL: Duration = Duration::from_secs(365 * 86_400);
 const MAGIC: &[u8; 8] = b"IFGCACHE";
 const HEADER_LEN: usize = 24;
 
+/// A URL parameter can authenticate a request even without an Authorization
+/// header. Bypass both reads and writes, including for encoded or nested keys.
+pub fn has_credential_query(path: &str) -> bool {
+    let Some((_, query)) = path.split_once('?') else {
+        return false;
+    };
+    url::form_urlencoded::parse(query.as_bytes()).any(|(name, _)| {
+        name.split(['[', ']', '.']).any(|part| {
+            let key = part.to_ascii_lowercase().replace(['-', '_'], "");
+            matches!(
+                key.as_str(),
+                "auth"
+                    | "authorization"
+                    | "password"
+                    | "passwd"
+                    | "pat"
+                    | "cookie"
+                    | "session"
+                    | "sessionid"
+                    | "sig"
+                    | "key"
+                    | "code"
+            ) || ["token", "apikey", "secret", "signature", "credential"]
+                .iter()
+                .any(|suffix| key.ends_with(suffix))
+        })
+    })
+}
+
 /// Request headers that may be sent by a cacheable anonymous GET. Any other
 /// custom header (Cookie, API keys, etc.) bypasses the cache entirely.
 pub fn is_cache_key_header(name: &HeaderName) -> bool {
@@ -177,7 +206,8 @@ pub fn cacheable_response_ttl(
                     if seconds == 0 {
                         return None;
                     }
-                    max_age = Some(Duration::from_secs(seconds));
+                    let cap = Duration::from_secs(seconds);
+                    max_age = Some(max_age.map_or(cap, |previous| previous.min(cap)));
                 }
                 _ => {}
             }
@@ -207,10 +237,15 @@ pub fn cacheable_response_ttl(
             }
         }
     }
-    Some(match max_age {
-        Some(limit) => requested.min(limit),
-        None => requested,
-    })
+    let age = match headers.get("age") {
+        Some(age) => Duration::from_secs(age.to_str().ok()?.trim().parse().ok()?),
+        None => Duration::ZERO,
+    };
+    let ttl = max_age
+        .unwrap_or(requested)
+        .saturating_sub(age)
+        .min(requested);
+    (!ttl.is_zero()).then_some(ttl)
 }
 
 pub struct CacheStore {
@@ -548,6 +583,23 @@ mod tests {
         );
         headers.insert("set-cookie", HeaderValue::from_static("sid=1"));
         assert_eq!(cacheable_response_ttl(200, &headers, requested), None);
+    }
+
+    #[test]
+    fn respect_remaining_response_lifetime() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "cache-control",
+            HeaderValue::from_static("max-age=30, s-maxage=120"),
+        );
+        headers.insert("age", HeaderValue::from_static("20"));
+        let ttl = Duration::from_secs(90);
+        assert_eq!(
+            cacheable_response_ttl(200, &headers, ttl),
+            Some(Duration::from_secs(10))
+        );
+        headers.insert("age", HeaderValue::from_static("30"));
+        assert_eq!(cacheable_response_ttl(200, &headers, ttl), None);
     }
 
     #[test]

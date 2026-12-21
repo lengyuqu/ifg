@@ -234,7 +234,7 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 | `--paginate` | 仅 GET；保留 `data`+`pagination.has_next` 的数组合并行为，支持纯单页数组，以及显式 `items`+`next_cursor` 游标分页。空页或重复游标会向 stderr 告警并停止，不会死循环；超过 200 页报错；中途某页失败返回非零且 stdout 不输出半成品。不会把任意 JSON（包括搜索 `results`/`total` 包络）猜成下一页。 |
 | `--slurp` | 需与 `--paginate` 同用；输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。不能与 `--jq`、`--template`、`--include` 或生效的 `--cache` 同用。 |
 | `--jq/--jq-raw` | 仅 GET；`--paginate` 时接收合并后的数组；`--slurp` 拒绝；不能与 `--silent`、`--template`、`--include` 同用。 |
-| `--cache DURATION`、`--no-cache` | 显式启用本地缓存，位于配置目录下，只缓存无凭据的匿名公开 GET 200 成功响应（未配置且未发送令牌）。支持 `30s`、`60m`、`1h`、`7d`、`250ms` 及 `1h30m`。携带凭据、`Cookie`、非表示类的自定义头，或响应带 `Set-Cookie`、`Cache-Control: no-store/private/no-cache/max-age=0`、`Pragma: no-cache`、未跟踪的 `Vary` 时直接绕过。缓存键包含实例、路径、规范化查询、`Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` 以及服务端在 `Vary` 中声明的 CORS 预检头，以及配置目录；单条上限 4 MiB、总上限 16 MiB，原子写入并清理过期条目。`--no-cache` 跳过读写并覆盖 `--cache`。缓存不改变写请求的重试与幂等规则。 |
+| `--cache DURATION`、`--no-cache` | 显式启用本地缓存，位于配置目录下，只缓存无凭据的匿名公开 GET 200 成功响应（未配置且未发送令牌）。支持 `30s`、`60m`、`1h`、`7d`、`250ms` 及 `1h30m`。携带凭据（包括令牌或 API 密钥查询参数）、`Cookie`、非表示类的自定义头，或响应带 `Set-Cookie`、`Cache-Control: no-store/private/no-cache/max-age=0`、`Pragma: no-cache`、未跟踪的 `Vary` 时直接绕过。缓存键包含实例、路径、规范化查询、`Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` 以及服务端在 `Vary` 中声明的 CORS 预检头，以及配置目录；单条上限 4 MiB、总上限 16 MiB，原子写入并清理过期条目。`--no-cache` 跳过读写并覆盖 `--cache`。缓存不改变写请求的重试与幂等规则。 |
 
 输出与分页兼容矩阵：
 

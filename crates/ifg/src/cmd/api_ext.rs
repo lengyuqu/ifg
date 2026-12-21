@@ -69,6 +69,7 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
     let cache_candidate = cache_ttl.is_some()
         && method == Method::GET
         && ctx.host.token.is_none()
+        && !api_cache::has_credential_query(&path)
         && headers
             .iter()
             .all(|(name, _)| api_cache::is_cache_key_header(name));
