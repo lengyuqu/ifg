@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-2026-12-21 的 P1 基线使用 [IronForge 提交 `dda32e3b52bf`](https://github.com/lengyuqu/ironforge/commit/dda32e3b52bf0ab44d62e543c5b454bf544dd089) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:a4983ac8d16ef4bf9b3d500274ef3c7607c433b245a1f78165d3521454ebef0f`，服务端版本为 `0.5.3`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.5.3.json`。
+2026-12-21 的 P2 基线使用 [IronForge 提交 `9ca506d09934`](https://github.com/lengyuqu/ironforge/commit/9ca506d0993496ea4ab37814f3b5d0e05cabb176) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:c561a6d5efa79e9db20c9dbdf80eb7e2023fbf34eb405d00bfb927e028ef225d`，服务端版本为 `0.5.3`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.5.3.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=dda32e3b52bf0ab44d62e543c5b454bf544dd089
+sha=9ca506d0993496ea4ab37814f3b5d0e05cabb176
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-p1-dda32e3b52bf -
+  -t ironforge:ifg-p2-9ca506d09934 -
 ```
 
 ## 2. 注册与开关
@@ -35,7 +35,7 @@ gh api /repos/OWNER/REPO/actions/runners
 gh variable set IFG_E2E_ENABLED --body true
 ```
 
-当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 13 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移与 CI 写入边界。以下两个专项独立运行。
+当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下两个专项独立运行。
 
 ## 3. Fork 恢复与工作流专项
 

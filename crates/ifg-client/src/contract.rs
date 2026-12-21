@@ -323,8 +323,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("DELETE", "/orgs/{name}/members/{user_id}"),
     // search
     ("GET", "/search"),
-    // Repository-scoped commit search. Not in the pinned snapshot yet; listed
-    // in fixtures/openapi/uncovered.txt until the baseline is refreshed.
+    // Repository-scoped commit search.
     ("GET", "/repos/{owner}/{name}/search/commits"),
     // Agent accounts, draft namespaces and notification preferences.
     ("GET", "/agents"),

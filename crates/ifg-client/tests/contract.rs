@@ -142,6 +142,21 @@ fn critical_typed_operation_fields_match_client_contract() {
     .expect("valid JSON snapshot");
     let contracts: &[OperationContract<'_>] = &[
         (
+            "/paths/~1repos~1{owner}~1{name}~1search~1commits/get/responses/200/content/application~1json/schema",
+            &[("ref", "string"), ("commit_sha", "string"), ("commits", "array"), ("total", "integer"), ("truncated", "boolean")],
+            &["ref", "commit_sha", "commits", "total", "truncated"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1boards~1{id}~1cards~1{card_id}~1move/post/requestBody/content/application~1json/schema",
+            &[("column_id", "integer"), ("position", "integer")],
+            &["column_id", "position"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1boards~1{id}~1cards~1reorder/post/requestBody/content/application~1json/schema",
+            &[("positions", "array")],
+            &["positions"],
+        ),
+        (
             "/paths/~1repos~1{owner}~1{name}~1workflows/get/responses/200/content/application~1json/schema",
             &[("commit_sha", "string"), ("workflows", "array")],
             &["commit_sha", "workflows"],
@@ -296,4 +311,31 @@ fn critical_mutations_document_request_and_conflict_statuses() {
             .get("409")
             .is_some()
     );
+}
+
+#[test]
+fn code_filters_and_card_link_updates_remain_explicit() {
+    let spec: Value =
+        serde_json::from_str(&fs::read_to_string(baseline_snapshot(&fixtures_dir())).unwrap())
+            .unwrap();
+    let parameters = spec["paths"]["/api/v1/ai/repos/{owner}/{name}/search/code"]["get"]
+        ["parameters"]
+        .as_array()
+        .unwrap();
+    for name in ["source", "ref", "path", "filename", "language"] {
+        assert!(
+            parameters
+                .iter()
+                .any(|p| p["in"] == "query" && p["name"] == name),
+            "missing code search parameter {name}"
+        );
+    }
+    let patch=schema_ref(&spec,"/paths/~1repos~1{owner}~1{name}~1boards~1{id}~1cards~1{card_id}/patch/requestBody/content/application~1json/schema");
+    let types = patch["properties"]["issue_id"]["type"].as_array().unwrap();
+    assert!(
+        types.contains(&serde_json::json!("integer")) && types.contains(&serde_json::json!("null"))
+    );
+    assert!(!patch["required"]
+        .as_array()
+        .is_some_and(|fields| fields.contains(&serde_json::json!("issue_id"))));
 }

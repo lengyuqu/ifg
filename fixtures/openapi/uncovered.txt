@@ -1,8 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-#
-# Temporary exception (P2 search): the route is implemented, declared in
-# route_meta and included in the server's OpenAPI document, but the pinned
-# baseline snapshot predates it. Remove this line when the shared baseline is
-# next refreshed — do not extend the exemption to anything else.
-GET /repos/{owner}/{name}/search/commits
