@@ -5,6 +5,7 @@ pub mod agent;
 pub mod ai_context;
 pub mod api;
 pub mod auth;
+pub mod board;
 pub mod branch;
 pub mod cache;
 pub mod capabilities;
@@ -180,6 +181,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "milestone list",
     "milestone create",
     "milestone edit",
+    "board",
+    "project",
 ];
 
 /// Whether the leaf or group at `path` (clap names, outermost first) accepts

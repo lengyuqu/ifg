@@ -353,6 +353,31 @@ pub enum Command {
         #[command(subcommand)]
         command: MilestoneCommand,
     },
+    /// Manage repository boards, columns and cards (Kanban)
+    ///
+    /// Every command is repository-scoped: it reads and writes the boards of
+    /// the repository chosen with -R (or inferred from git). Organization
+    /// Projects, custom fields and cross-repository boards are not supported.
+    /// Board, column and card selectors accept the numeric id or an exact name
+    /// (a card's note text for cards); ambiguous names are refused with the
+    /// candidate ids instead of guessing. Positions are 0-based and match the
+    /// web board: 0 is the first slot and the number of cards in the target
+    /// column appends. `--issue NUMBER` refers to an issue number of this
+    /// repository, resolved to its database id before the card request.
+    /// `ifg project` is an alias for this command.
+    Board {
+        #[command(subcommand)]
+        command: BoardCommand,
+    },
+    /// Alias for `ifg board`: manage repository boards
+    ///
+    /// Kept for `gh project` habits. It behaves exactly like `ifg board` and
+    /// is repository-scoped; organization-level Projects, custom fields and
+    /// cross-repository boards are not supported.
+    Project {
+        #[command(subcommand)]
+        command: BoardCommand,
+    },
     /// Show the current branch's pull request and recent pipeline runs
     ///
     /// A one-screen answer to "where am I": the repository, the branch, the
@@ -2529,6 +2554,178 @@ pub enum MilestoneCommand {
     /// Delete a milestone (asks for confirmation unless --yes)
     Delete {
         title: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardCommand {
+    /// List boards in the repository
+    List,
+    /// Show a board with its columns, cards and linked issues
+    View {
+        /// Board id or exact board name
+        board: String,
+    },
+    /// Create a board (the server also creates To Do, In Progress and Done)
+    Create {
+        /// Board name
+        name: String,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Change a board's name or description
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// New board name
+        #[arg(long)]
+        name: Option<String>,
+        /// New description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Delete a board and its columns and cards (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Work with the columns of a board
+    Column {
+        #[command(subcommand)]
+        command: BoardColumnCommand,
+    },
+    /// Work with the cards of a board
+    Card {
+        #[command(subcommand)]
+        command: BoardCardCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardColumnCommand {
+    /// List a board's columns (derived from the board view)
+    List {
+        /// Board id or exact board name
+        board: String,
+    },
+    /// Add a column at the end of a board
+    Create {
+        /// Board id or exact board name
+        board: String,
+        /// Column name
+        name: String,
+        /// Color such as #6366f1
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Change a column's name or color
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// New column name
+        #[arg(long)]
+        name: Option<String>,
+        /// New color such as #6366f1
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Delete a column and the cards in it (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardCardCommand {
+    /// List cards of a board, optionally filtered to one column
+    List {
+        /// Board id or exact board name
+        board: String,
+        /// Only cards in this column (id or exact column name)
+        #[arg(long)]
+        column: Option<String>,
+    },
+    /// Add a note card, an issue card, or both to a column
+    Add {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Free-text note (omit for an issue-only card)
+        #[arg(long)]
+        note: Option<String>,
+        /// Issue number in this repository to link
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        issue: Option<i64>,
+    },
+    /// Change a card's note or linked issue
+    ///
+    /// Omitted options leave the field unchanged. `--issue` relinks the card
+    /// to that issue number of this repository; `--clear-issue` unlinks it
+    /// (sends JSON null). `--issue` and `--clear-issue` are mutually exclusive.
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// New note text
+        #[arg(long)]
+        note: Option<String>,
+        /// Link this repository's issue number (replaces any current link)
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_issue")]
+        issue: Option<i64>,
+        /// Remove the linked issue, leaving a note card
+        #[arg(long)]
+        clear_issue: bool,
+    },
+    /// Move a card to a column at a 0-based position
+    Move {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// Target column (id or exact column name)
+        #[arg(long)]
+        column: String,
+        /// 0-based index in the target column; defaults to appending
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..))]
+        position: Option<i32>,
+    },
+    /// Rewrite a column's order with every card currently in it
+    ///
+    /// Provide every card of the column exactly once, in the desired order
+    /// (card ids or exact note text). The whole new order is sent as one
+    /// reorder request; omitted, duplicate or unknown cards are refused.
+    Reorder {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Every card in the column, in the desired order
+        #[arg(required = true)]
+        cards: Vec<String>,
+    },
+    /// Delete a card (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
     },

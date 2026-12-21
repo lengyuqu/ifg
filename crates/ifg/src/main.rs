@@ -286,6 +286,8 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Release { command } => cmd::release::run(command, &cli).await,
         Command::Label { command } => cmd::label::run(command, &cli).await,
         Command::Milestone { command } => cmd::milestone::run(command, &cli).await,
+        Command::Board { command } => cmd::board::run(command, &cli).await,
+        Command::Project { command } => cmd::board::run(command, &cli).await,
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
         Command::Status => cmd::status::run(&cli).await,
         Command::Search {
