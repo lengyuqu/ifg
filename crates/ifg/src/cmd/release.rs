@@ -23,7 +23,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
         ReleaseCommand::List { limit } => list(&ctx, cli, &repo, *limit).await,
         ReleaseCommand::View { tag, web } => {
             if *web {
-                return crate::web::open(&crate::web::releases_url(&ctx.host.url, &repo));
+                return crate::web::open(&crate::web::release_url(&ctx.host.url, &repo, tag));
             }
             view(&ctx, cli, &repo, tag).await
         }

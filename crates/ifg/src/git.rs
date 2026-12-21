@@ -4,6 +4,17 @@
 
 use std::process::Command;
 
+/// Git over HTTP is served below this prefix, including subpath deployments.
+pub fn credential_prefix(base: &str) -> String {
+    format!("{}/git", base.trim_end_matches('/'))
+}
+
+pub const CREDENTIAL_HELPER: &str = if cfg!(windows) {
+    "!ifg.exe auth git-credential"
+} else {
+    "!ifg auth git-credential"
+};
+
 /// Match short and fully qualified branch refs without treating a same-named
 /// tag as a branch. An explicitly qualified tag/ref remains an exact match.
 pub fn matches_ref(reference: &str, selector: &str) -> bool {

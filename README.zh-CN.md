@@ -91,7 +91,8 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ## 快速上手
 
 ```bash
-ifg auth login --host https://your-forge.example.com   # 粘贴 Web 端创建的 PAT（不回显）
+ifg auth login --host https://your-forge.example.com --web  # 浏览器授权
+# 也可使用 ifg auth login --host https://your-forge.example.com 并按提示粘贴 PAT
 ifg version                                            # 客户端 + 服务端版本
 ifg repo create demo --init
 ifg repo create demo --init --readme default --license mit --gitignore rust,python   # README/LICENSE/.gitignore 模板
@@ -146,7 +147,7 @@ ifg label create bug -c ff0000 -d "坏了"                # 标签
 ifg milestone create v1 --due 2026-12-31               # 里程碑
 ifg issue edit 3 --label bug --milestone v1 --assignee alice
 ifg doctor                                             # 一条命令自检：主机/令牌/权限/版本/流式
-ifg capabilities [-R yourname/demo] [--has wiki]         # 服务端契约版本与能力列表；--has 只返回退出码（0 有 / 1 无）
+ifg capabilities -R yourname/demo --has discovery         # 服务端契约版本与能力列表；--has 只返回退出码（0 有 / 1 无）
 ifg schema pr merge                                    # 命令树的 JSON 描述（参数、--json 支持、读写副作用）；无需登录
 ifg mcp config --client claude-code                    # 打印 MCP 客户端配置（不含令牌，需自行导出 IRONFORGE_PAT）
 ifg mcp doctor                                         # 自检 MCP 服务能否在本机使用（服务端声明、二进制、IRONFORGE_PAT）；不运行服务
@@ -206,7 +207,7 @@ ifg board card edit "Sprint 1" 12 --clear-issue         # 解除 Issue 关联（
 ifg board card move "Sprint 1" 12 --column Done --position 0
 ifg board card reorder "Sprint 1" Done 12 13            # 指定该列的完整新顺序
 ifg project list -R yourname/demo                       # ifg board 的兼容别名
-git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # git clone/push 免密
+ifg auth setup-git --host https://your-forge.example.com   # git clone/push 免密
 ```
 
 Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` 时，ifg 在提交前读取最新版本，仅保护这次读取之后的并发修改；若正文基于更早的读取，请从 `ifg wiki view --json` 保存版本并显式传入。`repo edit` 同样支持 `--expected-version`。旧版服务端不提供版本时，ifg 会拒绝无保护的更新。
@@ -299,7 +300,7 @@ Variable 是普通、可见的配置。`--environment NAME` 把值限定到指�
 Windows 上 helper 必须写成 `.exe`（Git 不接受无扩展名的裸命令）：
 
 ```powershell
-git config --global credential.https://your-forge.example.com.helper '!ifg.exe auth git-credential'
+git config --global credential.https://your-forge.example.com/git.helper '!ifg.exe auth git-credential'
 ```
 
 手册（man 页随归档一起发布，Homebrew 安装时自动放进 man1）：
