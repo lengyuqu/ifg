@@ -74,7 +74,7 @@ pub use releases::{
 };
 pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
 pub use reqwest::Method;
-pub use search::{Search, SearchHit, SearchPage};
+pub use search::{CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};
 pub use text::sanitize;

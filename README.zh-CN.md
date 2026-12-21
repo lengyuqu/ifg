@@ -151,7 +151,12 @@ ifg schema pr merge                                    # 命令树的 JSON 描�
 ifg mcp config --client claude-code                    # 打印 MCP 客户端配置（不含令牌，需自行导出 IRONFORGE_PAT）
 ifg mcp doctor                                         # 自检 MCP 服务能否在本机使用（服务端声明、二进制、IRONFORGE_PAT）；不运行服务
 ifg status                                             # 当前分支的 PR + 最近流水线
-ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki）
+ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki），旧形式不变
+ifg search issues "超时" --state open --label bug       # 按类型搜索，只带该类型支持的筛选；另有 repos / prs / wiki
+ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
+ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
+ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
+ifg search code "needle" --language rust               # 单仓库代码搜索，仅默认分支（需 -R 或在仓库内）
 ifg context repo                                       # AI 上下文：仓库摘要（--json 原样输出服务端对象）
 ifg context tree src --ref main                        # 文件树单页；带 --cursor 续页
 ifg context search "重试" --limit 10                    # 代码搜索（仅默认分支）

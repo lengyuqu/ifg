@@ -1,8 +1,21 @@
-//! `ifg search <query>` — one table across repositories, issues and wiki
-//! pages (the server returns a uniform result shape).
+//! `ifg search …` — one table across repositories, issues, pull requests, wiki
+//! pages and (repository-scoped) code and commits.
+//!
+//! The legacy form `ifg search QUERY --type …` is unchanged: same table, same
+//! JSON envelope (`results`, `total`, `page`, `per_page`, plus whatever else
+//! the server sends), same paging. The subcommands add per-type entry points
+//! and the two types the combined search leaves out.
+//!
+//! Paging: the server pages the combined result set, so the client asks for
+//! whole pages and stops at `--limit`. Clamping a single page to the limit used
+//! to make `--limit 200` silently return 100 hits.
 
-use crate::cli::Cli;
-use crate::cmd::bootstrap;
+use ifg_client::{CommitSearchQuery, SearchQuery};
+use serde_json::Value;
+
+use crate::cli::{Cli, SearchCommand};
+use crate::cmd::{bootstrap, show};
+use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
 
@@ -10,10 +23,219 @@ const DEFAULT_LIMIT: u64 = 30;
 /// The server caps `per_page`; asking for more does not return more.
 const SERVER_PER_PAGE: u64 = 100;
 
-pub async fn run(
+pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppError> {
+    match command {
+        None => {
+            // The legacy positional form. `query` is read from the top-level
+            // `Search` variant, which the dispatcher passes through
+            // `run_legacy` below.
+            unreachable!("the dispatcher calls run_legacy for the legacy form")
+        }
+        Some(SearchCommand::Repos {
+            query,
+            owner,
+            visibility,
+            archived,
+            sort,
+            order,
+            created,
+            updated,
+            limit,
+        }) => {
+            let mut filters = SearchQuery {
+                q: query.clone().unwrap_or_default(),
+                kind: Some("repos".to_string()),
+                sort: sort.clone(),
+                order: order.clone(),
+                created: created.clone(),
+                updated: updated.clone(),
+                visibility: visibility.clone(),
+                archived: archived.clone(),
+                ..Default::default()
+            };
+            // `--owner alice` is the qualifier `owner:alice`, which the server
+            // resolves as the repository owner.
+            if let Some(owner) = owner {
+                filters.q = join_qualifier(&filters.q, &format!("owner:{owner}"));
+            }
+            search_global(cli, filters, *limit).await
+        }
+        Some(SearchCommand::Issues {
+            query,
+            repo,
+            author,
+            assignee,
+            state,
+            label,
+            sort,
+            order,
+            created,
+            updated,
+            limit,
+        }) => {
+            let mut filters = SearchQuery {
+                q: query.clone().unwrap_or_default(),
+                kind: Some("issues".to_string()),
+                repo: repo.clone(),
+                author: author.clone(),
+                state: state.clone(),
+                label: label.clone(),
+                sort: sort.clone(),
+                order: order.clone(),
+                created: created.clone(),
+                updated: updated.clone(),
+                ..Default::default()
+            };
+            if let Some(assignee) = assignee {
+                filters.q = join_qualifier(&filters.q, &format!("assignee:{assignee}"));
+            }
+            search_global(cli, filters, *limit).await
+        }
+        Some(SearchCommand::Prs {
+            query,
+            repo,
+            author,
+            state,
+            label,
+            draft,
+            base,
+            head,
+            sort,
+            order,
+            created,
+            updated,
+            merged,
+            limit,
+        }) => {
+            let filters = SearchQuery {
+                q: query.clone().unwrap_or_default(),
+                kind: Some("prs".to_string()),
+                repo: repo.clone(),
+                author: author.clone(),
+                state: state.clone(),
+                label: label.clone(),
+                draft: draft.clone(),
+                base: base.clone(),
+                head: head.clone(),
+                sort: sort.clone(),
+                order: order.clone(),
+                created: created.clone(),
+                updated: updated.clone(),
+                merged: merged.clone(),
+                ..Default::default()
+            };
+            search_global(cli, filters, *limit).await
+        }
+        Some(SearchCommand::Wiki {
+            query,
+            repo,
+            author,
+            sort,
+            order,
+            limit,
+        }) => {
+            let filters = SearchQuery {
+                q: query.clone().unwrap_or_default(),
+                kind: Some("wiki".to_string()),
+                repo: repo.clone(),
+                author: author.clone(),
+                sort: sort.clone(),
+                order: order.clone(),
+                ..Default::default()
+            };
+            search_global(cli, filters, *limit).await
+        }
+        Some(SearchCommand::Code {
+            query,
+            git_ref,
+            path,
+            language,
+            filename,
+            limit,
+        }) => {
+            let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
+            search_code(
+                cli,
+                query,
+                git_ref.as_deref(),
+                path.as_deref(),
+                language.as_deref(),
+                filename.as_deref(),
+                limit,
+            )
+            .await
+        }
+        Some(SearchCommand::Commits {
+            query,
+            git_ref,
+            path,
+            author,
+            sort,
+            order,
+            limit,
+        }) => {
+            let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
+            search_commits(
+                cli,
+                query.clone().unwrap_or_default(),
+                git_ref.clone(),
+                path.clone(),
+                author.clone(),
+                sort.clone(),
+                order.clone(),
+                limit,
+            )
+            .await
+        }
+    }
+}
+
+/// The arguments of the legacy `ifg search QUERY --type …` form.
+///
+/// Grouped into a struct so the dispatcher passes one value instead of ten
+/// positional ones that are easy to swap.
+pub struct LegacySearch<'a> {
+    pub query: &'a str,
+    pub search_type: &'a str,
+    pub limit: Option<u64>,
+    pub repo: Option<&'a str>,
+    pub author: Option<&'a str>,
+    pub state: Option<&'a str>,
+    pub label: &'a [String],
+    pub sort: Option<&'a str>,
+    pub order: Option<&'a str>,
+}
+
+/// The legacy `ifg search QUERY --type …` form.
+pub async fn run_legacy(cli: &Cli, args: LegacySearch<'_>) -> Result<(), AppError> {
+    let filters = SearchQuery {
+        q: args.query.to_string(),
+        kind: Some(args.search_type.to_string()),
+        repo: args.repo.map(str::to_string),
+        author: args.author.map(str::to_string),
+        state: args.state.map(str::to_string),
+        label: args.label.to_vec(),
+        sort: args.sort.map(str::to_string),
+        order: args.order.map(str::to_string),
+        ..Default::default()
+    };
+    search_global(cli, filters, args.limit).await
+}
+
+/// Append a qualifier to the free text, keeping the text readable.
+fn join_qualifier(text: &str, qualifier: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() {
+        qualifier.to_string()
+    } else {
+        format!("{text} {qualifier}")
+    }
+}
+
+/// Page through the global search and render it.
+async fn search_global(
     cli: &Cli,
-    query: &str,
-    search_type: &str,
+    filters: SearchQuery,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
@@ -22,7 +244,7 @@ pub async fn run(
     // used to make `--limit 200` silently return 100 hits.
     let per_page = limit.min(SERVER_PER_PAGE);
 
-    let mut hits: Vec<serde_json::Value> = Vec::new();
+    let mut hits: Vec<Value> = Vec::new();
     let mut envelope = None;
     // Assigned on the first iteration, which always runs before the loop can
     // break, so the later read is definite.
@@ -32,7 +254,7 @@ pub async fn run(
         let page = ctx
             .client
             .search()
-            .query_raw(query, search_type, page_no, per_page)
+            .page(&filters, page_no, per_page)
             .await?;
         total = page["total"].as_u64().unwrap_or(0);
         let results = page["results"].as_array().ok_or_else(|| {
@@ -55,8 +277,8 @@ pub async fn run(
         match &cli.template {
             Some(template) => output::print_template(&hits, template),
             None => {
-                let mut value = envelope.expect("the first search page was fetched");
-                value["results"] = serde_json::Value::Array(hits);
+                let mut value = envelope.unwrap_or_else(|| serde_json::json!({}));
+                value["results"] = Value::Array(hits);
                 if value.get("total").is_some() {
                     value["total"] = serde_json::json!(total);
                 }
@@ -67,7 +289,7 @@ pub async fn run(
     }
 
     if hits.is_empty() {
-        output::line!("No matches for '{query}'.");
+        output::line!("No matches for '{}'.", filters.q);
         return Ok(());
     }
     let hits: Vec<ifg_client::SearchHit> = hits
@@ -99,6 +321,155 @@ pub async fn run(
     Ok(())
 }
 
+/// `ifg search code`: repository-scoped, so `-R` (or a checkout) is required.
+#[allow(clippy::too_many_arguments)]
+async fn search_code(
+    cli: &Cli,
+    query: &str,
+    git_ref: Option<&str>,
+    path: Option<&str>,
+    language: Option<&str>,
+    filename: Option<&str>,
+    limit: u64,
+) -> Result<(), AppError> {
+    if query.trim().is_empty() {
+        return Err(AppError::Usage("ifg search code needs a query".to_string()));
+    }
+    let ctx = bootstrap(cli)?;
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+
+    // The server's code index is per repository and covers one ref; the
+    // filters narrow the index rather than the request, so they travel in the
+    // query text as qualifiers the same endpoint already understands.
+    let mut text = query.to_string();
+    if let Some(path) = path {
+        text = join_qualifier(&text, &format!("path:{}", quote_if_needed(path)));
+    }
+    if let Some(language) = language {
+        text = join_qualifier(&text, &format!("language:{}", quote_if_needed(language)));
+    }
+    if let Some(filename) = filename {
+        text = join_qualifier(&text, &format!("filename:{}", quote_if_needed(filename)));
+    }
+
+    let query_args = ifg_client::CodeSearchQuery {
+        q: text,
+        git_ref: git_ref.map(str::to_string),
+        limit: Some(limit),
+        offset: None,
+    };
+    let page = ctx
+        .client
+        .ai()
+        .search_code(&repo.owner, &repo.name, &query_args)
+        .await?;
+    if cli.json || cli.template.is_some() {
+        show(cli, &page.results);
+        return Ok(());
+    }
+    let results = page
+        .results
+        .as_array()
+        .ok_or_else(|| AppError::Other("invalid code search response: expected an array".into()))?;
+    output::line!("# Code search \"{}\" in {repo}", output::sanitize(query));
+    match page.total {
+        Some(total) => output::line!("{} of {total} result(s)", results.len()),
+        None => output::line!("{} result(s)", results.len()),
+    }
+    if results.is_empty() {
+        output::line!("No matches.");
+    }
+    for hit in results {
+        output::line!();
+        let file = hit["file_path"]
+            .as_str()
+            .or_else(|| hit["file_name"].as_str())
+            .unwrap_or("?");
+        match hit["language"].as_str() {
+            Some(language) => output::line!("## {} ({language})", output::sanitize(file)),
+            None => output::line!("## {}", output::sanitize(file)),
+        }
+        if let Some(snippet) = hit["snippet"].as_str() {
+            for line in snippet.lines() {
+                output::line!("    {line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `ifg search commits`: repository-scoped, so `-R` (or a checkout) is required.
+#[allow(clippy::too_many_arguments)]
+async fn search_commits(
+    cli: &Cli,
+    query: String,
+    git_ref: Option<String>,
+    path: Option<String>,
+    author: Option<String>,
+    sort: Option<String>,
+    order: Option<String>,
+    limit: u64,
+) -> Result<(), AppError> {
+    let ctx = bootstrap(cli)?;
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    let query_args = CommitSearchQuery {
+        q: query.clone(),
+        git_ref,
+        path,
+        author,
+        sort,
+        order,
+        limit: Some(limit),
+        offset: None,
+    };
+    let page = ctx
+        .client
+        .search()
+        .commits(&repo.owner, &repo.name, &query_args)
+        .await?;
+    if cli.json || cli.template.is_some() {
+        show(cli, &page);
+        return Ok(());
+    }
+    let commits = page["commits"].as_array().ok_or_else(|| {
+        AppError::Other("invalid commit search response: expected commits".into())
+    })?;
+    let total = page["total"].as_u64().unwrap_or(commits.len() as u64);
+    output::line!(
+        "# Commits matching \"{}\" in {repo}",
+        output::sanitize(&query)
+    );
+    output::line!("{} of {total} match(es)", commits.len());
+    if page["truncated"].as_bool() == Some(true) {
+        output::line!("The walk was truncated: total is a lower bound.");
+    }
+    if commits.is_empty() {
+        output::line!("No matches.");
+    }
+    for commit in commits {
+        let sha = commit["sha"].as_str().unwrap_or("?");
+        let short: String = sha.chars().take(10).collect();
+        output::line!(
+            "- {} {} ({}, {})",
+            short,
+            output::sanitize(commit["message"].as_str().unwrap_or("")),
+            output::sanitize(commit["author"].as_str().unwrap_or("?")),
+            output::sanitize(commit["date"].as_str().unwrap_or("?")),
+        );
+    }
+    Ok(())
+}
+
+/// Wrap a value containing spaces in double quotes, so the qualifier parser
+/// keeps it one token.
+fn quote_if_needed(value: &str) -> String {
+    if value.contains(' ') {
+        format!("\"{value}\"")
+    } else {
+        value.to_string()
+    }
+}
+
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -106,4 +477,31 @@ fn truncate(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join_qualifier, quote_if_needed, truncate};
+
+    #[test]
+    fn qualifiers_join_without_double_spaces() {
+        assert_eq!(join_qualifier("", "owner:alice"), "owner:alice");
+        assert_eq!(
+            join_qualifier("fix bug", "owner:alice"),
+            "fix bug owner:alice"
+        );
+        assert_eq!(join_qualifier("  fix  ", "owner:a"), "fix owner:a");
+    }
+
+    #[test]
+    fn values_with_spaces_are_quoted() {
+        assert_eq!(quote_if_needed("src/lib.rs"), "src/lib.rs");
+        assert_eq!(quote_if_needed("good first issue"), "\"good first issue\"");
+    }
+
+    #[test]
+    fn truncate_counts_characters_not_bytes() {
+        assert_eq!(truncate("abc", 5), "abc");
+        assert_eq!(truncate("中文测试", 3), "中文…");
+    }
 }
