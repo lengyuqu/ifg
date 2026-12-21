@@ -45,3 +45,10 @@ POST /repos/{owner}/{name}/archive
 POST /repos/{owner}/{name}/unarchive
 GET /repos/templates/available
 PUT /repos/{owner}/{name}/template
+# CI variables and user-facing cache management added in IronForge after the baseline.
+GET /repos/{owner}/{name}/actions/variables
+GET /repos/{owner}/{name}/actions/variables/{variable_name}
+PUT /repos/{owner}/{name}/actions/variables/{variable_name}
+DELETE /repos/{owner}/{name}/actions/variables/{variable_name}
+GET /repos/{owner}/{name}/actions/caches
+DELETE /repos/{owner}/{name}/actions/caches/{cache_id}

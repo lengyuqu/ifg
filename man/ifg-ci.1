@@ -8,7 +8,7 @@ ifg\-ci \- Work with CI pipelines
 .SH DESCRIPTION
 Work with CI pipelines
 .PP
-`ci logs \-\-follow` streams the job log over a WebSocket and resumes from the last printed line when the connection drops; servers without WebSocket support fall back to polling. `ci approve` clears an environment gate; `ci retry` re\-runs a finished pipeline.
+`ci logs \-\-follow` streams the job log over a WebSocket and resumes from the last printed line when the connection drops; servers without WebSocket support fall back to polling. `ci approve` clears an environment gate; `ci retry` re\-runs a finished pipeline. `ci artifacts` lists a pipeline\*(Aqs artifacts, `ci download` streams one into a directory (by id or name), and `ci artifact delete` removes one.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -41,6 +41,15 @@ Retry a pipeline
 .TP
 ifg\-ci\-approve(1)
 Approve an environment\-gated job
+.TP
+ifg\-ci\-artifacts(1)
+List artifacts produced by a pipeline
+.TP
+ifg\-ci\-download(1)
+Download one pipeline artifact (by id or name) into a directory
+.TP
+ifg\-ci\-artifact(1)
+Manage a single pipeline artifact
 .TP
 ifg\-ci\-help(1)
 Print this message or the help of the given subcommand(s)

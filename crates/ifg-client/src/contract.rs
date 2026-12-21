@@ -194,6 +194,32 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/pipelines"),
     ("POST", "/repos/{owner}/{name}/pipelines"),
     ("GET", "/repos/{owner}/{name}/pipelines/{id}"),
+    // CI artifacts, secrets, variables and caches
+    ("GET", "/repos/{owner}/{name}/pipelines/{id}/artifacts"),
+    ("GET", "/artifacts/{id}"),
+    ("GET", "/artifacts/{id}/download"),
+    ("DELETE", "/artifacts/{id}"),
+    ("GET", "/repos/{owner}/{name}/actions/secrets"),
+    ("PUT", "/repos/{owner}/{name}/actions/secrets/{secret_name}"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/actions/secrets/{secret_name}",
+    ),
+    ("GET", "/repos/{owner}/{name}/actions/variables"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/actions/variables/{variable_name}",
+    ),
+    (
+        "PUT",
+        "/repos/{owner}/{name}/actions/variables/{variable_name}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/actions/variables/{variable_name}",
+    ),
+    ("GET", "/repos/{owner}/{name}/actions/caches"),
+    ("DELETE", "/repos/{owner}/{name}/actions/caches/{cache_id}"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/cancel"),
     ("GET", "/repos/{owner}/{name}/pipelines/{id}/jobs/{job_id}"),
