@@ -118,6 +118,11 @@ ifg branch delete feature/old --expected-sha <SHA> --yes                        
 ifg ci logs 7 --follow                                 # streaming WebSocket log (resumes after a drop; falls back to polling without WS)
 ifg ci run --ref refs/heads/main --wait --timeout 600  # trigger and wait; a commit SHA also works
 ifg ci wait 7 --timeout 600                            # wait for an existing pipeline
+ifg workflow list                                      # the repository's workflow *definitions* (id, source, triggers, enabled) — not runs; `ci runs` lists runs
+ifg workflow view .gitea/workflows/ci.yml              # one definition: declared inputs and their types, jobs, enabled state; a name shared by two files is refused, pass the id
+ifg workflow run release --input target=staging        # run one workflow by hand (needs `on: workflow_dispatch`); prints the pipeline number for `ci wait`; undeclared or mistyped inputs are refused before anything runs
+ifg workflow disable release --yes                     # stop its triggers (asks for confirmation); state is stored per repository and survives pushes
+ifg workflow enable release                            # let its triggers run again
 ifg events list -R yourname/demo --since 40            # repository events: one read of events after --since; next cursor goes to stderr
 ifg label create bug -c ff0000 -d "Broken"             # labels
 ifg milestone create v1 --due 2026-12-31               # milestones
@@ -325,6 +330,40 @@ ifg --idempotency-key "release-notes-v1" -R alice/demo issue comment 12 -b "ship
 IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 ```
 
+## Workflows and pipeline runs
+
+A **workflow** is a file the repository declares; a **pipeline** is one run of it. They are separate commands because they answer different questions, and confusing them is the easiest way to think CI is broken:
+
+| Question | Command |
+|---|---|
+| What does this repository declare, and is it switched on? | `ifg workflow list` |
+| What has run? | `ifg ci runs` |
+
+A repository whose workflows have never run still has workflows; a run whose file was since deleted is still a run.
+
+Supported formats are the two IronForge executes:
+
+| File | Format | Run by hand |
+|---|---|---|
+| `.gitea/workflows/*.yml` (or `.yaml`) | Gitea Actions, GitHub-compatible | yes, with `on: workflow_dispatch` |
+| `.ironforge-ci.yml` | native `script` format | no; a job with `when: manual` is a *job* gate, not a workflow trigger |
+
+- The stable identifier is the **repository-relative path** (`.gitea/workflows/ci.yml`): it is unique and survives a rename of the display name. `list` and `view` also show the display name, the source format, the declared triggers and the enabled state. A display name shared by two files is refused, with the ids to choose between — pass the path.
+- `--ref` reads the definitions from another commit; without it the default branch is used. A file that cannot become a pipeline is still listed, with the reason (`invalid` in the table, the message in `view`), instead of silently vanishing.
+- `workflow run` accepts only a workflow that declares `workflow_dispatch`. Values go through `--input NAME=VALUE` and are checked against the declaration first: an input the workflow does not declare, a `boolean` that is not `true`/`false`, a `choice` outside its `options`, or a missing required input fails with exit code 2 and sends nothing. The values reach the job as `INPUT_<NAME>` environment variables — never spliced into the shell text, so a value like `$(rm -rf /)` is data.
+- `run` prints the pipeline number, which `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept unchanged; `--wait` follows it to a terminal result exactly like `ci run --wait`.
+- `workflow disable` changes whether pushes run CI, so it asks for confirmation; `--yes` confirms non-interactively and `--no-input` without `--yes` refuses rather than assuming yes. `workflow enable` is the reverse. Both send the version they read, so a concurrent change is refused (409) instead of overwriting it; `--if-changed` turns "already in that state" into a no-op instead of an error.
+- The enabled flag is stored per repository and survives pushes. A disabled workflow does not run on push, on a pull request, or by hand.
+- These routes need a server that has them. An older server answers 404, which ifg reports as "the server predates `ifg workflow`" rather than as a missing workflow.
+
+```sh
+ifg workflow list
+ifg workflow view .gitea/workflows/release.yml
+ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+ifg workflow run release --input target=staging --wait --timeout 600   # then follow it like any pipeline
+ifg workflow disable release            # asks first; --yes for scripts
+ifg workflow enable release
+```
 ## Server-side commits and merge preflight
 
 `commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. They require a newer IronForge (the pinned baseline `7d27c2d` does not include these endpoints; the verified version is `65428452`); older servers return 404.

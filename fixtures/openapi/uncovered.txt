@@ -29,3 +29,11 @@ GET /user/notification-preferences
 PUT /user/notification-preferences
 # Failed-item CNB import retries were added in IronForge 0.5.3.
 POST /imports/{id}/retry
+# Workflow definitions (P1 workflow management): routes added after the
+# canonical 7d27c2d snapshot. The default baseline E2E does not invoke them;
+# the CLI tests use a mock server.
+GET /repos/{owner}/{name}/workflows
+GET /repos/{owner}/{name}/workflows/{workflow_id}
+PUT /repos/{owner}/{name}/workflows/{workflow_id}/enabled
+DELETE /repos/{owner}/{name}/workflows/{workflow_id}/enabled
+POST /repos/{owner}/{name}/workflows/{workflow_id}/dispatches

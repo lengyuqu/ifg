@@ -175,6 +175,23 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/commits/{sha}/status"),
     // ci (M3)
     ("GET", "/repos/{owner}/{name}/pipelines"),
+    // Workflow definitions (what the repository declares), added in the P1
+    // workflow-management work. A definition is not a run, so these are
+    // separate routes from /pipelines above.
+    ("GET", "/repos/{owner}/{name}/workflows"),
+    ("GET", "/repos/{owner}/{name}/workflows/{workflow_id}"),
+    (
+        "PUT",
+        "/repos/{owner}/{name}/workflows/{workflow_id}/enabled",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/workflows/{workflow_id}/enabled",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/workflows/{workflow_id}/dispatches",
+    ),
     ("POST", "/repos/{owner}/{name}/pipelines"),
     ("GET", "/repos/{owner}/{name}/pipelines/{id}"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry"),

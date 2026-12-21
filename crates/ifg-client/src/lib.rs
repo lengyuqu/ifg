@@ -31,6 +31,7 @@ mod secret;
 mod text;
 mod users;
 mod wiki;
+mod workflows;
 
 pub use agents::{AgentTokenRequest, Agents};
 pub use ai::{
@@ -68,3 +69,7 @@ pub use secret::Secret;
 pub use text::sanitize;
 pub use users::{has_scope, TokenInfo, UserProfile, Users};
 pub use wiki::Wiki;
+pub use workflows::{
+    Workflow, WorkflowDispatch, WorkflowInput, WorkflowList, WorkflowState, WorkflowTriggers,
+    Workflows,
+};

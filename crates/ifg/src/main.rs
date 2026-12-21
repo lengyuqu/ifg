@@ -204,6 +204,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Tag { command } => cmd::branch::run_tag(command, &cli).await,
         Command::Webhook { command } => cmd::webhook::run(command, &cli).await,
         Command::Ci { command } => cmd::ci::run(command, &cli).await,
+        Command::Workflow { command } => cmd::workflow::run(command, &cli).await,
         Command::Events { command } => cmd::events::run(command, &cli).await,
         Command::Collab {
             command,
