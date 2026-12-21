@@ -42,8 +42,8 @@ mod workflows;
 
 pub use agents::{AgentTokenRequest, Agents};
 pub use ai::{
-    Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
-    TreeQuery,
+    Ai, AiListQuery, CodeSearchFilters, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery,
+    SymbolsQuery, TreeQuery,
 };
 pub use api::{is_reserved_request_header, ApiRequest, ApiResponse, RESERVED_REQUEST_HEADERS};
 pub use api_paginate::{paginate_api, ApiPagination, ApiPaginationError, MAX_API_PAGES};

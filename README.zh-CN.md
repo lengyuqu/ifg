@@ -156,7 +156,8 @@ ifg search issues "超时" --state open --label bug       # 按类型搜索，�
 ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
 ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
 ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
-ifg search code "needle" --language rust               # 单仓库代码搜索，仅默认分支（需 -R 或在仓库内）
+ifg search code "needle" --language rust               # 默认分支索引（需 -R 或在仓库内）
+ifg search code "needle" --ref topic --path src/       # 在指定 Git 树中按字面文本搜索
 ifg context repo                                       # AI 上下文：仓库摘要（--json 原样输出服务端对象）
 ifg context tree src --ref main                        # 文件树单页；带 --cursor 续页
 ifg context search "重试" --limit 10                    # 代码搜索（仅默认分支）
@@ -250,14 +251,14 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 ```sh
 # 旧脚本保持可用
 ifg api users/me --jq '.username' --jq-raw
-ifg api search/issues -f q='repo:alice/demo is:open' --paginate
+ifg api repos/alice/demo/issues -f state=open --paginate
 ifg api repos/alice/demo/issues -X POST -f title='启动崩溃' -f body='复现步骤'
 
 # 新功能：占位符、请求头、include/silent
-ifg -R alice/demo api 'repos/{owner}/{repo}/branches/{branch}' -H 'Accept: application/json' -i
-ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F priority=2 -F draft=false -F 'labels[]=bug' -H 'X-Trace: 123'
-ifg -R alice/demo api repos/alice/demo/issues -X POST -F 'files[main.rs][content]=@main.rs'
-printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F body=@-
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api 'repos/{owner}/{repo}/issues' -X POST -F title=Example -F body=@main.rs
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F title=Example -F body=@-
 ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
 IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
 ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走网络
@@ -315,6 +316,8 @@ ifg help pr        # 同一份长描述，不装 man 也能看
 ifg completions zsh  > ~/.zfunc/_ifg      # 或 bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
+
+代码搜索在未指定 `--ref` 时使用默认分支的全文索引。显式指定 `--ref` 时，逐行查找该 Git 树中的字面文本，忽略大小写，不改写索引。最多遍历 10,000 个条目，筛选后的文件总量上限为 32 MiB，超限会报错。两种模式均在分页前应用路径、文件名和语言筛选。
 
 ### 日常开发（开发版）
 

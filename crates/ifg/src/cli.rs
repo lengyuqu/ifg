@@ -417,9 +417,6 @@ pub enum Command {
         /// Stop after N hits (default 30)
         #[arg(long)]
         limit: Option<u64>,
-        /// Repository filter, OWNER/NAME (same as repo: in the query)
-        #[arg(long, value_name = "OWNER/NAME")]
-        repo: Option<String>,
         /// Author filter: a username, or @me for yourself
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -572,9 +569,6 @@ pub enum SearchCommand {
     Issues {
         /// Query text
         query: Option<String>,
-        /// Repository filter, OWNER/NAME
-        #[arg(long, value_name = "OWNER/NAME")]
-        repo: Option<String>,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -611,9 +605,6 @@ pub enum SearchCommand {
     Prs {
         /// Query text
         query: Option<String>,
-        /// Repository filter, OWNER/NAME
-        #[arg(long, value_name = "OWNER/NAME")]
-        repo: Option<String>,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -655,9 +646,6 @@ pub enum SearchCommand {
     Wiki {
         /// Query text
         query: Option<String>,
-        /// Repository filter, OWNER/NAME
-        #[arg(long, value_name = "OWNER/NAME")]
-        repo: Option<String>,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -673,10 +661,9 @@ pub enum SearchCommand {
     },
     /// Search code in one repository
     ///
-    /// Code search is repository-scoped: the index covers one repository's
-    /// default branch, so there is no global code search and `-R` (or a git
-    /// checkout) is required. A commit that was never indexed cannot be
-    /// searched; `ifg context index` builds the index.
+    /// Use -R or a checkout. Without --ref this searches the default branch
+    /// index. An explicit --ref selects a bounded case-insensitive literal
+    /// search of that Git tree, without modifying the shared index.
     Code {
         /// Query text
         query: String,

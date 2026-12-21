@@ -326,3 +326,94 @@ async fn a_subcommand_rejects_a_filter_its_type_does_not_have() {
     let stderr = String::from_utf8_lossy(&result.get_output().stderr).to_string();
     assert!(stderr.contains("--label"), "{stderr}");
 }
+
+#[tokio::test]
+async fn file_filters_and_git_tree_are_separate_from_the_query() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for (source, extra) in [("git", vec!["--ref", "feature/a"]), ("index", vec![])] {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/ai/repos/alice/demo/search/code"))
+            .and(query_param("q", "needle"))
+            .and(query_param("source", source))
+            .and(query_param("path", "src dir"))
+            .and(query_param("language", "rust"))
+            .and(query_param("filename", "lib.rs"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-code-search-source", source)
+                    .set_body_json(json!([])),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        ifg(&server, &home)
+            .args([
+                "-R",
+                "alice/demo",
+                "search",
+                "code",
+                "needle",
+                "--path",
+                "src dir",
+                "--filename",
+                "lib.rs",
+                "--language",
+                "rust",
+                "--json",
+            ])
+            .args(extra)
+            .assert()
+            .success();
+    }
+}
+
+#[tokio::test]
+async fn old_servers_cannot_silently_drop_code_filters() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    ifg(&server, &home)
+        .args([
+            "-R",
+            "alice/demo",
+            "search",
+            "code",
+            "needle",
+            "--path",
+            "src",
+        ])
+        .assert()
+        .failure();
+}
+
+#[tokio::test]
+async fn global_repository_flag_works_before_or_after_search_commands() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(path("/api/v1/search"))
+        .and(query_param("repo", "alice/demo"))
+        .respond_with(empty_page())
+        .expect(3)
+        .mount(&server)
+        .await;
+    for args in [
+        ["-R", "alice/demo", "search", "issues", "needle"],
+        ["search", "issues", "needle", "-R", "alice/demo"],
+        ["search", "--repo", "alice/demo", "issues", "needle"],
+    ] {
+        ifg(&server, &home).args(args).assert().success();
+    }
+    Mock::given(path("/api/v1/ai/repos/alice/demo/search/code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    ifg(&server, &home)
+        .args(["search", "code", "needle", "-R", "alice/demo"])
+        .assert()
+        .success();
+}

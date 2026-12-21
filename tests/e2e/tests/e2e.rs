@@ -2115,3 +2115,86 @@ async fn transfer_and_ci_writes_follow_archive_state() {
     h.run_ok(&["-R", &to, "cache", "list"]);
     cleanup(&h, &[first, second]).await;
 }
+
+/// The same Issue must survive an API write, search and board lookup. The
+/// public Issue number used at the CLI is not the database ID stored on a card.
+#[tokio::test]
+#[ignore = "needs a live IronForge (scripts/e2e.sh)"]
+async fn search_api_and_board_agree_on_an_issue() {
+    let h = harness().await;
+    let name = format!("{}-board", run_id());
+    let target = format!("{}-target", run_id());
+    let repo = format!("{}/{}", h.user, name);
+    let dest = format!("{}/{}", h.user, target);
+    for n in [&name, &target] {
+        h.run_ok(&["repo", "create", n, "--init", "--private"]);
+    }
+    h.run_ok(&["-R", &dest, "issue", "create", "-t", "Another issue"]);
+    let query = |args: &[&str]| {
+        let result = h
+            .ifg()
+            .args(["-R", &repo, "--json"])
+            .args(args)
+            .assert()
+            .success();
+        json_of(result.get_output().stdout.clone())
+    };
+    let path = "repos/{owner}/{repo}/issues";
+    let created = query(&[
+        "api",
+        path,
+        "-H",
+        "Accept: application/json",
+        "-X",
+        "POST",
+        "-F",
+        "title=BoardNeedle",
+        "-f",
+        "body=example",
+    ]);
+    assert_eq!(created["number"], 1);
+    assert_eq!(
+        query(&["api", path, "--paginate", "--slurp"])[0][0]["id"],
+        created["id"]
+    );
+    let found = query(&["search", "issues", "BoardNeedle", "--author", "@me"]);
+    assert_eq!(found["results"][0]["number"], 1);
+    assert_eq!(found["total"], 1);
+    let board = query(&["board", "create", "Sprint"]);
+    assert_eq!(query(&["project", "list"])[0]["id"], board["id"]);
+    // "Done" is pre-populated. Deliberately duplicate the name and verify
+    // that a move requires the requested column ID instead of guessing.
+    let extra = query(&["board", "column", "create", "Sprint", "Done"]);
+    let column = extra["id"].as_i64().unwrap().to_string();
+    let card = query(&["board", "card", "add", "Sprint", "To Do", "--issue", "1"]);
+    assert_eq!(card["issue_id"], created["id"]);
+    let id = card["id"].as_i64().unwrap().to_string();
+    h.ifg()
+        .args([
+            "-R", &repo, "board", "card", "move", "Sprint", &id, "--column", "Done",
+        ])
+        .assert()
+        .code(2);
+    let moved = query(&[
+        "board",
+        "card",
+        "move",
+        "Sprint",
+        &id,
+        "--column",
+        &column,
+        "--position",
+        "0",
+    ]);
+    assert_eq!(moved["column_id"], extra["id"]);
+    let detail = format!("repos/{{owner}}/{{repo}}/boards/{}", board["id"]);
+    assert_eq!(
+        query(&["board", "view", "Sprint"]),
+        query(&["api", &detail])
+    );
+    let transfer = ["-R", &repo, "issue", "transfer", "1", &dest, "--yes"];
+    h.ifg().args(transfer).assert().code(1);
+    query(&["board", "card", "edit", "Sprint", &id, "--clear-issue"]);
+    h.run_ok(&transfer);
+    cleanup(&h, &[name, target]).await;
+}

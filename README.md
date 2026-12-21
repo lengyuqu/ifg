@@ -156,7 +156,8 @@ ifg search issues "timeout" --state open --label bug   # one type, with the filt
 ifg search prs "retry" --state merged --author @me     # merged PRs only: merged is distinct from closed, and from an issue with the same number
 ifg search -- code                                     # a query spelled like a subcommand needs the `--` escape
 ifg search commits "fix" --ref main --path src/        # commits of one repository (needs -R or a checkout); --path uses git history simplification
-ifg search code "needle" --language rust               # code of one repository, default branch only (needs -R or a checkout)
+ifg search code "needle" --language rust               # indexed default branch (needs -R or a checkout)
+ifg search code "needle" --ref topic --path src/       # bounded literal search of a Git tree
 ifg context repo                                       # AI context: repository summary (--json prints the server object unchanged)
 ifg context tree src --ref main                        # one page of the file tree; continue with --cursor
 ifg context search "retry" --limit 10                  # code search (default branch only)
@@ -250,14 +251,14 @@ Compatibility matrix for output and pagination:
 ```sh
 # Existing scripts keep working
 ifg api users/me --jq '.username' --jq-raw
-ifg api search/issues -f q='repo:alice/demo is:open' --paginate
+ifg api repos/alice/demo/issues -f state=open --paginate
 ifg api repos/alice/demo/issues -X POST -f title='Crash on start' -f body='steps'
 
 # New: placeholders, headers, include/silent
-ifg -R alice/demo api 'repos/{owner}/{repo}/branches/{branch}' -H 'Accept: application/json' -i
-ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F priority=2 -F draft=false -F 'labels[]=bug' -H 'X-Trace: 123'
-ifg -R alice/demo api repos/alice/demo/issues -X POST -F 'files[main.rs][content]=@main.rs'
-printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F body=@-
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api 'repos/{owner}/{repo}/issues' -X POST -F title=Example -F body=@main.rs
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F title=Example -F body=@-
 ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
 IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
 ifg api repos/explore --cache 30m --no-cache   # force network, skip cache reads/writes
@@ -315,6 +316,8 @@ Shell completions:
 ifg completions zsh  > ~/.zfunc/_ifg      # or bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
+
+Code search uses the default branch index unless you specify `--ref`. An explicit ref uses a case-insensitive literal line search of its Git tree without rewriting the index. It rejects trees above 10,000 entries or over 32 MiB of selected files. Both modes apply path, filename and language filters before paging.
 
 ### Daily workflows (development build)
 

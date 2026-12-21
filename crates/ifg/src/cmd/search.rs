@@ -62,7 +62,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Issues {
             query,
-            repo,
             author,
             assignee,
             state,
@@ -76,7 +75,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             let mut filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("issues".to_string()),
-                repo: repo.clone(),
                 author: author.clone(),
                 state: state.clone(),
                 label: label.clone(),
@@ -93,7 +91,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Prs {
             query,
-            repo,
             author,
             state,
             label,
@@ -110,7 +107,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             let filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("prs".to_string()),
-                repo: repo.clone(),
                 author: author.clone(),
                 state: state.clone(),
                 label: label.clone(),
@@ -128,7 +124,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Wiki {
             query,
-            repo,
             author,
             sort,
             order,
@@ -137,7 +132,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             let filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("wiki".to_string()),
-                repo: repo.clone(),
                 author: author.clone(),
                 sort: sort.clone(),
                 order: order.clone(),
@@ -198,7 +192,6 @@ pub struct LegacySearch<'a> {
     pub query: &'a str,
     pub search_type: &'a str,
     pub limit: Option<u64>,
-    pub repo: Option<&'a str>,
     pub author: Option<&'a str>,
     pub state: Option<&'a str>,
     pub label: &'a [String],
@@ -211,7 +204,6 @@ pub async fn run_legacy(cli: &Cli, args: LegacySearch<'_>) -> Result<(), AppErro
     let filters = SearchQuery {
         q: args.query.to_string(),
         kind: Some(args.search_type.to_string()),
-        repo: args.repo.map(str::to_string),
         author: args.author.map(str::to_string),
         state: args.state.map(str::to_string),
         label: args.label.to_vec(),
@@ -235,10 +227,14 @@ fn join_qualifier(text: &str, qualifier: &str) -> String {
 /// Page through the global search and render it.
 async fn search_global(
     cli: &Cli,
-    filters: SearchQuery,
+    mut filters: SearchQuery,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    // Global search stays global unless the caller explicitly chose a repo.
+    if let Some(target) = cli.repo.as_deref() {
+        filters.repo = Some(resolve_repo(Some(target), &ctx.host)?.to_string());
+    }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).max(1);
     // Fetch whole pages and stop at `limit`: clamping a single page to 100
     // used to make `--limit 200` silently return 100 hits.
@@ -338,22 +334,14 @@ async fn search_code(
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
 
-    // The server's code index is per repository and covers one ref; the
-    // filters narrow the index rather than the request, so they travel in the
-    // query text as qualifiers the same endpoint already understands.
-    let mut text = query.to_string();
-    if let Some(path) = path {
-        text = join_qualifier(&text, &format!("path:{}", quote_if_needed(path)));
-    }
-    if let Some(language) = language {
-        text = join_qualifier(&text, &format!("language:{}", quote_if_needed(language)));
-    }
-    if let Some(filename) = filename {
-        text = join_qualifier(&text, &format!("filename:{}", quote_if_needed(filename)));
-    }
-
+    let filters = ifg_client::CodeSearchFilters {
+        path,
+        filename,
+        language,
+        git_tree: git_ref.is_some(),
+    };
     let query_args = ifg_client::CodeSearchQuery {
-        q: text,
+        q: query.to_string(),
         git_ref: git_ref.map(str::to_string),
         limit: Some(limit),
         offset: None,
@@ -361,7 +349,7 @@ async fn search_code(
     let page = ctx
         .client
         .ai()
-        .search_code(&repo.owner, &repo.name, &query_args)
+        .search_code_filtered(&repo.owner, &repo.name, &query_args, &filters)
         .await?;
     if cli.json || cli.template.is_some() {
         show(cli, &page.results);
@@ -391,7 +379,7 @@ async fn search_code(
         }
         if let Some(snippet) = hit["snippet"].as_str() {
             for line in snippet.lines() {
-                output::line!("    {line}");
+                output::line!("    {}", output::sanitize(line));
             }
         }
     }
@@ -460,16 +448,6 @@ async fn search_commits(
     Ok(())
 }
 
-/// Wrap a value containing spaces in double quotes, so the qualifier parser
-/// keeps it one token.
-fn quote_if_needed(value: &str) -> String {
-    if value.contains(' ') {
-        format!("\"{value}\"")
-    } else {
-        value.to_string()
-    }
-}
-
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -481,7 +459,7 @@ fn truncate(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_qualifier, quote_if_needed, truncate};
+    use super::{join_qualifier, truncate};
 
     #[test]
     fn qualifiers_join_without_double_spaces() {
@@ -491,12 +469,6 @@ mod tests {
             "fix bug owner:alice"
         );
         assert_eq!(join_qualifier("  fix  ", "owner:a"), "fix owner:a");
-    }
-
-    #[test]
-    fn values_with_spaces_are_quoted() {
-        assert_eq!(quote_if_needed("src/lib.rs"), "src/lib.rs");
-        assert_eq!(quote_if_needed("good first issue"), "\"good first issue\"");
     }
 
     #[test]

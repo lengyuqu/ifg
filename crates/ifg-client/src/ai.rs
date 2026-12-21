@@ -31,12 +31,22 @@ pub struct TreeQuery {
 #[derive(Debug, Clone, Default)]
 pub struct CodeSearchQuery {
     pub q: String,
-    /// Must be the default branch when set; other refs are rejected by the server.
+    /// The index only covers the default branch. Use git_tree for other refs.
     pub git_ref: Option<String>,
     /// Max results (server default 20, max 100).
     pub limit: Option<u64>,
     /// Results to skip (server default 0).
     pub offset: Option<u64>,
+}
+
+/// File constraints, separate from the text used by the full-text index.
+#[derive(Debug, Default)]
+pub struct CodeSearchFilters<'a> {
+    pub path: Option<&'a str>,
+    pub filename: Option<&'a str>,
+    pub language: Option<&'a str>,
+    /// Opt into a bounded read of the requested tree, leaving the index untouched.
+    pub git_tree: bool,
 }
 
 /// One code search page: the server's JSON array plus the `x-total-count`
@@ -136,10 +146,35 @@ impl Ai<'_> {
         name: &str,
         query: &CodeSearchQuery,
     ) -> Result<CodeSearchPage, Error> {
+        self.search_code_filtered(owner, name, query, &CodeSearchFilters::default())
+            .await
+    }
+
+    /// Require the server to acknowledge file filters or a Git tree request.
+    /// Legacy hosts may silently ignore unknown query parameters.
+    pub async fn search_code_filtered(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CodeSearchQuery,
+        filters: &CodeSearchFilters<'_>,
+    ) -> Result<CodeSearchPage, Error> {
+        let source = if filters.git_tree {
+            Some("git")
+        } else if filters.path.is_some() || filters.filename.is_some() || filters.language.is_some()
+        {
+            Some("index")
+        } else {
+            None
+        };
         let path = with_query(
             format!("ai/repos/{}/{}/search/code", seg(owner), seg(name)),
             &[
                 ("q", Some(query.q.clone())),
+                ("source", source.map(str::to_owned)),
+                ("filename", filters.filename.map(str::to_owned)),
+                ("path", filters.path.map(str::to_owned)),
+                ("language", filters.language.map(str::to_owned)),
                 ("ref", query.git_ref.clone()),
                 ("limit", query.limit.map(|v| v.to_string())),
                 ("offset", query.offset.map(|v| v.to_string())),
@@ -151,6 +186,18 @@ impl Ai<'_> {
             .client
             .raw_response(crate::Method::GET, &path, None)
             .await?;
+        if let Some(expected) = source {
+            if response
+                .headers()
+                .get("x-code-search-source")
+                .and_then(|v| v.to_str().ok())
+                != Some(expected)
+            {
+                return Err(Error::Config(
+                    "code filters and explicit refs require an updated IronForge server".into(),
+                ));
+            }
+        }
         let total = response
             .headers()
             .get("x-total-count")
