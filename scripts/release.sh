@@ -109,7 +109,8 @@ for target in "${APPLE_TARGETS[@]}" "${MUSL_TARGETS[@]}"; do
     cp "$target_dir/$target/release/ifg" "$stage/ifg"
     cp -R man "$stage/man"
     # The archive carries the binary plus the generated man pages.
-    tar -C "$stage" -czf "$stage/ifg-$VERSION-$target.tar.gz" ifg man
+    # Omit macOS AppleDouble sidecars, which appear as files on Linux.
+    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$stage/ifg-$VERSION-$target.tar.gz" ifg man
     rm -rf "$stage/ifg" "$stage/man"
 done
 

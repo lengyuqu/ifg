@@ -31,6 +31,7 @@ bash scripts/release.sh >/dev/null
 archives=(dist/*.tar.gz)
 test "${#archives[@]}" -eq 4
 for file in "${archives[@]}"; do
+    if COPYFILE_DISABLE=1 tar -tf "$file" | grep -E '(^|/)\._'; then exit 1; fi
     test "$(tar -xOf "$file" ifg)" = correct
     tar -xOf "$file" man/ifg.1 | cmp man/ifg.1 -
 done
