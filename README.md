@@ -151,7 +151,13 @@ ifg schema pr merge                                    # JSON description of the
 ifg mcp config --client claude-code                    # print an MCP client config (without the token; export IRONFORGE_PAT yourself)
 ifg mcp doctor                                         # self-check whether the MCP server can be used here (server declaration, binary, IRONFORGE_PAT); never runs it
 ifg status                                             # the current branch's PR + recent pipeline runs
-ifg search "login timeout" --type issue                # global search (repo / issue / wiki)
+ifg search "login timeout" --type issue                # global search (repo / issue / wiki); unchanged legacy form
+ifg search issues "timeout" --state open --label bug   # one type, with the filters that type has; also repos / prs / wiki
+ifg search prs "retry" --state merged --author @me     # merged PRs only: merged is distinct from closed, and from an issue with the same number
+ifg search -- code                                     # a query spelled like a subcommand needs the `--` escape
+ifg search commits "fix" --ref main --path src/        # commits of one repository (needs -R or a checkout); --path uses git history simplification
+ifg search code "needle" --language rust               # indexed default branch (needs -R or a checkout)
+ifg search code "needle" --ref topic --path src/       # bounded literal search of a Git tree
 ifg context repo                                       # AI context: repository summary (--json prints the server object unchanged)
 ifg context tree src --ref main                        # one page of the file tree; continue with --cursor
 ifg context search "retry" --limit 10                  # code search (default branch only)
@@ -193,6 +199,13 @@ ifg issue pin 3 && ifg issue lock 3                     # pin to the top; lock c
 ifg issue develop 3 --base main                         # create and link a branch (default issue-3-<slug>)
 ifg issue develop 3 --list                              # list linked development branches
 ifg issue transfer 3 teammate/target --yes              # transfer to another repository (asks unless --yes)
+ifg board list -R yourname/demo                         # repository boards
+ifg board view "Sprint 1" -R yourname/demo              # columns, cards and linked issues
+ifg board card add "Sprint 1" "To Do" --issue 3 --note "fix login"
+ifg board card edit "Sprint 1" 12 --clear-issue         # unlink an issue (JSON null)
+ifg board card move "Sprint 1" 12 --column Done --position 0
+ifg board card reorder "Sprint 1" Done 12 13            # complete new order of the column
+ifg project list -R yourname/demo                       # alias for `ifg board`
 git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # passwordless git clone/push
 ```
 
@@ -206,15 +219,64 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 `ifg api` prints the server's raw bytes by default, appending no newline, and does **not** sanitize terminal control characters (its purpose is piping into jq or redirecting to a file). With an explicit `--json` or `--template` the response is parsed as JSON, a non-JSON response returns nonzero, and a valid empty response becomes `null`; templates render arrays item by item. Other subcommands strip control sequences such as `ESC` so a repository's body text cannot hijack the terminal; when viewing untrusted raw responses directly, use `--jq` or `| cat -v`.
 
+**Raw API options (`ifg api`).** Existing scripts keep working: the default method is still GET, `-f/--field` values stay strings, `--input` keeps its JSON-body rule, and default output is still raw response bytes. New options are explicit:
+
+| Option | Compatibility and behavior |
+| --- | --- |
+| `<path>` | Relative to `/api/v1/`; leading `/` and `api/v1/` are tolerated. `{owner}`, `{repo}` and `{branch}` are resolved from `-R`/the checkout and percent-encoded per path segment (a branch with `/` stays one segment). Parent segments, schemes, backslashes and fragments exit 2 before any request. |
+| `-X/--method` | Default GET. Adding fields does **not** switch to POST; pass `-X POST`/`PATCH`/etc. explicitly. |
+| `-f/--field KEY=VALUE` | Repeatable string field. GET appends query parameters; other methods create a JSON object of strings. Duplicate keys are rejected. |
+| `-F/--typed-field KEY=VALUE` | Converts literal `true`/`false`/`null` and base-10 i64 integers; other literals stay strings. `@file` and `@-` (stdin) read file/text content as a string. Nest with `key[sub]=value` and arrays with repeated `key[]=value` (empty `key[]` creates `[]`). GET accepts scalar fields only and sends them as query text (`null` becomes `null`); nested containers are rejected before any request. Duplicate/type conflicts and more than one stdin consumer (`--input -` or multiple `@-`) exit 2 before reading stdin or sending. |
+| `--input FILE` | Existing rules: non-GET only, mutually exclusive with `-f`/`-F`; JSON body; `-` reads stdin. `-H 'Content-Type: …'` overrides the default `application/json`. |
+| `-H/--header NAME: VALUE` | Repeatable request header. Authorization/session, `Host`, framing and `Idempotency-Key` headers are reserved and exit 2. Header values and bodies are never logged, and errors never echo header values. |
+| `-i/--include` | Writes the HTTP status line and response headers, a blank line, then the raw body. With `--silent` it prints only the status line and headers. Conflicts with `--json`, `--template`, `--jq`, `--paginate`, `--slurp` and active `--cache`. |
+| `--silent` | Suppresses the body (and `--include` body); with no `--include` stdout is empty. Conflicts with `--jq` and `--template`; allowed with `--json`, pagination and cache (no stdout). |
+| `--paginate` | GET only; keeps merging `data` arrays from `data`+`pagination.has_next` responses and supports plain single-page arrays and explicit `items`+`next_cursor` pages. Empty pages and repeated cursors stop with a stderr warning instead of looping; more than 200 pages is an error; a failed page exits nonzero with no partial stdout. Arbitrary JSON (including search `results`/`total`) is never guessed as a next page. |
+| `--slurp` | Requires `--paginate`; emits an array of per-page item arrays (`[[…],[…]]`; a single plain array page becomes `[[…]]`). Conflicts with `--jq`, `--template`, `--include` and active `--cache`. |
+| `--jq/--jq-raw` | GET only; with `--paginate` it receives the merged array; with `--slurp` rejected; conflicts with `--silent`, `--template` and `--include`. |
+| `--cache DURATION`, `--no-cache` | Opt-in local cache under the config directory for anonymous public GET 200 responses only (no token configured/sent). `30s`, `60m`, `1h`, `7d`, `250ms`, composites such as `1h30m` are accepted. Requests with credentials (including token or API key query parameters), `Cookie`, custom non-representation headers, or responses with `Set-Cookie`, `Cache-Control: no-store/private/no-cache/max-age=0`, `Pragma: no-cache` or untracked `Vary` bypass the cache. Cache keys include instance, path, canonical query, `Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` and CORS preflight headers when the server declares them in `Vary`, and the config directory; entries are bounded (4 MiB each, 16 MiB total), written atomically and expired entries are removed. `--no-cache` skips reads and writes and overrides `--cache`. Cache does not change write retry or idempotency rules. |
+
+Compatibility matrix for output and pagination:
+
+| Combination | Result |
+| --- | --- |
+| `--json` / `--template` + `--paginate` | Merged item array / template per merged item (existing behavior). |
+| `--json` + `--paginate --slurp` | Array of per-page item arrays. `--template` + `--slurp` exits 2. |
+| `--jq` + `--paginate` | jq receives the merged array; `--jq` + `--slurp` exits 2. |
+| `--include` + non-paginated GET/POST | Status line/headers + body; `--include --silent` header block only. |
+| `--include` + `--json`/`--template`/`--jq`/`--paginate`/`--cache` | Exits 2 before any request. |
+| `--silent` + output filters | Plain `--silent` prints nothing; with `--include` headers only; `--silent --jq/--template` exits 2; `--silent --json/paginate` still validates and fetches but prints nothing. |
+| `--cache` + `--include`/`--paginate`/`--slurp` | Exits 2 before any request; `--no-cache` disables caching. Cache hits run the same `--jq`/`--json`/`--template`/raw conversion as network responses. |
+
+```sh
+# Existing scripts keep working
+ifg api users/me --jq '.username' --jq-raw
+ifg api repos/alice/demo/issues -f state=open --paginate
+ifg api repos/alice/demo/issues -X POST -f title='Crash on start' -f body='steps'
+
+# New: placeholders, headers, include/silent
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api 'repos/{owner}/{repo}/issues' -X POST -F title=Example -F body=@main.rs
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F title=Example -F body=@-
+ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
+IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
+ifg api repos/explore --cache 30m --no-cache   # force network, skip cache reads/writes
+```
+
+Unsupported server behavior: `--paginate` exits 1 with an unsupported-shape message (and no partial stdout) when the response is neither a JSON array, `data`+`pagination.has_next`, nor `items`+`next_cursor`; search `results`/`total` envelopes belong to `ifg search`. A server that ignores `cursor`/`page` repeats pages until the duplicate-cursor/empty-page stop or the 200-page cap, which is reported instead of looping. Caching is local and needs no server support; routes that require authentication or forbid caching always bypass it, and HTTP errors keep the normal exit codes (401/403 → 4, 404 → 8, others → 1).
+
 `ifg status --json` returns an aggregate object: `repository` is `OWNER/NAME`, `branch` is the current branch, `pull` is the matching PR's raw object (`null` when there is none), `runs` is an array of the raw objects of up to the last 5 pipeline runs for the branch, and `scanned_runs` is how many runs this check examined (at most the last 500). `--template` can read the same object, e.g. `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`. Both short branch names and the `refs/heads/` form match; a same-named `refs/tags/` does not count.
 
 `ifg release create --json` and `--template` both support attaching assets; when assets are given, the result object's `assets` array contains the raw fields of the assets uploaded in this run. Progress goes to stderr; stdout prints the result once, after everything succeeded. If an upload fails, the command returns nonzero, stderr keeps the created Release's number, and the Release and already-uploaded assets are not deleted automatically.
 
 **Issues and releases (workflow operations).** `issue lock` limits new comments to users with write access to the repository; `pin`/`unpin`, `lock`/`unlock`, `transfer` and `develop` require write access. `issue transfer` resolves `OWNER/REPO` or `REPO` under the same owner, requires write access on both repositories, assigns a new number in the target, and keeps the old number redirecting there (`original_repo_id`/`original_number` record the origin). It refuses with 409 `ISSUE_TRANSFER_BLOCKED` instead of dropping data when the issue is on a board card, referenced by a collaboration task, has a linked development branch, or carries a label/milestone the target repository does not have; same-name labels and milestones are remapped and comments, reactions, assignees, time entries and attachments (including comment attachments) follow the issue. `issue develop` creates a branch from `--base` (default: repository default branch) with the default name `issue-<number>-<slug>`, links it, and fails if the branch exists; `--list` prints linked branches. `release delete-asset` matches the filename exactly within the release named by the tag: zero matches is not found, more than one is refused as ambiguous, and only the matched asset is deleted. `release create --generate-notes` previews deterministic notes (sorted by commit time then SHA) before creating: the range is `--notes-start-tag..target` or the latest published non-draft release..target; a first release lists all reachable commits and no new commits yields an explicit "No changes since …" body. `-n`/`--notes-file` text is prepended to generated notes, `--notes-start-tag` requires `--generate-notes`, `--verify-tag` aborts with exit 8 before notes or writes when the tag is absent, and `--draft`/`--prerelease` combine with all of the above. Older servers missing these routes are reported explicitly (exit 8 on HTTP 404) with an upgrade hint. All of these commands support `--json`/`--template`; `issue transfer` and `release delete-asset` ask for confirmation unless `--yes` and refuse under `--no-input` without `--yes`.
 
+**Repository boards.** `ifg board` (and its `ifg project` alias) manages the repository-scoped Kanban boards of the existing board model: `list`, `view`, `create`, `edit`, `delete`, `column list/create/edit/delete`, and `card list/add/edit/move/reorder/delete`. Organization-level Projects, custom fields and cross-repository boards are not supported yet. Board, column and card selectors accept a numeric id or an exact name (note text for cards); an ambiguous name fails with exit code 2 and lists the candidate ids, so writes never guess. Positions are 0-based and match the web board: `--position` omitted appends to the target column, and `reorder` takes every card of the column exactly once in the desired order. `--issue NUMBER` resolves that issue number inside the target repository through the existing issue endpoint and sends its database id (never the number); `card edit` omits the link field when no issue option is given, sends JSON `null` for `--clear-issue`, and relinks with `--issue`. Deleting a board or column prints the affected cards to stderr and asks for confirmation (`--yes` skips it; `--no-input` without `--yes` fails with exit 2 before any write). Structured output preserves server fields for reads and writes, while deletes return a small object (`deleted`, `id`, and `columns_deleted`/`cards_deleted` when relevant; an interactive cancellation prints `deleted: false`). The board routes do not support `--idempotency-key`, so the flag is refused before any request.
+
 CI cancel, retry and approve, CI artifacts/download/delete, secrets, variables, caches, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
 
-The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
+The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `extension install/exec/remove/create/upgrade` (`extension list` does support them), `version` and `completions`, as well as commands using `--web`.
 
 `pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server. The pinned baseline also supports recovery from fork PR mirrors.
 
@@ -254,6 +316,8 @@ Shell completions:
 ifg completions zsh  > ~/.zfunc/_ifg      # or bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
+
+Code search uses the default branch index unless you specify `--ref`. An explicit ref uses a case-insensitive literal line search of its Git tree without rewriting the index. It rejects trees above 10,000 entries or over 32 MiB of selected files. Both modes apply path, filename and language filters before paging.
 
 ### Daily workflows (development build)
 
@@ -344,7 +408,7 @@ If the PAT lacks the `user` scope, ifg verifies authenticated `repo:read` access
 
 Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-line flag wins over the environment variable), and ifg will never wait for human input. Everywhere a person would be asked a question, it exits at once with a usage error (exit code 2) and names the flag to use instead:
 
-- Destructive commands (`repo delete`, `ci artifact delete`, `secret delete`, `variable delete`, `cache delete`, `repo rename`, `repo archive`, `repo unarchive`, `repo collaborators remove`, `wiki delete`, `release delete`, `release delete-asset`, `issue transfer`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and change nothing.
+- Destructive commands (`repo delete`, `ci artifact delete`, `secret delete`, `variable delete`, `cache delete`, `repo rename`, `repo archive`, `repo unarchive`, `repo collaborators remove`, `wiki delete`, `release delete`, `release delete-asset`, `issue transfer`, `label delete`, `milestone delete`, `branch delete`, `board delete`, `board column delete`, `board card delete`, `project delete`, `project column delete`, `project card delete`; `branch delete` with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and change nothing.
 - `auth login` no longer reads the no-echo prompt or implicit stdin; use `auth login --with-token` and pipe the PAT in.
 - `issue create --editor` and `pr create --editor` do not start `$EDITOR`; use `-t`/`-b` (and `--body-file` for `issue create`) instead.
 - The pager is not started; output is printed directly.
@@ -402,6 +466,40 @@ ifg workflow run release --input target=staging --wait --timeout 600   # then fo
 ifg workflow disable release            # asks first; --yes for scripts
 ifg workflow enable release
 ```
+
+## Extensions
+
+`ifg extension` installs and runs `ifg-<name>` programs you chose to trust. The model follows `gh extension`: an extension is one executable that receives your arguments and returns its own exit status. ifg does not verify, sign or endorse an extension — installing one is the trust decision. Nothing is run at install time and no install hook is executed.
+
+```bash
+ifg extension create hello              # writes ./ifg-hello (nothing installed)
+ifg extension install ./ifg-hello       # copy a local program
+ifg hello one two                       # shorthand
+ifg extension exec hello -- one two     # the same program, always
+ifg extension list                      # --json for scripts
+ifg extension install OWNER/ifg-hello   # from an IronForge release
+ifg extension upgrade hello             # newest release (--tag to pin)
+ifg extension upgrade --all --dry-run   # report only
+ifg extension remove hello              # asks first; --yes for scripts
+```
+
+**Where extensions live.** `<config>/extensions/<name>/` holds `extension.toml` (`name`, `version`, `executable`, `source`, and for remote installs `origin` and `tag`) and the program. That directory is the only place ifg looks: a same-named program on `PATH` or in the current directory is never discovered. Two config directories (`IRONFORGE_CONFIG_DIR`) never see each other's extensions.
+
+**Resolution order.** `ifg NAME ARGS` runs, in order: a built-in command, a user alias, then an installed extension. A built-in name can never be installed as an extension, and an alias shadows an extension of the same name — `ifg extension exec NAME` always reaches the program. A misspelt name stays a usage error (exit 2); it never runs something else.
+
+**How a program is run.** Spawned directly, never through a shell, with every argument passed as its own value: spaces, Chinese text, a leading `-` and shell metacharacters arrive byte for byte, and quoting is never re-interpreted. Stdin, stdout and stderr are inherited, so streaming and prompts behave normally; the exit status becomes ifg's, so an extension that returns 7 makes `ifg` return 7. ifg prints nothing of its own around the program.
+
+**Trust boundary.** An extension is a third-party program running with your own local permissions. ifg injects no token, no `IRONFORGE_*` variable and no collaboration session key, so it has no more server access than any other process you start; a program that needs the API runs `ifg` itself. Anything already in your shell environment stays visible to it. Global flags before the name (`-R`, `--host`, `--json`, …) are ifg's and are not forwarded; everything from the name onward belongs to the program, including a later `--json`.
+
+**Local versus remote.** A local install copies only the selected file or the explicitly selected package directory and records `source = local`; there is no release to fetch, so `extension upgrade` reports that and stops. A remote install reads an IronForge release, picks exactly one asset for this machine, verifies the recorded SHA-256, and records `origin` and `tag` so it can be upgraded later.
+
+**Remote asset naming.** One asset must match: `ifg-<name>-<target>` (also `-<version>-<target>`, and a `.tar.gz` of the same), where `<target>` is a Rust target triple such as `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`. The triple is matched exactly, never as a substring. No matching asset exits 8; two matching assets is an error rather than a guess; an asset with no recorded digest, or one whose digest does not match, is refused. Every failure leaves the installed version runnable.
+
+**Atomic upgrades.** An install is staged in `extensions/.staging-*` and moved into place by a rename under a lock file, so an interrupted download, a failed checksum, or two concurrent upgrades cannot leave a half-installed version or a stale temporary directory. `.staging-*` and `.backup-*` directories are never listed or discovered.
+
+**A broken directory is visible, not run.** Metadata that does not parse, an `executable` that is not a plain file name inside the directory, a symlinked program, or a missing execute bit is listed with the reason in `error` and refused with exit 1 — it is never executed and never silently disappears from `extension list`.
+
+**Platform rules.** On Windows, `extension create hello` writes a Rust template. Build it with `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe` before installing it. Prebuilt extensions do not need Rust. On Windows the program must be a `.exe`; `.cmd`/`.bat` files cannot carry arguments through unchanged and are refused at install time. On Unix the program must have an execute bit. `schema`, `--help` and `completions` never execute an extension.
 ## Server-side commits and merge preflight
 
 `commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. The pinned baseline includes both endpoints. Older servers may return 404.

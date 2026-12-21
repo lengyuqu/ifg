@@ -151,7 +151,13 @@ ifg schema pr merge                                    # 命令树的 JSON 描�
 ifg mcp config --client claude-code                    # 打印 MCP 客户端配置（不含令牌，需自行导出 IRONFORGE_PAT）
 ifg mcp doctor                                         # 自检 MCP 服务能否在本机使用（服务端声明、二进制、IRONFORGE_PAT）；不运行服务
 ifg status                                             # 当前分支的 PR + 最近流水线
-ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki）
+ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki），旧形式不变
+ifg search issues "超时" --state open --label bug       # 按类型搜索，只带该类型支持的筛选；另有 repos / prs / wiki
+ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
+ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
+ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
+ifg search code "needle" --language rust               # 默认分支索引（需 -R 或在仓库内）
+ifg search code "needle" --ref topic --path src/       # 在指定 Git 树中按字面文本搜索
 ifg context repo                                       # AI 上下文：仓库摘要（--json 原样输出服务端对象）
 ifg context tree src --ref main                        # 文件树单页；带 --cursor 续页
 ifg context search "重试" --limit 10                    # 代码搜索（仅默认分支）
@@ -193,6 +199,13 @@ ifg issue pin 3 && ifg issue lock 3                     # 置顶；锁定评论
 ifg issue develop 3 --base main                         # 创建并关联开发分支（默认 issue-3-<slug>）
 ifg issue develop 3 --list                              # 列出已关联的开发分支
 ifg issue transfer 3 teammate/target --yes              # 转移到其他仓库（未加 --yes 会确认）
+ifg board list -R yourname/demo                         # 仓库看板
+ifg board view "Sprint 1" -R yourname/demo              # 看板列、卡片与关联 Issue
+ifg board card add "Sprint 1" "To Do" --issue 3 --note "修复登录"
+ifg board card edit "Sprint 1" 12 --clear-issue         # 解除 Issue 关联（JSON null）
+ifg board card move "Sprint 1" 12 --column Done --position 0
+ifg board card reorder "Sprint 1" Done 12 13            # 指定该列的完整新顺序
+ifg project list -R yourname/demo                       # ifg board 的兼容别名
 git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # git clone/push 免密
 ```
 
@@ -206,15 +219,64 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 `ifg api` 默认输出服务端原始字节，不追加换行，**不做**终端控制字符清洗（它的用途是管道给 jq 或重定向到文件）。显式使用 `--json` 或 `--template` 时会解析 JSON，非 JSON 响应返回非零，合法空响应按 `null` 处理；模板对数组逐项渲染。其余子命令会剥离 `ESC` 等控制序列，避免仓库里的正文劫持终端；直接查看不受信任的原始响应时请走 `--jq` 或 `| cat -v`。
 
+**原始 API 选项（`ifg api`）。** 原脚本保持可用：默认方法仍是 GET，`-f/--field` 的值仍为字符串，`--input` 的 JSON 正文规则不变，默认仍原样输出响应字节。新增选项均为显式启用：
+
+| 选项 | 兼容性与行为 |
+| --- | --- |
+| `<path>` | 相对 `/api/v1/`；容忍前导 `/` 与 `api/v1/` 前缀。`{owner}`、`{repo}`、`{branch}` 从 `-R`/当前检出解析，并按路径段百分号编码（含 `/` 的分支保持单段 `%2F`）。父目录段、协议 URL、反斜杠与片段在发请求前以退出码 2 拒绝。 |
+| `-X/--method` | 默认 GET；加字段**不会**自动切到 POST，需显式传 `-X POST`/`PATCH` 等。 |
+| `-f/--field KEY=VALUE` | 可重复的字符串字段；GET 追加查询参数，其他方法生成字符串 JSON 对象。重复键会被拒绝。 |
+| `-F/--typed-field KEY=VALUE` | 字面量 `true`/`false`/`null` 与十进制 i64 整数转换类型，其余保持字符串；`@file` 与 `@-`（stdin）按字符串读取文件/文本内容。用 `key[sub]=value` 嵌套对象，用重复 `key[]=value` 建数组（空 `key[]` 生成 `[]`）。GET 只接受标量字段并转为查询文本（`null` 发送 `null`），嵌套容器在请求前拒绝。重复键/类型冲突以及多处读取 stdin（`--input -` 或多个 `@-`）在读取 stdin 和发请求前以退出码 2 拒绝。 |
+| `--input FILE` | 保持原规则：仅非 GET，不能与 `-f`/`-F` 同用；JSON 正文；`-` 读 stdin。`-H 'Content-Type: …'` 可覆盖默认 `application/json`。 |
+| `-H/--header NAME: VALUE` | 可重复的请求头。认证/会话、`Host`、分帧和 `Idempotency-Key` 头保留给 ifg，传入会以退出码 2 拒绝。请求头值与正文不写入日志，错误不回显请求头值。 |
+| `-i/--include` | 输出 HTTP 状态行、响应头和空行，再接原始正文；与 `--silent` 同用只输出状态行和响应头。不能与 `--json`、`--template`、`--jq`、`--paginate`、`--slurp` 或生效的 `--cache` 同用。 |
+| `--silent` | 不输出正文（`--include` 时也不输出正文）；不带 `--include` 时 stdout 为空。不能与 `--jq`、`--template` 同用；与 `--json`、分页、缓存同用时仍执行但不输出。 |
+| `--paginate` | 仅 GET；保留 `data`+`pagination.has_next` 的数组合并行为，支持纯单页数组，以及显式 `items`+`next_cursor` 游标分页。空页或重复游标会向 stderr 告警并停止，不会死循环；超过 200 页报错；中途某页失败返回非零且 stdout 不输出半成品。不会把任意 JSON（包括搜索 `results`/`total` 包络）猜成下一页。 |
+| `--slurp` | 需与 `--paginate` 同用；输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。不能与 `--jq`、`--template`、`--include` 或生效的 `--cache` 同用。 |
+| `--jq/--jq-raw` | 仅 GET；`--paginate` 时接收合并后的数组；`--slurp` 拒绝；不能与 `--silent`、`--template`、`--include` 同用。 |
+| `--cache DURATION`、`--no-cache` | 显式启用本地缓存，位于配置目录下，只缓存无凭据的匿名公开 GET 200 成功响应（未配置且未发送令牌）。支持 `30s`、`60m`、`1h`、`7d`、`250ms` 及 `1h30m`。携带凭据（包括令牌或 API 密钥查询参数）、`Cookie`、非表示类的自定义头，或响应带 `Set-Cookie`、`Cache-Control: no-store/private/no-cache/max-age=0`、`Pragma: no-cache`、未跟踪的 `Vary` 时直接绕过。缓存键包含实例、路径、规范化查询、`Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` 以及服务端在 `Vary` 中声明的 CORS 预检头，以及配置目录；单条上限 4 MiB、总上限 16 MiB，原子写入并清理过期条目。`--no-cache` 跳过读写并覆盖 `--cache`。缓存不改变写请求的重试与幂等规则。 |
+
+输出与分页兼容矩阵：
+
+| 组合 | 结果 |
+| --- | --- |
+| `--json` / `--template` + `--paginate` | 仍为合并后的项数组 / 对合并后的每项应用模板。 |
+| `--json` + `--paginate --slurp` | 按页分组的数组。`--template` + `--slurp` 以退出码 2 拒绝。 |
+| `--jq` + `--paginate` | jq 接收合并数组；`--jq` + `--slurp` 退出码 2。 |
+| `--include` + 非分页 GET/POST | 状态行/响应头 + 正文；`--include --silent` 只输出响应头块。 |
+| `--include` + `--json`/`--template`/`--jq`/`--paginate`/`--cache` | 发请求前退出码 2。 |
+| `--silent` + 输出选项 | 普通 `--silent` 不输出；与 `--include` 只输出响应头；`--silent --jq/--template` 退出码 2；`--silent --json/--paginate` 仍校验并请求但不输出。 |
+| `--cache` + `--include`/`--paginate`/`--slurp` | 发请求前退出码 2；`--no-cache` 关闭缓存。缓存命中也执行与网络响应相同的 `--jq`/`--json`/`--template`/原始输出转换。 |
+
+```sh
+# 旧脚本保持可用
+ifg api users/me --jq '.username' --jq-raw
+ifg api repos/alice/demo/issues -f state=open --paginate
+ifg api repos/alice/demo/issues -X POST -f title='启动崩溃' -f body='复现步骤'
+
+# 新功能：占位符、请求头、include/silent
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api 'repos/{owner}/{repo}/issues' -X POST -F title=Example -F body=@main.rs
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F title=Example -F body=@-
+ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
+IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
+ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走网络
+```
+
+不支持的服务端行为：响应既不是 JSON 数组、`data`+`pagination.has_next`，也不是 `items`+`next_cursor` 时，`--paginate` 返回退出码 1 并给出不支持的分页形状，stdout 不输出半成品；搜索 `results`/`total` 包络归属 `ifg search`。服务端忽略 `cursor`/`page` 时会反复返回同一页，直到重复游标/空页停止条件或 200 页上限触发，ifg 会停止并告警而不是死循环。缓存完全在本地生效，不需要服务端支持；需要认证或禁止缓存的路由总是绕过，HTTP 错误保持既有退出码（401/403 → 4，404 → 8，其余 → 1）。
+
 `ifg status --json` 返回聚合对象：`repository` 为 `OWNER/NAME`，`branch` 为当前分支，`pull` 为匹配的 PR 原始对象（没有时为 `null`），`runs` 为最近最多 5 条分支流水线的原始对象数组，`scanned_runs` 为本次检查的流水线条数（最多扫描最近 500 条）。`--template` 可读取同一对象，例如 `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`。短分支名和 `refs/heads/` 格式都会匹配，同名 `refs/tags/` 不会计入。
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
 
 **Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
 
+**仓库看板。** `ifg board`（以及兼容别名 `ifg project`）管理现有看板模型中仓库级看板：`list`、`view`、`create`、`edit`、`delete`、`column list/create/edit/delete` 和 `card list/add/edit/move/reorder/delete`。暂不支持组织级 Projects、自定义字段与跨仓库看板。看板、列、卡片选择器接受数字 ID 或精确名称（卡片为备注文本）；同名歧义时以退出码 2 失败并列出候选 ID，写操作不会猜测目标。位置从 0 开始并与网页一致：省略 `--position` 时追加到目标列末尾，`reorder` 需要恰好列出该列全部卡片一次并按期望顺序提交。`--issue NUMBER` 通过现有 Issue 查询在目标仓库内把编号解析为数据库 ID 后再发送（不发送仓库内编号）；`card edit` 未传 Issue 选项时不发送该字段，`--clear-issue` 发送 JSON `null`，`--issue` 重新关联。删除看板或列会在 stderr 列出受影响的卡片并要求确认（`--yes` 可跳过；`--no-input` 且无 `--yes` 会在任何写入前以退出码 2 拒绝）。读取与写入的结构化输出保留服务端字段，删除返回小对象（`deleted`、`id`，以及适用的 `columns_deleted`/`cards_deleted`；交互取消时输出 `deleted: false`）。看板路由不支持 `--idempotency-key`，该参数会在发请求前被拒绝。
+
 CI 的取消、重试和审批、CI 制品列表/下载/删除、Secret、Variable、缓存、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
-以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
+以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`extension install/exec/remove/create/upgrade`（`extension list` 支持）、`version` 和 `completions`，以及使用 `--web` 的命令。
 
 `pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端。当前基线支持通过镜像恢复 Fork PR。
 
@@ -254,6 +316,8 @@ ifg help pr        # 同一份长描述，不装 man 也能看
 ifg completions zsh  > ~/.zfunc/_ifg      # 或 bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
+
+代码搜索在未指定 `--ref` 时使用默认分支的全文索引。显式指定 `--ref` 时，逐行查找该 Git 树中的字面文本，忽略大小写，不改写索引。最多遍历 10,000 个条目，筛选后的文件总量上限为 32 MiB，超限会报错。两种模式均在分页前应用路径、文件名和语言筛选。
 
 ### 日常开发（开发版）
 
@@ -344,7 +408,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
+- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`、`board delete`、`board column delete`、`board card delete`、`project delete`、`project column delete`、`project card delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。
@@ -402,6 +466,40 @@ ifg workflow run release --input target=staging --wait --timeout 600   # 之后�
 ifg workflow disable release            # 会先询问；脚本里用 --yes
 ifg workflow enable release
 ```
+
+## 扩展
+
+`ifg extension` 安装并运行你自己信任的 `ifg-<name>` 程序，模型对齐 `gh extension`：一个扩展就是一个可执行文件，接收你给的参数并返回自己的退出码。ifg 不校验、不签名、也不背书任何扩展——安装即是你做出的信任决定。安装时不会运行任何东西，也不会执行安装钩子。
+
+```bash
+ifg extension create hello              # 生成 ./ifg-hello（不安装）
+ifg extension install ./ifg-hello       # 复制本地程序
+ifg hello one two                       # 简写
+ifg extension exec hello -- one two     # 同一个程序，始终可达
+ifg extension list                      # 脚本里加 --json
+ifg extension install OWNER/ifg-hello   # 从 IronForge Release 安装
+ifg extension upgrade hello             # 升级到最新 Release（--tag 固定版本）
+ifg extension upgrade --all --dry-run   # 只报告不安装
+ifg extension remove hello              # 会先询问；脚本里用 --yes
+```
+
+**存放位置。** `<配置目录>/extensions/<名称>/` 下是 `extension.toml`（`name`、`version`、`executable`、`source`，远端安装还有 `origin` 与 `tag`）和程序本身。ifg 只在这个目录里查找：`PATH` 上或当前目录里的同名程序永远不会被发现。两个配置目录（`IRONFORGE_CONFIG_DIR`）互不可见。
+
+**解析顺序。** `ifg 名称 参数…` 依次尝试：内置命令、用户别名、已安装扩展。内置命令名永远不能被装成扩展；同名别名会盖住扩展，此时 `ifg extension exec 名称` 始终能直达程序。拼错的名字仍然是用法错误（退出码 2），绝不会去执行别的东西。
+
+**如何运行。** 直接 spawn，不经过 shell，每个参数都是独立的值：空格、中文、前导短横线和 shell 元字符原样到达，不会被再次解释引号。标准输入输出与错误都继承，所以流式输出和交互提问照常工作；退出码成为 ifg 的退出码，扩展返回 7 时 `ifg` 也返回 7。ifg 不在程序前后打印自己的任何内容。
+
+**信任边界。** 扩展是以你本机权限运行的第三方程序。ifg 不注入令牌、不注入任何 `IRONFORGE_*` 变量，也不注入协作会话密钥，所以它拿不到比你启动的任何进程更多的服务端权限；需要调用 API 的程序自己去执行 `ifg`。你 shell 环境里本来就有的东西它照样能看见。名称之前的全局参数（`-R`、`--host`、`--json` 等）属于 ifg，不会转发；名称之后的一切都属于程序，包括后面出现的 `--json`。
+
+**本地与远端。** 本地安装只复制选中的文件或显式指定的包目录并记录 `source = local`，没有 Release 可取，`extension upgrade` 会说明原因后停下。远端安装读取 IronForge Release，为本机挑出唯一匹配的资产，校验服务端记录的 SHA-256，并记下 `origin` 与 `tag`，因此之后可以升级。
+
+**远端资产命名。** 必须恰好匹配一个资产：`ifg-<名称>-<target>`（也接受 `-<版本>-<target>`，以及同名的 `.tar.gz`），`<target>` 是 Rust 目标三元组，例如 `aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`。三元组按完整匹配，绝不做子串匹配。没有匹配资产返回退出码 8；匹配到两个则报错而不是猜一个；没有记录摘要、或摘要对不上的资产一律拒绝。任何失败都不会影响已安装版本。
+
+**原子升级。** 安装先落到 `extensions/.staging-*`，在锁文件保护下用 rename 移入正式位置，所以下载中断、校验失败或并发升级都不会留下装了一半的版本或残留临时目录。`.staging-*` 与 `.backup-*` 既不会被列出，也不会被发现。
+
+**坏目录可见但不会被执行。** 元数据解析失败、`executable` 不是目录内的纯文件名、程序是符号链接、或缺少执行位，都会在 `extension list` 里带着 `error` 原因列出，并以退出码 1 拒绝执行——既不会运行，也不会悄悄从列表里消失。
+
+**平台规则。** Windows 上 `extension create hello` 生成 Rust 源码，安装前执行 `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe`。预编译扩展无需安装 Rust。Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。当前基线已包含这些接口，旧服务端可能返回 404。

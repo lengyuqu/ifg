@@ -181,9 +181,13 @@ pub enum Command {
     /// Raw pass-through to the IronForge REST API (paths relative to /api/v1/)
     ///
     /// Long-tail endpoints (packages, secrets, runners) work
-    /// here until they get first-class commands. `-f key=value` sends a JSON
-    /// field, `--input file` sends a raw body, and `--paginate` merges the
-    /// `data` arrays of every page into one array (GET only).
+    /// here until they get first-class commands. `-f key=value` sends a string
+    /// field, `-F key=value` adds typed/nested values, `-H 'Name: value'` adds
+    /// headers, and `--input file` sends a raw JSON body. `{owner}`, `{repo}`
+    /// and `{branch}` in the path are resolved from the repository context.
+    /// `--paginate` merges page `data` arrays (or `items` cursor pages) and
+    /// `--slurp` keeps page boundaries; `--cache DURATION` opts in to a local
+    /// cache for anonymous public GETs.
     Api {
         #[command(flatten)]
         args: ApiArgs,
@@ -353,26 +357,81 @@ pub enum Command {
         #[command(subcommand)]
         command: MilestoneCommand,
     },
+    /// Manage repository boards, columns and cards (Kanban)
+    ///
+    /// Every command is repository-scoped: it reads and writes the boards of
+    /// the repository chosen with -R (or inferred from git). Organization
+    /// Projects, custom fields and cross-repository boards are not supported.
+    /// Board, column and card selectors accept the numeric id or an exact name
+    /// (a card's note text for cards); ambiguous names are refused with the
+    /// candidate ids instead of guessing. Positions are 0-based and match the
+    /// web board: 0 is the first slot and the number of cards in the target
+    /// column appends. `--issue NUMBER` refers to an issue number of this
+    /// repository, resolved to its database id before the card request.
+    /// `ifg project` is an alias for this command.
+    Board {
+        #[command(subcommand)]
+        command: BoardCommand,
+    },
+    /// Alias for `ifg board`: manage repository boards
+    ///
+    /// Kept for `gh project` habits. It behaves exactly like `ifg board` and
+    /// is repository-scoped; organization-level Projects, custom fields and
+    /// cross-repository boards are not supported.
+    Project {
+        #[command(subcommand)]
+        command: BoardCommand,
+    },
     /// Show the current branch's pull request and recent pipeline runs
     ///
     /// A one-screen answer to "where am I": the repository, the branch, the
     /// open PR whose head is this branch, and the last few pipeline runs for
     /// it. Must be run inside a git checkout.
     Status,
-    /// Search repositories, issues and wiki pages
+    /// Search repositories, issues, pull requests, wiki pages and code
     ///
-    /// `--type` narrows to repo/issue/wiki (default: all). The server
-    /// understands qualifiers such as `repo:owner/name` and `state:open` in
-    /// the query text.
+    /// Without a subcommand, `ifg search QUERY` keeps its original meaning:
+    /// repositories, issues and wiki pages in one table, narrowed by `--type`.
+    /// The subcommands add the per-type entry points and the types the combined
+    /// search deliberately leaves out (pull requests and code), each with the
+    /// filters that type actually supports.
+    ///
+    /// A query spelled like a subcommand is ambiguous: `ifg search code` means
+    /// "search code", so searching for the word `code` needs the `--` escape —
+    /// `ifg search -- code`, or `ifg search --type issues -- code` to keep the
+    /// old combined search. This is the same escape `gh search` uses for
+    /// queries that start with a hyphen.
     Search {
-        /// Query text (the server understands repo:/state: qualifiers)
-        query: String,
+        #[command(subcommand)]
+        command: Option<Box<SearchCommand>>,
+        /// Query text for the combined search (legacy form)
+        ///
+        /// The server understands qualifiers such as `repo:owner/name` and
+        /// `state:open` here. Use `--` before a query that is spelled like a
+        /// subcommand: `ifg search -- code`.
+        #[arg(value_name = "QUERY")]
+        query: Option<String>,
         /// all / repo / issue / wiki
         #[arg(long = "type", default_value = "all")]
         search_type: String,
         /// Stop after N hits (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Author filter: a username, or @me for yourself
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// Issue or pull request state: open / closed / merged
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// Sort key: created / updated / stars / forks / name
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// Sort direction: asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
     },
     /// Read AI-oriented project context: summary, tree, map, symbols, code search, PR
     ///
@@ -442,10 +501,289 @@ pub enum Command {
         #[arg(value_name = "COMMAND")]
         command_path: Vec<String>,
     },
+    /// Install and run `ifg-<name>` extensions of your own choosing
+    ///
+    /// An extension is a program you chose to trust; ifg does not verify,
+    /// sign or endorse one. Only a program inside `<config>/extensions/<name>/`
+    /// is ever run: it gets your arguments exactly as typed (never through a
+    /// shell), inherits the terminal, and its exit status becomes ifg's. No
+    /// token or session key is added to its environment.
+    ///
+    /// `ifg extension exec NAME -- ARGS` always runs the program. `ifg NAME
+    /// ARGS` does too, unless NAME is a built-in command or an alias, which
+    /// always win. Extensions cannot take over a built-in name.
+    ///
+    /// A local install copies a file you already have and cannot be upgraded.
+    /// A remote install (`OWNER/REPO`) reads an IronForge release, matches one
+    /// asset for this machine, verifies its SHA-256 and records the tag, so
+    /// `extension upgrade` can move it forward.
+    Extension {
+        #[command(subcommand)]
+        command: ExtensionCommand,
+    },
     /// Print a shell completion script (bash / zsh / fish / powershell)
     Completions {
         /// Target shell
         shell: clap_complete::Shell,
+    },
+}
+
+/// `ifg search <type>` — one entry point per result type.
+///
+/// Each variant carries only the filters that type understands, so
+/// `ifg search repos --label bug` is a usage error rather than a silently
+/// ignored flag. `--limit` is the page size the caller asked for; the command
+/// keeps fetching pages until it has that many hits or the result set ends.
+#[derive(Debug, Subcommand)]
+pub enum SearchCommand {
+    /// Search repositories
+    Repos {
+        /// Query text (qualifiers such as owner: are understood)
+        query: Option<String>,
+        /// Owner filter, a username or an organization name
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// public / private
+        #[arg(long, value_name = "VISIBILITY")]
+        visibility: Option<String>,
+        /// true / false
+        #[arg(long, value_name = "BOOL")]
+        archived: Option<String>,
+        /// created / updated / stars / forks / name
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter (YYYY-MM-DD, >=DATE, <DATE or A..B)
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search issues
+    Issues {
+        /// Query text
+        query: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// Assignee filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        assignee: Option<String>,
+        /// open / closed
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search pull requests
+    ///
+    /// A pull request and an issue can share a number, so `prs` searches only
+    /// pull requests: `--state merged` is a merged PR, `--state closed` is a
+    /// closed one that was never merged, and `--draft true` narrows to drafts.
+    Prs {
+        /// Query text
+        query: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// open / closed / merged
+        #[arg(long, value_name = "STATE")]
+        state: Option<String>,
+        /// Label a result must carry; repeat for several
+        #[arg(long, value_name = "LABEL")]
+        label: Vec<String>,
+        /// true / false
+        #[arg(long, value_name = "BOOL")]
+        draft: Option<String>,
+        /// Base branch
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
+        /// Head branch
+        #[arg(long, value_name = "BRANCH")]
+        head: Option<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Created-date filter
+        #[arg(long, value_name = "DATE")]
+        created: Option<String>,
+        /// Updated-date filter
+        #[arg(long, value_name = "DATE")]
+        updated: Option<String>,
+        /// Merged-date filter
+        #[arg(long, value_name = "DATE")]
+        merged: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search wiki pages
+    Wiki {
+        /// Query text
+        query: Option<String>,
+        /// Author filter: a username, or @me
+        #[arg(long, value_name = "USER")]
+        author: Option<String>,
+        /// created / updated
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Stop after N hits (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search code in one repository
+    ///
+    /// Use -R or a checkout. Without --ref this searches the default branch
+    /// index. An explicit --ref selects a bounded case-insensitive literal
+    /// search of that Git tree, without modifying the shared index.
+    Code {
+        /// Query text
+        query: String,
+        /// Branch, tag or commit SHA (default: the default branch)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Only files under this path
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// Language filter, e.g. rust
+        #[arg(long, value_name = "LANG")]
+        language: Option<String>,
+        /// File name filter
+        #[arg(long, value_name = "NAME")]
+        filename: Option<String>,
+        /// Stop after N hits (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Search commits in one repository
+    ///
+    /// Commit search walks one ref's history, so `-R` (or a git checkout) is
+    /// required. `--path` narrows to commits that changed a file or directory,
+    /// which uses git's own history simplification.
+    Commits {
+        /// Query text matched against the commit subject
+        query: Option<String>,
+        /// Branch, tag or commit SHA (default: the default branch)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Only commits touching this path
+        #[arg(long, value_name = "PATH")]
+        path: Option<String>,
+        /// Author filter: a name or email substring
+        #[arg(long, value_name = "AUTHOR")]
+        author: Option<String>,
+        /// created / updated (both are the author date)
+        #[arg(long, value_name = "KEY")]
+        sort: Option<String>,
+        /// asc / desc
+        #[arg(long, value_name = "DIR")]
+        order: Option<String>,
+        /// Stop after N hits (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+}
+#[derive(Debug, Subcommand)]
+pub enum ExtensionCommand {
+    /// List installed extensions
+    ///
+    /// A directory whose metadata cannot be read is still listed, with the
+    /// reason in `error`; it is never run until it is reinstalled.
+    List,
+    /// Install an extension from a local file or from OWNER/REPO
+    ///
+    /// A file installs only that program. Select a directory with extension.toml
+    /// to install a whole package. A standalone file must be executable and named `ifg-<name>` unless
+    /// `--name` is given. `OWNER/REPO` reads an IronForge release: exactly one
+    /// asset named `ifg-<name>-<target>` (optionally `-<version>-`, optionally
+    /// `.tar.gz`) must match this machine, and its recorded SHA-256 must match.
+    /// Nothing is run and no install hook is executed.
+    Install {
+        /// A file to copy, or OWNER/REPO to download a release from
+        #[arg(value_name = "PATH|OWNER/REPO")]
+        source: String,
+        /// Command name, when the file or repository does not suggest one
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Release tag to install (OWNER/REPO only; default: the newest release)
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Replace an extension that is already installed
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run an installed extension (the escape hatch when an alias shadows it)
+    ///
+    /// Everything after `--` is passed to the program unchanged.
+    Exec {
+        /// Installed extension name
+        name: String,
+        /// Arguments for the program, passed through unchanged
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Remove an installed extension
+    Remove {
+        /// Installed extension name
+        name: String,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Create a minimal extension in ./ifg-<name> (nothing is installed)
+    ///
+    /// Windows creates a Rust source template and prints the rustc build command.
+    Create {
+        /// Command name for the new extension
+        name: String,
+    },
+    /// Upgrade one extension, or every remote one with --all
+    ///
+    /// Only extensions installed from OWNER/REPO have a release to fetch. A
+    /// local install is skipped and reported. A failed download, a missing
+    /// asset, an ambiguous match or a bad checksum leaves the installed
+    /// version exactly as it was.
+    Upgrade {
+        /// Installed extension name
+        #[arg(conflicts_with = "all")]
+        name: Option<String>,
+        /// Upgrade every installed remote extension
+        #[arg(long)]
+        all: bool,
+        /// Release tag to upgrade to (default: the newest release)
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Only report what would change; download and install nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1307,24 +1645,63 @@ pub enum SshKeyCommand {
 #[derive(Debug, clap::Args)]
 pub struct ApiArgs {
     /// Path relative to /api/v1/, e.g. "users/me"
+    ///
+    /// `{owner}`, `{repo}` and `{branch}` are replaced with the selected
+    /// repository and current branch; each path segment is percent-encoded.
     pub path: String,
 
     /// HTTP method (default GET)
     #[arg(short = 'X', long, default_value = "GET")]
     pub method: String,
 
-    /// Add a field. With GET these become query parameters; with other
+    /// Add a string field. With GET these become query parameters; with other
     /// methods they form a JSON body of strings
     #[arg(short = 'f', long = "field", value_name = "KEY=VALUE")]
     pub fields: Vec<String>,
+
+    /// Add a typed field: booleans, integers, null, @file or @- (stdin),
+    /// nested objects (`key[sub]=value`) and arrays (`key[]=value`). With GET,
+    /// only scalar values become query text; nested containers are rejected
+    #[arg(short = 'F', long = "typed-field", value_name = "KEY=VALUE")]
+    pub typed_fields: Vec<String>,
 
     /// Read the JSON request body from a file ("-" for stdin)
     #[arg(long, value_name = "FILE")]
     pub input: Option<String>,
 
-    /// Follow pagination and merge all `data` arrays into one JSON array
+    /// Add a request header in NAME: VALUE format (repeatable). Headers ifg
+    /// manages itself (Authorization, session, Host, framing, Idempotency-Key)
+    /// are rejected
+    #[arg(short = 'H', long = "header", value_name = "NAME: VALUE")]
+    pub headers: Vec<String>,
+
+    /// Include the HTTP status line and response headers before the body
+    #[arg(short = 'i', long)]
+    pub include: bool,
+
+    /// Do not print the response body (with --include, only status and headers)
+    #[arg(long)]
+    pub silent: bool,
+
+    /// Follow pagination: page-number `data`/`pagination` responses, explicit
+    /// `items`/`next_cursor` responses, or one plain JSON array page
     #[arg(long)]
     pub paginate: bool,
+
+    /// With --paginate, print an array of per-page item arrays instead of one
+    /// merged array
+    #[arg(long)]
+    pub slurp: bool,
+
+    /// Opt in to the local HTTP cache for an anonymous public GET success
+    /// response (e.g. 60s, 30m, 1h); credentialed, cookie, custom-header and
+    /// server-prohibited responses bypass it
+    #[arg(long, value_name = "DURATION")]
+    pub cache: Option<String>,
+
+    /// Skip cache reads and writes (overrides --cache)
+    #[arg(long)]
+    pub no_cache: bool,
 
     /// Filter a GET response with the system jq executable
     #[arg(long, value_name = "EXPRESSION")]
@@ -2529,6 +2906,178 @@ pub enum MilestoneCommand {
     /// Delete a milestone (asks for confirmation unless --yes)
     Delete {
         title: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardCommand {
+    /// List boards in the repository
+    List,
+    /// Show a board with its columns, cards and linked issues
+    View {
+        /// Board id or exact board name
+        board: String,
+    },
+    /// Create a board (the server also creates To Do, In Progress and Done)
+    Create {
+        /// Board name
+        name: String,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Change a board's name or description
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// New board name
+        #[arg(long)]
+        name: Option<String>,
+        /// New description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Delete a board and its columns and cards (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Work with the columns of a board
+    Column {
+        #[command(subcommand)]
+        command: BoardColumnCommand,
+    },
+    /// Work with the cards of a board
+    Card {
+        #[command(subcommand)]
+        command: BoardCardCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardColumnCommand {
+    /// List a board's columns (derived from the board view)
+    List {
+        /// Board id or exact board name
+        board: String,
+    },
+    /// Add a column at the end of a board
+    Create {
+        /// Board id or exact board name
+        board: String,
+        /// Column name
+        name: String,
+        /// Color such as #6366f1
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Change a column's name or color
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// New column name
+        #[arg(long)]
+        name: Option<String>,
+        /// New color such as #6366f1
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Delete a column and the cards in it (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardCardCommand {
+    /// List cards of a board, optionally filtered to one column
+    List {
+        /// Board id or exact board name
+        board: String,
+        /// Only cards in this column (id or exact column name)
+        #[arg(long)]
+        column: Option<String>,
+    },
+    /// Add a note card, an issue card, or both to a column
+    Add {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Free-text note (omit for an issue-only card)
+        #[arg(long)]
+        note: Option<String>,
+        /// Issue number in this repository to link
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        issue: Option<i64>,
+    },
+    /// Change a card's note or linked issue
+    ///
+    /// Omitted options leave the field unchanged. `--issue` relinks the card
+    /// to that issue number of this repository; `--clear-issue` unlinks it
+    /// (sends JSON null). `--issue` and `--clear-issue` are mutually exclusive.
+    Edit {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// New note text
+        #[arg(long)]
+        note: Option<String>,
+        /// Link this repository's issue number (replaces any current link)
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_issue")]
+        issue: Option<i64>,
+        /// Remove the linked issue, leaving a note card
+        #[arg(long)]
+        clear_issue: bool,
+    },
+    /// Move a card to a column at a 0-based position
+    Move {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// Target column (id or exact column name)
+        #[arg(long)]
+        column: String,
+        /// 0-based index in the target column; defaults to appending
+        #[arg(long, value_parser = clap::value_parser!(i32).range(0..))]
+        position: Option<i32>,
+    },
+    /// Rewrite a column's order with every card currently in it
+    ///
+    /// Provide every card of the column exactly once, in the desired order
+    /// (card ids or exact note text). The whole new order is sent as one
+    /// reorder request; omitted, duplicate or unknown cards are refused.
+    Reorder {
+        /// Board id or exact board name
+        board: String,
+        /// Column id or exact column name
+        column: String,
+        /// Every card in the column, in the desired order
+        #[arg(required = true)]
+        cards: Vec<String>,
+    },
+    /// Delete a card (asks for confirmation)
+    Delete {
+        /// Board id or exact board name
+        board: String,
+        /// Card id or exact note text
+        card: String,
+        /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
     },

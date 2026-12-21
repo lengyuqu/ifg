@@ -4,7 +4,11 @@
 pub mod agent;
 pub mod ai_context;
 pub mod api;
+pub mod api_cache;
+pub mod api_ext;
+pub mod api_fields;
 pub mod auth;
+pub mod board;
 pub mod branch;
 pub mod cache;
 pub mod capabilities;
@@ -14,6 +18,9 @@ pub mod commit;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+pub mod extension;
+pub mod extension_asset;
+pub mod extension_exec;
 pub mod imports;
 pub mod issue;
 pub mod label;
@@ -134,6 +141,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "config list",
     "config get",
     "alias list",
+    "extension list",
     "pr view",
     "pr create",
     "pr merge",
@@ -180,6 +188,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "milestone list",
     "milestone create",
     "milestone edit",
+    "board",
+    "project",
 ];
 
 /// Whether the leaf or group at `path` (clap names, outermost first) accepts

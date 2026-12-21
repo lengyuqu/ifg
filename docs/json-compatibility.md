@@ -29,10 +29,12 @@
 | `notifications count` | 对象含非负整数 `unread_count`。 |
 | `agent list`、`agent create`、`agent view`、`agent edit`、`agent token list`、`draft list`、`draft create`、`draft extend`、`draft close`、`notifications prefs list`、`notifications prefs set` | 对应接口的响应，原样保留（`agent list`、`agent token list`、`draft list` 为数组，其余为对象；`prefs` 为含 `default_enabled` 与 `preferences` 的对象）。`agent token revoke` 的响应为 `null`（服务端 204）。 |
 | `agent token create` | 服务端响应去掉 `token`（密钥只写入 `--token-file`，不出现在任何输出里），并增加 `token_file`（写入路径）；其余字段原样保留。 |
-| `search` | 以首个响应对象为基础，`results` 替换为跨页合并并按 `--limit` 截断的数组；如果首个响应有 `total`，使用最后取得页面的 `total`（非数字时为 0）；其余首屏字段保留，因此 `page` 等元数据仍描述首屏。 |
+| `search`（旧形式与 `search repos/issues/prs/wiki`） | 以首个响应对象为基础，`results` 替换为跨页合并并按 `--limit` 截断的数组；如果首个响应有 `total`，使用最后取得页面的 `total`（非数字时为 0）；其余首屏字段保留，因此 `page` 等元数据仍描述首屏。每项含服务端字段 `result_type`（`repo`/`issue`/`pull`/`wiki`）、`id`、`title`，以及可选的 `excerpt`、`repo_owner`、`repo_name`、`state`、`number`。`search issues` 与 `search prs` 的 `result_type` 分别是 `issue` 与 `pull`，因此同编号的 Issue 与 PR 不会混淆。 |
+| `search commits` | 服务端仓库级提交搜索对象原样保留：`ref`、`commit_sha`、`commits`（每项含 `sha`、`message`、`author`、`author_email`、`date`、`parents`）、`total`、`limit`、`offset`、`truncated`。`truncated` 为真时 `total` 只是下界。 |
+| `search code` | 与 `context search` 相同：`/ai/repos/.../search/code` 的数组原样保留（每项含 `repo_id`、`file_path`、`file_name`、`language`、`snippet`）。 |
 | `doctor` | 检查结果数组，每项含字符串 `check`、`status`、`detail` 和字符串或 `null` 的 `hint`；检查集合可随环境或版本增加。 |
 | `mcp doctor` | 与 `doctor` 相同形状的检查结果数组（`check`、`status`、`detail`、`hint`）；检查项名称和数量可随版本增加。检查失败时可输出 JSON 并返回非零。 |
-| `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行。 |
+| `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组；`api --paginate --slurp --json` 输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。`--slurp` 与 `--jq`/`--template` 互斥；`--silent` 不写 stdout。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行；`--include` 在同一原始输出前加 HTTP 状态行、响应头与空行，且不能与 `--json`/`--template`/`--jq`/`--paginate`/`--slurp`/`--cache` 同用。`--jq` 只支持 GET，且优于 `--json`。缓存命中也遵循同一输出转换，缓存只影响是否发出网络请求。 |
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
 | `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
 | `repo fork` | 服务端创建的 fork 对象。`--remote` 成功添加本地 remote 后输出同一对象。 |
@@ -41,6 +43,8 @@
 | `repo sync --fork` | 服务端 fork sync 响应对象，原样保留（`source_repository`/`target_repository`、`branch`、`status`、`updated`、`source_sha`、`previous_sha`、`target_sha` 等）。`status` 为 `synced`、`up_to_date` 或 `ahead`；分叉历史或分支保护返回 409，已归档/无权限返回 403，不是 fork 返回 400。 |
 | `repo import` | `list` 返回任务数组，其余命令返回任务对象。省略来源令牌字段，并遮蔽含凭据的来源 URL。等待遇到 `partial` 或 `failed` 时输出终态任务，并返回非零。 |
 | `ssh-key`、`webhook`、`org team` | 读取和写入返回对应资源的数组或对象。Webhook 输出省略 `secret`。删除和移除成员成功时返回带资源标识和 `deleted` 或 `removed` 的对象。 |
+| `board …`、`project …` | `list` 返回服务端看板数组；`view` 返回服务端 `{board, columns}` 对象原样（含 `columns[].column`、`columns[].cards[]` 与每张卡片的 `issue`）；`column list` 返回 `view` 中 `columns` 数组原样；`card list` 返回按看板顺序拼接的 `columns[].cards` 数组（带 `--column` 时为该列的 `cards`），每项保留服务端卡片字段与 `issue`。`create`/`edit`/`column create`/`column edit`/`card add`/`card edit`/`card move` 返回相应写接口响应原样；`card reorder` 返回服务端 `{"status":"ok"}`。删除类命令（`delete`、`column delete`、`card delete`）成功时返回 `{"deleted":true,"id":<id>}`，看板/列删除另含 `columns_deleted`/`cards_deleted`；交互取消时返回 `{"deleted":false}` 且退出码为 0。受影响卡片的警告写入 stderr。 |
+| `extension list` | 已安装扩展的数组，每项含字符串 `name`、`path`，以及 `version`、`source`（`"local"`/`"remote"`）、`origin`、`tag`、`executable`（未安装对应信息时为 `null`）和 `error`（可用时为 `null`，否则为不可运行的原因字符串）。损坏的目录同样列出，不会静默消失。读取本地配置目录，不访问网络。 |
 | `schema` | 命令树描述对象，见下节。本地生成，不访问网络，不读取配置或令牌。 |
 
 ## `ifg schema` 文档
@@ -90,4 +94,4 @@
 
 ## 验证
 
-`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。
+`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`api_ext_headers.rs`、`api_ext_fields.rs`、`api_ext_paginate.rs`、`api_ext_cache.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。

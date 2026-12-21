@@ -18,9 +18,9 @@ repository = "https://github.com/lengyuqu/ifg"
 # The commit below is reported by its capability endpoint (not an OCI label).
 # Replacing this baseline requires a fresh snapshot and an e2e run.
 [workspace.metadata.ifg]
-ironforge_image_id = "sha256:a4983ac8d16ef4bf9b3d500274ef3c7607c433b245a1f78165d3521454ebef0f"
+ironforge_image_id = "sha256:c561a6d5efa79e9db20c9dbdf80eb7e2023fbf34eb405d00bfb927e028ef225d"
 ironforge_version = "0.5.3"
-ironforge_reported_commit = "dda32e3b52bf0ab44d62e543c5b454bf544dd089"
+ironforge_reported_commit = "9ca506d0993496ea4ab37814f3b5d0e05cabb176"
 
 [workspace.dependencies]
 ifg-client = { path = "crates/ifg-client" }
@@ -57,6 +57,9 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 rpassword = "7"
 sha2 = "0.10"
+# Extension assets ship as .tar.gz; unpack in-process, never via a shell.
+flate2 = "1"
+tar = "0.4"
 
 # Testing
 assert_cmd = "2"

@@ -46,6 +46,9 @@ pub struct Client {
     http: reqwest::Client,
     /// Session credentials must never be forwarded across redirects.
     collab_http: reqwest::Client,
+    /// Extended `ifg api` requests: same-origin redirects only, so credentials
+    /// are never forwarded to another instance.
+    api_http: reqwest::Client,
     /// Asset downloads: no total limit, `timeout` as a per-read idle limit.
     transfer_http: reqwest::Client,
     token: Option<Secret>,
@@ -219,6 +222,22 @@ impl ClientBuilder {
             .connect_timeout(connect_timeout)
             .build()
             .map_err(Error::Transport)?;
+        let origin = base.origin();
+        let api_http = reqwest::Client::builder()
+            .user_agent(user_agent.clone())
+            .connect_timeout(connect_timeout)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 10 {
+                    return attempt.error("too many redirects");
+                }
+                if attempt.url().origin() == origin {
+                    attempt.follow()
+                } else {
+                    attempt.error("refusing to follow a redirect to another origin")
+                }
+            }))
+            .build()
+            .map_err(Error::Transport)?;
         // reqwest's read timeout resets on every body chunk, so a slow but
         // moving download never trips it. It is not used for uploads: there
         // it would bound the whole request phase like a total timeout.
@@ -232,6 +251,7 @@ impl ClientBuilder {
             base,
             http,
             collab_http,
+            api_http,
             transfer_http,
             token: self.token,
             retry: self.retry,
@@ -291,6 +311,34 @@ pub(crate) fn join_path(base: &url::Url, path: &str) -> Result<url::Url, Error> 
 }
 
 impl Client {
+    pub(crate) fn base(&self) -> &url::Url {
+        &self.base
+    }
+
+    pub(crate) fn api_http(&self) -> &reqwest::Client {
+        &self.api_http
+    }
+
+    pub(crate) fn token_option(&self) -> Option<&Secret> {
+        self.token.as_ref()
+    }
+
+    pub(crate) fn request_timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    pub(crate) fn max_retries(&self) -> u32 {
+        self.retry.max_retries
+    }
+
+    pub(crate) fn retry_delay(&self, attempt: u32, retry_after: Option<&HeaderValue>) -> Duration {
+        self.retry.delay(attempt, retry_after)
+    }
+
+    pub(crate) fn idempotency_for(&self, method: &reqwest::Method) -> Option<&IdempotencyKey> {
+        self.idempotency_key.as_ref().filter(|_| is_write(method))
+    }
+
     /// First-party OAuth device flow. Never attach credentials, follow redirects,
     /// log form data or include a response snippet in a decode error.
     pub async fn device_grant(&self, device: Option<&str>) -> Result<Value, Error> {
@@ -647,13 +695,13 @@ impl Client {
     }
 }
 
-fn is_retryable(status: reqwest::StatusCode) -> bool {
+pub(crate) fn is_retryable(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 429 | 502 | 503 | 504)
 }
 
 /// Retry rule for a keyed write: any server error and rate limiting. The key
 /// makes the repeat safe whichever status the first attempt produced.
-fn is_retryable_write(status: reqwest::StatusCode) -> bool {
+pub(crate) fn is_retryable_write(status: reqwest::StatusCode) -> bool {
     status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS
 }
 

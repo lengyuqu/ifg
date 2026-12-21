@@ -1,7 +1,14 @@
-//! Global search (`GET /search`).
+//! Search: the global endpoint and the repository-scoped ones.
 //!
-//! One endpoint covers repositories, issues and wiki pages; the result items
-//! are uniform (`SearchResult`), so the CLI can render a single table.
+//! Two shapes exist. `GET /search` answers repositories, issues, pull requests
+//! and wiki pages in one uniform envelope (`SearchResult`), which is what the
+//! combined CLI table renders. `GET /repos/{owner}/{name}/search/commits` is
+//! repository-scoped and answers its own page shape, because a commit has
+//! fields the global envelope has no room for.
+//!
+//! Both return the server's JSON unchanged under `*_raw`: the CLI's `--json`
+//! prints server field names so `jq` expressions from the API docs work, and a
+//! hand-written DTO would drop fields it does not know about (D4/D5).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +19,7 @@ use crate::http::Client;
 /// One search hit.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SearchHit {
-    /// `repo` / `issue` / `wiki`
+    /// `repo` / `issue` / `pull` / `wiki`
     pub result_type: String,
     pub id: i64,
     pub title: String,
@@ -50,7 +57,129 @@ pub struct SearchPage {
     pub per_page: u64,
 }
 
-/// Accessor for the global search endpoint.
+/// Everything one search request filters on.
+///
+/// Every field is optional; unset fields are left out of the request so the
+/// server's defaults apply. The qualifiers a caller types in the query text
+/// (`repo:`, `state:`, …) are parsed server-side; these are the explicit
+/// spellings of the same filters, which a script can pin without building a
+/// query string.
+#[derive(Debug, Clone, Default)]
+pub struct SearchQuery {
+    /// Free text plus optional qualifiers.
+    pub q: String,
+    /// `all` / `repos` / `issues` / `prs` / `wiki`.
+    pub kind: Option<String>,
+    /// Repository filter, `owner/name`.
+    pub repo: Option<String>,
+    /// Author filter: a username, or `@me` for the caller.
+    pub author: Option<String>,
+    /// Issue/PR state: `open`, `closed` or `merged`.
+    pub state: Option<String>,
+    /// Labels; a row must carry all of them.
+    pub label: Vec<String>,
+    /// Sort key.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`.
+    pub order: Option<String>,
+    /// Created-date filter.
+    pub created: Option<String>,
+    /// Updated-date filter.
+    pub updated: Option<String>,
+    /// Merged-date filter (pull requests only).
+    pub merged: Option<String>,
+    /// Draft state (pull requests only).
+    pub draft: Option<String>,
+    /// Base branch (pull requests only).
+    pub base: Option<String>,
+    /// Head branch (pull requests only).
+    pub head: Option<String>,
+    /// Visibility (repositories only).
+    pub visibility: Option<String>,
+    /// Archived state (repositories only).
+    pub archived: Option<String>,
+}
+
+impl SearchQuery {
+    /// The query string for one page, without the leading `?`.
+    pub fn to_query_string(&self, page: u64, per_page: u64) -> String {
+        let mut pairs: Vec<String> = Vec::new();
+        pairs.push(format!("q={}", urlencode(&self.q)));
+        pairs.push(format!("page={page}"));
+        pairs.push(format!("per_page={per_page}"));
+        for (key, value) in [
+            ("type", self.kind.as_deref()),
+            ("repo", self.repo.as_deref()),
+            ("author", self.author.as_deref()),
+            ("state", self.state.as_deref()),
+            ("sort", self.sort.as_deref()),
+            ("order", self.order.as_deref()),
+            ("created", self.created.as_deref()),
+            ("updated", self.updated.as_deref()),
+            ("merged", self.merged.as_deref()),
+            ("draft", self.draft.as_deref()),
+            ("base", self.base.as_deref()),
+            ("head", self.head.as_deref()),
+            ("visibility", self.visibility.as_deref()),
+            ("archived", self.archived.as_deref()),
+        ] {
+            if let Some(value) = value {
+                pairs.push(format!("{key}={}", urlencode(value)));
+            }
+        }
+        for label in &self.label {
+            pairs.push(format!("label={}", urlencode(label)));
+        }
+        pairs.join("&")
+    }
+}
+
+/// Query for `repos/{owner}/{name}/search/commits`.
+#[derive(Debug, Clone, Default)]
+pub struct CommitSearchQuery {
+    /// Free text plus qualifiers (`author:`, `created:`, `sort:`, `path:`).
+    pub q: String,
+    /// Branch, tag or commit SHA (default: the default branch).
+    pub git_ref: Option<String>,
+    /// Only commits touching this path.
+    pub path: Option<String>,
+    /// Author filter: name or email substring.
+    pub author: Option<String>,
+    /// Sort key: `created` or `updated`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`.
+    pub order: Option<String>,
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+impl CommitSearchQuery {
+    fn to_query_string(&self) -> String {
+        let mut pairs: Vec<String> = Vec::new();
+        if !self.q.is_empty() {
+            pairs.push(format!("q={}", urlencode(&self.q)));
+        }
+        for (key, value) in [
+            ("ref", self.git_ref.as_deref()),
+            ("path", self.path.as_deref()),
+            ("author", self.author.as_deref()),
+            ("sort", self.sort.as_deref()),
+            ("order", self.order.as_deref()),
+        ] {
+            if let Some(value) = value {
+                pairs.push(format!("{key}={}", urlencode(value)));
+            }
+        }
+        for (key, value) in [("limit", self.limit), ("offset", self.offset)] {
+            if let Some(value) = value {
+                pairs.push(format!("{key}={value}"));
+            }
+        }
+        pairs.join("&")
+    }
+}
+
+/// Accessor for the search endpoints.
 pub struct Search<'a> {
     client: &'a Client,
 }
@@ -63,7 +192,7 @@ impl Client {
 }
 
 impl Search<'_> {
-    /// `GET /search?q=&type=&page=&per_page=`.
+    /// `GET /search?q=&type=&page=&per_page=`, typed.
     pub async fn query(
         &self,
         query: &str,
@@ -100,6 +229,39 @@ impl Search<'_> {
             )
             .await
     }
+
+    /// One page of the global search with the full filter set.
+    pub async fn page(
+        &self,
+        query: &SearchQuery,
+        page: u64,
+        per_page: u64,
+    ) -> Result<Value, Error> {
+        let qs = query.to_query_string(page, per_page);
+        self.client
+            .send(crate::Method::GET, &format!("search?{qs}"), None)
+            .await
+    }
+
+    /// One page of a repository's commit search.
+    pub async fn commits(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CommitSearchQuery,
+    ) -> Result<Value, Error> {
+        let qs = query.to_query_string();
+        let path = if qs.is_empty() {
+            format!("repos/{}/{}/search/commits", seg(owner), seg(name))
+        } else {
+            format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
+        };
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+}
+
+fn seg(value: &str) -> String {
+    crate::path_segment(value)
 }
 
 /// Percent-encode everything but RFC 3986 unreserved characters.
@@ -129,5 +291,41 @@ mod tests {
             urlencode("平滑 重构"),
             "%E5%B9%B3%E6%BB%91+%E9%87%8D%E6%9E%84"
         );
+    }
+
+    #[test]
+    fn a_bare_query_only_sends_what_was_set() {
+        let query = SearchQuery {
+            q: "fix bug".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(query.to_query_string(1, 30), "q=fix+bug&page=1&per_page=30");
+    }
+
+    #[test]
+    fn filters_and_repeated_labels_are_sent() {
+        let query = SearchQuery {
+            q: "needle".to_string(),
+            kind: Some("issues".to_string()),
+            repo: Some("alice/demo".to_string()),
+            author: Some("@me".to_string()),
+            label: vec!["bug".to_string(), "good first issue".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            query.to_query_string(2, 50),
+            "q=needle&page=2&per_page=50&type=issues&repo=alice%2Fdemo&author=%40me&label=bug&label=good+first+issue"
+        );
+    }
+
+    #[test]
+    fn a_commit_query_omits_unset_fields() {
+        let query = CommitSearchQuery {
+            q: "fix".to_string(),
+            git_ref: Some("main".to_string()),
+            limit: Some(20),
+            ..Default::default()
+        };
+        assert_eq!(query.to_query_string(), "q=fix&ref=main&limit=20");
     }
 }

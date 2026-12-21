@@ -2,13 +2,15 @@
 .el .ds Aq '
 .TH ifg-search 1  "ifg-search 0.10.0"
 .SH NAME
-ifg\-search \- Search repositories, issues and wiki pages
+ifg\-search \- Search repositories, issues, pull requests, wiki pages and code
 .SH SYNOPSIS
-\fBifg search\fR [\fB\-\-type\fR] [\fB\-\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIQUERY\fR>
+\fBifg search\fR [\fB\-\-type\fR] [\fB\-\-limit\fR] [\fB\-\-author\fR] [\fB\-\-state\fR] [\fB\-\-label\fR] [\fB\-\-sort\fR] [\fB\-\-order\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIQUERY\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
-Search repositories, issues and wiki pages
+Search repositories, issues, pull requests, wiki pages and code
 .PP
-`\-\-type` narrows to repo/issue/wiki (default: all). The server understands qualifiers such as `repo:owner/name` and `state:open` in the query text.
+Without a subcommand, `ifg search QUERY` keeps its original meaning: repositories, issues and wiki pages in one table, narrowed by `\-\-type`. The subcommands add the per\-type entry points and the types the combined search deliberately leaves out (pull requests and code), each with the filters that type actually supports.
+.PP
+A query spelled like a subcommand is ambiguous: `ifg search code` means "search code", so searching for the word `code` needs the `\-\-` escape — `ifg search \-\- code`, or `ifg search \-\-type issues \-\- code` to keep the old combined search. This is the same escape `gh search` uses for queries that start with a hyphen.
 .SH OPTIONS
 .TP
 \fB\-\-type\fR \fI<SEARCH_TYPE>\fR [default: all]
@@ -17,13 +19,52 @@ all / repo / issue / wiki
 \fB\-\-limit\fR \fI<LIMIT>\fR
 Stop after N hits (default 30)
 .TP
+\fB\-\-author\fR \fI<USER>\fR
+Author filter: a username, or @me for yourself
+.TP
+\fB\-\-state\fR \fI<STATE>\fR
+Issue or pull request state: open / closed / merged
+.TP
+\fB\-\-label\fR \fI<LABEL>\fR
+Label a result must carry; repeat for several
+.TP
+\fB\-\-sort\fR \fI<KEY>\fR
+Sort key: created / updated / stars / forks / name
+.TP
+\fB\-\-order\fR \fI<DIR>\fR
+Sort direction: asc / desc
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 \fB\-V\fR, \fB\-\-version\fR
 Print version
 .TP
-<\fIQUERY\fR>
-Query text (the server understands repo:/state: qualifiers)
+[\fIQUERY\fR]
+Query text for the combined search (legacy form)
+
+The server understands qualifiers such as `repo:owner/name` and `state:open` here. Use `\-\-` before a query that is spelled like a subcommand: `ifg search \-\- code`.
+.SH SUBCOMMANDS
+.TP
+ifg\-search\-repos(1)
+Search repositories
+.TP
+ifg\-search\-issues(1)
+Search issues
+.TP
+ifg\-search\-prs(1)
+Search pull requests
+.TP
+ifg\-search\-wiki(1)
+Search wiki pages
+.TP
+ifg\-search\-code(1)
+Search code in one repository
+.TP
+ifg\-search\-commits(1)
+Search commits in one repository
+.TP
+ifg\-search\-help(1)
+Print this message or the help of the given subcommand(s)
 .SH VERSION
 v0.10.0

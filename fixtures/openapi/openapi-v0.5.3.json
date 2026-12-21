@@ -2015,7 +2015,43 @@
           {
             "name": "ref",
             "in": "query",
-            "description": "Only the default branch is indexed; any other ref is rejected with 400",
+            "description": "Indexed default branch, or a Git ref with source=git",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "index (default) or git for bounded literal search at a ref",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Exact file or directory prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "description": "Exact file name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "Language name",
             "required": false,
             "schema": {
               "type": "string"
@@ -23178,6 +23214,120 @@
         }
       }
     },
+    "/repos/{owner}/{name}/search/commits": {
+      "get": {
+        "tags": [
+          "Repository Content"
+        ],
+        "summary": "GET /api/v1/repos/{owner}/{name}/search/commits",
+        "operationId": "search_commits",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text matched against the commit subject, plus qualifiers (author:, created:, sort:, order:)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Branch, tag or commit SHA (default: the default branch)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Only commits touching this repository-relative path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Max rows (default 20, max 100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Rows to skip (default 0)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching commits, newest first unless sort says otherwise",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitSearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid qualifier or path",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Repository or ref not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/skills": {
       "get": {
         "tags": [
@@ -26189,11 +26339,119 @@
         "tags": [
           "Search"
         ],
-        "summary": "GET /api/v1/search?q=keyword&type=all|repos|issues|wiki&page=1&per_page=20",
+        "summary": "GET /api/v1/search?q=keyword&type=all|repos|issues|prs|wiki|code&page=1&per_page=20",
+        "description": "`q` accepts GitHub-style qualifiers: `repo:owner/name`, `author:name`\n(`@me` for the caller), `state:open|closed|merged`, `label:name`,\n`created:`/`updated:`/`merged:` date ranges, `sort:`/`order:`, and for code\n`language:`, `filename:` and `path:`.",
         "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Free text plus qualifiers such as repo:owner/name, state:open, label:bug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "all, repos, issues, prs, wiki or code (default all: repos, issues, wiki)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number, 1-based (default 1)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page (default 20, max 100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "description": "Repository filter, owner/name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "description": "Author filter: a username, or @me for the caller",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Issue/PR state: open, closed or merged",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Label filter; repeat for several",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: created, updated, stars, forks, name or path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "Sort direction: asc or desc",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or qualifier",
             "content": {
               "application/json": {
                 "schema": {}
@@ -28601,6 +28859,92 @@
           },
           "snippet": {
             "type": "string"
+          }
+        }
+      },
+      "CommitSearchHit": {
+        "type": "object",
+        "description": "One matching commit.",
+        "required": [
+          "sha",
+          "message",
+          "author",
+          "author_email",
+          "date",
+          "parents"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "author_email": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "Author date, RFC 3339."
+          },
+          "message": {
+            "type": "string",
+            "description": "First line of the commit message."
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sha": {
+            "type": "string"
+          }
+        }
+      },
+      "CommitSearchPage": {
+        "type": "object",
+        "description": "The commit search answer.",
+        "required": [
+          "ref",
+          "commit_sha",
+          "commits",
+          "total",
+          "limit",
+          "offset",
+          "truncated"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "The commit that ref points at."
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitSearchHit"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ref": {
+            "type": "string",
+            "description": "The ref the walk started from, as it was resolved."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Matches across the whole walk, not just this page.",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The walk hit [`MAX_WALK`] before the history ended, so `total` is a\nlower bound."
           }
         }
       },
@@ -32783,7 +33127,8 @@
               "integer",
               "null"
             ],
-            "format": "int64"
+            "format": "int64",
+            "description": "Omit to leave the linked issue unchanged; send `null` to unlink it; send\nan issue database id from this repository to link or re-link it."
           },
           "note": {
             "type": [

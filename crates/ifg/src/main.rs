@@ -10,6 +10,7 @@ mod cmd;
 mod config;
 mod context;
 mod error;
+mod extensions;
 mod git;
 mod input;
 mod keyring;
@@ -49,13 +50,18 @@ fn real_main() -> std::process::ExitCode {
     // `validate_output`; this is what `Cli::parse()` does internally, except
     // that a refusal goes through `parse_failure` instead of exiting here.
     let args = preprocess_args(std::env::args_os().collect());
+    // Resolution order for a word clap does not recognise, first match wins:
+    // a built-in command (clap itself), a user-defined alias, then an
+    // installed extension. An extension never shadows a built-in or an alias,
+    // and `ifg extension exec NAME` remains the way to reach a shadowed one.
     let matches = match Cli::command().try_get_matches_from(args) {
         Ok(matches) => matches,
         Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
-            let Some(args) = cmd::preferences::expand() else {
-                return parse_failure(error);
+            let Some(expanded) = cmd::preferences::expand() else {
+                // Not an alias: an installed extension, or nothing at all.
+                return run_extension_fallback(error);
             };
-            match Cli::command().try_get_matches_from(args) {
+            match Cli::command().try_get_matches_from(expanded) {
                 Ok(m) => m,
                 Err(e) => return parse_failure(e),
             }
@@ -156,6 +162,49 @@ fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     out
 }
 
+/// Run `ifg NAME ARGS...` when `NAME` is an installed extension.
+///
+/// This is the last step of resolution, after clap's built-ins and the user's
+/// aliases, so a misspelt command stays a usage error instead of running
+/// something. The word after the global flags is looked up in the extension
+/// store only; nothing on `PATH` is ever considered. If there is no installed
+/// extension by that name, the original clap error is reported unchanged.
+fn run_extension_fallback(error: clap::Error) -> std::process::ExitCode {
+    let Some((name, args)) = cmd::preferences::extension_invocation() else {
+        return parse_failure(error);
+    };
+    if !crate::extensions::is_installed(&name) {
+        return parse_failure(error);
+    }
+    // `--json` after the name belongs to the program, so only a flag before
+    // the command word asks ifg for its own error object.
+    let json = json_before_command();
+    let installed = match crate::extensions::load(&name) {
+        Ok(installed) => installed,
+        Err(error) => {
+            report_error(&error, json);
+            return std::process::ExitCode::from(error.exit_code() as u8);
+        }
+    };
+    let program = match crate::extensions::executable_path(&installed) {
+        Ok(program) => program,
+        Err(error) => {
+            report_error(&error, json);
+            return std::process::ExitCode::from(error.exit_code() as u8);
+        }
+    };
+    // The program owns the terminal from here: nothing of ours may be printed
+    // before or after it, so its own output and status pass through unchanged.
+    let _ = crate::output::finish();
+    match cmd::extension_exec::run_program(&program, &args) {
+        Ok(code) => std::process::ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Err(error) => {
+            report_error(&error, false);
+            std::process::ExitCode::from(error.exit_code() as u8)
+        }
+    }
+}
+
 /// A command line clap refused (or `--help`/`--version`). Output and exit
 /// code match `Cli::parse()`; under `--json` a failure also ends with the
 /// error object on stderr.
@@ -179,10 +228,27 @@ fn json_requested() -> bool {
         .any(|arg| arg == "--json")
 }
 
+/// Whether `--json` is one of ifg's own flags, i.e. it appears before the
+/// command word. Everything from that word onward belongs to the program, so
+/// `ifg hello --json` passes the flag to the extension instead of asking ifg
+/// for machine output.
+fn json_before_command() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .take_while(|arg| arg.to_str().is_none_or(|word| word.starts_with('-')))
+        .any(|arg| arg == "--json")
+}
+
 /// Print a failure for the user. The `ifg:` line and the optional `hint:`
 /// line are the human output; under `--json` the error object follows as the
 /// last stderr line.
 fn report_error(error: &error::AppError, json: bool) {
+    // A child process already reported its own failure; adding an `ifg:` line
+    // would put words in its mouth and break a caller that parses its stderr.
+    if matches!(error, error::AppError::Exit(_)) {
+        return;
+    }
     eprintln!("ifg: {error}");
     if let Some(hint) = error.hint() {
         eprintln!("hint: {hint}");
@@ -286,18 +352,51 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Release { command } => cmd::release::run(command, &cli).await,
         Command::Label { command } => cmd::label::run(command, &cli).await,
         Command::Milestone { command } => cmd::milestone::run(command, &cli).await,
+        Command::Board { command } => cmd::board::run(command, &cli).await,
+        Command::Project { command } => cmd::board::run(command, &cli).await,
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
         Command::Status => cmd::status::run(&cli).await,
         Command::Search {
+            command,
             query,
             search_type,
             limit,
-        } => cmd::search::run(&cli, query, search_type, *limit).await,
+            author,
+            state,
+            label,
+            sort,
+            order,
+        } => match (command, query) {
+            (Some(_), _) => cmd::search::run(command.as_deref(), &cli).await,
+            (None, Some(query)) => {
+                cmd::search::run_legacy(
+                    &cli,
+                    cmd::search::LegacySearch {
+                        query,
+                        search_type,
+                        limit: *limit,
+                        author: author.as_deref(),
+                        state: state.as_deref(),
+                        label,
+                        sort: sort.as_deref(),
+                        order: order.as_deref(),
+                    },
+                )
+                .await
+            }
+            // Clap reports a missing required argument; this is the belt to
+            // that braces, so a future edit cannot silently search for "".
+            (None, None) => Err(crate::error::AppError::Usage(
+                "ifg search needs a QUERY or a subcommand (repos, issues, prs, wiki, code, commits)"
+                    .to_string(),
+            )),
+        },
         Command::Context { command } => cmd::ai_context::run(command, &cli).await,
         Command::Agent { command } => cmd::agent::run(command, &cli).await,
         Command::Draft { command } => cmd::draft::run(command, &cli).await,
         Command::Notifications { command } => cmd::notifications::run(command, &cli).await,
         Command::Org { command } => cmd::org::run(command, &cli).await,
+        Command::Extension { command } => cmd::extension::run(command, &cli).await,
         Command::Version => cmd::version::run(&cli).await,
         Command::Capabilities { has } => cmd::capabilities::run(has.as_deref(), &cli).await,
         Command::Mcp { command } => cmd::mcp::run(command, &cli).await,

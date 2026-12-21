@@ -31,6 +31,12 @@ const WRITE: &[&str] = &[
     "config set",
     "alias set",
     "alias delete",
+    "extension install",
+    "extension upgrade",
+    "extension create",
+    // `exec` runs a third-party program the user installed, so it is not a
+    // read: what it does to local or remote state is up to that program.
+    "extension exec",
     "repo set-default",
     "repo sync",
     "auth logout",
@@ -95,6 +101,22 @@ const WRITE: &[&str] = &[
     "label edit",
     "milestone create",
     "milestone edit",
+    "board create",
+    "board edit",
+    "board column create",
+    "board column edit",
+    "board card add",
+    "board card edit",
+    "board card move",
+    "board card reorder",
+    "project create",
+    "project edit",
+    "project column create",
+    "project column edit",
+    "project card add",
+    "project card edit",
+    "project card move",
+    "project card reorder",
     "wiki create",
     "wiki edit",
     "org create",
@@ -136,6 +158,7 @@ const WRITE: &[&str] = &[
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
     "repo delete",
+    "extension remove",
     "branch delete",
     "ssh-key delete",
     "webhook delete",
@@ -154,6 +177,12 @@ const DESTRUCTIVE: &[&str] = &[
     "secret delete",
     "variable delete",
     "cache delete",
+    "board delete",
+    "board column delete",
+    "board card delete",
+    "project delete",
+    "project column delete",
+    "project card delete",
 ];
 
 /// Print the document for `command_path` (empty: every command) to stdout.
