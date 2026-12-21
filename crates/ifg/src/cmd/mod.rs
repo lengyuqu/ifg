@@ -4,6 +4,9 @@
 pub mod agent;
 pub mod ai_context;
 pub mod api;
+pub mod api_cache;
+pub mod api_ext;
+pub mod api_fields;
 pub mod auth;
 pub mod branch;
 pub mod cache;

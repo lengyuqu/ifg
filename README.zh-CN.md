@@ -206,6 +206,53 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 `ifg api` 默认输出服务端原始字节，不追加换行，**不做**终端控制字符清洗（它的用途是管道给 jq 或重定向到文件）。显式使用 `--json` 或 `--template` 时会解析 JSON，非 JSON 响应返回非零，合法空响应按 `null` 处理；模板对数组逐项渲染。其余子命令会剥离 `ESC` 等控制序列，避免仓库里的正文劫持终端；直接查看不受信任的原始响应时请走 `--jq` 或 `| cat -v`。
 
+**原始 API 选项（`ifg api`）。** 原脚本保持可用：默认方法仍是 GET，`-f/--field` 的值仍为字符串，`--input` 的 JSON 正文规则不变，默认仍原样输出响应字节。新增选项均为显式启用：
+
+| 选项 | 兼容性与行为 |
+| --- | --- |
+| `<path>` | 相对 `/api/v1/`；容忍前导 `/` 与 `api/v1/` 前缀。`{owner}`、`{repo}`、`{branch}` 从 `-R`/当前检出解析，并按路径段百分号编码（含 `/` 的分支保持单段 `%2F`）。父目录段、协议 URL、反斜杠与片段在发请求前以退出码 2 拒绝。 |
+| `-X/--method` | 默认 GET；加字段**不会**自动切到 POST，需显式传 `-X POST`/`PATCH` 等。 |
+| `-f/--field KEY=VALUE` | 可重复的字符串字段；GET 追加查询参数，其他方法生成字符串 JSON 对象。重复键会被拒绝。 |
+| `-F/--typed-field KEY=VALUE` | 字面量 `true`/`false`/`null` 与十进制 i64 整数转换类型，其余保持字符串；`@file` 与 `@-`（stdin）按字符串读取文件/文本内容。用 `key[sub]=value` 嵌套对象，用重复 `key[]=value` 建数组（空 `key[]` 生成 `[]`）。GET 只接受标量字段并转为查询文本（`null` 发送 `null`），嵌套容器在请求前拒绝。重复键/类型冲突以及多处读取 stdin（`--input -` 或多个 `@-`）在读取 stdin 和发请求前以退出码 2 拒绝。 |
+| `--input FILE` | 保持原规则：仅非 GET，不能与 `-f`/`-F` 同用；JSON 正文；`-` 读 stdin。`-H 'Content-Type: …'` 可覆盖默认 `application/json`。 |
+| `-H/--header NAME: VALUE` | 可重复的请求头。认证/会话、`Host`、分帧和 `Idempotency-Key` 头保留给 ifg，传入会以退出码 2 拒绝。请求头值与正文不写入日志，错误不回显请求头值。 |
+| `-i/--include` | 输出 HTTP 状态行、响应头和空行，再接原始正文；与 `--silent` 同用只输出状态行和响应头。不能与 `--json`、`--template`、`--jq`、`--paginate`、`--slurp` 或生效的 `--cache` 同用。 |
+| `--silent` | 不输出正文（`--include` 时也不输出正文）；不带 `--include` 时 stdout 为空。不能与 `--jq`、`--template` 同用；与 `--json`、分页、缓存同用时仍执行但不输出。 |
+| `--paginate` | 仅 GET；保留 `data`+`pagination.has_next` 的数组合并行为，支持纯单页数组，以及显式 `items`+`next_cursor` 游标分页。空页或重复游标会向 stderr 告警并停止，不会死循环；超过 200 页报错；中途某页失败返回非零且 stdout 不输出半成品。不会把任意 JSON（包括搜索 `results`/`total` 包络）猜成下一页。 |
+| `--slurp` | 需与 `--paginate` 同用；输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。不能与 `--jq`、`--template`、`--include` 或生效的 `--cache` 同用。 |
+| `--jq/--jq-raw` | 仅 GET；`--paginate` 时接收合并后的数组；`--slurp` 拒绝；不能与 `--silent`、`--template`、`--include` 同用。 |
+| `--cache DURATION`、`--no-cache` | 显式启用本地缓存，位于配置目录下，只缓存无凭据的匿名公开 GET 200 成功响应（未配置且未发送令牌）。支持 `30s`、`60m`、`1h`、`7d`、`250ms` 及 `1h30m`。携带凭据、`Cookie`、非表示类的自定义头，或响应带 `Set-Cookie`、`Cache-Control: no-store/private/no-cache/max-age=0`、`Pragma: no-cache`、未跟踪的 `Vary` 时直接绕过。缓存键包含实例、路径、规范化查询、`Accept`/`Accept-Language`/`Accept-Encoding`/`Origin` 以及服务端在 `Vary` 中声明的 CORS 预检头，以及配置目录；单条上限 4 MiB、总上限 16 MiB，原子写入并清理过期条目。`--no-cache` 跳过读写并覆盖 `--cache`。缓存不改变写请求的重试与幂等规则。 |
+
+输出与分页兼容矩阵：
+
+| 组合 | 结果 |
+| --- | --- |
+| `--json` / `--template` + `--paginate` | 仍为合并后的项数组 / 对合并后的每项应用模板。 |
+| `--json` + `--paginate --slurp` | 按页分组的数组。`--template` + `--slurp` 以退出码 2 拒绝。 |
+| `--jq` + `--paginate` | jq 接收合并数组；`--jq` + `--slurp` 退出码 2。 |
+| `--include` + 非分页 GET/POST | 状态行/响应头 + 正文；`--include --silent` 只输出响应头块。 |
+| `--include` + `--json`/`--template`/`--jq`/`--paginate`/`--cache` | 发请求前退出码 2。 |
+| `--silent` + 输出选项 | 普通 `--silent` 不输出；与 `--include` 只输出响应头；`--silent --jq/--template` 退出码 2；`--silent --json/--paginate` 仍校验并请求但不输出。 |
+| `--cache` + `--include`/`--paginate`/`--slurp` | 发请求前退出码 2；`--no-cache` 关闭缓存。缓存命中也执行与网络响应相同的 `--jq`/`--json`/`--template`/原始输出转换。 |
+
+```sh
+# 旧脚本保持可用
+ifg api users/me --jq '.username' --jq-raw
+ifg api search/issues -f q='repo:alice/demo is:open' --paginate
+ifg api repos/alice/demo/issues -X POST -f title='启动崩溃' -f body='复现步骤'
+
+# 新功能：占位符、请求头、include/silent
+ifg -R alice/demo api 'repos/{owner}/{repo}/branches/{branch}' -H 'Accept: application/json' -i
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F title='Typed' -F priority=2 -F draft=false -F 'labels[]=bug' -H 'X-Trace: 123'
+ifg -R alice/demo api repos/alice/demo/issues -X POST -F 'files[main.rs][content]=@main.rs'
+printf 'from stdin' | ifg -R alice/demo api repos/alice/demo/issues -X POST -F body=@-
+ifg -R alice/demo api repos/alice/demo/issues -f state=all --paginate --slurp
+IRONFORGE_URL=https://forge.example.com ifg api repos/explore --cache 30m
+ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走网络
+```
+
+不支持的服务端行为：响应既不是 JSON 数组、`data`+`pagination.has_next`，也不是 `items`+`next_cursor` 时，`--paginate` 返回退出码 1 并给出不支持的分页形状，stdout 不输出半成品；搜索 `results`/`total` 包络归属 `ifg search`。服务端忽略 `cursor`/`page` 时会反复返回同一页，直到重复游标/空页停止条件或 200 页上限触发，ifg 会停止并告警而不是死循环。缓存完全在本地生效，不需要服务端支持；需要认证或禁止缓存的路由总是绕过，HTTP 错误保持既有退出码（401/403 → 4，404 → 8，其余 → 1）。
+
 `ifg status --json` 返回聚合对象：`repository` 为 `OWNER/NAME`，`branch` 为当前分支，`pull` 为匹配的 PR 原始对象（没有时为 `null`），`runs` 为最近最多 5 条分支流水线的原始对象数组，`scanned_runs` 为本次检查的流水线条数（最多扫描最近 500 条）。`--template` 可读取同一对象，例如 `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`。短分支名和 `refs/heads/` 格式都会匹配，同名 `refs/tags/` 不会计入。
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。

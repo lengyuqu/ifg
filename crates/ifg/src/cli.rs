@@ -181,9 +181,13 @@ pub enum Command {
     /// Raw pass-through to the IronForge REST API (paths relative to /api/v1/)
     ///
     /// Long-tail endpoints (packages, secrets, runners) work
-    /// here until they get first-class commands. `-f key=value` sends a JSON
-    /// field, `--input file` sends a raw body, and `--paginate` merges the
-    /// `data` arrays of every page into one array (GET only).
+    /// here until they get first-class commands. `-f key=value` sends a string
+    /// field, `-F key=value` adds typed/nested values, `-H 'Name: value'` adds
+    /// headers, and `--input file` sends a raw JSON body. `{owner}`, `{repo}`
+    /// and `{branch}` in the path are resolved from the repository context.
+    /// `--paginate` merges page `data` arrays (or `items` cursor pages) and
+    /// `--slurp` keeps page boundaries; `--cache DURATION` opts in to a local
+    /// cache for anonymous public GETs.
     Api {
         #[command(flatten)]
         args: ApiArgs,
@@ -1307,24 +1311,63 @@ pub enum SshKeyCommand {
 #[derive(Debug, clap::Args)]
 pub struct ApiArgs {
     /// Path relative to /api/v1/, e.g. "users/me"
+    ///
+    /// `{owner}`, `{repo}` and `{branch}` are replaced with the selected
+    /// repository and current branch; each path segment is percent-encoded.
     pub path: String,
 
     /// HTTP method (default GET)
     #[arg(short = 'X', long, default_value = "GET")]
     pub method: String,
 
-    /// Add a field. With GET these become query parameters; with other
+    /// Add a string field. With GET these become query parameters; with other
     /// methods they form a JSON body of strings
     #[arg(short = 'f', long = "field", value_name = "KEY=VALUE")]
     pub fields: Vec<String>,
+
+    /// Add a typed field: booleans, integers, null, @file or @- (stdin),
+    /// nested objects (`key[sub]=value`) and arrays (`key[]=value`). With GET,
+    /// only scalar values become query text; nested containers are rejected
+    #[arg(short = 'F', long = "typed-field", value_name = "KEY=VALUE")]
+    pub typed_fields: Vec<String>,
 
     /// Read the JSON request body from a file ("-" for stdin)
     #[arg(long, value_name = "FILE")]
     pub input: Option<String>,
 
-    /// Follow pagination and merge all `data` arrays into one JSON array
+    /// Add a request header in NAME: VALUE format (repeatable). Headers ifg
+    /// manages itself (Authorization, session, Host, framing, Idempotency-Key)
+    /// are rejected
+    #[arg(short = 'H', long = "header", value_name = "NAME: VALUE")]
+    pub headers: Vec<String>,
+
+    /// Include the HTTP status line and response headers before the body
+    #[arg(short = 'i', long)]
+    pub include: bool,
+
+    /// Do not print the response body (with --include, only status and headers)
+    #[arg(long)]
+    pub silent: bool,
+
+    /// Follow pagination: page-number `data`/`pagination` responses, explicit
+    /// `items`/`next_cursor` responses, or one plain JSON array page
     #[arg(long)]
     pub paginate: bool,
+
+    /// With --paginate, print an array of per-page item arrays instead of one
+    /// merged array
+    #[arg(long)]
+    pub slurp: bool,
+
+    /// Opt in to the local HTTP cache for an anonymous public GET success
+    /// response (e.g. 60s, 30m, 1h); credentialed, cookie, custom-header and
+    /// server-prohibited responses bypass it
+    #[arg(long, value_name = "DURATION")]
+    pub cache: Option<String>,
+
+    /// Skip cache reads and writes (overrides --cache)
+    #[arg(long)]
+    pub no_cache: bool,
 
     /// Filter a GET response with the system jq executable
     #[arg(long, value_name = "EXPRESSION")]

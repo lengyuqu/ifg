@@ -8,6 +8,9 @@
 
 mod agents;
 mod ai;
+mod api;
+mod api_paginate;
+mod api_path;
 mod caches;
 mod ci;
 mod collab;
@@ -41,6 +44,9 @@ pub use ai::{
     Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
     TreeQuery,
 };
+pub use api::{is_reserved_request_header, ApiRequest, ApiResponse, RESERVED_REQUEST_HEADERS};
+pub use api_paginate::{paginate_api, ApiPagination, ApiPaginationError, MAX_API_PAGES};
+pub use api_path::{placeholder_needs, resolve_api_path, PathNeeds, PathPlaceholders};
 pub use caches::{CacheEntry as CiCacheEntry, Caches};
 pub use ci::{Artifact, Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
@@ -73,7 +79,9 @@ pub use releases::{
     UpdateReleaseOptions,
 };
 pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
+pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
+pub use reqwest::Version;
 pub use search::{Search, SearchHit, SearchPage};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};
