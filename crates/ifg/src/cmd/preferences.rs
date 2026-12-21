@@ -154,6 +154,37 @@ pub fn expand() -> Option<Vec<OsString>> {
     Some(args)
 }
 
+/// Split the command line into the extension name and the arguments that
+/// belong to it, when the first non-flag word is not a built-in command.
+///
+/// Global flags before the name are ifg's and are skipped, exactly as
+/// [`expand`] does; everything from the name onward is the program's argv and
+/// is never reinterpreted, so a value such as `--json` after the name reaches
+/// the program instead of changing ifg's own output. Returns `None` when there
+/// is no such word, or when the word names a built-in command.
+pub fn extension_invocation() -> Option<(String, Vec<OsString>)> {
+    let args = std::env::args_os().collect::<Vec<_>>();
+    let mut i = 1;
+    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
+        if !word.starts_with('-') {
+            break;
+        }
+        i += if matches!(
+            word,
+            "-R" | "--repo" | "--host" | "-q" | "--template" | "--idempotency-key"
+        ) {
+            2
+        } else {
+            1
+        };
+    }
+    let name = args.get(i)?.to_str()?.to_string();
+    if Cli::command().find_subcommand(&name).is_some() {
+        return None;
+    }
+    Some((name, args[i + 1..].to_vec()))
+}
+
 pub fn browse(
     cli: &Cli,
     issue: Option<i64>,

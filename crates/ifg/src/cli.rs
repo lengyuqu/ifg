@@ -504,6 +504,26 @@ pub enum Command {
         #[arg(value_name = "COMMAND")]
         command_path: Vec<String>,
     },
+    /// Install and run `ifg-<name>` extensions of your own choosing
+    ///
+    /// An extension is a program you chose to trust; ifg does not verify,
+    /// sign or endorse one. Only a program inside `<config>/extensions/<name>/`
+    /// is ever run: it gets your arguments exactly as typed (never through a
+    /// shell), inherits the terminal, and its exit status becomes ifg's. No
+    /// token or session key is added to its environment.
+    ///
+    /// `ifg extension exec NAME -- ARGS` always runs the program. `ifg NAME
+    /// ARGS` does too, unless NAME is a built-in command or an alias, which
+    /// always win. Extensions cannot take over a built-in name.
+    ///
+    /// A local install copies a file you already have and cannot be upgraded.
+    /// A remote install (`OWNER/REPO`) reads an IronForge release, matches one
+    /// asset for this machine, verifies its SHA-256 and records the tag, so
+    /// `extension upgrade` can move it forward.
+    Extension {
+        #[command(subcommand)]
+        command: ExtensionCommand,
+    },
     /// Print a shell completion script (bash / zsh / fish / powershell)
     Completions {
         /// Target shell
@@ -704,6 +724,80 @@ pub enum SearchCommand {
         limit: Option<u64>,
     },
 }
+#[derive(Debug, Subcommand)]
+pub enum ExtensionCommand {
+    /// List installed extensions
+    ///
+    /// A directory whose metadata cannot be read is still listed, with the
+    /// reason in `error`; it is never run until it is reinstalled.
+    List,
+    /// Install an extension from a local file or from OWNER/REPO
+    ///
+    /// A local path copies that program (and its directory) into the config
+    /// directory; the file must be executable and named `ifg-<name>` unless
+    /// `--name` is given. `OWNER/REPO` reads an IronForge release: exactly one
+    /// asset named `ifg-<name>-<target>` (optionally `-<version>-`, optionally
+    /// `.tar.gz`) must match this machine, and its recorded SHA-256 must match.
+    /// Nothing is run and no install hook is executed.
+    Install {
+        /// A file to copy, or OWNER/REPO to download a release from
+        #[arg(value_name = "PATH|OWNER/REPO")]
+        source: String,
+        /// Command name, when the file or repository does not suggest one
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Release tag to install (OWNER/REPO only; default: the newest release)
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Replace an extension that is already installed
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run an installed extension (the escape hatch when an alias shadows it)
+    ///
+    /// Everything after `--` is passed to the program unchanged.
+    Exec {
+        /// Installed extension name
+        name: String,
+        /// Arguments for the program, passed through unchanged
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Remove an installed extension
+    Remove {
+        /// Installed extension name
+        name: String,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Create a minimal extension in ./ifg-<name> (nothing is installed)
+    Create {
+        /// Command name for the new extension
+        name: String,
+    },
+    /// Upgrade one extension, or every remote one with --all
+    ///
+    /// Only extensions installed from OWNER/REPO have a release to fetch. A
+    /// local install is skipped and reported. A failed download, a missing
+    /// asset, an ambiguous match or a bad checksum leaves the installed
+    /// version exactly as it was.
+    Upgrade {
+        /// Installed extension name
+        #[arg(conflicts_with = "all")]
+        name: Option<String>,
+        /// Upgrade every installed remote extension
+        #[arg(long)]
+        all: bool,
+        /// Release tag to upgrade to (default: the newest release)
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Only report what would change; download and install nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ContextCommand {
     /// Repository summary: default branch, description, counts, dates

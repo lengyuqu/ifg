@@ -1,0 +1,759 @@
+//! `ifg extension …`: install, list, run, upgrade and remove user-chosen
+//! `ifg-<name>` extensions.
+//!
+//! An extension is a program the user chose to trust. ifg never verifies,
+//! signs or endorses one: installing is the moment the trust decision is made.
+//! What ifg does guarantee is that only a program inside
+//! `<config>/extensions/<name>/` runs, that it receives the arguments exactly
+//! as typed (no shell ever sees them), that it inherits stdin/stdout/stderr and
+//! its exit status becomes ifg's, and that a failed install or upgrade leaves
+//! the working version in place.
+//!
+//! Nothing is injected into the child's environment: no token, no
+//! `IRONFORGE_*` variable and no session key. A program that wants to call
+//! IronForge runs `ifg` itself, which applies the usual credential rules.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use super::extension_asset;
+use crate::cli::{Cli, ExtensionCommand};
+use crate::error::AppError;
+use crate::extensions::{self, Metadata, Source, Staging};
+use crate::output;
+
+pub async fn run(command: &ExtensionCommand, cli: &Cli) -> Result<(), AppError> {
+    match command {
+        ExtensionCommand::List => list(cli),
+        ExtensionCommand::Install {
+            source,
+            name,
+            tag,
+            force,
+        } => install(cli, source, name.as_deref(), tag.as_deref(), *force).await,
+        ExtensionCommand::Exec { name, args } => {
+            let installed = extensions::load(name)?;
+            let program = extensions::executable_path(&installed)?;
+            let args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+            let code = super::extension_exec::run_program(&program, &args)?;
+            if code == 0 {
+                Ok(())
+            } else {
+                Err(AppError::Exit(code))
+            }
+        }
+        ExtensionCommand::Remove { name, yes } => remove(name, *yes),
+        ExtensionCommand::Create { name } => create(name),
+        ExtensionCommand::Upgrade {
+            name,
+            all,
+            tag,
+            dry_run,
+        } => upgrade(cli, name.as_deref(), *all, tag.as_deref(), *dry_run).await,
+    }
+}
+
+/// One row per installed extension. A broken directory is listed with its
+/// `error`, so it can be seen and removed rather than silently disappearing.
+fn list(cli: &Cli) -> Result<(), AppError> {
+    let installed = extensions::list()?;
+    if cli.json || cli.template.is_some() {
+        let items: Vec<serde_json::Value> = installed.iter().map(row).collect();
+        super::show(cli, &serde_json::Value::Array(items));
+        return Ok(());
+    }
+    if installed.is_empty() {
+        output::line!("No extensions installed.");
+        output::line!("Install one with `ifg extension install ./ifg-hello` or `ifg extension install OWNER/ifg-hello`.");
+        return Ok(());
+    }
+    let rows: Vec<Vec<String>> = installed
+        .iter()
+        .map(|entry| {
+            vec![
+                entry.name.clone(),
+                entry
+                    .metadata
+                    .as_ref()
+                    .map(|metadata| metadata.version.clone())
+                    .unwrap_or_else(|| "-".into()),
+                entry
+                    .metadata
+                    .as_ref()
+                    .map(|metadata| metadata.source.as_str().to_string())
+                    .unwrap_or_else(|| "-".into()),
+                entry
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.origin.clone())
+                    .unwrap_or_else(|| "-".into()),
+                entry.error.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    output::print_table(&["NAME", "VERSION", "SOURCE", "ORIGIN", "PROBLEM"], &rows);
+    Ok(())
+}
+
+/// The structured shape of one entry. `error` is `null` for a usable
+/// extension and a message for a directory ifg will not run.
+fn row(entry: &extensions::Installed) -> serde_json::Value {
+    let metadata = entry.metadata.as_ref();
+    json!({
+        "name": entry.name,
+        "version": metadata.map(|metadata| metadata.version.clone()),
+        "source": metadata.map(|metadata| metadata.source.as_str()),
+        "origin": metadata.and_then(|metadata| metadata.origin.clone()),
+        "tag": metadata.and_then(|metadata| metadata.tag.clone()),
+        "executable": metadata.map(|metadata| metadata.executable.clone()),
+        "path": entry.dir.display().to_string(),
+        "error": entry.error,
+    })
+}
+// --- install ----------------------------------------------------------------
+
+/// Install from a local path or from `OWNER/REPO`. The two differ in one
+/// way that matters to the user: a remote install records its origin and tag
+/// and can be upgraded; a local install is a copy and never phones home.
+async fn install(
+    cli: &Cli,
+    source: &str,
+    name: Option<&str>,
+    tag: Option<&str>,
+    force: bool,
+) -> Result<(), AppError> {
+    let remote = RemoteSource::parse(source);
+    match remote {
+        Some(remote) => {
+            let name = match name {
+                Some(name) => {
+                    extensions::validate_name(name)?;
+                    name.to_string()
+                }
+                None => extensions::name_from_repo(&remote.repo)?,
+            };
+            install_remote(cli, &remote, &name, tag, force).await
+        }
+        None => {
+            if tag.is_some() {
+                return Err(AppError::Usage(
+                    "--tag names a release and only applies to OWNER/REPO installs".into(),
+                ));
+            }
+            install_local(source, name, force)
+        }
+    }
+}
+
+/// An `OWNER/REPO` source. A path (anything that exists, starts with `.`/`/`
+/// or carries a separator and no `OWNER/REPO` shape) is never treated as one,
+/// so a local file can never be mistaken for a download.
+struct RemoteSource {
+    owner: String,
+    repo: String,
+}
+
+impl RemoteSource {
+    fn parse(source: &str) -> Option<RemoteSource> {
+        if source.starts_with(['.', '/', '~', '\\']) || source.contains("://") {
+            return None;
+        }
+        if Path::new(source).exists() {
+            return None;
+        }
+        let (owner, repo) = source.split_once('/')?;
+        if owner.is_empty() || repo.is_empty() || repo.contains('/') {
+            return None;
+        }
+        let ok = |part: &str| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        };
+        if ok(owner) && ok(repo) {
+            Some(RemoteSource {
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+            })
+        } else {
+            None
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+}
+
+/// Install from a file on this machine. The file itself is the program; its
+/// directory is copied next to it so a script can ship a library.
+fn install_local(source: &str, name: Option<&str>, force: bool) -> Result<(), AppError> {
+    let path = PathBuf::from(source);
+    let meta = std::fs::symlink_metadata(&path).map_err(|error| {
+        AppError::Usage(format!(
+            "could not read {source}: {error}; pass an existing file or OWNER/REPO"
+        ))
+    })?;
+    // A directory is a prepared extension: `extension create` writes one, and
+    // so does anyone developing an extension in a checkout. Its metadata
+    // decides the name, version and program.
+    let (filename, prepared) = if meta.is_dir() {
+        let prepared = prepared_extension(&path)?;
+        (prepared.executable.clone(), Some(prepared))
+    } else {
+        let filename = path
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .ok_or_else(|| AppError::Usage(format!("{source} has no file name")))?;
+        (filename, None)
+    };
+    let name = match name {
+        Some(name) => {
+            extensions::validate_name(name)?;
+            name.to_string()
+        }
+        None => match &prepared {
+            Some(prepared) => prepared.name.clone(),
+            None => extensions::name_from_filename(&filename).ok_or_else(|| {
+                AppError::Usage(format!(
+                    "{filename} does not start with `ifg-`; pass --name NAME to choose the command name"
+                ))
+            })?,
+        },
+    };
+    extensions::reject_builtin(&name)?;
+    let source_dir = if meta.is_dir() {
+        path.clone()
+    } else {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    extensions::check_installable_executable(&name, &source_dir.join(&filename))?;
+    let _lock = extensions::lock()?;
+    refuse_existing(&name, force)?;
+
+    let metadata = match &prepared {
+        Some(prepared) => Metadata {
+            name: name.clone(),
+            ..prepared.clone()
+        },
+        None => Metadata {
+            name: name.clone(),
+            version: "0.0.0".into(),
+            executable: filename.clone(),
+            source: Source::Local,
+            origin: None,
+            tag: None,
+        },
+    };
+    let staging = Staging::new(&name)?;
+    extensions::copy_tree(&source_dir, staging.path())?;
+    // The metadata is rewritten after the copy: `--name` may have renamed the
+    // command, and the installed copy must describe itself, not the source.
+    std::fs::write(
+        staging.path().join(extensions::METADATA_FILE),
+        extensions::metadata_text(&metadata)?,
+    )
+    .map_err(|error| AppError::Io(format!("could not write the metadata: {error}")))?;
+    staging.commit(&name)?;
+    output::line!("Installed {name} {} from {source}.", metadata.version);
+    output::line!("Run it with `ifg {name} …` or `ifg extension exec {name} -- …`.");
+    Ok(())
+}
+
+/// Read the metadata of a prepared extension directory (`extension create`
+/// output, or a checkout being developed). The program must be inside it.
+fn prepared_extension(dir: &Path) -> Result<Metadata, AppError> {
+    let path = dir.join(extensions::METADATA_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|error| {
+        AppError::Usage(format!(
+            "{} is a directory without a {}: {error}; pass the executable file instead",
+            dir.display(),
+            extensions::METADATA_FILE
+        ))
+    })?;
+    let metadata = extensions::parse_metadata(&text).map_err(|error| {
+        AppError::Usage(format!("invalid {}: {error}", extensions::METADATA_FILE))
+    })?;
+    extensions::validate_name(&metadata.name)?;
+    if !extensions::is_plain_file_name(&metadata.executable) {
+        return Err(AppError::Usage(format!(
+            "executable '{}' must be a plain file name inside the extension directory",
+            metadata.executable
+        )));
+    }
+    Ok(metadata)
+}
+
+/// Refuse to replace an installed extension unless `--force` was passed.
+fn refuse_existing(name: &str, force: bool) -> Result<(), AppError> {
+    if force {
+        return Ok(());
+    }
+    let dir = extensions::extension_dir(name)?;
+    if dir.exists() {
+        return Err(AppError::Other(format!(
+            "{name} is already installed; pass --force to replace it"
+        )));
+    }
+    Ok(())
+}
+/// Download and install one release asset. Everything that can fail — the
+/// release lookup, the asset choice, the download, the checksum — happens in
+/// the staging directory, so the installed version is untouched on any error.
+async fn install_remote(
+    cli: &Cli,
+    remote: &RemoteSource,
+    name: &str,
+    tag: Option<&str>,
+    force: bool,
+) -> Result<(), AppError> {
+    extensions::reject_builtin(name)?;
+    let _lock = extensions::lock()?;
+    refuse_existing(name, force)?;
+    let fetched = fetch(cli, remote, name, tag).await?;
+    output::line!(
+        "Installed {name} {} from {} ({}).",
+        fetched.version,
+        remote.label(),
+        fetched.tag
+    );
+    output::line!("Run it with `ifg {name} …` or `ifg extension exec {name} -- …`.");
+    Ok(())
+}
+
+/// What a successful download produced.
+struct Fetched {
+    version: String,
+    tag: String,
+}
+
+/// The release-asset pipeline: find the release, choose this platform's
+/// asset, download it, verify it, unpack it and move it into place.
+async fn fetch(
+    cli: &Cli,
+    remote: &RemoteSource,
+    name: &str,
+    tag: Option<&str>,
+) -> Result<Fetched, AppError> {
+    let ctx = super::bootstrap(cli)?;
+    let releases = ctx.client.releases(&remote.owner, &remote.repo);
+    let release = match tag {
+        Some(tag) => releases
+            .get_by_tag(tag)
+            .await?
+            .ok_or_else(|| AppError::NotFound(release_missing(remote, tag)))?,
+        None => releases
+            .list()
+            .limit(1)
+            .collect()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "{} has no releases; publish a release with an ifg-{name}-<target> asset first",
+                    remote.label()
+                ))
+            })?,
+    };
+    if release.is_draft {
+        return Err(AppError::NotFound(format!(
+            "release {} in {} is a draft; publish it before installing",
+            release.tag_name,
+            remote.label()
+        )));
+    }
+    let assets = releases.assets(release.id).await?;
+    let filenames: Vec<String> = assets.iter().map(|asset| asset.filename.clone()).collect();
+    let chosen = extension_asset::select(name, &filenames)?;
+    let asset = assets
+        .iter()
+        .find(|asset| asset.filename == chosen.filename)
+        .expect("select only returns names that are in the list");
+    let expected = asset.sha256.clone();
+
+    let staging = Staging::new(name)?;
+    let archive = staging.path().join(".download");
+    save_asset(&ctx, remote, asset.id, &archive).await?;
+    verify(&archive, expected.as_deref(), &asset.filename)?;
+    extension_asset::unpack(name, chosen.packing, &archive, staging.path())?;
+    let _ = std::fs::remove_file(&archive);
+
+    let metadata = Metadata {
+        name: name.to_string(),
+        version: extension_asset::version_from_tag(&release.tag_name),
+        executable: extension_asset::executable_name(name),
+        source: Source::Remote,
+        origin: Some(remote.label()),
+        tag: Some(release.tag_name.clone()),
+    };
+    std::fs::write(
+        staging.path().join(extensions::METADATA_FILE),
+        extensions::metadata_text(&metadata)?,
+    )
+    .map_err(|error| AppError::Io(format!("could not write the metadata: {error}")))?;
+    staging.commit(name)?;
+    Ok(Fetched {
+        version: metadata.version,
+        tag: release.tag_name,
+    })
+}
+
+fn release_missing(remote: &RemoteSource, tag: &str) -> String {
+    format!("release {tag} not found in {}", remote.label())
+}
+
+/// Stream one asset to `target`. The body goes to disk incrementally, so a
+/// large binary never sits in memory.
+async fn save_asset(
+    ctx: &super::CommandContext,
+    remote: &RemoteSource,
+    asset: i64,
+    target: &Path,
+) -> Result<(), AppError> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let response = ctx
+        .client
+        .releases(&remote.owner, &remote.repo)
+        .download(asset)
+        .await?;
+    let mut file = tokio::fs::File::create(target)
+        .await
+        .map_err(|error| AppError::Io(format!("could not create {}: {error}", target.display())))?;
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk =
+            chunk.map_err(|error| AppError::Other(format!("download interrupted: {error}")))?;
+        file.write_all(&chunk).await.map_err(|error| {
+            AppError::Io(format!("could not write {}: {error}", target.display()))
+        })?;
+    }
+    file.flush()
+        .await
+        .map_err(|error| AppError::Io(format!("could not write {}: {error}", target.display())))?;
+    Ok(())
+}
+
+/// Check the downloaded bytes against the digest the server recorded. A
+/// release asset with no recorded digest is refused: an unverifiable binary is
+/// not something to install silently.
+fn verify(path: &Path, expected: Option<&str>, filename: &str) -> Result<(), AppError> {
+    let Some(expected) = expected else {
+        return Err(AppError::Other(format!(
+            "release asset {filename} has no recorded SHA-256, so it cannot be verified; \
+             re-upload it so the server records a digest"
+        )));
+    };
+    let actual = extension_asset::sha256_file(path)?;
+    if !expected.eq_ignore_ascii_case(&actual) {
+        return Err(AppError::Other(format!(
+            "SHA-256 mismatch for {filename}: expected {expected}, got {actual}; nothing was installed"
+        )));
+    }
+    Ok(())
+}
+// --- remove, create, upgrade ------------------------------------------------
+
+fn remove(name: &str, yes: bool) -> Result<(), AppError> {
+    // Validate before asking: a bad name is a usage error, not a question.
+    let dir = extensions::extension_dir(name)?;
+    if !dir.is_dir() {
+        return Err(AppError::NotFound(format!(
+            "extension '{name}' is not installed; run `ifg extension list`"
+        )));
+    }
+    if !yes && !super::confirm(&format!("Remove extension '{name}'?"))? {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    extensions::remove(name)?;
+    output::line!("Removed {name}.");
+    Ok(())
+}
+
+/// Write a minimal, runnable extension into `./ifg-<name>`: a program that
+/// echoes its arguments, a metadata file and a README. Nothing is installed
+/// and nothing is executed.
+fn create(name: &str) -> Result<(), AppError> {
+    extensions::validate_name(name)?;
+    extensions::reject_builtin(name)?;
+    let dir = PathBuf::from(format!("ifg-{name}"));
+    if dir.exists() {
+        return Err(AppError::Other(format!(
+            "{} already exists; choose another name or remove it",
+            dir.display()
+        )));
+    }
+    let executable = if cfg!(windows) {
+        format!("ifg-{name}.exe")
+    } else {
+        format!("ifg-{name}")
+    };
+    std::fs::create_dir(&dir)
+        .map_err(|error| AppError::Io(format!("could not create {}: {error}", dir.display())))?;
+    let metadata = Metadata {
+        name: name.to_string(),
+        version: "0.1.0".into(),
+        executable: executable.clone(),
+        source: Source::Local,
+        origin: None,
+        tag: None,
+    };
+    write_file(
+        &dir.join(extensions::METADATA_FILE),
+        &extensions::metadata_text(&metadata)?,
+    )?;
+    write_file(&dir.join("README.md"), &readme(name))?;
+    let program = dir.join(&executable);
+    write_file(&program, &template_program(name))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).map_err(
+            |error| {
+                AppError::Io(format!(
+                    "could not make {} executable: {error}",
+                    program.display()
+                ))
+            },
+        )?;
+    }
+    output::line!(
+        "Created {}. Run `ifg extension install ./{}`, then `ifg {name} one two`.",
+        dir.display(),
+        dir.display()
+    );
+    Ok(())
+}
+
+fn write_file(path: &Path, text: &str) -> Result<(), AppError> {
+    std::fs::write(path, text)
+        .map_err(|error| AppError::Io(format!("could not write {}: {error}", path.display())))
+}
+
+/// The shell template. It prints each argument on its own line so the first
+/// run shows exactly what arrived, and never evaluates an argument.
+fn template_program(name: &str) -> String {
+    let mut out = String::new();
+    out.push_str("#!/bin/sh\n");
+    out.push_str("# ifg extension template. Replace the body with your program; ifg runs\n");
+    out.push_str("# it directly, so $@ arrives exactly as the user typed it.\n");
+    out.push_str("set -eu\n");
+    out.push_str("if [ \"$#\" -eq 0 ]; then\n");
+    out.push_str(&format!("\tprintf 'ifg-{name} (no arguments)\\n'\n"));
+    out.push_str("\texit 0\n");
+    out.push_str("fi\n");
+    out.push_str("for arg in \"$@\"; do\n");
+    out.push_str("\tprintf '%s\\n' \"$arg\"\n");
+    out.push_str("done\n");
+    out
+}
+
+fn readme(name: &str) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("# ifg-{name}\n\n"));
+    out.push_str("An ifg extension. `ifg` runs the executable directly, so arguments arrive\n");
+    out.push_str("exactly as typed and the exit status is passed through.\n\n");
+    out.push_str("```bash\n");
+    out.push_str(&format!("ifg extension install ./ifg-{name}\n"));
+    out.push_str(&format!("ifg {name} one two\n"));
+    out.push_str("ifg extension remove ");
+    out.push_str(name);
+    out.push_str("\n```\n\n");
+    out.push_str("`extension.toml` names the program ifg runs. Keep the executable inside\n");
+    out.push_str("this directory: nothing outside it is ever discovered.\n");
+    out
+}
+/// Upgrade one extension, or every remote one with `--all`. A local install
+/// has no release to fetch from, so it is reported and skipped rather than
+/// silently re-copied from a path that may be gone.
+async fn upgrade(
+    cli: &Cli,
+    name: Option<&str>,
+    all: bool,
+    tag: Option<&str>,
+    dry_run: bool,
+) -> Result<(), AppError> {
+    let names: Vec<String> = if all {
+        if name.is_some() {
+            return Err(AppError::Usage(
+                "--all upgrades every extension; do not also name one".into(),
+            ));
+        }
+        let mut names = Vec::new();
+        for entry in extensions::list()? {
+            if entry.error.is_none() {
+                names.push(entry.name);
+            }
+        }
+        names
+    } else {
+        let name = name.ok_or_else(|| AppError::Usage("name an extension or pass --all".into()))?;
+        vec![name.to_string()]
+    };
+    if names.is_empty() {
+        output::line!("No extensions installed.");
+        return Ok(());
+    }
+    let mut upgraded = 0usize;
+    let mut skipped = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for name in &names {
+        match upgrade_one(cli, name, tag, dry_run).await {
+            Ok(Outcome::Upgraded { from, to }) => {
+                output::line!("Upgraded {name} {from} -> {to}.");
+                upgraded += 1;
+            }
+            Ok(Outcome::WouldUpgrade { from, to }) => {
+                output::line!("{name} {from} -> {to} would be installed (--dry-run).");
+                upgraded += 1;
+            }
+            Ok(Outcome::Current { version }) => {
+                output::line!("{name} {version} is already the newest release.");
+                skipped += 1;
+            }
+            Ok(Outcome::Local) => {
+                // Naming one local extension is a mistake worth failing on;
+                // `--all` just reports it and moves on.
+                if !all {
+                    return Err(AppError::Other(format!(
+                        "{name} was installed from a local path, so there is no release to upgrade from; reinstall it from that path instead"
+                    )));
+                }
+                output::line!(
+                    "Skipped {name}: installed from a local path, so there is nothing to fetch."
+                );
+                skipped += 1;
+            }
+            // One failure does not stop `--all`; it is reported, the rest
+            // still upgrade, and the command ends non-zero so a partial run
+            // is never mistaken for a complete one. A single named extension
+            // fails the command immediately.
+            Err(error) if all => {
+                eprintln!("ifg: {name}: {error}");
+                failed.push(name.clone());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if all {
+        output::line!(
+            "{upgraded} upgraded, {skipped} skipped, {} failed.",
+            failed.len()
+        );
+        if !failed.is_empty() {
+            return Err(AppError::Other(format!(
+                "{} of {} extensions could not be upgraded: {}; the installed versions still run",
+                failed.len(),
+                names.len(),
+                failed.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+enum Outcome {
+    Upgraded {
+        from: String,
+        to: String,
+    },
+    /// A dry run: the release and asset resolved, nothing was downloaded.
+    WouldUpgrade {
+        from: String,
+        to: String,
+    },
+    Current {
+        version: String,
+    },
+    Local,
+}
+
+async fn upgrade_one(
+    cli: &Cli,
+    name: &str,
+    tag: Option<&str>,
+    dry_run: bool,
+) -> Result<Outcome, AppError> {
+    let installed = extensions::load(name)?;
+    let metadata = installed.metadata()?;
+    if metadata.source != Source::Remote {
+        return Ok(Outcome::Local);
+    }
+    let origin = metadata.origin.clone().ok_or_else(|| {
+        AppError::Other(format!(
+            "extension '{name}' records no origin repository, so it cannot be upgraded; \
+             reinstall it from OWNER/REPO"
+        ))
+    })?;
+    let remote = RemoteSource::parse(&origin).ok_or_else(|| {
+        AppError::Other(format!(
+            "extension '{name}' records an origin ({origin}) that is not OWNER/REPO"
+        ))
+    })?;
+    if dry_run {
+        // A dry run only reads: it resolves the release and the asset but
+        // never downloads or swaps anything.
+        let ctx = super::bootstrap(cli)?;
+        let release = resolve_release(&ctx, &remote, name, tag).await?;
+        let version = extension_asset::version_from_tag(&release.0);
+        if version == metadata.version {
+            return Ok(Outcome::Current { version });
+        }
+        return Ok(Outcome::WouldUpgrade {
+            from: metadata.version.clone(),
+            to: version,
+        });
+    }
+    // Hold the store lock across the download and the swap. Two concurrent
+    // upgrades must serialize: without the lock the second one's backup
+    // rename can strand a `.backup-*` directory and lose the installed
+    // version. `install_remote` takes the same lock.
+    let _lock = extensions::lock()?;
+    // Re-read under the lock: another process may have upgraded already, and
+    // the version we compared above may be stale.
+    let previous = extensions::load(name)?
+        .metadata()
+        .map(|metadata| metadata.version.clone())
+        .unwrap_or_else(|_| metadata.version.clone());
+    let fetched = fetch(cli, &remote, name, tag).await?;
+    if fetched.version == previous {
+        return Ok(Outcome::Current { version: previous });
+    }
+    Ok(Outcome::Upgraded {
+        from: previous,
+        to: fetched.version,
+    })
+}
+
+/// Resolve the release an upgrade would use, without downloading it.
+async fn resolve_release(
+    ctx: &super::CommandContext,
+    remote: &RemoteSource,
+    name: &str,
+    tag: Option<&str>,
+) -> Result<(String, String), AppError> {
+    let releases = ctx.client.releases(&remote.owner, &remote.repo);
+    let release = match tag {
+        Some(tag) => releases
+            .get_by_tag(tag)
+            .await?
+            .ok_or_else(|| AppError::NotFound(release_missing(remote, tag)))?,
+        None => releases
+            .list()
+            .limit(1)
+            .collect()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::NotFound(format!("{} has no releases", remote.label())))?,
+    };
+    let assets = releases.assets(release.id).await?;
+    let filenames: Vec<String> = assets.iter().map(|asset| asset.filename.clone()).collect();
+    let chosen = extension_asset::select(name, &filenames)?;
+    Ok((release.tag_name, chosen.filename))
+}

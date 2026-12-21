@@ -275,7 +275,7 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 CI 的取消、重试和审批、CI 制品列表/下载/删除、Secret、Variable、缓存、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
-以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
+以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`extension install/exec/remove/create/upgrade`（`extension list` 支持）、`version` 和 `completions`，以及使用 `--web` 的命令。
 
 `pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端。当前基线支持通过镜像恢复 Fork PR。
 
@@ -463,6 +463,40 @@ ifg workflow run release --input target=staging --wait --timeout 600   # 之后�
 ifg workflow disable release            # 会先询问；脚本里用 --yes
 ifg workflow enable release
 ```
+
+## 扩展
+
+`ifg extension` 安装并运行你自己信任的 `ifg-<name>` 程序，模型对齐 `gh extension`：一个扩展就是一个可执行文件，接收你给的参数并返回自己的退出码。ifg 不校验、不签名、也不背书任何扩展——安装即是你做出的信任决定。安装时不会运行任何东西，也不会执行安装钩子。
+
+```bash
+ifg extension create hello              # 生成 ./ifg-hello（不安装）
+ifg extension install ./ifg-hello       # 复制本地程序
+ifg hello one two                       # 简写
+ifg extension exec hello -- one two     # 同一个程序，始终可达
+ifg extension list                      # 脚本里加 --json
+ifg extension install OWNER/ifg-hello   # 从 IronForge Release 安装
+ifg extension upgrade hello             # 升级到最新 Release（--tag 固定版本）
+ifg extension upgrade --all --dry-run   # 只报告不安装
+ifg extension remove hello              # 会先询问；脚本里用 --yes
+```
+
+**存放位置。** `<配置目录>/extensions/<名称>/` 下是 `extension.toml`（`name`、`version`、`executable`、`source`，远端安装还有 `origin` 与 `tag`）和程序本身。ifg 只在这个目录里查找：`PATH` 上或当前目录里的同名程序永远不会被发现。两个配置目录（`IRONFORGE_CONFIG_DIR`）互不可见。
+
+**解析顺序。** `ifg 名称 参数…` 依次尝试：内置命令、用户别名、已安装扩展。内置命令名永远不能被装成扩展；同名别名会盖住扩展，此时 `ifg extension exec 名称` 始终能直达程序。拼错的名字仍然是用法错误（退出码 2），绝不会去执行别的东西。
+
+**如何运行。** 直接 spawn，不经过 shell，每个参数都是独立的值：空格、中文、前导短横线和 shell 元字符原样到达，不会被再次解释引号。标准输入输出与错误都继承，所以流式输出和交互提问照常工作；退出码成为 ifg 的退出码，扩展返回 7 时 `ifg` 也返回 7。ifg 不在程序前后打印自己的任何内容。
+
+**信任边界。** 扩展是以你本机权限运行的第三方程序。ifg 不注入令牌、不注入任何 `IRONFORGE_*` 变量，也不注入协作会话密钥，所以它拿不到比你启动的任何进程更多的服务端权限；需要调用 API 的程序自己去执行 `ifg`。你 shell 环境里本来就有的东西它照样能看见。名称之前的全局参数（`-R`、`--host`、`--json` 等）属于 ifg，不会转发；名称之后的一切都属于程序，包括后面出现的 `--json`。
+
+**本地与远端。** 本地安装复制文件（连同其目录）并记录 `source = local`，没有 Release 可取，`extension upgrade` 会说明原因后停下。远端安装读取 IronForge Release，为本机挑出唯一匹配的资产，校验服务端记录的 SHA-256，并记下 `origin` 与 `tag`，因此之后可以升级。
+
+**远端资产命名。** 必须恰好匹配一个资产：`ifg-<名称>-<target>`（也接受 `-<版本>-<target>`，以及同名的 `.tar.gz`），`<target>` 是 Rust 目标三元组，例如 `aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`。三元组按完整匹配，绝不做子串匹配。没有匹配资产返回退出码 8；匹配到两个则报错而不是猜一个；没有记录摘要、或摘要对不上的资产一律拒绝。任何失败都不会影响已安装版本。
+
+**原子升级。** 安装先落到 `extensions/.staging-*`，在锁文件保护下用 rename 移入正式位置，所以下载中断、校验失败或并发升级都不会留下装了一半的版本或残留临时目录。`.staging-*` 与 `.backup-*` 既不会被列出，也不会被发现。
+
+**坏目录可见但不会被执行。** 元数据解析失败、`executable` 不是目录内的纯文件名、程序是符号链接、或缺少执行位，都会在 `extension list` 里带着 `error` 原因列出，并以退出码 1 拒绝执行——既不会运行，也不会悄悄从列表里消失。
+
+**平台规则。** Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。当前基线已包含这些接口，旧服务端可能返回 404。
