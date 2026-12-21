@@ -29,3 +29,12 @@ GET /user/notification-preferences
 PUT /user/notification-preferences
 # Failed-item CNB import retries were added in IronForge 0.5.3.
 POST /imports/{id}/retry
+# Issue workflow and release notes/assets added after the 0.2.0 snapshot.
+POST /repos/{owner}/{name}/issues/{number}/pin
+POST /repos/{owner}/{name}/issues/{number}/unpin
+POST /repos/{owner}/{name}/issues/{number}/lock
+POST /repos/{owner}/{name}/issues/{number}/unlock
+POST /repos/{owner}/{name}/issues/{number}/transfer
+POST /repos/{owner}/{name}/issues/{number}/develop
+GET /repos/{owner}/{name}/issues/{number}/branches
+POST /repos/{owner}/{name}/releases/generate-notes

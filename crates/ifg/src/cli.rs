@@ -1544,6 +1544,15 @@ pub enum IssueCommand {
         label: Option<String>,
         #[arg(long)]
         assignee: Option<String>,
+        /// Filter by author username
+        #[arg(long)]
+        author: Option<String>,
+        /// Filter by milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long)]
+        milestone: Option<String>,
+        /// Case-insensitive text match on the title and body
+        #[arg(short = 'S', long)]
+        search: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -1598,6 +1607,45 @@ pub enum IssueCommand {
         /// Attach a milestone by title
         #[arg(long)]
         milestone: Option<String>,
+    },
+    /// Pin an issue to the top of the issue list
+    Pin { number: i64 },
+    /// Remove an issue's pinned state
+    Unpin { number: i64 },
+    /// Lock an issue conversation (only users with write access may comment)
+    Lock { number: i64 },
+    /// Unlock an issue conversation
+    Unlock { number: i64 },
+    /// Transfer an issue to another repository (asks for confirmation unless --yes)
+    ///
+    /// The target is `OWNER/REPO` or a repository name under the same owner.
+    /// The issue gets a new number in the target repository; the old number
+    /// redirects there. Issues on boards or collaboration tasks, with linked
+    /// development branches, or whose labels or milestone do not exist in the
+    /// target repository are refused rather than losing data.
+    Transfer {
+        number: i64,
+        /// Target repository: OWNER/REPO, or REPO under the same owner
+        target: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Manage development branches linked to an issue
+    ///
+    /// Without --list, creates a branch from --base (default: the repository
+    /// default branch) and links it to the issue. The default branch name is
+    /// `issue-<number>-<slug of title>`. Fails if the branch already exists.
+    Develop {
+        number: i64,
+        /// Base branch to create the development branch from
+        #[arg(long)]
+        base: Option<String>,
+        /// Name of the branch to create
+        #[arg(short = 'n', long)]
+        name: Option<String>,
+        /// List branches already linked to the issue instead of creating one
+        #[arg(short = 'l', long)]
+        list: bool,
     },
 }
 
@@ -2015,6 +2063,15 @@ pub enum ReleaseCommand {
         draft: bool,
         #[arg(long)]
         prerelease: bool,
+        /// Generate release notes from commits since the previous published release
+        #[arg(long)]
+        generate_notes: bool,
+        /// Tag to start generated notes from (requires --generate-notes)
+        #[arg(long, value_name = "TAG")]
+        notes_start_tag: Option<String>,
+        /// Fail before creating anything unless the tag already exists
+        #[arg(long)]
+        verify_tag: bool,
         /// Files to upload as assets after creation
         files: Vec<String>,
     },
@@ -2039,6 +2096,16 @@ pub enum ReleaseCommand {
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
         tag: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete one asset of a release by filename (asks for confirmation unless --yes)
+    ///
+    /// The filename must match exactly one asset of the release named by TAG.
+    /// Other assets of the same release are left untouched.
+    DeleteAsset {
+        tag: String,
+        filename: String,
         #[arg(short = 'y', long)]
         yes: bool,
     },

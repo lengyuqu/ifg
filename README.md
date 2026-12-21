@@ -160,8 +160,16 @@ ifg repo edit -R yourname/demo --description "New description" --visibility priv
 ifg wiki history 'Usage guide' -R yourname/demo
 ifg wiki delete 'Usage guide' -R yourname/demo             # interactive confirmation; scripts can pass --yes
 ifg release create v1.0.0 -n "Notes" dist/pkg.tar.gz     # create a release and stream-upload assets
+ifg release create v1.1.0 --generate-notes --verify-tag # notes from commits since the last published release
+ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "Intro" --draft --prerelease
 ifg release edit v1.0.0 -n "Revised notes" --prerelease       # edit notes/mark prerelease
+ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # delete one asset by exact filename (asks unless --yes)
 ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 verified before writing to disk
+ifg issue list --author alice --milestone v1 --search timeout  # author, milestone and text filters
+ifg issue pin 3 && ifg issue lock 3                     # pin to the top; lock conversation
+ifg issue develop 3 --base main                         # create and link a branch (default issue-3-<slug>)
+ifg issue develop 3 --list                              # list linked development branches
+ifg issue transfer 3 teammate/target --yes              # transfer to another repository (asks unless --yes)
 git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # passwordless git clone/push
 ```
 
@@ -178,6 +186,8 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 `ifg status --json` returns an aggregate object: `repository` is `OWNER/NAME`, `branch` is the current branch, `pull` is the matching PR's raw object (`null` when there is none), `runs` is an array of the raw objects of up to the last 5 pipeline runs for the branch, and `scanned_runs` is how many runs this check examined (at most the last 500). `--template` can read the same object, e.g. `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`. Both short branch names and the `refs/heads/` form match; a same-named `refs/tags/` does not count.
 
 `ifg release create --json` and `--template` both support attaching assets; when assets are given, the result object's `assets` array contains the raw fields of the assets uploaded in this run. Progress goes to stderr; stdout prints the result once, after everything succeeded. If an upload fails, the command returns nonzero, stderr keeps the created Release's number, and the Release and already-uploaded assets are not deleted automatically.
+
+**Issues and releases (workflow operations).** `issue lock` limits new comments to users with write access to the repository; `pin`/`unpin`, `lock`/`unlock`, `transfer` and `develop` require write access. `issue transfer` resolves `OWNER/REPO` or `REPO` under the same owner, requires write access on both repositories, assigns a new number in the target, and keeps the old number redirecting there (`original_repo_id`/`original_number` record the origin). It refuses with 409 `ISSUE_TRANSFER_BLOCKED` instead of dropping data when the issue is on a board card, referenced by a collaboration task, has a linked development branch, or carries a label/milestone the target repository does not have; same-name labels and milestones are remapped and comments, reactions, assignees, time entries and attachments (including comment attachments) follow the issue. `issue develop` creates a branch from `--base` (default: repository default branch) with the default name `issue-<number>-<slug>`, links it, and fails if the branch exists; `--list` prints linked branches. `release delete-asset` matches the filename exactly within the release named by the tag: zero matches is not found, more than one is refused as ambiguous, and only the matched asset is deleted. `release create --generate-notes` previews deterministic notes (sorted by commit time then SHA) before creating: the range is `--notes-start-tag..target` or the latest published non-draft release..target; a first release lists all reachable commits and no new commits yields an explicit "No changes since …" body. `-n`/`--notes-file` text is prepended to generated notes, `--notes-start-tag` requires `--generate-notes`, `--verify-tag` aborts with exit 8 before notes or writes when the tag is absent, and `--draft`/`--prerelease` combine with all of the above. Older servers missing these routes are reported explicitly (exit 8 on HTTP 404) with an upgrade hint. All of these commands support `--json`/`--template`; `issue transfer` and `release delete-asset` ask for confirmation unless `--yes` and refuse under `--no-input` without `--yes`.
 
 CI cancel, retry and approve, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
 
@@ -301,7 +311,7 @@ If the PAT lacks the `user` scope, ifg verifies authenticated `repo:read` access
 
 Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-line flag wins over the environment variable), and ifg will never wait for human input. Everywhere a person would be asked a question, it exits at once with a usage error (exit code 2) and names the flag to use instead:
 
-- Destructive commands (`repo delete`, `repo collaborators remove`, `wiki delete`, `release delete`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and delete nothing.
+- Destructive commands (`repo delete`, `repo collaborators remove`, `wiki delete`, `release delete`, `release delete-asset`, `issue transfer`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and change nothing.
 - `auth login` no longer reads the no-echo prompt or implicit stdin; use `auth login --with-token` and pipe the PAT in.
 - `issue create --editor` and `pr create --editor` do not start `$EDITOR`; use `-t`/`-b` (and `--body-file` for `issue create`) instead.
 - The pager is not started; output is printed directly.
@@ -315,8 +325,8 @@ Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-li
 After a write times out, the caller cannot know whether the server executed it. Add `--idempotency-key <KEY>` to the command (or set `IRONFORGE_IDEMPOTENCY_KEY`; the flag wins) and ifg sends it as the `Idempotency-Key` request header. Replaying the same request with the same key makes the server return the first result instead of creating a duplicate.
 
 - The key is chosen by the caller; ifg never generates one. It is 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; a malformed key fails with exit code 2 before any request is sent.
-- Only commands that make exactly one write request per invocation on a route the server supports accept it, e.g. `issue create/comment/close/reopen/edit`, `pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`, `commit create/apply-patch/cherry-pick/revert`, `branch delete`, the `label`, `milestone` and `wiki` create/edit/delete commands, `release edit/delete` and `repo create`. `accepts_idempotency_key` in `ifg schema` lists all of them.
-- Any other command (all reads, `release create`, `release upload`, `repo edit`, `ci`, `collab`, …) rejects the option with exit code 2 and sends nothing. `release create` makes one request per asset, and reusing one key would be refused by the server with `IDEMPOTENCY_KEY_REUSED`.
+- Only commands that make exactly one write request per invocation on a route the server supports accept it, e.g. `issue create/comment/close/reopen/edit/pin/unpin/lock/unlock/develop`, `pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`, `commit create/apply-patch/cherry-pick/revert`, `branch delete`, the `label`, `milestone` and `wiki` create/edit/delete commands, `release edit/delete/delete-asset` and `repo create`. `accepts_idempotency_key` in `ifg schema` lists all of them.
+- Any other command (all reads, `release create`, `release upload`, `issue transfer`, `repo edit`, `ci`, `collab`, …) rejects the option with exit code 2 and sends nothing. `release create` makes one request per asset, and reusing one key would be refused by the server with `IDEMPOTENCY_KEY_REUSED`.
 - A keyed write is retried automatically with the same key on dropped connections, HTTP 5xx and 429 (with the same backoff and retry count, honoring `Retry-After`). Unkeyed writes are never retried automatically.
 - When the server refuses, the error object's `reason` is printed unchanged (e.g. `IDEMPOTENCY_NOT_SUPPORTED`, or `IDEMPOTENCY_KEY_REUSED` as a 409).
 

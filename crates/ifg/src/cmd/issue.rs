@@ -1,6 +1,9 @@
 //! `ifg issue …` (design doc §4.3).
 
-use ifg_client::{CreateIssueOptions, IssueListFilter, UpdateIssueOptions};
+use ifg_client::{
+    CreateIssueOptions, DevelopIssueOptions, IssueListFilter, TransferIssueOptions,
+    UpdateIssueOptions,
+};
 use serde_json::Value;
 
 use super::bootstrap;
@@ -19,6 +22,9 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             state,
             label,
             assignee,
+            author,
+            milestone,
+            search,
             limit,
         } => {
             list(
@@ -28,6 +34,9 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 state.clone(),
                 label.clone(),
                 assignee.clone(),
+                author.clone(),
+                milestone.clone(),
+                search.clone(),
                 *limit,
             )
             .await
@@ -85,10 +94,65 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
+        IssueCommand::Pin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Pin).await,
+        IssueCommand::Unpin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Unpin).await,
+        IssueCommand::Lock { number } => flag(&ctx, cli, &repo, *number, FlagAction::Lock).await,
+        IssueCommand::Unlock { number } => {
+            flag(&ctx, cli, &repo, *number, FlagAction::Unlock).await
+        }
+        IssueCommand::Transfer {
+            number,
+            target,
+            yes,
+        } => transfer(&ctx, cli, &repo, *number, target, *yes).await,
+        IssueCommand::Develop {
+            number,
+            base,
+            name,
+            list: list_branches,
+        } => {
+            develop(
+                &ctx,
+                cli,
+                &repo,
+                *number,
+                base.clone(),
+                name.clone(),
+                *list_branches,
+            )
+            .await
+        }
     }
 }
 
-fn filter_of(state: &str, label: &Option<String>, assignee: &Option<String>) -> IssueListFilter {
+/// Rewrite a 404 on a newer endpoint so an older server is named explicitly
+/// while keeping the not-found exit code.
+fn endpoint_error(operation: &str, error: ifg_client::Error) -> AppError {
+    if error.is_not_found() {
+        AppError::NotFound(format!(
+            "{operation}: not found, or the server does not support this operation \
+             (HTTP 404; upgrade IronForge if the repository and issue exist): {error}"
+        ))
+    } else {
+        AppError::Client(error)
+    }
+}
+
+fn print_value(cli: &Cli, value: &Value) {
+    match &cli.template {
+        Some(template) => output::print_template(std::slice::from_ref(value), template),
+        None => output::print_json(value),
+    }
+}
+
+fn filter_of(
+    state: &str,
+    label: &Option<String>,
+    assignee: &Option<String>,
+    author: &Option<String>,
+    milestone: Option<String>,
+    search: &Option<String>,
+) -> IssueListFilter {
     IssueListFilter {
         state: if state == "all" {
             None
@@ -97,9 +161,45 @@ fn filter_of(state: &str, label: &Option<String>, assignee: &Option<String>) -> 
         },
         labels: label.clone(),
         assignee: assignee.clone(),
+        author: author.clone(),
+        milestone,
+        q: search.clone(),
     }
 }
 
+async fn resolve_milestone_filter(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    milestone: &Option<String>,
+) -> Result<Option<String>, AppError> {
+    let Some(raw) = milestone
+        .as_deref()
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+    else {
+        return Ok(None);
+    };
+    if raw == "none" || raw == "*" {
+        return Ok(Some(raw.to_string()));
+    }
+    let milestones = ctx
+        .client
+        .milestones(&repo.owner, &repo.name)
+        .list()
+        .collect()
+        .await?;
+    if let Some(found) = milestones.iter().find(|item| item.title == raw) {
+        return Ok(Some(found.id.to_string()));
+    }
+    if raw.parse::<i64>().is_ok() {
+        return Ok(Some(raw.to_string()));
+    }
+    Err(AppError::Usage(format!(
+        "no milestone '{raw}'; run `ifg milestone list -R {repo}`"
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn list(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -107,9 +207,13 @@ async fn list(
     state: String,
     label: Option<String>,
     assignee: Option<String>,
+    author: Option<String>,
+    milestone: Option<String>,
+    search: Option<String>,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
-    let filter = filter_of(&state, &label, &assignee);
+    let milestone = resolve_milestone_filter(ctx, repo, &milestone).await?;
+    let filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     if cli.json || cli.template.is_some() {
         let items: Vec<Value> = ctx
@@ -188,9 +292,28 @@ async fn view(
         ],
         vec!["labels".into(), issue.label_list().join(", ")],
         vec!["assignees".into(), issue.assignees.join(", ")],
+        vec![
+            "milestone".into(),
+            issue.milestone_title.clone().unwrap_or_else(|| "—".into()),
+        ],
+        vec!["pinned".into(), yes_no(issue.is_pinned)],
+        vec!["locked".into(), yes_no(issue.is_locked)],
         vec!["created".into(), short_date(issue.created_at.as_deref())],
         vec!["body".into(), issue.body.clone().unwrap_or_default()],
     ];
+    let rows = if let Some(number) = issue.original_number {
+        let mut rows = rows;
+        rows.push(vec![
+            "transferred from".into(),
+            format!(
+                "#{number} (repository {})",
+                issue.original_repo_id.unwrap_or_default()
+            ),
+        ]);
+        rows
+    } else {
+        rows
+    };
     output::print_table(&["FIELD", "VALUE"], &rows);
 
     if comments {
@@ -389,6 +512,194 @@ async fn edit(
     let issue = issues.update(number, &options).await?;
     output::line!("Updated {repo}#{}.", issue.number);
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum FlagAction {
+    Pin,
+    Unpin,
+    Lock,
+    Unlock,
+}
+
+impl FlagAction {
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::Pin => "pin",
+            Self::Unpin => "unpin",
+            Self::Lock => "lock",
+            Self::Unlock => "unlock",
+        }
+    }
+
+    fn done(self, repo: &RepoContext, number: i64) -> String {
+        match self {
+            Self::Pin => format!("Pinned {repo}#{number}."),
+            Self::Unpin => format!("Unpinned {repo}#{number}."),
+            Self::Lock => format!("Locked {repo}#{number} (comments require write access)."),
+            Self::Unlock => format!("Unlocked {repo}#{number}."),
+        }
+    }
+}
+
+async fn flag(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    action: FlagAction,
+) -> Result<(), AppError> {
+    let issues = ctx.client.issues(&repo.owner, &repo.name);
+    let operation = format!("issue {}", action.endpoint());
+    if cli.json || cli.template.is_some() {
+        let value = match action {
+            FlagAction::Pin => issues.pin_raw(number).await,
+            FlagAction::Unpin => issues.unpin_raw(number).await,
+            FlagAction::Lock => issues.lock_raw(number).await,
+            FlagAction::Unlock => issues.unlock_raw(number).await,
+        }
+        .map_err(|error| endpoint_error(&operation, error))?;
+        print_value(cli, &value);
+        return Ok(());
+    }
+    let _issue = match action {
+        FlagAction::Pin => issues.pin(number).await,
+        FlagAction::Unpin => issues.unpin(number).await,
+        FlagAction::Lock => issues.lock(number).await,
+        FlagAction::Unlock => issues.unlock(number).await,
+    }
+    .map_err(|error| endpoint_error(&operation, error))?;
+    output::line!("{}", action.done(repo, number));
+    Ok(())
+}
+
+fn parse_transfer_target(target: &str, current_owner: &str) -> Result<(String, String), AppError> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(AppError::Usage(format!(
+            "invalid transfer target '{target}'; use OWNER/REPO or REPO"
+        )));
+    }
+    if let Some((owner, name)) = trimmed.split_once('/') {
+        if owner.is_empty() || name.is_empty() || name.contains('/') {
+            return Err(AppError::Usage(format!(
+                "invalid transfer target '{target}'; use OWNER/REPO or REPO"
+            )));
+        }
+        Ok((owner.to_string(), name.to_string()))
+    } else {
+        Ok((current_owner.to_string(), trimmed.to_string()))
+    }
+}
+
+async fn transfer(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    target: &str,
+    yes: bool,
+) -> Result<(), AppError> {
+    let (new_owner, repo_name) = parse_transfer_target(target, &repo.owner)?;
+    if !yes
+        && !super::confirm(&format!(
+            "Transfer {repo}#{number} to {new_owner}/{repo_name}? The issue gets a new number in the target repository."
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    let options = TransferIssueOptions {
+        new_owner: new_owner.clone(),
+        repo_name: repo_name.clone(),
+    };
+    let issues = ctx.client.issues(&repo.owner, &repo.name);
+    if cli.json || cli.template.is_some() {
+        let value = issues
+            .transfer_raw(number, &options)
+            .await
+            .map_err(|error| endpoint_error("issue transfer", error))?;
+        print_value(cli, &value);
+        return Ok(());
+    }
+    let issue = issues
+        .transfer(number, &options)
+        .await
+        .map_err(|error| endpoint_error("issue transfer", error))?;
+    output::line!(
+        "Transferred {repo}#{number} to {new_owner}/{repo_name}#{}.",
+        issue.number
+    );
+    Ok(())
+}
+
+async fn develop(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    base: Option<String>,
+    name: Option<String>,
+    list: bool,
+) -> Result<(), AppError> {
+    if list && (base.is_some() || name.is_some()) {
+        return Err(AppError::Usage(
+            "--list cannot be combined with --base or --name".into(),
+        ));
+    }
+    let issues = ctx.client.issues(&repo.owner, &repo.name);
+    if list {
+        if cli.json || cli.template.is_some() {
+            let value = issues
+                .develop_list_raw(number)
+                .await
+                .map_err(|error| endpoint_error("issue develop --list", error))?;
+            print_value(cli, &value);
+            return Ok(());
+        }
+        let branches = issues
+            .develop_list(number)
+            .await
+            .map_err(|error| endpoint_error("issue develop --list", error))?;
+        if branches.branches.is_empty() {
+            output::line!("No linked branches for {repo}#{number}.");
+        } else {
+            for branch in branches.branches {
+                output::line!("{}", output::sanitize(&branch.name));
+            }
+        }
+        return Ok(());
+    }
+    let options = DevelopIssueOptions { name, base };
+    let value = issues
+        .develop(number, &options)
+        .await
+        .map_err(|error| endpoint_error("issue develop", error))?;
+    if cli.json || cli.template.is_some() {
+        print_value(cli, &value);
+        return Ok(());
+    }
+    let branch = value["name"].as_str().unwrap_or("?");
+    let base = value["base"].as_str().unwrap_or("?");
+    let sha = value["sha"]
+        .as_str()
+        .map(|sha| sha.chars().take(12).collect::<String>())
+        .unwrap_or_default();
+    output::line!(
+        "Created branch {} from {} for {repo}#{number} ({}).",
+        output::sanitize(branch),
+        output::sanitize(base),
+        output::sanitize(&sha)
+    );
+    Ok(())
+}
+
+fn yes_no(flag: bool) -> String {
+    if flag {
+        "yes".into()
+    } else {
+        "no".into()
+    }
 }
 
 fn short_date(iso: Option<&str>) -> String {
