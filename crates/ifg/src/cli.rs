@@ -1305,11 +1305,23 @@ pub enum RepoCommand {
         unset: bool,
     },
     /// Fetch a remote branch and fast-forward the checked-out branch
+    ///
+    /// Without --fork this is the local fast-forward-only sync: it requires a
+    /// clean working tree, fetches the same branch from -R/--source and
+    /// fast-forwards the checked-out branch. With --fork it instead asks the
+    /// server to fast-forward the fork's branch from its upstream
+    /// (`POST /repos/{owner}/{name}/fork/sync`): no checkout is needed, the
+    /// target is -R/the current repository and the upstream is the fork's
+    /// source. Diverged history and branch protection are refused, never
+    /// overwritten; mirror refresh is a different operation.
     Sync {
         #[arg(short = 's', long)]
         source: Option<String>,
         #[arg(short = 'b', long)]
         branch: Option<String>,
+        /// Sync a fork on the server from its upstream (REST; fast-forward only)
+        #[arg(long, conflicts_with = "source")]
+        fork: bool,
     },
     /// List or manage direct repository collaborators
     Collaborators {
@@ -1364,6 +1376,26 @@ pub enum RepoCommand {
         init: bool,
         #[arg(long, value_name = "BRANCH")]
         default_branch: Option<String>,
+        /// Copy an existing template repository (OWNER/NAME) instead of auto-init
+        ///
+        /// `--template OWNER/NAME` is accepted on this command; `-q/--template`
+        /// with a `{{...}}` format still selects output templating.
+        #[arg(long = "template-repo", value_name = "OWNER/NAME")]
+        template_repo: Option<String>,
+        /// README template key for --init (e.g. default); implies --init
+        #[arg(long, value_name = "KEY")]
+        readme: Option<String>,
+        /// LICENSE template key for --init (e.g. mit, apache-2.0); implies --init
+        #[arg(long, value_name = "KEY")]
+        license: Option<String>,
+        /// .gitignore template keys for --init (repeat or separate with commas); implies --init
+        #[arg(
+            long = "gitignore",
+            value_name = "KEY",
+            value_delimiter = ',',
+            action = ArgAction::Append
+        )]
+        gitignore: Vec<String>,
     },
     /// Fork a repository into the authenticated account
     Fork {
@@ -1398,6 +1430,65 @@ pub enum RepoCommand {
         target: Option<String>,
         #[arg(short = 'y', long)]
         yes: bool,
+    },
+    /// Rename a repository in its namespace (asks for confirmation unless --yes)
+    ///
+    /// The target is `-R OWNER/OLD` or the current repository. The server
+    /// checks `expected_version` (read from `repo view --json` when omitted);
+    /// existing clones keep the old URL until their remote is updated.
+    Rename {
+        /// New repository name (same owner namespace)
+        new_name: String,
+        /// Settings version captured earlier from `repo view --json`
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Archive a repository (read-only until unarchived; confirms unless --yes)
+    Archive {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Unarchive a repository (repository administrator; confirms unless --yes)
+    Unarchive {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// List templates, inspect template keys and mark a repository as a template
+    Template {
+        #[command(subcommand)]
+        command: RepoTemplateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoTemplateCommand {
+    /// List repositories you can start a new repository from
+    List,
+    /// List available template keys for gitignores, licenses, readmes or labels
+    Options {
+        /// Catalog to list (default: all four catalogs)
+        #[arg(long, value_parser = ["gitignores", "licenses", "readmes", "labels"])]
+        kind: Option<String>,
+    },
+    /// Mark a repository as a template (or stop offering it as one)
+    Set {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Allow this repository to be used as a template
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Stop offering this repository as a template
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
     },
 }
 

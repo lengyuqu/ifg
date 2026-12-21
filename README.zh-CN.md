@@ -94,6 +94,14 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ifg auth login --host https://your-forge.example.com   # 粘贴 Web 端创建的 PAT（不回显）
 ifg version                                            # 客户端 + 服务端版本
 ifg repo create demo --init
+ifg repo create demo --init --readme default --license mit --gitignore rust,python   # README/LICENSE/.gitignore 模板
+ifg repo create notes --template yourname/starter        # 从标记为模板的仓库复制
+ifg repo template list                                  # 可用的模板仓库
+ifg repo template options --kind gitignores              # 可用模板键名
+ifg repo template set -R yourname/demo --enable          # 标记/取消模板（管理员）
+ifg repo rename demo2 --yes                              # 重命名并提示 git remote set-url
+ifg repo archive --yes && ifg repo unarchive --yes       # 归档只读，管理员可解除
+ifg repo sync --fork -b main                             # 服务端 Fork 从上游快进
 ifg repo collaborators list -R yourname/demo            # 直接协作者及用户/记录 ID
 ifg repo collaborators add alice --permission read -R yourname/demo
 ifg repo collaborators set alice --permission write -R yourname/demo
@@ -191,7 +199,7 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 CI 的取消、重试和审批、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
-以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/sync/set-default`, `browse`, `alias set/delete`, `config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
+以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
 
 `pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端；固定基线仅为同仓 PR 提供镜像。
 
@@ -247,11 +255,13 @@ ifg pr merge --squash --delete-branch
 
 **登录与账号。** `--web` 需要支持设备授权的 IronForge 后端及网页，使用 HTTPS 或本机回环地址。无桌面环境可加 `--no-browser`。只在同一实例的网页中输入本人终端给出的 10 分钟验证码。确认后，客户端获得有效期 90 天的 `repo,user` 令牌，包括仓库写入和令牌管理权限。自动化任务仍建议使用受限 PAT 和 `--with-token`。同一实例可分别登录多个可识别用户名的账户，`auth status` 显示备用账户，`auth switch` 切换当前账户。退出仅移除当前账户的本地凭据，服务端撤销请使用「设置 → 访问令牌」。
 
-**本地配置。** `auth setup-git` 默认在全局 Git 配置中仅为所选实例的 Git URL 前缀注册凭据助手，加 `--local` 可仅作用于当前仓库。`config get/set` 支持 `default_host`、`git_protocol`（影响克隆）和 `token_store`（影响后续登录）。别名展开为内置命令和按空白分隔的参数，保留附加参数，不能执行 Shell。使用纯环境变量凭据时跳过别名展开。`repo set-default` 只修改当前工作区的本地 Git 配置，可用 `--view` 查看或 `--unset` 清除，显式 `-R` 优先。`repo sync` 仅在干净的工作区将当前分支快进至远端同名分支，可用 `--source OWNER/NAME` 选择来源。
+**本地配置。** `auth setup-git` 默认在全局 Git 配置中仅为所选实例的 Git URL 前缀注册凭据助手，加 `--local` 可仅作用于当前仓库。`config get/set` 支持 `default_host`、`git_protocol`（影响克隆）和 `token_store`（影响后续登录）。别名展开为内置命令和按空白分隔的参数，保留附加参数，不能执行 Shell。使用纯环境变量凭据时跳过别名展开。`repo set-default` 只修改当前工作区的本地 Git 配置，可用 `--view` 查看或 `--unset` 清除，显式 `-R` 优先。`repo sync` 仅在干净的工作区将当前分支快进至远端同名分支，可用 `--source OWNER/NAME` 选择来源。`repo sync --fork` 不同：它请求服务端把 `-R` 指定的 Fork 分支从上游快进（`-b` 指定分支），不依赖本地检出，也不是镜像刷新。
 
 **PR 工作流。** 省略编号时，使用 `pr checkout` 保存的仓库和 PR 关联，或查找同仓库、同名来源分支唯一的开放 PR。歧义时必须指定编号。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label` 及标题与正文子串 `--search`，匹配后再应用 `--limit`。`pr status` 的待审列表来自服务端个人工作台。`--fill` 使用本地提交补全未指定的标题和正文。
 
 **脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
+
+**仓库生命周期与模板。** `repo create --template OWNER/NAME` 复制服务端标记为模板的仓库（私有模板要求可读权限）；未用 `--default-branch` 覆盖时沿用模板的默认分支。`--readme KEY`、`--license KEY` 与可重复或逗号分隔的 `--gitignore KEY` 会自动启用 `--init` 并生成对应文件。在 `repo create` 上，含 `{{` 的 `--template` 值仍表示全局输出模板；也可使用 `--template-repo`。`repo template list` 列出可用模板，`repo template options [--kind gitignores|licenses|readmes|labels]` 列出键名，`repo template set --enable|--disable` 更新仅管理员可改的模板标记。`repo rename NEW` 读取 `settings_version`（或用 `--expected-version`）并在成功后打印旧克隆的 `git remote set-url origin` 提示；重名、版本过期或目标路径被占用返回 409 且不修改任何内容。`repo archive` / `repo unarchive` 仅管理员可执行，并需确认（非交互时加 `--yes`）。归档仓库仍可读（克隆/拉取、REST 读取、归档下载），但 Git HTTP/SSH 推送、REST 写入以及镜像同步、Fork 同步等后台写入在管理员解除归档前都会被拒绝。`repo sync --fork` 明确区分源（上游）和目标（Fork），只做快进；分叉历史、分支保护冲突与已归档 Fork 都会被拒绝且不覆盖 ref，也不会退化为镜像刷新。缺少这些路由的旧服务端会给出明确的不支持提示。
 
 ### 仓库和组织管理
 
@@ -311,7 +321,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
+- 破坏性命令（`repo delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。

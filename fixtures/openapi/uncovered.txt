@@ -38,3 +38,10 @@ POST /repos/{owner}/{name}/issues/{number}/transfer
 POST /repos/{owner}/{name}/issues/{number}/develop
 GET /repos/{owner}/{name}/issues/{number}/branches
 POST /repos/{owner}/{name}/releases/generate-notes
+# Repository rename/archive and template/fork-sync routes added in IronForge after the snapshot.
+POST /repos/{owner}/{name}/fork/sync
+POST /repos/{owner}/{name}/rename
+POST /repos/{owner}/{name}/archive
+POST /repos/{owner}/{name}/unarchive
+GET /repos/templates/available
+PUT /repos/{owner}/{name}/template
