@@ -216,7 +216,7 @@ CI cancel, retry and approve, CI artifacts/download/delete, secrets, variables, 
 
 The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
 
-`pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server; the pinned baseline only provides the mirror for same-repo PRs.
+`pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server. The pinned baseline also supports recovery from fork PR mirrors.
 
 Wiki `edit` replaces the whole page and uses the server version for concurrency protection; when the body is based on an earlier read, pass the `--expected-version` from that read explicitly. The pinned baseline has fixed a cross-repository authorization issue in the single-history-version endpoint; `history` lists this page's history within the currently authorized repository. Older servers may still be affected and should be updated first.
 
@@ -404,7 +404,7 @@ ifg workflow enable release
 ```
 ## Server-side commits and merge preflight
 
-`commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. They require a newer IronForge (the pinned baseline `7d27c2d` does not include these endpoints; the verified version is `65428452`); older servers return 404.
+`commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. The pinned baseline includes both endpoints. Older servers may return 404.
 
 - Every write command must carry `--expected-sha` (`--expected-head` for `pr update-branch`): the full 40-character SHA the caller read; abbreviations are refused. If the branch has moved, the server returns 409 `REF_ADVANCED` and writes nothing; ifg never retries automatically. Re-read and retry with the new SHA. The server never creates a branch for you.
 - `--dry-run` makes the server run every check and return a preview without writing; the preview object has a different shape from the real result, and `not_evaluated` lists the side effects that were not evaluated (webhooks, CI, notifications).
@@ -415,7 +415,7 @@ ifg workflow enable release
 
 ## Agent accounts and draft branches
 
-These commands require a newer IronForge (verified `65428452`; the pinned baseline `7d27c2d` does not include these endpoints, and older servers return 404).
+These commands are available in the pinned baseline. Older servers may return 404.
 
 - `ifg agent …` manages agent accounts under your name (`list`, `create`, `view`, `edit`, `token list|create|revoke`). You must use your own login: an agent's own token cannot manage agents, and another person's agent is 404 just like a missing one. After deactivation (`edit --deactivate`) its tokens stop working at once; `--activate` restores them. The server has no endpoint to delete an agent.
 - An `agent token create` token is visible only at creation: ifg writes it to `--token-file` (new file, owner-only: mode 0600 on Unix / a protected DACL on Windows, an existing file is never overwritten), never prints it to the terminal or logs, and `--json` has no `token` field but `token_file`. The token carries repository scopes only and defaults to `repo:write`; `--allow-repo` restricts the repository and `--allow-ref` further restricts the writable branches (requires `--allow-repo`). A server refusal leaves no empty file. If the token was created but writing the file failed, the error message gives the revoke command.

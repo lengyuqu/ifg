@@ -8,6 +8,9 @@
 
 /// (method, path) pairs used by `ifg-client` and the CLI/e2e flows.
 pub const USED_PATHS: &[(&str, &str)] = &[
+    // Device authorization and token polling used by browser login.
+    ("POST", "/oauth/device/code"),
+    ("POST", "/oauth/token"),
     // Authenticated repository read used to validate scoped PATs.
     ("GET", "/repos/{owner}/{name}/starred"),
     // Non-CI repository and account management.
@@ -46,10 +49,9 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/orgs/{name}/teams/{team_id}/repositories"),
     ("PUT", "/orgs/{name}/teams/{team_id}/repositories"),
     // Branch deletion: first used by the fork-mirror E2E setup, now also
-    // `ifg branch delete`. Absent from the canonical 7d27c2d snapshot.
+    // `ifg branch delete`.
     ("DELETE", "/repos/{owner}/{name}/branches/{branch}"),
-    // Commit-writing and PR-readiness routes of newer servers; absent from
-    // the canonical 7d27c2d snapshot (see fixtures/openapi/uncovered.txt).
+    // Commit writing and PR readiness.
     ("POST", "/repos/{owner}/{name}/commits"),
     ("POST", "/repos/{owner}/{name}/commits/apply-patch"),
     ("POST", "/repos/{owner}/{name}/commits/{sha}/cherry-pick"),
@@ -292,8 +294,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("DELETE", "/orgs/{name}/members/{user_id}"),
     // search
     ("GET", "/search"),
-    // Agent accounts, draft namespaces and notification preferences: newer
-    // than the 7d27c2d snapshot (see fixtures/openapi/uncovered.txt).
+    // Agent accounts, draft namespaces and notification preferences.
     ("GET", "/agents"),
     ("POST", "/agents"),
     ("GET", "/agents/{username}"),
@@ -314,7 +315,6 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/api/v1/ai/repos/{owner}/{name}/tree"),
     ("GET", "/api/v1/ai/repos/{owner}/{name}/search/code"),
     ("POST", "/api/v1/ai/repos/{owner}/{name}/index"),
-    // `map` and `symbols` are newer than the snapshot; see uncovered.txt.
     ("GET", "/api/v1/ai/repos/{owner}/{name}/map"),
     ("GET", "/api/v1/ai/repos/{owner}/{name}/symbols"),
     ("GET", "/ai/repos/{owner}/{name}/pulls/{number}/context"),

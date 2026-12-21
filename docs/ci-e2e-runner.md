@@ -14,7 +14,17 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-2026-12-16 原镜像在 runner 上丢失后，从 IronForge 提交 `7d27c2d519674194ab016bcfb8f13f235fe4ed81` 的 `git archive` 和该提交的 Dockerfile 重建，构建参数为 `IRONFORGE_BUILD_COMMIT=7d27c2d519674194ab016bcfb8f13f235fe4ed81`、`IRONFORGE_BUILD_DIRTY=false`，本地标签为 `ironforge:ifg-baseline-rebuilt`。新镜像 ID 为 `sha256:08314c61950fa603aaf5a8378f8ab2dcc5ed8ff37a85cd06d4819483f6bbe38d`；认证获取的 OpenAPI JSON 与现有快照排序后完全一致，11 项隔离 E2E 全部通过。重建会产生新的镜像 ID，需再次核对快照和测试结果，不能假设 ID 可复现。
+2026-12-21 的 P1 基线使用 [IronForge 提交 `dda32e3b52bf`](https://github.com/lengyuqu/ironforge/commit/dda32e3b52bf0ab44d62e543c5b454bf544dd089) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:a4983ac8d16ef4bf9b3d500274ef3c7607c433b245a1f78165d3521454ebef0f`，服务端版本为 `0.5.3`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.5.3.json`。
+
+在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
+
+```bash
+sha=dda32e3b52bf0ab44d62e543c5b454bf544dd089
+git archive "$sha" | docker build \
+  --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
+  --build-arg IRONFORGE_BUILD_DIRTY=false \
+  -t ironforge:ifg-p1-dda32e3b52bf -
+```
 
 ## 2. 注册与开关
 
@@ -25,17 +35,18 @@ gh api /repos/OWNER/REPO/actions/runners
 gh variable set IFG_E2E_ENABLED --body true
 ```
 
-当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。运行日志中的 11 项是固定基线场景，不包含下面的新服务端兼容性专项。
+当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 13 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移与 CI 写入边界。以下两个专项独立运行。
 
-## 3. 较新服务端的 fork 镜像专项
+## 3. Fork 恢复与工作流专项
 
-固定基线不发布 fork PR 镜像。专项必须显式选择具备该能力的镜像：
+在 ifg 仓库执行以下命令。每次调用都会创建并清理一个独立容器。
 
 ```bash
-IFG_E2E_IMAGE=<已核对来源的兼容镜像> bash scripts/e2e-docker.sh --fork-mirror
+bash scripts/e2e-docker.sh --fork-mirror
+bash scripts/e2e-docker.sh --workflows
 ```
 
-该命令只运行 fork 专项，并额外验证：源分支删除、fork 仓库删除后，从 PR 目标仓库镜像恢复相同 head SHA。来源与本轮结果见 [发布验收记录](release-checklist.md)。正常基线测试通过不代表该专项已执行。
+Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢复同一提交。工作流专项验证定义、手动触发、停用及恢复。仅该专项会为临时容器中的内嵌 Runner 启用 `--allow-host-execution`，用于在容器内部执行测试仓库的 shell 步骤。容器没有挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 
