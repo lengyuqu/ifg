@@ -1606,6 +1606,20 @@ async fn release_lifecycle_uploads_verifies_and_deletes() {
     assert_eq!(after["is_prerelease"], true);
     assert_eq!(after["body"], "updated notes");
 
+    h.run_ok(&[
+        "-R",
+        &repo,
+        "release",
+        "delete-asset",
+        tag,
+        "ifg-e2e-asset.bin",
+        "--yes",
+    ]);
+    let remaining: Value =
+        serde_json::from_str(&h.run_ok(&["--json", "-R", &repo, "release", "view", tag])).unwrap();
+    assert_eq!(remaining["tag_name"], tag);
+    assert_eq!(remaining["assets"], json!([]));
+
     h.run_ok(&["-R", &repo, "release", "delete", tag, "--yes"]);
     h.ifg()
         .args(["-R", &repo, "release", "view", tag])
@@ -2019,4 +2033,85 @@ async fn repository_lifecycle_templates_and_fork_sync() {
             None,
         )
         .await;
+}
+
+/// Exercise the client and service together across repository lifecycle,
+/// issue transfer and scoped CI resources.
+#[tokio::test]
+#[ignore = "needs a live IronForge (scripts/e2e.sh)"]
+async fn transfer_and_ci_writes_follow_archive_state() {
+    let h = harness().await;
+    let first = format!("{}-source", run_id());
+    let second = format!("{}-target", run_id());
+    let from = format!("{}/{}", h.user, first);
+    let to = format!("{}/{}", h.user, second);
+    for name in [&first, &second] {
+        h.run_ok(&["repo", "create", name, "--init", "--private"]);
+    }
+    h.run_ok(&["-R", &from, "issue", "create", "-t", "P1 transfer"]);
+    for op in ["pin", "unpin", "lock", "unlock"] {
+        h.run_ok(&["-R", &from, "issue", op, "1"]);
+    }
+    let transfer = ["-R", &from, "issue", "transfer", "1", &to, "--yes"];
+    let variable = [
+        "-R",
+        &to,
+        "variable",
+        "set",
+        "MODE",
+        "staging",
+        "--environment",
+        "test",
+    ];
+    h.run_ok(&["-R", &to, "repo", "archive", "--yes"]);
+    h.ifg().args(transfer).assert().code(4);
+    h.ifg().args(variable).assert().code(4);
+    h.run_ok(&["-R", &to, "repo", "unarchive", "--yes"]);
+    h.run_ok(&transfer);
+    let found: Value = serde_json::from_str(&h.run_ok(&[
+        "--json",
+        "-R",
+        &to,
+        "issue",
+        "list",
+        "--author",
+        &h.user,
+        "--search",
+        "P1 transfer",
+    ]))
+    .unwrap();
+    assert_eq!(found[0]["title"], "P1 transfer");
+    h.run_ok(&variable);
+    let scoped: Value = serde_json::from_str(&h.run_ok(&[
+        "--json",
+        "-R",
+        &to,
+        "variable",
+        "get",
+        "MODE",
+        "--environment",
+        "test",
+    ]))
+    .unwrap();
+    assert_eq!(scoped["value"], "staging");
+    h.run_ok(&[
+        "-R",
+        &to,
+        "variable",
+        "delete",
+        "MODE",
+        "--environment",
+        "test",
+        "--yes",
+    ]);
+    h.ifg()
+        .args(["-R", &to, "secret", "set", "P1_EXAMPLE", "--stdin"])
+        .write_stdin("fixture-only")
+        .assert()
+        .success();
+    let list = h.run_ok(&["--json", "-R", &to, "secret", "list"]);
+    assert!(list.contains("P1_EXAMPLE") && !list.contains("fixture-only"));
+    h.run_ok(&["-R", &to, "secret", "delete", "P1_EXAMPLE", "--yes"]);
+    h.run_ok(&["-R", &to, "cache", "list"]);
+    cleanup(&h, &[first, second]).await;
 }
