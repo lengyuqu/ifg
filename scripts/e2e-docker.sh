@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -24,8 +24,16 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 printf 'IRONFORGE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
+# The workflow fixtures use shell steps. Run them only in their own
+# disposable container, without host mounts or a Docker socket.
+scenario=${1:-}
+set -- "$image"
+if [[ "$scenario" == --workflows ]]; then
+    set -- "$image" ironforge serve --repo-root /data/repos --db-url 'sqlite:///data/ironforge.db?mode=rwc' \
+        --http-addr 0.0.0.0:8080 --ssh-addr 0.0.0.0:2222 --allow-host-execution
+fi
 container=$(docker run -d -p 127.0.0.1::8080 --env-file "$tmp/env" \
-    --tmpfs /data:rw,exec,mode=1777 "$image")
+    --tmpfs /data:rw,exec,mode=1777 "$@")
 port=$(docker port "$container" 8080/tcp | sed -n 's/^127\.0\.0\.1://p')
 if [[ ! "$port" =~ ^[0-9]+$ ]]; then
     echo 'Failed to resolve the container HTTP port' >&2
@@ -34,7 +42,7 @@ fi
 url="http://127.0.0.1:$port"
 echo "IronForge image: $(docker image inspect "$image" --format '{{.Id}}')"
 echo "ifg commit: $(git rev-parse HEAD)"
-echo "E2E scenario: ${1:-baseline}"
+echo "E2E scenario: ${scenario:-baseline}"
 if [[ -n "$(git status --porcelain)" ]]; then echo 'ifg worktree: modified'; else echo 'ifg worktree: clean'; fi
 for ((i=0; i<30; i++)); do
     if health=$(curl -fsS --max-time 2 "$url/health" 2>/dev/null); then break; fi
@@ -47,4 +55,4 @@ if [[ -z "${health:-}" ]]; then
 fi
 echo "IronForge health: $health"
 # Never reuse a PAT intended for an existing installation.
-env -u IFG_E2E_PAT IFG_E2E_URL="$url" bash scripts/e2e.sh "$@"
+env -u IFG_E2E_PAT IFG_E2E_URL="$url" bash scripts/e2e.sh "$scenario"

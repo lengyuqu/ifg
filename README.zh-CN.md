@@ -136,6 +136,11 @@ ifg variable get MODE --environment production -R yourname/demo
 ifg variable delete MODE --environment production --yes -R yourname/demo
 ifg cache list -R yourname/demo                        # 仓库管理员操作；显示缓存 ID、key SHA-256 与大小
 ifg cache delete 4 --yes -R yourname/demo               # 仓库管理员操作；Runner 令牌会被拒绝
+ifg workflow list                                      # 仓库的「工作流定义」（标识、来源、触发器、启停）——不是运行记录；运行记录用 `ci runs`
+ifg workflow view .gitea/workflows/ci.yml              # 单个定义：声明的输入及类型、作业、启停状态；重名时拒绝，请传标识
+ifg workflow run release --input target=staging        # 手动运行一个工作流（需 `on: workflow_dispatch`）；打印可交给 `ci wait` 的流水线编号；未声明或类型错误的输入在运行前拒绝
+ifg workflow disable release --yes                     # 停用其触发器（默认需确认）；状态按仓库持久化，跨推送保留
+ifg workflow enable release                            # 重新启用触发器
 ifg events list -R yourname/demo --since 40            # 仓库事件：读一次 --since 之后的事件，next cursor 在 stderr
 ifg label create bug -c ff0000 -d "坏了"                # 标签
 ifg milestone create v1 --due 2026-12-31               # 里程碑
@@ -363,6 +368,40 @@ ifg --idempotency-key "release-notes-v1" -R alice/demo issue comment 12 -b "ship
 IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 ```
 
+## 工作流与流水线运行
+
+**工作流**是仓库里声明的一个文件；**流水线**是它的一次运行。两者是不同命令，因为它们回答不同的问题，混淆它们最容易让人误以为 CI 坏了：
+
+| 问题 | 命令 |
+|---|---|
+| 这个仓库声明了什么，开着吗？ | `ifg workflow list` |
+| 跑过什么？ | `ifg ci runs` |
+
+工作流从没跑过的仓库仍然有工作流；文件后来被删掉的运行仍然是运行。
+
+支持的是 IronForge 实际执行的两种格式：
+
+| 文件 | 格式 | 可手动运行 |
+|---|---|---|
+| `.gitea/workflows/*.yml`（或 `.yaml`） | Gitea Actions，兼容 GitHub | 可以，需 `on: workflow_dispatch` |
+| `.ironforge-ci.yml` | 原生 `script` 格式 | 不可以；`when: manual` 的作业是**作业**闸门，不是工作流触发器 |
+
+- 稳定标识是**仓库相对路径**（`.gitea/workflows/ci.yml`）：它唯一，且不随显示名改名而变化。`list` 与 `view` 同时显示显示名、来源格式、声明的触发器与启停状态。两个文件共用一个显示名时会被拒绝，并列出可选的标识——请传路径。
+- `--ref` 从另一个提交读取定义；不带时用默认分支。无法成为流水线的文件仍会被列出并给出原因（表格里是 `invalid`，`view` 里是具体信息），而不是悄悄消失。
+- `workflow run` 只接受声明了 `workflow_dispatch` 的工作流。值通过 `--input NAME=VALUE` 传入，并先按声明校验：工作流没声明的输入、不是 `true`/`false` 的 `boolean`、不在 `options` 里的 `choice`、或缺少必填输入，都会以退出码 2 失败且不发送任何请求。值以 `INPUT_<NAME>` 环境变量交给作业——绝不拼接进 shell 文本，所以 `$(rm -rf /)` 这样的值只是数据。
+- `run` 打印流水线编号，`ifg ci view`、`ifg ci logs`、`ifg ci wait` 原样接受；`--wait` 会像 `ci run --wait` 一样跟到终态。
+- `workflow disable` 改变推送是否跑 CI，所以会要求确认；`--yes` 用于非交互确认，`--no-input` 且没有 `--yes` 时直接拒绝而不是当作同意。`workflow enable` 反之。两者都带上读到的版本号，并发改动会被拒绝（409）而不是覆盖；`--if-changed` 把「已经是该状态」变成空操作而不是报错。
+- 启停状态按仓库持久化，跨推送保留。停用的工作流不会在推送、拉取请求或手动运行时执行。
+- 这些路由需要较新的服务端。旧服务端返回 404，ifg 会提示「服务端早于 `ifg workflow`」，而不是说工作流不存在。
+
+```sh
+ifg workflow list
+ifg workflow view .gitea/workflows/release.yml
+ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+ifg workflow run release --input target=staging --wait --timeout 600   # 之后像普通流水线一样跟进
+ifg workflow disable release            # 会先询问；脚本里用 --yes
+ifg workflow enable release
+```
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。它们要求较新的 IronForge（固定基线 `7d27c2d` 不含这些接口，已验证的版本是 `65428452`）；旧服务端会返回 404。

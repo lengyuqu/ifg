@@ -76,6 +76,18 @@ fn print_result(cli: &Cli, value: &Value) {
     }
 }
 
+/// Public entry point for `workflow run --wait`: the same polling and exit
+/// codes `ci wait` uses, so a dispatched pipeline behaves like any other.
+pub(crate) async fn wait_for_pipeline(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    timeout: u64,
+) -> Result<(), AppError> {
+    wait_pipeline(ctx, cli, repo, id, timeout).await
+}
+
 async fn wait_pipeline(
     ctx: &super::CommandContext,
     cli: &Cli,

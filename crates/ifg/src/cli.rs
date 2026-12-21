@@ -298,6 +298,19 @@ pub enum Command {
         #[command(subcommand)]
         command: CacheCommand,
     },
+    /// Inspect and run the repository's workflow definitions
+    ///
+    /// A workflow is a file the repository declares (`.gitea/workflows/*.yml`
+    /// or `.ironforge-ci.yml`); a pipeline is one run of it. `workflow list`
+    /// shows the definitions and whether each is enabled, `workflow run`
+    /// starts one by hand and prints the pipeline number to hand to
+    /// `ci wait`, and `workflow enable` / `workflow disable` switch a
+    /// definition's triggers on or off. Disabling is a write that changes
+    /// whether pushes run CI, so it asks for confirmation unless `--yes`.
+    Workflow {
+        #[command(subcommand)]
+        command: WorkflowCommand,
+    },
     /// Read the repository event log by cursor
     ///
     /// `events list` makes one plain read: the events after `--since`, plus
@@ -2093,6 +2106,100 @@ pub enum BranchCommand {
 pub enum TagCommand {
     /// List repository tags
     List,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorkflowCommand {
+    /// List the workflow definitions at a ref
+    ///
+    /// Shows each definition's stable id (its repository-relative path),
+    /// display name, source format, triggers, whether it can be run by hand,
+    /// and whether it is enabled. `--ref` reads the definitions from another
+    /// commit; without it the default branch is used.
+    List {
+        /// Git ref or commit SHA to read the definitions from
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+        /// Only show enabled (true) or disabled (false) workflows
+        #[arg(long)]
+        enabled: Option<bool>,
+    },
+    /// Show one workflow definition
+    ///
+    /// `SELECTOR` is the stable id (a repository-relative path such as
+    /// `.gitea/workflows/ci.yml`) or the display name. A name shared by
+    /// several files is refused; pass the path instead.
+    View {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Git ref or commit SHA to read the definition from
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+    },
+    /// Run a workflow by hand and print its pipeline number
+    ///
+    /// Only a workflow that declares `workflow_dispatch` can be run this way.
+    /// Values for its declared inputs are given with `--input`; an input the
+    /// workflow does not declare, or a value of the wrong type, is refused
+    /// before anything runs. The printed pipeline number is the same one
+    /// `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept.
+    Run {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Git ref or commit SHA to run on (default: the default branch)
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+        /// Declared input as NAME=VALUE; repeat for several
+        #[arg(long = "input", value_name = "NAME=VALUE", value_parser = parse_workflow_input)]
+        inputs: Vec<(String, String)>,
+        /// Wait for a terminal pipeline result
+        #[arg(long)]
+        wait: bool,
+        /// Maximum wait in seconds (used with --wait)
+        #[arg(long, default_value_t = 600, requires = "wait")]
+        timeout: u64,
+    },
+    /// Enable a workflow so its triggers run again
+    Enable {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Do not fail when the workflow is already enabled
+        #[arg(long)]
+        if_changed: bool,
+    },
+    /// Disable a workflow so its triggers stop running (asks for confirmation)
+    ///
+    /// A disabled workflow does not run on push, on a pull request, or by
+    /// hand. The state is stored per repository and survives pushes.
+    Disable {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Do not fail when the workflow is already disabled
+        #[arg(long)]
+        if_changed: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+/// `--input NAME=VALUE`, with the name validated here so a typo is a usage
+/// error rather than a server round trip.
+fn parse_workflow_input(raw: &str) -> Result<(String, String), String> {
+    let (name, value) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("expected NAME=VALUE, got '{raw}'"))?;
+    if name.is_empty() {
+        return Err("the input name is empty".into());
+    }
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return Err(format!(
+            "input name '{name}' may only contain letters, digits, '_' and '-'"
+        ));
+    }
+    Ok((name.to_string(), value.to_string()))
 }
 
 #[derive(Debug, Subcommand)]

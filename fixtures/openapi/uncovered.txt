@@ -52,3 +52,11 @@ PUT /repos/{owner}/{name}/actions/variables/{variable_name}
 DELETE /repos/{owner}/{name}/actions/variables/{variable_name}
 GET /repos/{owner}/{name}/actions/caches
 DELETE /repos/{owner}/{name}/actions/caches/{cache_id}
+# Workflow definitions (P1 workflow management): routes added after the
+# canonical 7d27c2d snapshot. The default baseline E2E does not invoke them;
+# the CLI tests use a mock server.
+GET /repos/{owner}/{name}/workflows
+GET /repos/{owner}/{name}/workflows/{workflow_id}
+PUT /repos/{owner}/{name}/workflows/{workflow_id}/enabled
+DELETE /repos/{owner}/{name}/workflows/{workflow_id}/enabled
+POST /repos/{owner}/{name}/workflows/{workflow_id}/dispatches

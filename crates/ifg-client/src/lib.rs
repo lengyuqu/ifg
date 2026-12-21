@@ -34,6 +34,7 @@ mod text;
 mod users;
 mod variables;
 mod wiki;
+mod workflows;
 
 pub use agents::{AgentTokenRequest, Agents};
 pub use ai::{
@@ -80,3 +81,7 @@ pub use text::sanitize;
 pub use users::{has_scope, TokenInfo, UserProfile, Users};
 pub use variables::{CiVariable, Variables};
 pub use wiki::Wiki;
+pub use workflows::{
+    Workflow, WorkflowDispatch, WorkflowInput, WorkflowList, WorkflowState, WorkflowTriggers,
+    Workflows,
+};

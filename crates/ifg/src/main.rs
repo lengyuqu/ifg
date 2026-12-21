@@ -277,6 +277,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Secret { command } => cmd::secret::run(command, &cli).await,
         Command::Variable { command } => cmd::variable::run(command, &cli).await,
         Command::Cache { command } => cmd::cache::run(command, &cli).await,
+        Command::Workflow { command } => cmd::workflow::run(command, &cli).await,
         Command::Events { command } => cmd::events::run(command, &cli).await,
         Command::Collab {
             command,

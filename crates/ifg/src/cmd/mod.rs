@@ -35,6 +35,7 @@ pub mod variable;
 pub mod version;
 pub mod webhook;
 pub mod wiki;
+pub mod workflow;
 
 use clap::ArgMatches;
 use ifg_client::{Client, IdempotencyKey};
@@ -162,6 +163,11 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "secret",
     "variable",
     "cache",
+    "workflow list",
+    "workflow view",
+    "workflow run",
+    "workflow enable",
+    "workflow disable",
     "events list",
     "release list",
     "release view",
