@@ -91,7 +91,8 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ## Quick start
 
 ```bash
-ifg auth login --host https://your-forge.example.com   # paste the PAT created in the web UI (no echo)
+ifg auth login --host https://your-forge.example.com --web  # approve in the browser
+# To paste a PAT at a hidden prompt, omit --web.
 ifg version                                            # client + server version
 ifg repo create demo --init
 ifg repo create demo --init --readme default --license mit --gitignore rust,python   # README/LICENSE/.gitignore templates
@@ -146,7 +147,7 @@ ifg label create bug -c ff0000 -d "Broken"             # labels
 ifg milestone create v1 --due 2026-12-31               # milestones
 ifg issue edit 3 --label bug --milestone v1 --assignee alice
 ifg doctor                                             # one-command self-check: host/token/scopes/version/streaming
-ifg capabilities [-R yourname/demo] [--has wiki]         # server contract version and capability list; --has only returns an exit code (0 present / 1 absent)
+ifg capabilities -R yourname/demo --has discovery         # server contract version and capability list; --has only returns an exit code (0 present / 1 absent)
 ifg schema pr merge                                    # JSON description of the command tree (arguments, --json support, read/write effects); no login needed
 ifg mcp config --client claude-code                    # print an MCP client config (without the token; export IRONFORGE_PAT yourself)
 ifg mcp doctor                                         # self-check whether the MCP server can be used here (server declaration, binary, IRONFORGE_PAT); never runs it
@@ -206,7 +207,7 @@ ifg board card edit "Sprint 1" 12 --clear-issue         # unlink an issue (JSON 
 ifg board card move "Sprint 1" 12 --column Done --position 0
 ifg board card reorder "Sprint 1" Done 12 13            # complete new order of the column
 ifg project list -R yourname/demo                       # alias for `ifg board`
-git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # passwordless git clone/push
+ifg auth setup-git --host https://your-forge.example.com   # passwordless git clone/push
 ```
 
 Wiki editing requires server-side version protection. When `--expected-version` is not given, `ifg` reads the latest version before committing and only protects against concurrent changes after that read; if the body is based on an earlier read, save the version from `ifg wiki view --json` and pass it explicitly. `repo edit` supports `--expected-version` too. On older servers that do not provide a version, `ifg` refuses the unprotected update.
@@ -299,7 +300,7 @@ The credential helper is configured per host, applies only to IronForge, and nev
 On Windows the helper must be written with `.exe` (Git does not accept a bare command without an extension):
 
 ```powershell
-git config --global credential.https://your-forge.example.com.helper '!ifg.exe auth git-credential'
+git config --global credential.https://your-forge.example.com/git.helper '!ifg.exe auth git-credential'
 ```
 
 Man pages (shipped inside the archives; Homebrew installs them into man1):

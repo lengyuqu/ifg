@@ -67,7 +67,7 @@ async fn doctor_hint_configures_a_working_host_scoped_helper() {
     };
     assert!(hint.contains(helper), "{hint}");
     assert!(
-        hint.contains(&format!("credential.{}.helper", server.uri())),
+        hint.contains(&format!("credential.{}/git.helper", server.uri())),
         "{hint}"
     );
     // Execute exactly the emitted hint against an isolated global config.
@@ -118,7 +118,9 @@ async fn doctor_hint_configures_a_working_host_scoped_helper() {
         .env_remove("IRONFORGE_URL")
         .env_remove("IRONFORGE_PAT")
         .args(["credential", "fill"])
-        .write_stdin(format!("protocol=http\nhost={key}\n\n"))
+        .write_stdin(format!(
+            "protocol=http\nhost={key}\npath=git/alice/demo.git\n\n"
+        ))
         .assert()
         .success();
     assert!(String::from_utf8_lossy(&result.get_output().stdout).contains("password=ifp_fixture"));

@@ -29,10 +29,21 @@ jobs:
 
       - name: install zig and cargo-zigbuild
         run: |
-          brew install zig
-          # pip --user lands in ~/Library/Python on the macOS runner (not on
-          # PATH); cargo install is slower but deterministic.
-          cargo install cargo-zigbuild --locked
+          # Homebrew compiles CMake and Zig from source on the Intel runner.
+          # Pin the official x86_64 macOS archive and verify it before use.
+          version=0.17.1
+          digest=9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7
+          archive="$RUNNER_TEMP/zig.tar.xz"
+          dir="$RUNNER_TEMP/zig"
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' \
+            "https://ziglang.org/download/$version/zig-x86_64-macos-$version.tar.xz" -o "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+          mkdir -p "$dir"
+          tar -xJf "$archive" --strip-components=1 -C "$dir"
+          test "$("$dir/zig" version)" = "$version"
+          echo "$dir" >> "$GITHUB_PATH"
+          cargo install cargo-zigbuild --locked --version 0.25.0
 
       - name: build artifacts (adds rustup targets itself)
         run: bash scripts/release.sh
@@ -49,6 +60,7 @@ jobs:
           trap 'rm -rf "$candidate_dir"' EXIT
           tar -xzf dist/ifg-*-$target.tar.gz -C "$candidate_dir"
           "$candidate_dir/ifg" --version
+          "$candidate_dir/ifg" schema board card move > /dev/null
           test -f "$candidate_dir/man/ifg.1"
 
       - uses: actions/upload-artifact@v4
@@ -81,6 +93,8 @@ jobs:
           Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $candidateDir -Force
           & (Join-Path $candidateDir 'ifg.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'Installed binary failed' }
+          & (Join-Path $candidateDir 'ifg.exe') schema board card move | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Command schema unavailable' }
           if (-not (Test-Path (Join-Path $candidateDir 'man/ifg.1'))) { throw 'Man page missing' }
 
       - uses: actions/upload-artifact@v4

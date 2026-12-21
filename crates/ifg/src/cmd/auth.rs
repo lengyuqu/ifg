@@ -647,8 +647,9 @@ fn setup_git(cli: &Cli, local: bool) -> Result<(), AppError> {
     let url = entry.url.trim_end_matches('/');
     Client::builder(url).build()?;
     let scope = if local { "--local" } else { "--global" };
-    let setting = format!("credential.{url}/git.helper");
-    let helper = "!ifg auth git-credential";
+    let prefix = crate::git::credential_prefix(url);
+    let setting = format!("credential.{prefix}.helper");
+    let helper = crate::git::CREDENTIAL_HELPER;
     // Reset inherited generic helpers only for this IronForge Git URL prefix.
     let result = crate::git::command()
         .args(["config", scope, "--get-all", &setting])
@@ -660,7 +661,7 @@ fn setup_git(cli: &Cli, local: bool) -> Result<(), AppError> {
             super::pr::git_success(&["config", scope, "--add", &setting, value])?;
         }
     }
-    output::line!("Configured Git credentials for {url}/git");
+    output::line!("Configured Git credentials for {prefix}");
     Ok(())
 }
 

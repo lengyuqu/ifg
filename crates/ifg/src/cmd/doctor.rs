@@ -461,8 +461,9 @@ async fn repo_check(cli: &Cli, ctx: &CommandContext) -> Check {
 /// The credential helper keeps `git clone`/`push` on the same token; a missing
 /// helper is a warning, not an error (git may use its own store).
 fn git_helper_check(host: &ResolvedHost) -> Check {
+    let prefix = crate::git::credential_prefix(&host.url);
     let output = crate::git::command()
-        .args(["config", "--get-urlmatch", "credential.helper", &host.url])
+        .args(["config", "--get-urlmatch", "credential.helper", &prefix])
         .output();
     let Ok(output) = output else {
         return Check::warn("git", "git not found in PATH", "install git");
@@ -471,21 +472,13 @@ fn git_helper_check(host: &ResolvedHost) -> Check {
     if configured.contains("ifg") {
         Check::ok("git", "credential helper → ifg")
     } else {
-        let helper = if cfg!(windows) {
-            "!ifg.exe auth git-credential"
-        } else {
-            "!ifg auth git-credential"
-        };
         Check::warn(
             "git",
             "ifg is not the git credential helper for this host (optional)",
             format!(
                 "git config --global {} {}",
-                quote_arg(&format!(
-                    "credential.{}.helper",
-                    host.url.trim_end_matches('/')
-                )),
-                quote_arg(helper)
+                quote_arg(&format!("credential.{prefix}.helper")),
+                quote_arg(crate::git::CREDENTIAL_HELPER)
             ),
         )
     }

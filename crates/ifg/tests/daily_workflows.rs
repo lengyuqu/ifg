@@ -68,7 +68,12 @@ async fn saved_accounts_switch_and_git_uses_the_active_identity() {
         cli(&tmp).args(["auth", "setup-git"]).assert().success();
     }
     let cfg = std::fs::read_to_string(tmp.path().join("gitconfig")).unwrap();
-    assert_eq!(cfg.matches("!ifg auth git-credential").count(), 1);
+    let helper = if cfg!(windows) {
+        "!ifg.exe auth git-credential"
+    } else {
+        "!ifg auth git-credential"
+    };
+    assert_eq!(cfg.matches(helper).count(), 1);
     assert!(!cfg.contains("fake-"));
     let result = cli(&tmp)
         .args(["auth", "git-credential", "get"])

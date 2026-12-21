@@ -1563,7 +1563,7 @@ pub enum AuthCommand {
     Token,
     /// git credential helper: answer `get` for configured hosts only
     /// (protocol and host must both match). Configure it for your host only:
-    /// git config --global credential.https://HOST.helper "!ifg auth git-credential"
+    /// git config --global credential.https://HOST/git.helper "!ifg auth git-credential"
     GitCredential {
         /// The helper action git asks for: get / store / erase
         action: String,
@@ -2768,7 +2768,7 @@ pub enum ReleaseCommand {
     /// Show one release (by tag) with its assets
     View {
         tag: String,
-        /// Open the releases page in the browser
+        /// Open this release tag in the browser
         #[arg(long)]
         web: bool,
     },

@@ -24,7 +24,15 @@ pub fn pr_url(base: &str, repo: &RepoContext, number: i64) -> String {
     format!("{}/pulls/{number}", repo_url(base, repo))
 }
 
-/// The server has no per-tag page; the release listing is the landing page.
+/// A tag such as release/v1+qa is one encoded component of the SPA route.
+pub fn release_url(base: &str, repo: &RepoContext, tag: &str) -> String {
+    format!(
+        "{}/tag/{}",
+        releases_url(base, repo),
+        ifg_client::path_segment(tag)
+    )
+}
+
 pub fn releases_url(base: &str, repo: &RepoContext) -> String {
     format!("{}/releases", repo_url(base, repo))
 }
@@ -107,6 +115,10 @@ mod tests {
         assert_eq!(
             pr_url("http://h:8080", &repo(), 3),
             "http://h:8080/alice/demo/pulls/3"
+        );
+        assert_eq!(
+            release_url("https://forge.test/forge/", &repo(), "release/v1+qa"),
+            "https://forge.test/forge/alice/demo/releases/tag/release%2Fv1%2Bqa"
         );
         assert_eq!(
             releases_url("http://h:8080", &repo()),

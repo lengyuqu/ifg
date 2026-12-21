@@ -351,3 +351,31 @@ async fn every_run_makes_exactly_one_request_and_writes_nothing() {
         "capabilities must not write to disk"
     );
 }
+
+#[tokio::test]
+async fn instance_scope_refusal_suggests_repo_discovery_without_retrying() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path(INSTANCE))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"error": {"code":"FORBIDDEN","message":"missing scope"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let failure = command(&server, &home)
+        .args(["capabilities", "--json"])
+        .assert()
+        .code(4);
+    assert_eq!(stdout(&failure), "");
+    let err = stderr(&failure);
+    let report: Value = serde_json::from_str(err.lines().last().unwrap()).unwrap();
+    assert_eq!(report["error"]["http_status"], 403);
+    assert!(report["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("-R OWNER/NAME"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

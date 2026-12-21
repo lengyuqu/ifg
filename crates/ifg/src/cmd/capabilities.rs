@@ -22,7 +22,14 @@ pub async fn run(has: Option<&str>, cli: &Cli) -> Result<(), AppError> {
         Some(repo) => ctx.client.repo_capabilities(&repo.owner, &repo.name).await,
         None => ctx.client.capabilities().await,
     };
-    let value = fetched.map_err(|error| {
+    let value = fetched.map_err(|mut error| {
+        // The device flow grants repo,user. Instance discovery may require
+        // a broader scope. Preserve the 403 and never guess a repository.
+        if repo.is_none() {
+            if let ifg_client::Error::Api { status: 403, hint, .. } = &mut error {
+                hint.get_or_insert_with(|| "For repository capabilities, run ifg capabilities -R OWNER/NAME on a repository you can read.".into());
+            }
+        }
         if error.is_not_found() {
             // An old server has no such route; that is not an empty list.
             AppError::NotFound(not_found_message(repo.as_ref()))
