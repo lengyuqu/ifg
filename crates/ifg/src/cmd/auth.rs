@@ -15,7 +15,13 @@ use crate::output;
 
 pub async fn run(command: &AuthCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
-        AuthCommand::Login { with_token } => login(cli, *with_token).await,
+        AuthCommand::Login {
+            with_token,
+            web,
+            no_browser,
+        } => login(cli, *with_token, *web, *no_browser).await,
+        AuthCommand::Switch { user } => switch(cli, user.as_deref()),
+        AuthCommand::SetupGit { local } => setup_git(cli, *local),
         AuthCommand::Status => status(cli).await,
         AuthCommand::Logout => logout(cli),
         AuthCommand::Token => token(cli),
@@ -65,7 +71,7 @@ fn clean_token(raw: &str) -> String {
     super::strip_bom(raw).trim().to_string()
 }
 
-async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
+async fn login(cli: &Cli, with_token: bool, web: bool, no_browser: bool) -> Result<(), AppError> {
     let config = config::load_stored()?;
     let (key, url) = login_host(&cli.host, &config)?;
     let host = context::ResolvedHost {
@@ -79,7 +85,18 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
         .map(|target| context::resolve_repo(Some(target), &host))
         .transpose()?;
 
-    let token = read_token(with_token)?;
+    if config
+        .hosts
+        .get(&key)
+        .is_some_and(|e| !config::same_base_url(&e.url, &url))
+    {
+        return Err(AppError::Usage("host already configured with a different scheme or base path; use a distinct host name".into()));
+    }
+    let token = if web {
+        device_login(&url, no_browser).await?
+    } else {
+        read_token(with_token)?
+    };
     if token.is_empty() {
         return Err(AppError::Usage("empty token".into()));
     }
@@ -109,8 +126,9 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
     // The keychain write happens outside the config lock: it can block on a
     // system prompt and must not hold up other `ifg auth` runs.
     let uses_keyring = config.uses_keyring();
+    let slot = format!("{}#{}", key, username.as_deref().unwrap_or("@repository"));
     let keyring_error = if uses_keyring {
-        crate::keyring::store(&key, &token).err()
+        crate::keyring::store(&slot, &token).err()
     } else {
         None
     };
@@ -121,12 +139,27 @@ async fn login(cli: &Cli, with_token: bool) -> Result<(), AppError> {
     let write_user = username.clone();
     let write_repo = validated_repo.clone();
     config::update(move |config| {
+        let protocol = config
+            .hosts
+            .get(&write_key)
+            .and_then(|e| e.git_protocol.clone());
+        config.park(&write_key);
+        if let Some(saved) = config.accounts.get_mut(&write_key) {
+            if let Some(user) = &write_user {
+                saved.remove(user);
+            }
+            if saved.is_empty() {
+                config.accounts.remove(&write_key);
+            }
+        }
         {
             let entry = config
                 .hosts
                 .entry(write_key.clone())
                 .or_insert_with(|| HostEntry::new(write_url.clone()));
             entry.url = write_url;
+            entry.keyring_slot = Some(slot);
+            entry.git_protocol = protocol;
             entry.user = write_user;
             entry.validated_repo = write_repo;
         }
@@ -226,6 +259,7 @@ impl Scope {
 
 /// One host row for `auth status`, from the environment or the stored config.
 struct ListedHost {
+    inactive: Vec<String>,
     name: String,
     url: String,
     user: Option<String>,
@@ -244,6 +278,7 @@ fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
             .to_string();
         let name = config::host_key_for_url(&url).unwrap_or_else(|| url.clone());
         return Ok(vec![ListedHost {
+            inactive: Vec::new(),
             name,
             url,
             user: None,
@@ -256,6 +291,11 @@ fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
         .hosts
         .iter()
         .map(|(name, entry)| ListedHost {
+            inactive: config
+                .accounts
+                .get(name)
+                .map(|a| a.keys().cloned().collect())
+                .unwrap_or_default(),
             name: name.clone(),
             url: entry.url.clone(),
             user: entry.user.clone(),
@@ -355,6 +395,16 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
             "source": source,
             "config_dir": dir_text,
         });
+        if !host.inactive.is_empty() {
+            row["inactive_users"] = json!(host.inactive);
+            if !cli.json && cli.template.is_none() {
+                output::line!(
+                    "{} inactive accounts: {}",
+                    host.name,
+                    output::sanitize(&host.inactive.join(", "))
+                );
+            }
+        }
         if let Some(repo) = &host.validated_repo {
             row["validated_repo"] = json!(repo);
         }
@@ -398,15 +448,29 @@ fn logout(cli: &Cli) -> Result<(), AppError> {
     let config = config::load_stored()?;
     let target = logout_host(&cli.host, &config)?;
 
+    let slot = config.hosts[&target]
+        .keyring_slot
+        .clone()
+        .unwrap_or_else(|| target.clone());
     let remove = target.clone();
     config::update(move |config| {
         config.hosts.remove(&remove);
-        if config.default_host.as_deref() == Some(remove.as_str()) {
+        if let Some(saved) = config.accounts.get_mut(&remove) {
+            if let Some((_, next)) = saved.pop_first() {
+                config.hosts.insert(remove.clone(), next);
+            }
+            if saved.is_empty() {
+                config.accounts.remove(&remove);
+            }
+        }
+        if !config.hosts.contains_key(&remove)
+            && config.default_host.as_deref() == Some(remove.as_str())
+        {
             config.default_host = config.hosts.keys().next().cloned();
         }
         Ok(())
     })?;
-    if let Err(error) = crate::keyring::delete(&target) {
+    if let Err(error) = crate::keyring::delete(&slot) {
         eprintln!("ifg: warning: could not remove the keychain entry: {error}");
     }
     output::line!(
@@ -525,6 +589,155 @@ fn credential_answer(config: &Config, request: &str) -> Option<String> {
     Some(format!(
         "protocol={protocol}\nhost={host}\nusername={username}\npassword={token}\n\n"
     ))
+}
+
+fn switch(cli: &Cli, user: Option<&str>) -> Result<(), AppError> {
+    if context::env_pat().is_some() {
+        return Err(AppError::Usage(
+            "unset IRONFORGE_PAT before switching accounts".into(),
+        ));
+    }
+    let config = config::load_stored()?;
+    let key = logout_host(&cli.host.clone().or_else(context::env_url), &config)?;
+    let chosen = config::update(|cfg| {
+        let current = cfg
+            .hosts
+            .get(&key)
+            .ok_or_else(|| config::ConfigError::Invalid("host not found".into()))?;
+        if user.is_some() && user == current.user.as_deref() {
+            return Ok(user.unwrap_or_default().to_string());
+        }
+        let saved = cfg
+            .accounts
+            .get_mut(&key)
+            .ok_or_else(|| config::ConfigError::Invalid("no other accounts on this host".into()))?;
+        let name = match user {
+            Some(u) => u.to_string(),
+            None if saved.len() == 1 => saved.keys().next().unwrap().clone(),
+            _ => {
+                return Err(config::ConfigError::Invalid(
+                    "pass --user to select a saved account".into(),
+                ))
+            }
+        };
+        let mut entry = saved
+            .remove(&name)
+            .ok_or_else(|| config::ConfigError::Invalid("unknown account on this host".into()))?;
+        if !config::same_base_url(&entry.url, &current.url) {
+            return Err(config::ConfigError::Invalid(
+                "saved account belongs to another base URL".into(),
+            ));
+        }
+        entry.git_protocol = current.git_protocol.clone();
+        cfg.park(&key);
+        cfg.hosts.insert(key.clone(), entry);
+        Ok(name)
+    })?;
+    output::line!("Active account for {key}: {}", output::sanitize(&chosen));
+    Ok(())
+}
+
+fn setup_git(cli: &Cli, local: bool) -> Result<(), AppError> {
+    let cfg = config::load_stored()?;
+    let key = logout_host(&cli.host.clone().or_else(context::env_url), &cfg)?;
+    let entry = &cfg.hosts[&key];
+    if entry.token.is_none() {
+        return Err(AppError::Auth("no saved token on this host".into()));
+    }
+    let url = entry.url.trim_end_matches('/');
+    Client::builder(url).build()?;
+    let scope = if local { "--local" } else { "--global" };
+    let setting = format!("credential.{url}/git.helper");
+    let helper = "!ifg auth git-credential";
+    // Reset inherited generic helpers only for this IronForge Git URL prefix.
+    let result = crate::git::command()
+        .args(["config", scope, "--get-all", &setting])
+        .output()
+        .map_err(|e| AppError::Io(e.to_string()))?;
+    let lines = String::from_utf8_lossy(&result.stdout);
+    if !lines.lines().any(|line| line == helper) {
+        for value in ["", helper] {
+            super::pr::git_success(&["config", scope, "--add", &setting, value])?;
+        }
+    }
+    output::line!("Configured Git credentials for {url}/git");
+    Ok(())
+}
+
+async fn device_login(url: &str, no_browser: bool) -> Result<String, AppError> {
+    use std::time::Duration;
+    if crate::input::enabled() {
+        return Err(AppError::Usage(
+            "--web needs browser approval; use --with-token with --no-input".into(),
+        ));
+    }
+    let client = Client::builder(url)
+        .user_agent(super::user_agent())
+        .build()?;
+    let parsed = url::Url::parse(url).map_err(|_| AppError::Usage("invalid URL".into()))?;
+    let local = match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain("localhost")) => true,
+        _ => false,
+    };
+    if parsed.scheme() != "https" && !local {
+        return Err(AppError::Usage(
+            "browser login requires HTTPS or loopback".into(),
+        ));
+    }
+    let start = client.device_grant(None).await.map_err(|e| {
+        AppError::Auth(format!(
+            "device login failed ({e}); use --with-token on older servers"
+        ))
+    })?;
+    let invalid = || AppError::Auth("invalid device authorization response".into());
+    let device = start["device_code"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    let code = start["user_code"]
+        .as_str()
+        .filter(|s| s.len() == 9 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        .ok_or_else(invalid)?;
+    let expires = start["expires_in"]
+        .as_u64()
+        .filter(|s| *s > 0 && *s <= 1800)
+        .ok_or_else(invalid)?;
+    let mut interval = start["interval"].as_u64().unwrap_or(5).clamp(1, expires);
+    // Pin browser navigation to the user's configured server, never a URL supplied by a response.
+    let verify = format!("{}/settings/device", url.trim_end_matches('/'));
+    eprintln!("Enter code {code} to authorize ifg (repo, user; 90 days).");
+    if no_browser {
+        eprintln!("Visit {verify}");
+    } else {
+        crate::web::open(&verify)?;
+    }
+    let expired = || AppError::Auth("device code expired; restart login".into());
+    tokio::time::timeout(Duration::from_secs(expires), async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+            let value = client.device_grant(Some(device)).await?;
+            match value["error"].as_str() {
+                Some("authorization_pending") => continue,
+                Some("slow_down") => interval += 5,
+                Some("access_denied") => {
+                    return Err(AppError::Auth("device authorization denied".into()))
+                }
+                Some("expired_token") => return Err(expired()),
+                Some(_) => return Err(invalid()),
+                None => {
+                    return value["access_token"]
+                        .as_str()
+                        .filter(|t| !t.is_empty() && !t.contains(char::is_whitespace))
+                        .map(str::to_owned)
+                        .ok_or_else(invalid)
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| expired())?
 }
 
 #[cfg(test)]

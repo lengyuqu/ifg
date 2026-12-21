@@ -26,6 +26,13 @@ const WRITE: &[&str] = &[
     "api",
     "context index",
     "auth login",
+    "auth switch",
+    "auth setup-git",
+    "config set",
+    "alias set",
+    "alias delete",
+    "repo set-default",
+    "repo sync",
     "auth logout",
     "auth git-credential",
     "repo create",
@@ -243,7 +250,10 @@ fn exit_codes() -> Value {
             EXIT_AUTH,
             "authentication needed or refused (no token, 401 or 403)",
         ),
-        (EXIT_NOT_FOUND, "the requested object does not exist"),
+        (
+            EXIT_NOT_FOUND,
+            "the requested object does not exist or PR checks are pending",
+        ),
     ];
     Value::Object(
         meanings
@@ -474,6 +484,12 @@ mod tests {
             Some("Merge only if the head branch still points at this commit: the full 40-character SHA you reviewed (case-insensitive). The server refuses the merge with REF_ADVANCED when the head has moved; re-read the PR with `ifg pr checks` and retry with the current SHA. Not accepted with --auto"),
         );
         expected_head["takes_value"] = json!(true);
+        let mut delete_branch = flag(
+            "--delete-branch",
+            "delete_branch",
+            Some("Delete the merged source branch if unchanged (same repository only)"),
+        );
+        delete_branch["short"] = json!("-d");
         json!([{
             "path": ["pr", "merge"],
             "about": "Merge a pull request",
@@ -483,7 +499,7 @@ mod tests {
                     "long": null,
                     "short": null,
                     "positional": true,
-                    "required": true,
+                    "required": false,
                     "takes_value": true,
                     "multiple": false,
                     "possible_values": null,
@@ -493,6 +509,7 @@ mod tests {
                 flag("--squash", "squash", None),
                 flag("--rebase", "rebase", None),
                 flag("--auto", "auto", Some("Enable auto-merge instead of merging now. The auto-merge endpoint does not take an expected head, so this cannot be combined with --expected-head")),
+                delete_branch,
                 expected_head,
             ],
             "subcommands": [],

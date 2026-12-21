@@ -50,6 +50,15 @@ fn real_main() -> std::process::ExitCode {
     // that a refusal goes through `parse_failure` instead of exiting here.
     let matches = match Cli::command().try_get_matches() {
         Ok(matches) => matches,
+        Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
+            let Some(args) = cmd::preferences::expand() else {
+                return parse_failure(error);
+            };
+            match Cli::command().try_get_matches_from(args) {
+                Ok(m) => m,
+                Err(e) => return parse_failure(e),
+            }
+        }
         Err(error) => return parse_failure(error),
     };
     let cli = match Cli::from_arg_matches(&matches) {
@@ -126,6 +135,8 @@ fn positional_target(command: &Command) -> Option<String> {
         return None;
     };
     match command {
+        RepoCommand::SetDefault { target, .. } => target.clone(),
+        RepoCommand::Sync { source, .. } => source.clone(),
         RepoCommand::View { target, .. }
         | RepoCommand::Edit { target, .. }
         | RepoCommand::Fork { target, .. }
@@ -174,6 +185,14 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         return 0;
     }
     let result = match &cli.command {
+        Command::Config { command } => cmd::preferences::settings(&cli, command),
+        Command::Alias { command } => cmd::preferences::alias(&cli, command),
+        Command::Browse {
+            issue,
+            pr,
+            releases,
+            no_browser,
+        } => cmd::preferences::browse(&cli, *issue, *pr, *releases, *no_browser),
         Command::Auth { command } => cmd::auth::run(command, &cli).await,
         Command::SshKey { command } => cmd::ssh_key::run(command, &cli).await,
         Command::Api { args } => cmd::api::run(args, &cli).await,

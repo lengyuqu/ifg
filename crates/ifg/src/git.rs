@@ -202,6 +202,17 @@ pub fn bearer_header_env(token: &str, existing_count: Option<&str>) -> Vec<(Stri
     ]
 }
 
+pub fn default_repo() -> Option<String> {
+    let out = command()
+        .args(["config", "--local", "--get", "ifg.repository"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

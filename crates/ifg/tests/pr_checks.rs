@@ -1,5 +1,5 @@
 //! `ifg pr checks`: the combined status of the PR's head commit. Requests go
-//! PR detail first, then the combined status; a failing check is not an error.
+//! PR detail first, then the combined status; status controls the exit code unless --report-only is used.
 
 use assert_cmd::Command;
 use serde_json::{json, Value};
@@ -82,7 +82,7 @@ async fn requests_pull_then_combined_status_in_order() {
     mount_pr(&server, json!(SHA), 200).await;
     mount_status(&server, combined("pending", vec![])).await;
 
-    ifg(&server, &home, &[]).assert().success();
+    ifg(&server, &home, &[]).assert().code(8);
 
     let requests = server.received_requests().await.unwrap();
     let paths: Vec<String> = requests
@@ -112,7 +112,7 @@ async fn json_wraps_the_status_object_unchanged() {
     mount_pr(&server, json!(SHA), 200).await;
     mount_status(&server, status.clone()).await;
 
-    let assert = ifg(&server, &home, &["--json"]).assert().success();
+    let assert = ifg(&server, &home, &["--json"]).assert().code(1);
     let value: Value = serde_json::from_str(&stdout(&assert)).unwrap();
 
     let object = value.as_object().expect("one object");
@@ -157,7 +157,7 @@ async fn human_output_lists_pending_checks() {
     )
     .await;
 
-    let assert = ifg(&server, &home, &[]).assert().success();
+    let assert = ifg(&server, &home, &[]).assert().code(8);
     let out = stdout(&assert);
     let header = out.lines().next().unwrap();
     assert_eq!(header, "PR #12 @ 0123456  state: pending");
@@ -169,7 +169,7 @@ async fn human_output_lists_pending_checks() {
 }
 
 #[tokio::test]
-async fn human_output_reports_failures_with_exit_zero() {
+async fn human_output_reports_failures_with_exit_one() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     mount_pr(&server, json!(SHA), 200).await;
@@ -186,7 +186,7 @@ async fn human_output_reports_failures_with_exit_zero() {
     )
     .await;
 
-    let assert = ifg(&server, &home, &[]).assert().code(0);
+    let assert = ifg(&server, &home, &[]).assert().code(1);
     let out = stdout(&assert);
     assert!(
         out.starts_with("PR #12 @ 0123456  state: failure"),
@@ -269,9 +269,119 @@ async fn control_characters_in_check_text_are_stripped() {
     )
     .await;
 
-    let assert = ifg(&server, &home, &[]).assert().success();
+    let assert = ifg(&server, &home, &["--report-only"]).assert().success();
     let out = stdout(&assert);
     assert!(!out.contains('\u{1b}'), "escape leaked: {out:?}");
     assert!(!out.contains('\u{7}'), "bell leaked: {out:?}");
     assert!(out.contains("ok]0;pwneddone[2J"), "stdout: {out}");
+}
+
+#[tokio::test]
+async fn watch_refreshes_until_success_and_prints_one_document() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(path("/api/v1/repos/a/r/pulls/12"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull(json!(SHA))))
+        .expect(2)
+        .mount(&server)
+        .await;
+    for (priority, state) in [(1, "pending"), (2, "success")] {
+        Mock::given(path(format!("/api/v1/repos/a/r/commits/{SHA}/status")))
+            .and(wiremock::matchers::query_param("include_ci", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(combined(state, vec![])))
+            .with_priority(priority)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let result = ifg(
+        &server,
+        &home,
+        &["--watch", "--interval", "1", "--timeout", "8", "--json"],
+    )
+    .assert()
+    .success();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&result)).unwrap()["status"]["state"],
+        "success"
+    );
+}
+
+#[tokio::test]
+async fn fail_fast_stops_while_unrelated_jobs_are_pending() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_pr(&server, json!(SHA), 200).await;
+    mount_status(
+        &server,
+        combined(
+            "failure",
+            vec![
+                check("build", "failure", "failed", None),
+                check("test", "pending", "running", None),
+            ],
+        ),
+    )
+    .await;
+    let result = ifg(
+        &server,
+        &home,
+        &["--watch", "--fail-fast", "--timeout", "3"],
+    )
+    .assert()
+    .code(1);
+    assert!(stdout(&result).contains("state: failure"));
+}
+
+#[tokio::test]
+async fn required_does_not_pass_a_failed_pipeline_with_a_successful_job() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_pr(&server, json!(SHA), 200).await;
+    Mock::given(path("/api/v1/repos/a/r/pulls/12/merge-readiness"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "head":{"sha":SHA},"required_checks":{"source":"rule.required_status_checks","commit_sha":SHA,
+            "pipeline_status":"failed","checks":[{"name":"build","result":"PASSED"}]}
+        }))).expect(1).mount(&server).await;
+    let result = ifg(&server, &home, &["--required", "--json"])
+        .assert()
+        .code(1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&result)).unwrap()["status"]["state"],
+        "failure"
+    );
+}
+
+#[tokio::test]
+async fn required_manual_jobs_stay_pending_until_approved() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_pr(&server, json!(SHA), 200).await;
+    // The merge gate refuses a paused job, but its result can still change.
+    Mock::given(path("/api/v1/repos/a/r/pulls/12/merge-readiness"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "head": {"sha": SHA},
+            "required_checks": {
+                "source": "rule.required_status_checks", "commit_sha": SHA,
+                "pipeline_status": "manual",
+                "checks": [
+                    {"name": "deploy", "status": "manual", "result": "FAILED"},
+                    {"name": "review", "status": "waiting_approval", "result": "FAILED"},
+                    {"name": "smoke", "result": "MISSING"}
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+    let result = ifg(&server, &home, &["--required", "--json"])
+        .assert()
+        .code(8);
+    let response: Value = serde_json::from_str(&stdout(&result)).unwrap();
+    assert_eq!(response["status"]["state"], "pending");
+    assert!(response["status"]["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["state"] == "pending"));
 }

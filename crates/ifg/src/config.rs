@@ -23,6 +23,11 @@ pub const CONFIG_DIR_ENV: &str = "IRONFORGE_CONFIG_DIR";
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_host: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
+    /// Inactive identities, kept in their on-disk form (keyring secrets never hydrated).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accounts: BTreeMap<String, BTreeMap<String, HostEntry>>,
     /// Token storage backend: `"file"` (default) or `"keyring"` (D6 — the
     /// PAT lives in the system keychain and never in this file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,6 +42,20 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn park(&mut self, key: &str) {
+        if let Some(mut entry) = self.hosts.remove(key) {
+            if self.keyring_tokens.remove(key) {
+                entry.token = None;
+            }
+            if let Some(user) = entry.user.clone() {
+                self.accounts
+                    .entry(key.into())
+                    .or_default()
+                    .insert(user, entry);
+            }
+        }
+    }
+
     /// Whether tokens belong in the system keychain instead of the file. An
     /// explicit `IRONFORGE_CONFIG_DIR` always answers no (see [`keyring_allowed`]).
     pub fn uses_keyring(&self) -> bool {
@@ -76,6 +95,9 @@ pub struct HostEntry {
     pub token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_protocol: Option<String>,
+    /// Legacy credentials use the host name. New entries use one slot per identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring_slot: Option<String>,
 }
 
 impl std::fmt::Debug for HostEntry {
@@ -98,12 +120,15 @@ impl HostEntry {
             validated_repo: None,
             token: None,
             git_protocol: None,
+            keyring_slot: None,
         }
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error("{0}")]
+    Invalid(String),
     #[error("config I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("config parse error in {path}: {message}")]
@@ -217,7 +242,11 @@ fn load_with_keyring(
             path.display(),
             path.display()
         );
-        for entry in config.hosts.values_mut() {
+        for entry in config
+            .hosts
+            .values_mut()
+            .chain(config.accounts.values_mut().flat_map(|m| m.values_mut()))
+        {
             entry.token = None;
         }
     }
@@ -232,7 +261,9 @@ fn load_with_keyring(
             if config.hosts[&key].token.is_some() {
                 continue;
             }
-            if let Some(token) = keyring_token(&key) {
+            if let Some(token) =
+                keyring_token(config.hosts[&key].keyring_slot.as_deref().unwrap_or(&key))
+            {
                 if let Some(entry) = config.hosts.get_mut(&key) {
                     entry.token = Some(token);
                 }
@@ -678,11 +709,12 @@ mod tests {
                     validated_repo: None,
                     token: Some("ifp_x".into()),
                     git_protocol: Some("https".into()),
+                    keyring_slot: None,
                 },
             )]
             .into_iter()
             .collect(),
-            keyring_tokens: Default::default(),
+            ..Default::default()
         };
         let text = toml::to_string_pretty(&config).unwrap();
         let back: Config = toml::from_str(&text).unwrap();

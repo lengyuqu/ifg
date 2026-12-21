@@ -18,8 +18,14 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 Print version
 .SH SUBCOMMANDS
 .TP
+ifg\-auth\-switch(1)
+Activate another saved account on a host
+.TP
+ifg\-auth\-setup\-git(1)
+Configure Git\*(Aqs credential helper for the selected host only
+.TP
 ifg\-auth\-login(1)
-Log in with a personal access token
+Log in with a personal access token or browser authorization (\-\-web)
 .TP
 ifg\-auth\-status(1)
 List configured hosts, token prefixes, usable scopes and the credential source

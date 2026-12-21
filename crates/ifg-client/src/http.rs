@@ -291,6 +291,39 @@ pub(crate) fn join_path(base: &url::Url, path: &str) -> Result<url::Url, Error> 
 }
 
 impl Client {
+    /// First-party OAuth device flow. Never attach credentials, follow redirects,
+    /// log form data or include a response snippet in a decode error.
+    pub async fn device_grant(&self, device: Option<&str>) -> Result<Value, Error> {
+        let mut form = vec![("client_id", "ifg")];
+        let path = if let Some(code) = device {
+            form.push(("grant_type", "urn:ietf:params:oauth:grant-type:device_code"));
+            form.push(("device_code", code));
+            "oauth/token"
+        } else {
+            form.push(("scope", "repo user"));
+            "oauth/device/code"
+        };
+        let response = self
+            .collab_http
+            .post(join_path(&self.base, path)?)
+            .timeout(self.timeout)
+            .form(&form)
+            .send()
+            .await
+            .map_err(Error::Transport)?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(Error::Transport)?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
+            body_snippet: "[redacted]".into(),
+            source,
+        })?;
+        if status.is_success() || (status.as_u16() == 400 && value["error"].is_string()) {
+            Ok(value)
+        } else {
+            Err(error::api_error(status.as_u16(), b""))
+        }
+    }
+
     /// Start building a client for `base_url`.
     pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
         ClientBuilder::new(base_url)

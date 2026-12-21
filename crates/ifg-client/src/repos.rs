@@ -244,7 +244,7 @@ impl Repos<'_> {
             .send(
                 crate::Method::GET,
                 &format!(
-                    "{}/commits/{}/status",
+                    "{}/commits/{}/status?include_ci=true",
                     repo_path(owner, name),
                     crate::path_segment(sha)
                 ),

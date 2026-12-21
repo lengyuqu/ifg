@@ -156,6 +156,14 @@ pub fn resolve_host(
         });
     }
 
+    if let Some(default) = git::default_repo()
+        .as_deref()
+        .and_then(git::parse_remote_url)
+    {
+        if let Some(resolved) = from_configured_host(config, &default, env_pat.clone())? {
+            return Ok(resolved);
+        }
+    }
     // 4. Git remote inference: the remote's host must be a configured one.
     for (_, remote) in git::git_remotes() {
         if let Some(resolved) = from_configured_host(config, &remote, env_pat.clone())? {
@@ -313,6 +321,10 @@ pub fn resolve_repo(
         });
     }
 
+    if let Some(default) = crate::git::default_repo() {
+        return resolve_repo(Some(&default), resolved_host);
+    }
+
     for (_, remote) in crate::git::git_remotes() {
         if remote_matches_url(&remote, &resolved_host.url) {
             return Ok(RepoContext {
@@ -412,6 +424,7 @@ mod tests {
                     validated_repo: None,
                     token: Some(format!("ifp_{name}")),
                     git_protocol: None,
+                    keyring_slot: None,
                 },
             );
         }

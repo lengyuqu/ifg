@@ -1,7 +1,9 @@
 //! `ifg pr …` (design doc §4.4, minus `checkout` which lands in M3).
 
+use crate::cli::{CheckOptions, PrFilters};
 use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
-use serde_json::Value;
+use serde_json::{json, Value};
+mod workflow;
 
 use super::bootstrap;
 use crate::cli::{Cli, PrCommand, PrReviewersCommand};
@@ -14,19 +16,29 @@ const DEFAULT_LIMIT: u64 = 30;
 pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    let infer = |number: Option<i64>| workflow::resolve(&ctx, &repo, number);
     match command {
-        PrCommand::List { state, limit } => list(&ctx, cli, &repo, state.clone(), *limit).await,
+        PrCommand::Status => workflow::status(&ctx, cli, &repo).await,
+        PrCommand::List {
+            state,
+            limit,
+            filters,
+        } => list(&ctx, cli, &repo, state.clone(), *limit, filters).await,
         PrCommand::View {
             number,
             web,
             comments,
         } => {
             if *web {
-                return crate::web::open(&crate::web::pr_url(&ctx.host.url, &repo, *number));
+                return crate::web::open(&crate::web::pr_url(
+                    &ctx.host.url,
+                    &repo,
+                    infer(*number).await?,
+                ));
             }
-            view(&ctx, cli, &repo, *number, *comments).await
+            view(&ctx, cli, &repo, infer(*number).await?, *comments).await
         }
-        PrCommand::Diff { number } => diff(&ctx, &repo, *number).await,
+        PrCommand::Diff { number } => diff(&ctx, &repo, infer(*number).await?).await,
         PrCommand::Create {
             base,
             head,
@@ -34,6 +46,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             body,
             draft,
             editor,
+            fill,
         } => {
             let args = CreateArgs {
                 base: base.clone(),
@@ -42,6 +55,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 body: body.clone(),
                 draft: *draft,
                 editor: *editor,
+                fill: *fill,
             };
             create(&ctx, cli, &repo, &args).await
         }
@@ -51,32 +65,38 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             squash,
             rebase,
             auto,
+            delete_branch,
             expected_head,
         } => {
             let args = MergeArgs {
-                number: *number,
+                number: infer(*number).await?,
                 squash: *squash,
                 rebase: *rebase,
                 auto: *auto,
                 expected_head: expected_head.as_deref(),
             };
-            merge(&ctx, cli, &repo, &args).await
+            if *delete_branch {
+                workflow::merge_and_clean(&ctx, cli, &repo, args).await
+            } else {
+                merge(&ctx, cli, &repo, &args).await
+            }
         }
         PrCommand::Readiness {
             number,
             strategy,
             conflicts_after,
         } => {
+            let number = infer(*number).await?;
             let strategy = strategy.as_deref().map(parse_strategy);
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .merge_readiness_raw(*number, strategy, conflicts_after.as_deref())
+                .merge_readiness_raw(number, strategy, conflicts_after.as_deref())
                 .await?;
             if cli.json || cli.template.is_some() {
                 show_value(cli, &value);
             } else {
-                print_readiness(&repo, *number, &value);
+                print_readiness(&repo, number, &value);
             }
             Ok(())
         }
@@ -85,10 +105,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             expected_head,
             dry_run,
         } => {
+            let number = infer(*number).await?;
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .update_branch_raw(*number, expected_head, *dry_run)
+                .update_branch_raw(number, expected_head, *dry_run)
                 .await
                 .inspect_err(|error| {
                     // Human-only pointers, printed before the generic error line.
@@ -107,7 +128,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             if cli.json || cli.template.is_some() {
                 show_value(cli, &value);
             } else {
-                print_update_branch(&repo, *number, &value);
+                print_update_branch(&repo, number, &value);
             }
             Ok(())
         }
@@ -121,7 +142,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 &ctx,
                 cli,
                 &repo,
-                *number,
+                infer(*number).await?,
                 *approve,
                 *request_changes,
                 body.clone(),
@@ -129,7 +150,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         PrCommand::Checkout { number } => checkout(&ctx, &repo, *number).await,
-        PrCommand::Checks { number } => checks(&ctx, cli, &repo, *number).await,
+        PrCommand::Checks { number, options } => {
+            checks(&ctx, cli, &repo, infer(*number).await?, options).await
+        }
         PrCommand::Edit {
             number,
             title,
@@ -157,12 +180,17 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .update_raw(*number, &options)
+                .update_raw(infer(*number).await?, &options)
                 .await?;
             show_value(cli, &value);
             Ok(())
         }
-        PrCommand::Close { number } | PrCommand::Reopen { number } => {
+        PrCommand::Close { .. } | PrCommand::Reopen { .. } => {
+            let id = match command {
+                PrCommand::Close { number } => infer(*number).await?,
+                PrCommand::Reopen { number } => *number,
+                _ => unreachable!(),
+            };
             let state = if matches!(command, PrCommand::Close { .. }) {
                 "closed"
             } else {
@@ -175,7 +203,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .update_raw(*number, &options)
+                .update_raw(id, &options)
                 .await?;
             show_value(cli, &value);
             Ok(())
@@ -187,7 +215,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .review_raw(*number, ReviewAction::Comment, Some(body))
+                .review_raw(infer(*number).await?, ReviewAction::Comment, Some(body))
                 .await?;
             show_value(cli, &value);
             Ok(())
@@ -196,7 +224,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .reviews_raw(*number)
+                .reviews_raw(infer(*number).await?)
                 .await?;
             show_value(cli, &value);
             Ok(())
@@ -237,34 +265,19 @@ async fn list(
     repo: &RepoContext,
     state: String,
     limit: Option<u64>,
+    filters: &PrFilters,
 ) -> Result<(), AppError> {
-    let state_filter: Option<&str> = if state == "all" {
-        None
-    } else {
-        Some(state.as_str())
-    };
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    let items =
+        workflow::filtered(ctx, repo, &state, limit.unwrap_or(DEFAULT_LIMIT), filters).await?;
     if cli.json || cli.template.is_some() {
-        let items: Vec<Value> = ctx
-            .client
-            .pulls(&repo.owner, &repo.name)
-            .list_raw(state_filter)
-            .limit(limit)
-            .collect()
-            .await?;
-        match &cli.template {
-            Some(template) => output::print_template(&items, template),
-            None => output::print_json(&Value::Array(items)),
-        }
+        show_value(cli, &Value::Array(items));
         return Ok(());
     }
-    let prs = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .list(state_filter)
-        .limit(limit)
-        .collect()
-        .await?;
+    let prs: Vec<ifg_client::PullRequest> = items
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()
+        .map_err(|e| AppError::Other(format!("could not decode pull request: {e}")))?;
     let rows: Vec<Vec<String>> = prs
         .iter()
         .map(|pr| {
@@ -361,26 +374,21 @@ async fn checks(
     cli: &Cli,
     repo: &RepoContext,
     number: i64,
+    options: &CheckOptions,
 ) -> Result<(), AppError> {
-    let pr = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .get(number)
-        .await?;
-    let head_sha = match pr.head_sha.as_deref().map(str::trim) {
-        Some(sha) if !sha.is_empty() => sha.to_string(),
-        _ => {
-            return Err(AppError::Other(format!(
-                "pull request #{number} has no head commit SHA; cannot read its checks"
-            )))
-        }
-    };
-    let status = ctx
-        .client
-        .repos()
-        .combined_status_raw(&repo.owner, &repo.name, &head_sha)
-        .await?;
+    let (head_sha, status) = workflow::wait(ctx, repo, number, options).await?;
+    render_checks(cli, number, &head_sha, &status)?;
+    if options.report_only {
+        return Ok(());
+    }
+    match status["state"].as_str() {
+        Some("success") => Ok(()),
+        Some("pending") => Err(AppError::Pending),
+        _ => Err(AppError::Other(format!("PR #{number} checks did not pass"))),
+    }
+}
 
+fn render_checks(cli: &Cli, number: i64, head_sha: &str, status: &Value) -> Result<(), AppError> {
     if cli.json || cli.template.is_some() {
         let value = serde_json::json!({
             "number": number,
@@ -476,6 +484,7 @@ struct CreateArgs {
     body: Option<String>,
     draft: bool,
     editor: bool,
+    fill: bool,
 }
 
 async fn create(
@@ -491,17 +500,11 @@ async fn create(
         body,
         draft,
         editor,
+        fill,
     } = args.clone();
-    // `--editor` replaces -t/-b with a composed file.
-    let (title, body) = if editor {
-        let (composed_title, composed_body) = super::compose_in_editor(
-            title.as_deref().unwrap_or(""),
-            body.as_deref().unwrap_or(""),
-        )?;
-        (Some(composed_title), Some(composed_body))
-    } else {
-        (title, body)
-    };
+    if editor {
+        super::validate_editor()?;
+    }
     // Only a head taken from the current checkout must be pushed; an explicit
     // `--head` names a branch the server may already know. The check used to
     // depend on whether a title was given, so `-t` bypassed it entirely.
@@ -525,6 +528,22 @@ async fn create(
         ensure_branch_pushed(ctx, repo, &head)?;
     }
 
+    let (title, body) = if fill {
+        let (subject, notes) = workflow::fill(ctx, repo, &head, &base)?;
+        (title.or(Some(subject)), body.or(notes))
+    } else {
+        (title, body)
+    };
+    // `--editor` replaces -t/-b with a composed file.
+    let (title, body) = if editor {
+        let (composed_title, composed_body) = super::compose_in_editor(
+            title.as_deref().unwrap_or(""),
+            body.as_deref().unwrap_or(""),
+        )?;
+        (Some(composed_title), Some(composed_body))
+    } else {
+        (title, body)
+    };
     let title = match title {
         Some(title) => title,
         None => {
@@ -1041,12 +1060,23 @@ async fn checkout(
         git_success(&["switch", "-c", &local, "FETCH_HEAD"])?;
         output::line!("{repo}#{number} '{branch}' checked out as {local} (from {origin_label})");
     }
-    Ok(())
+    // Remember exactly which PR supplied this checkout, including forks. A
+    // user-created branch named pr-N must not silently select another PR.
+    git_success(&[
+        "config",
+        "--local",
+        &format!("branch.{local}.ifgPull"),
+        &format!("{target_url}#{number}"),
+    ])
 }
 
 /// `git fetch <url> <refspec>` with the PAT passed through GIT_CONFIG_* so it
 /// never lands in argv or a stored remote URL.
-fn fetch_ref(ctx: &super::CommandContext, url: &str, refspec: &str) -> Result<(), AppError> {
+pub(super) fn fetch_ref(
+    ctx: &super::CommandContext,
+    url: &str,
+    refspec: &str,
+) -> Result<(), AppError> {
     if !safe_fetch_ref(refspec) {
         return Err(AppError::Other(format!(
             "refusing to fetch an unsafe ref from the server: {refspec:?}"
@@ -1094,7 +1124,7 @@ fn branch_exists(name: &str) -> bool {
 }
 
 /// Run a git command, erroring with its stderr when it fails.
-fn git_success(args: &[&str]) -> Result<(), AppError> {
+pub(super) fn git_success(args: &[&str]) -> Result<(), AppError> {
     let output = crate::git::command()
         .args(args)
         .output()

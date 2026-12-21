@@ -25,7 +25,7 @@ Resolution order: this flag, `IRONFORGE_URL`, the repository\*(Aqs git remote (w
 \fB\-R\fR, \fB\-\-repo\fR \fI<OWNER/NAME>\fR
 Target repository as OWNER/NAME, or a full remote URL
 
-Inside a git checkout `ifg` infers OWNER/NAME from `origin`, so the flag is only needed outside a repository or to target another one.
+Inside a checkout `ifg` uses `repo set\-default`, then Git remotes. The flag is only needed outside a repository or to target another one.
 .TP
 \fB\-\-json\fR
 Output JSON (server field names) instead of a table
@@ -59,6 +59,15 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 \fB\-V\fR, \fB\-\-version\fR
 Print version
 .SH SUBCOMMANDS
+.TP
+ifg\-config(1)
+Read or update non\-secret settings
+.TP
+ifg\-alias(1)
+Define shortcuts to built\-in commands (no shell execution)
+.TP
+ifg\-browse(1)
+Open the repository, issue, PR or release list in a browser
 .TP
 ifg\-auth(1)
 Manage credentials for IronForge hosts
