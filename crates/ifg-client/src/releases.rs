@@ -75,6 +75,29 @@ pub struct Asset {
     pub created_at: Option<String>,
 }
 
+/// `POST …/releases/generate-notes` request body.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct GenerateNotesOptions {
+    pub tag_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_commitish: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_tag_name: Option<String>,
+}
+
+/// Generated notes plus the resolved start tag.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GeneratedNotes {
+    pub tag_name: String,
+    #[serde(default)]
+    pub name: String,
+    pub body: String,
+    #[serde(default)]
+    pub previous_tag_name: Option<String>,
+    #[serde(default)]
+    pub commit_count: usize,
+}
+
 /// Accessor for release endpoints of one repository.
 pub struct Releases<'a> {
     client: &'a Client,
@@ -315,5 +338,38 @@ impl Releases<'_> {
     pub async fn download(&self, asset_id: i64) -> Result<reqwest::Response, Error> {
         let path = format!("{}/download", self.asset_path(asset_id));
         self.client.download_response(&path).await
+    }
+
+    /// `DELETE …/releases/assets/{asset_id}`. The server answers 204 with no
+    /// body, so the response is decoded tolerantly (`null` for empty).
+    pub async fn delete_asset(&self, asset_id: i64) -> Result<Value, Error> {
+        let bytes = self
+            .client
+            .raw(crate::Method::DELETE, &self.asset_path(asset_id), None)
+            .await?;
+        crate::error::json_or_null(&bytes)
+    }
+
+    /// `POST …/releases/generate-notes` — read-only preview of generated notes.
+    pub async fn generate_notes(
+        &self,
+        options: &GenerateNotesOptions,
+    ) -> Result<GeneratedNotes, Error> {
+        let value = self.generate_notes_raw(options).await?;
+        serde_json::from_value(value).map_err(|source| Error::Decode {
+            body_snippet: "generated release notes response".into(),
+            source,
+        })
+    }
+
+    /// Raw JSON twin of [`Releases::generate_notes`].
+    pub async fn generate_notes_raw(&self, options: &GenerateNotesOptions) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/generate-notes", self.releases_path()),
+                Some(&to_body(options)?),
+            )
+            .await
     }
 }

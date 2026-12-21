@@ -160,8 +160,16 @@ ifg repo edit -R yourname/demo --description "新描述" --visibility private --
 ifg wiki history '使用说明' -R yourname/demo
 ifg wiki delete '使用说明' -R yourname/demo             # 交互确认；脚本可加 --yes
 ifg release create v1.0.0 -n "说明" dist/pkg.tar.gz     # 建 Release 并流式上传
+ifg release create v1.1.0 --generate-notes --verify-tag # 按上一个已发布 Release 生成说明并校验标签
+ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "前言" --draft --prerelease
 ifg release edit v1.0.0 -n "修订说明" --prerelease       # 改发布说明/标记
+ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # 按精确文件名删除单个附件（未加 --yes 会确认）
 ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 校验后落盘
+ifg issue list --author alice --milestone v1 --search 超时  # 作者、里程碑与文本筛选
+ifg issue pin 3 && ifg issue lock 3                     # 置顶；锁定评论
+ifg issue develop 3 --base main                         # 创建并关联开发分支（默认 issue-3-<slug>）
+ifg issue develop 3 --list                              # 列出已关联的开发分支
+ifg issue transfer 3 teammate/target --yes              # 转移到其他仓库（未加 --yes 会确认）
 git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # git clone/push 免密
 ```
 
@@ -178,6 +186,8 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 `ifg status --json` 返回聚合对象：`repository` 为 `OWNER/NAME`，`branch` 为当前分支，`pull` 为匹配的 PR 原始对象（没有时为 `null`），`runs` 为最近最多 5 条分支流水线的原始对象数组，`scanned_runs` 为本次检查的流水线条数（最多扫描最近 500 条）。`--template` 可读取同一对象，例如 `ifg status -q '{{.branch}}: {{range .runs}}{{.id}} {{end}}'`。短分支名和 `refs/heads/` 格式都会匹配，同名 `refs/tags/` 不会计入。
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
+
+**Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
 
 CI 的取消、重试和审批、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
@@ -301,7 +311,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`repo collaborators remove`、`wiki delete`、`release delete`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不删除任何内容。
+- 破坏性命令（`repo delete`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`；后者加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。
@@ -315,8 +325,8 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 写命令超时后，调用方不知道服务端是否已经执行。给命令加上 `--idempotency-key <KEY>`（或设置 `IRONFORGE_IDEMPOTENCY_KEY`，命令行参数优先），ifg 会把它作为 `Idempotency-Key` 请求头发送。同一个键重跑同一请求时，服务端返回第一次的结果，不会重复创建。
 
 - 键由调用方自己选择，ifg 从不生成。取值为 1 到 255 个字符，只能是 `A-Z`、`a-z`、`0-9`、`.`、`_`、`:`、`-`；格式错误直接以退出码 2 失败，且不发送任何请求。
-- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen/edit`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
-- 其他命令（包括所有读命令、`release create`、`release upload`、`repo edit`、`ci`、`collab` 等）收到该参数时以退出码 2 拒绝，不发送任何请求。`release create` 会对每个附件各发一次请求，共用同一个键会被服务端以 `IDEMPOTENCY_KEY_REUSED` 拒绝。
+- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen/edit/pin/unpin/lock/unlock/develop`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete/delete-asset` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
+- 其他命令（包括所有读命令、`release create`、`release upload`、`issue transfer`、`repo edit`、`ci`、`collab` 等）收到该参数时以退出码 2 拒绝，不发送任何请求。`release create` 会对每个附件各发一次请求，共用同一个键会被服务端以 `IDEMPOTENCY_KEY_REUSED` 拒绝。
 - 带键的写请求在连接中断、HTTP 5xx 和 429 时会用同一个键自动重试（沿用退出前的退避与重试次数设置，并遵守 `Retry-After`）。不带键的写请求从不自动重试。
 - 服务端拒绝时，错误对象的 `reason` 原样输出（例如 `IDEMPOTENCY_NOT_SUPPORTED`、`IDEMPOTENCY_KEY_REUSED`，后者为 409）。
 

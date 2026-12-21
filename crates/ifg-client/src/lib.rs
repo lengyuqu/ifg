@@ -50,7 +50,10 @@ pub use error::Error;
 pub use events::Events;
 pub use http::{Client, ClientBuilder, DEFAULT_BACKOFF, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT};
 pub use idempotency::{IdempotencyKey, InvalidIdempotencyKey};
-pub use issues::{Comment, CreateIssueOptions, Issue, IssueListFilter, Issues, UpdateIssueOptions};
+pub use issues::{
+    Comment, CreateIssueOptions, DevelopIssueOptions, Issue, IssueBranch, IssueBranches,
+    IssueListFilter, Issues, TransferIssueOptions, UpdateIssueOptions,
+};
 pub use labels::{Label, LabelOptions, Labels};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
@@ -60,7 +63,10 @@ pub use pulls::{
     CreatePrOptions, MergeOutcome, MergeStrategy, PullRequest, Pulls, ReviewAction, ReviewComment,
     UpdatePrOptions,
 };
-pub use releases::{Asset, CreateReleaseOptions, Release, Releases, UpdateReleaseOptions};
+pub use releases::{
+    Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
+    UpdateReleaseOptions,
+};
 pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
 pub use reqwest::Method;
 pub use search::{Search, SearchHit, SearchPage};
