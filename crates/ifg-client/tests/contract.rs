@@ -142,6 +142,31 @@ fn critical_typed_operation_fields_match_client_contract() {
     .expect("valid JSON snapshot");
     let contracts: &[OperationContract<'_>] = &[
         (
+            "/paths/~1repos~1{owner}~1{name}~1workflows/get/responses/200/content/application~1json/schema",
+            &[("commit_sha", "string"), ("workflows", "array")],
+            &["commit_sha", "workflows"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1workflows~1{workflow_id}~1dispatches/post/requestBody/content/application~1json/schema",
+            &[("ref", "string"), ("inputs", "object")],
+            &[],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1workflows~1{workflow_id}~1dispatches/post/responses/201/content/application~1json/schema",
+            &[("id", "integer"), ("workflow_id", "string"), ("commit_sha", "string"), ("ref_name", "string"), ("status", "string")],
+            &["id", "workflow_id", "commit_sha", "ref_name", "status"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1transfer/post/requestBody/content/application~1json/schema",
+            &[("new_owner", "string"), ("repo_name", "string")],
+            &["new_owner", "repo_name"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1actions~1variables~1{variable_name}/put/requestBody/content/application~1json/schema",
+            &[("environment", "string"), ("value", "string")],
+            &["value"],
+        ),
+        (
             "/paths/~1repos~1{owner}~1{name}/patch/requestBody/content/application~1json/schema",
             &[("expected_version", "string"), ("description", "string"), ("is_private", "boolean"), ("default_branch", "string")],
             &["expected_version"],
@@ -184,6 +209,7 @@ fn critical_typed_operation_fields_match_client_contract() {
                 ("is_private", "boolean"),
                 ("org", "string"),
                 ("auto_init", "boolean"),
+                ("template_repo_id", "integer"),
                 ("default_branch", "string"),
                 ("gitignores", "string"),
                 ("license", "string"),
@@ -200,6 +226,8 @@ fn critical_typed_operation_fields_match_client_contract() {
                 ("name", "string"),
                 ("is_private", "boolean"),
                 ("default_branch", "string"),
+                ("archived", "boolean"),
+                ("is_template", "boolean"),
                 ("stars_count", "integer"),
                 ("forks_count", "integer"),
             ],

@@ -94,6 +94,14 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ifg auth login --host https://your-forge.example.com   # paste the PAT created in the web UI (no echo)
 ifg version                                            # client + server version
 ifg repo create demo --init
+ifg repo create demo --init --readme default --license mit --gitignore rust,python   # README/LICENSE/.gitignore templates
+ifg repo create notes --template yourname/starter        # copy a repository marked as a template
+ifg repo template list                                  # templates you can start from
+ifg repo template options --kind gitignores              # available template keys
+ifg repo template set -R yourname/demo --enable          # mark/unmark a template (admin)
+ifg repo rename demo2 --yes                              # rename + print git remote set-url hint
+ifg repo archive --yes && ifg repo unarchive --yes       # read-only until an admin unarchives
+ifg repo sync --fork -b main                             # server-side fork fast-forward from upstream
 ifg repo collaborators list -R yourname/demo            # direct collaborators with user/record IDs
 ifg repo collaborators add alice --permission read -R yourname/demo
 ifg repo collaborators set alice --permission write -R yourname/demo
@@ -118,6 +126,21 @@ ifg branch delete feature/old --expected-sha <SHA> --yes                        
 ifg ci logs 7 --follow                                 # streaming WebSocket log (resumes after a drop; falls back to polling without WS)
 ifg ci run --ref refs/heads/main --wait --timeout 600  # trigger and wait; a commit SHA also works
 ifg ci wait 7 --timeout 600                            # wait for an existing pipeline
+ifg ci artifacts 7 -R yourname/demo                    # list a pipeline's artifacts (id, name, size, job)
+ifg ci download 7 report.txt --dir ./out -R yourname/demo  # stream one artifact by id or exact name; refuses overwrite without --clobber
+ifg ci artifact delete 7 report.txt --yes -R yourname/demo  # delete one artifact of that pipeline (by id or exact name)
+ifg secret set DEPLOY_TOKEN --file ./token.txt -R yourname/demo  # value from file/stdin/hidden prompt; never printed
+ifg secret list -R yourname/demo                       # secret names and timestamps only
+ifg variable set MODE prod --environment production -R yourname/demo  # plain config; environment scope overrides repository scope
+ifg variable get MODE --environment production -R yourname/demo
+ifg variable delete MODE --environment production --yes -R yourname/demo
+ifg cache list -R yourname/demo                        # repository admin; cache id, key SHA-256 and size
+ifg cache delete 4 --yes -R yourname/demo               # repository admin; runner tokens are refused
+ifg workflow list                                      # the repository's workflow *definitions* (id, source, triggers, enabled) — not runs; `ci runs` lists runs
+ifg workflow view .gitea/workflows/ci.yml              # one definition: declared inputs and their types, jobs, enabled state; a name shared by two files is refused, pass the id
+ifg workflow run release --input target=staging        # run one workflow by hand (needs `on: workflow_dispatch`); prints the pipeline number for `ci wait`; undeclared or mistyped inputs are refused before anything runs
+ifg workflow disable release --yes                     # stop its triggers (asks for confirmation); state is stored per repository and survives pushes
+ifg workflow enable release                            # let its triggers run again
 ifg events list -R yourname/demo --since 40            # repository events: one read of events after --since; next cursor goes to stderr
 ifg label create bug -c ff0000 -d "Broken"             # labels
 ifg milestone create v1 --due 2026-12-31               # milestones
@@ -160,8 +183,16 @@ ifg repo edit -R yourname/demo --description "New description" --visibility priv
 ifg wiki history 'Usage guide' -R yourname/demo
 ifg wiki delete 'Usage guide' -R yourname/demo             # interactive confirmation; scripts can pass --yes
 ifg release create v1.0.0 -n "Notes" dist/pkg.tar.gz     # create a release and stream-upload assets
+ifg release create v1.1.0 --generate-notes --verify-tag # notes from commits since the last published release
+ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "Intro" --draft --prerelease
 ifg release edit v1.0.0 -n "Revised notes" --prerelease       # edit notes/mark prerelease
+ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # delete one asset by exact filename (asks unless --yes)
 ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 verified before writing to disk
+ifg issue list --author alice --milestone v1 --search timeout  # author, milestone and text filters
+ifg issue pin 3 && ifg issue lock 3                     # pin to the top; lock conversation
+ifg issue develop 3 --base main                         # create and link a branch (default issue-3-<slug>)
+ifg issue develop 3 --list                              # list linked development branches
+ifg issue transfer 3 teammate/target --yes              # transfer to another repository (asks unless --yes)
 git config --global credential.https://your-forge.example.com.helper "!ifg auth git-credential"   # passwordless git clone/push
 ```
 
@@ -179,13 +210,23 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 `ifg release create --json` and `--template` both support attaching assets; when assets are given, the result object's `assets` array contains the raw fields of the assets uploaded in this run. Progress goes to stderr; stdout prints the result once, after everything succeeded. If an upload fails, the command returns nonzero, stderr keeps the created Release's number, and the Release and already-uploaded assets are not deleted automatically.
 
-CI cancel, retry and approve, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
+**Issues and releases (workflow operations).** `issue lock` limits new comments to users with write access to the repository; `pin`/`unpin`, `lock`/`unlock`, `transfer` and `develop` require write access. `issue transfer` resolves `OWNER/REPO` or `REPO` under the same owner, requires write access on both repositories, assigns a new number in the target, and keeps the old number redirecting there (`original_repo_id`/`original_number` record the origin). It refuses with 409 `ISSUE_TRANSFER_BLOCKED` instead of dropping data when the issue is on a board card, referenced by a collaboration task, has a linked development branch, or carries a label/milestone the target repository does not have; same-name labels and milestones are remapped and comments, reactions, assignees, time entries and attachments (including comment attachments) follow the issue. `issue develop` creates a branch from `--base` (default: repository default branch) with the default name `issue-<number>-<slug>`, links it, and fails if the branch exists; `--list` prints linked branches. `release delete-asset` matches the filename exactly within the release named by the tag: zero matches is not found, more than one is refused as ambiguous, and only the matched asset is deleted. `release create --generate-notes` previews deterministic notes (sorted by commit time then SHA) before creating: the range is `--notes-start-tag..target` or the latest published non-draft release..target; a first release lists all reachable commits and no new commits yields an explicit "No changes since …" body. `-n`/`--notes-file` text is prepended to generated notes, `--notes-start-tag` requires `--generate-notes`, `--verify-tag` aborts with exit 8 before notes or writes when the tag is absent, and `--draft`/`--prerelease` combine with all of the above. Older servers missing these routes are reported explicitly (exit 8 on HTTP 404) with an upgrade hint. All of these commands support `--json`/`--template`; `issue transfer` and `release delete-asset` ask for confirmation unless `--yes` and refuse under `--no-input` without `--yes`.
 
-The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/sync/set-default`, `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
+CI cancel, retry and approve, CI artifacts/download/delete, secrets, variables, caches, PR reviews, organization membership operations, notification operations, repository settings changes and the auth status list all support `--json` / `--template`. `notifications count --json` returns `{"unread_count": N}`. Machine output's stdout contains only the result; no other messages are mixed in. A failed write to the output returns nonzero; a BrokenPipe caused by a consumer exiting early is still treated as a normal finish.
 
-`pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server; the pinned baseline only provides the mirror for same-repo PRs.
+The following commands do not support structured output; passing `--json` / `--template` returns a usage error before anything runs: `auth login/logout/token/git-credential/switch/setup-git`, `repo clone/delete/set-default`, `repo sync` without `--fork` (`--fork` supports `--json`/`--template`), `browse`, `alias set/delete`, `config set`, `pr checkout/diff`, `ci logs`, `release upload/download/delete`, `label delete`, `milestone delete`, `version` and `completions`, as well as commands using `--web`.
+
+`pr checkout` prefers fetching the current source branch; when the branch or fork has been deleted, it fetches `refs/pull/<number>/head` from the PR's **target repository**. On older servers that do not publish the fork-PR mirror, the command fails with an explicit error: keep the source branch or upgrade the server. The pinned baseline also supports recovery from fork PR mirrors.
 
 Wiki `edit` replaces the whole page and uses the server version for concurrency protection; when the body is based on an earlier read, pass the `--expected-version` from that read explicitly. The pinned baseline has fixed a cross-repository authorization issue in the single-history-version endpoint; `history` lists this page's history within the currently authorized repository. Older servers may still be affected and should be updated first.
+
+`ci artifacts` lists the artifacts returned by the target pipeline's endpoint, and `ci download` / `ci artifact delete` first resolve the selector (a numeric id or an exact name) inside that same list, so an id from another pipeline or repository is refused. If several artifacts share a name, pass the id. `ci download` creates `--dir` when missing, streams into an exclusive temporary `.part` file and only renames it after the byte count matches both `Content-Length` (when sent) and the artifact's recorded size; an existing file needs `--clobber`. Server-supplied names containing separators or `..` are refused. `ci artifact delete` requires `--yes` (non-interactive runs never assume it).
+
+CI secrets accept their value only from `--file FILE` (use `-` for stdin), `--stdin`, redirected stdin, or a hidden prompt on a terminal; `--no-input` refuses the prompt and names `--file`/`--stdin`. The value is never accepted as an argument and is never written to output, JSON, `--template`, logs or error messages. Secret values are 4-65536 bytes; names must match `[A-Z_][A-Z0-9_]*` (at most 100 characters) and avoid the reserved runner names (`CI`, `IRONFORGE`, `CI_PIPELINE_ID`, `CI_COMMIT_SHA`, `CI_SHA`, `CI_REF`, `CI_EVENT`, `CI_JOB_TOKEN`, `CI_OIDC_TOKEN_URL`, `HOME`, `PATH`) and the `IRONFORGE_CI_OUTPUT_` prefix. Listing needs repository read access; setting and deleting need repository admin.
+
+CI variables are ordinary, visible configuration. `--environment NAME` scopes a value to jobs that name that deployment environment; omitting it means repository-wide. At job runtime the precedence is workflow/job-configured variables < repository variables < environment-scoped variables < secrets, so a secret with the same name always wins over a variable. Variable names follow the same rule as secret names, values are 0-65536 bytes without NUL bytes, writes need repository admin, and reads need repository read. `ifg secret`/`variable`/`cache` report a 404 from these routes as a not-found error that also notes the server may predate the command.
+
+`cache list` and `cache delete` are repository-admin operations; a runner token or CI job token is never accepted in place of a user token. `cache list` reports id, key SHA-256, actual size and timestamps, removes metadata for expired or missing archives, and corrects a size drift from the file. `cache delete` verifies the entry belongs to the target repository and that its stored path is the managed archive path before removing both file and metadata, under the same per-key lock runner reads/writes use. The original cache key is not stored, only its hash. The hourly retention cleanup and `actions/retention/expired` remove expired cache files and rows together.
 
 `ci run`'s ref is resolved by the IronForge server; when omitted, the server default `refs/heads/main` is used. `ci runs --branch feature` matches both the short name and `refs/heads/feature`, and does not count a same-named tag; `--branch refs/tags/feature` matches only that tag. `ci wait` or `ci run --wait` returns 0 only when the pipeline succeeds; failures, cancellations, manual gates, unknown states and timeouts all return nonzero. For a manual gate, inspect the job with `ci view` first and follow the server's process. A successful trigger is not cancelled even if the wait times out; the pipeline number is printed to stderr.
 
@@ -237,11 +278,13 @@ ifg pr merge --squash --delete-branch
 
 **Sign-in and accounts.** Browser login needs an IronForge server and web build with device authorization. Use HTTPS or loopback. Add `--no-browser` for a headless terminal. Enter only a code generated by your own terminal on the same instance. The code expires after ten minutes. Approval grants a 90-day token with `repo,user` scopes, including repository writes and token management. Prefer a restricted PAT with `--with-token` for automation. Log in separately for each named account on a host. Use `auth status` to see inactive usernames and `auth switch` to activate one. Logout removes local credentials for the active account. Revoke the token in **Settings → Access Tokens**.
 
-**Local settings.** `auth setup-git` registers the helper globally for the selected instance’s Git URL prefix. Pass `--local` for just the checkout. Use `config get/set` for `default_host`, `git_protocol` (clone preference) and `token_store` (future logins). Aliases expand to a built-in command with whitespace-separated arguments, append your extra arguments and never invoke a shell. Environment-only authentication skips alias expansion. `repo set-default` saves a checkout-local Git setting. Inspect with `--view`, remove with `--unset`, or override with `-R`. In a clean checkout, `repo sync` fast-forwards the current branch from the same branch on the remote. Choose another source with `--source OWNER/NAME`.
+**Local settings.** `auth setup-git` registers the helper globally for the selected instance’s Git URL prefix. Pass `--local` for just the checkout. Use `config get/set` for `default_host`, `git_protocol` (clone preference) and `token_store` (future logins). Aliases expand to a built-in command with whitespace-separated arguments, append your extra arguments and never invoke a shell. Environment-only authentication skips alias expansion. `repo set-default` saves a checkout-local Git setting. Inspect with `--view`, remove with `--unset`, or override with `-R`. In a clean checkout, `repo sync` fast-forwards the current branch from the same branch on the remote. Choose another source with `--source OWNER/NAME`. `repo sync --fork` is different: it asks the server to fast-forward the fork branch named by `-R` from its upstream (`-b` selects the branch), never touches a local checkout and is not a mirror refresh.
 
 **Pull requests.** Without a number, use the association saved by `pr checkout` or the only open same-repository PR for the current head branch. Ambiguity requires a number. Combine `--author`, `--base`, `--head`, `--draft[=false]`, repeated `--label` and a title/body substring with `--search` before applying `--limit`. The review requests in `pr status` come from your server dashboard. `--fill` uses local commits for omitted title and body.
 
 **Script compatibility.** `pr checks` includes external statuses and, on compatible servers, the latest native pipeline for the same SHA. It exits 0 for success, 1 for failure or timeout and 8 while pending. Missing resources also return 8. Use JSON to distinguish them. Pass `--report-only` to retain the old exit behavior. `--required` reads required checks from merge readiness. Each `--watch` poll refreshes the PR head. `--delete-branch` works with immediate same-repository merges and cannot be combined with auto-merge or an idempotency key. Remote deletion requires the merged head SHA. A cleanup error explicitly reports that the merge succeeded. Local cleanup retains changed branches and branches Git cannot safely switch away from or delete.
+
+**Repository lifecycle and templates.** `repo create --template OWNER/NAME` copies a repository the server marks as a template (private templates require read access); the template's default branch carries over unless `--default-branch` overrides it. `--readme KEY`, `--license KEY` and repeatable/comma-separated `--gitignore KEY` imply `--init` and seed those files. On `repo create`, a `--template` value containing `{{` still selects the global output template; `--template-repo` is also accepted. `repo template list` shows usable templates, `repo template options [--kind gitignores|licenses|readmes|labels]` lists keys, and `repo template set --enable|--disable` updates the admin-only flag. `repo rename NEW` reads `settings_version` (or takes `--expected-version`) and prints a `git remote set-url origin` hint for existing clones; name conflicts, stale versions and occupied paths return 409 and change nothing. `repo archive` / `repo unarchive` require admin and confirmation (`--yes` in non-interactive runs). An archived repository stays readable (clone/fetch, REST reads, archive downloads) while Git HTTP and SSH pushes, REST writes and background refreshes such as mirror sync or fork sync are refused until an administrator unarchives it. `repo sync --fork` prints the source (upstream) and target (fork) distinctly; it fast-forwards only, refuses diverged history, protected branches and archived forks without overwriting the ref, and never falls back to mirror refresh. Older servers that lack these routes return a clear unsupported message.
 
 ### Repository and organization management
 
@@ -301,7 +344,7 @@ If the PAT lacks the `user` scope, ifg verifies authenticated `repo:read` access
 
 Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-line flag wins over the environment variable), and ifg will never wait for human input. Everywhere a person would be asked a question, it exits at once with a usage error (exit code 2) and names the flag to use instead:
 
-- Destructive commands (`repo delete`, `repo collaborators remove`, `wiki delete`, `release delete`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and delete nothing.
+- Destructive commands (`repo delete`, `ci artifact delete`, `secret delete`, `variable delete`, `cache delete`, `repo rename`, `repo archive`, `repo unarchive`, `repo collaborators remove`, `wiki delete`, `release delete`, `release delete-asset`, `issue transfer`, `label delete`, `milestone delete`, `branch delete`; the last one with `--dry-run` deletes nothing and needs no `--yes`) refuse to run without `--yes` and change nothing.
 - `auth login` no longer reads the no-echo prompt or implicit stdin; use `auth login --with-token` and pipe the PAT in.
 - `issue create --editor` and `pr create --editor` do not start `$EDITOR`; use `-t`/`-b` (and `--body-file` for `issue create`) instead.
 - The pager is not started; output is printed directly.
@@ -315,8 +358,8 @@ Pass `--no-input`, or set `IFG_NO_INPUT=1` (values `1` or `true`; the command-li
 After a write times out, the caller cannot know whether the server executed it. Add `--idempotency-key <KEY>` to the command (or set `IRONFORGE_IDEMPOTENCY_KEY`; the flag wins) and ifg sends it as the `Idempotency-Key` request header. Replaying the same request with the same key makes the server return the first result instead of creating a duplicate.
 
 - The key is chosen by the caller; ifg never generates one. It is 1 to 255 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; a malformed key fails with exit code 2 before any request is sent.
-- Only commands that make exactly one write request per invocation on a route the server supports accept it, e.g. `issue create/comment/close/reopen/edit`, `pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`, `commit create/apply-patch/cherry-pick/revert`, `branch delete`, the `label`, `milestone` and `wiki` create/edit/delete commands, `release edit/delete` and `repo create`. `accepts_idempotency_key` in `ifg schema` lists all of them.
-- Any other command (all reads, `release create`, `release upload`, `repo edit`, `ci`, `collab`, …) rejects the option with exit code 2 and sends nothing. `release create` makes one request per asset, and reusing one key would be refused by the server with `IDEMPOTENCY_KEY_REUSED`.
+- Only commands that make exactly one write request per invocation on a route the server supports accept it, e.g. `issue create/comment/close/reopen/edit/pin/unpin/lock/unlock/develop`, `pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`, `commit create/apply-patch/cherry-pick/revert`, `branch delete`, the `label`, `milestone` and `wiki` create/edit/delete commands, `release edit/delete/delete-asset` and `repo create`. `accepts_idempotency_key` in `ifg schema` lists all of them.
+- Any other command (all reads, `release create`, `release upload`, `issue transfer`, `repo edit`, `ci`, `collab`, …) rejects the option with exit code 2 and sends nothing. `release create` makes one request per asset, and reusing one key would be refused by the server with `IDEMPOTENCY_KEY_REUSED`.
 - A keyed write is retried automatically with the same key on dropped connections, HTTP 5xx and 429 (with the same backoff and retry count, honoring `Retry-After`). Unkeyed writes are never retried automatically.
 - When the server refuses, the error object's `reason` is printed unchanged (e.g. `IDEMPOTENCY_NOT_SUPPORTED`, or `IDEMPOTENCY_KEY_REUSED` as a 409).
 
@@ -325,9 +368,43 @@ ifg --idempotency-key "release-notes-v1" -R alice/demo issue comment 12 -b "ship
 IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 ```
 
+## Workflows and pipeline runs
+
+A **workflow** is a file the repository declares; a **pipeline** is one run of it. They are separate commands because they answer different questions, and confusing them is the easiest way to think CI is broken:
+
+| Question | Command |
+|---|---|
+| What does this repository declare, and is it switched on? | `ifg workflow list` |
+| What has run? | `ifg ci runs` |
+
+A repository whose workflows have never run still has workflows; a run whose file was since deleted is still a run.
+
+Supported formats are the two IronForge executes:
+
+| File | Format | Run by hand |
+|---|---|---|
+| `.gitea/workflows/*.yml` (or `.yaml`) | Gitea Actions, GitHub-compatible | yes, with `on: workflow_dispatch` |
+| `.ironforge-ci.yml` | native `script` format | no; a job with `when: manual` is a *job* gate, not a workflow trigger |
+
+- The stable identifier is the **repository-relative path** (`.gitea/workflows/ci.yml`): it is unique and survives a rename of the display name. `list` and `view` also show the display name, the source format, the declared triggers and the enabled state. A display name shared by two files is refused, with the ids to choose between — pass the path.
+- `--ref` reads the definitions from another commit; without it the default branch is used. A file that cannot become a pipeline is still listed, with the reason (`invalid` in the table, the message in `view`), instead of silently vanishing.
+- `workflow run` accepts only a workflow that declares `workflow_dispatch`. Values go through `--input NAME=VALUE` and are checked against the declaration first: an input the workflow does not declare, a `boolean` that is not `true`/`false`, a `choice` outside its `options`, or a missing required input fails with exit code 2 and sends nothing. The values reach the job as `INPUT_<NAME>` environment variables — never spliced into the shell text, so a value like `$(rm -rf /)` is data.
+- `run` prints the pipeline number, which `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept unchanged; `--wait` follows it to a terminal result exactly like `ci run --wait`.
+- `workflow disable` changes whether pushes run CI, so it asks for confirmation; `--yes` confirms non-interactively and `--no-input` without `--yes` refuses rather than assuming yes. `workflow enable` is the reverse. Both send the version they read, so a concurrent change is refused (409) instead of overwriting it; `--if-changed` turns "already in that state" into a no-op instead of an error.
+- The enabled flag is stored per repository and survives pushes. A disabled workflow does not run on push, on a pull request, or by hand.
+- These routes need a server that has them. An older server answers 404, which ifg reports as "the server predates `ifg workflow`" rather than as a missing workflow.
+
+```sh
+ifg workflow list
+ifg workflow view .gitea/workflows/release.yml
+ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+ifg workflow run release --input target=staging --wait --timeout 600   # then follow it like any pipeline
+ifg workflow disable release            # asks first; --yes for scripts
+ifg workflow enable release
+```
 ## Server-side commits and merge preflight
 
-`commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. They require a newer IronForge (the pinned baseline `7d27c2d` does not include these endpoints; the verified version is `65428452`); older servers return 404.
+`commit` and `pr update-branch` let the server write commits directly; no local checkout is needed. The pinned baseline includes both endpoints. Older servers may return 404.
 
 - Every write command must carry `--expected-sha` (`--expected-head` for `pr update-branch`): the full 40-character SHA the caller read; abbreviations are refused. If the branch has moved, the server returns 409 `REF_ADVANCED` and writes nothing; ifg never retries automatically. Re-read and retry with the new SHA. The server never creates a branch for you.
 - `--dry-run` makes the server run every check and return a preview without writing; the preview object has a different shape from the real result, and `not_evaluated` lists the side effects that were not evaluated (webhooks, CI, notifications).
@@ -338,7 +415,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 
 ## Agent accounts and draft branches
 
-These commands require a newer IronForge (verified `65428452`; the pinned baseline `7d27c2d` does not include these endpoints, and older servers return 404).
+These commands are available in the pinned baseline. Older servers may return 404.
 
 - `ifg agent …` manages agent accounts under your name (`list`, `create`, `view`, `edit`, `token list|create|revoke`). You must use your own login: an agent's own token cannot manage agents, and another person's agent is 404 just like a missing one. After deactivation (`edit --deactivate`) its tokens stop working at once; `--activate` restores them. The server has no endpoint to delete an agent.
 - An `agent token create` token is visible only at creation: ifg writes it to `--token-file` (new file, owner-only: mode 0600 on Unix / a protected DACL on Windows, an existing file is never overwritten), never prints it to the terminal or logs, and `--json` has no `token` field but `token_file`. The token carries repository scopes only and defaults to `repo:write`; `--allow-repo` restricts the repository and `--allow-ref` further restricts the writable branches (requires `--allow-repo`). A server refusal leaves no empty file. If the token was created but writing the file failed, the error message gives the revoke command.

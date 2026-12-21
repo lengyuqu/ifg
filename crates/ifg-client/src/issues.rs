@@ -35,6 +35,21 @@ pub struct Issue {
     pub updated_at: Option<String>,
     #[serde(default)]
     pub closed_at: Option<String>,
+    /// Pinned to the top of the repository issue list.
+    #[serde(default)]
+    pub is_pinned: bool,
+    /// Locked conversations only accept comments from users with write access.
+    #[serde(default)]
+    pub is_locked: bool,
+    /// First repository the issue was transferred from.
+    #[serde(default)]
+    pub original_repo_id: Option<i64>,
+    /// Issue number in the original repository.
+    #[serde(default)]
+    pub original_number: Option<i64>,
+    /// Milestone title enriched by the server when the issue has one.
+    #[serde(default)]
+    pub milestone_title: Option<String>,
 }
 
 impl Issue {
@@ -56,6 +71,12 @@ pub struct IssueListFilter {
     pub labels: Option<String>,
     /// Assignee username.
     pub assignee: Option<String>,
+    /// Author username.
+    pub author: Option<String>,
+    /// Milestone id, `none` (no milestone) or `*` (any milestone).
+    pub milestone: Option<String>,
+    /// Case-insensitive text match on title and body.
+    pub q: Option<String>,
 }
 
 impl IssueListFilter {
@@ -69,6 +90,15 @@ impl IssueListFilter {
         }
         if let Some(assignee) = &self.assignee {
             query.append_pair("assignee", assignee);
+        }
+        if let Some(author) = &self.author {
+            query.append_pair("author", author);
+        }
+        if let Some(milestone) = &self.milestone {
+            query.append_pair("milestone", milestone);
+        }
+        if let Some(q) = &self.q {
+            query.append_pair("q", q);
         }
         query.finish()
     }
@@ -118,6 +148,37 @@ pub struct Comment {
     pub author: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+}
+
+/// `POST …/issues/{number}/transfer` request body.
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferIssueOptions {
+    pub new_owner: String,
+    pub repo_name: String,
+}
+
+/// `POST …/issues/{number}/develop` request body.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct DevelopIssueOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// Branch linked to an issue through `issue develop`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct IssueBranch {
+    pub name: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+/// Response of `GET …/issues/{number}/branches`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct IssueBranches {
+    #[serde(default)]
+    pub branches: Vec<IssueBranch>,
 }
 
 /// Accessor for issue endpoints of one repository.
@@ -267,6 +328,161 @@ impl Issues<'_> {
                 crate::Method::POST,
                 &self.comments_path(number),
                 Some(&serde_json::json!({ "body": body })),
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/pin`.
+    pub async fn pin(&self, number: i64) -> Result<Issue, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/pin", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::pin`].
+    pub async fn pin_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/pin", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/unpin`.
+    pub async fn unpin(&self, number: i64) -> Result<Issue, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/unpin", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::unpin`].
+    pub async fn unpin_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/unpin", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/lock`.
+    pub async fn lock(&self, number: i64) -> Result<Issue, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/lock", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::lock`].
+    pub async fn lock_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/lock", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/unlock`.
+    pub async fn unlock(&self, number: i64) -> Result<Issue, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/unlock", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::unlock`].
+    pub async fn unlock_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/unlock", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/transfer`.
+    pub async fn transfer(
+        &self,
+        number: i64,
+        options: &TransferIssueOptions,
+    ) -> Result<Issue, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/transfer", self.issue_path(number)),
+                Some(&to_body(options)?),
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::transfer`].
+    pub async fn transfer_raw(
+        &self,
+        number: i64,
+        options: &TransferIssueOptions,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/transfer", self.issue_path(number)),
+                Some(&to_body(options)?),
+            )
+            .await
+    }
+
+    /// `GET …/issues/{number}/branches` — branches linked by `issue develop`.
+    pub async fn develop_list(&self, number: i64) -> Result<IssueBranches, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/branches", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::develop_list`].
+    pub async fn develop_list_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/branches", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/issues/{number}/develop` — create and link a branch.
+    pub async fn develop(
+        &self,
+        number: i64,
+        options: &DevelopIssueOptions,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/develop", self.issue_path(number)),
+                Some(&to_body(options)?),
             )
             .await
     }

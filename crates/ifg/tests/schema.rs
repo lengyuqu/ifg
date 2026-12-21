@@ -67,3 +67,30 @@ fn schema_unknown_path_is_a_usage_error() {
     let stderr = String::from_utf8_lossy(&result.get_output().stderr).into_owned();
     assert!(stderr.contains("no command `pr nosuch`"), "{stderr}");
 }
+
+#[test]
+fn ci_resource_commands_report_effects_and_structured_output() {
+    let home = TempDir::new().unwrap();
+    for (path, effect, json_ok) in [
+        (vec!["ci", "artifacts"], "read", true),
+        (vec!["ci", "download"], "write", true),
+        (vec!["ci", "artifact", "delete"], "destructive", true),
+        (vec!["secret", "list"], "read", true),
+        (vec!["secret", "set"], "write", true),
+        (vec!["secret", "delete"], "destructive", true),
+        (vec!["variable", "get"], "read", true),
+        (vec!["variable", "set"], "write", true),
+        (vec!["variable", "delete"], "destructive", true),
+        (vec!["cache", "list"], "read", true),
+        (vec!["cache", "delete"], "destructive", true),
+    ] {
+        let mut cmd = bare_ifg(&home);
+        cmd.arg("schema").args(&path);
+        let output = cmd.assert().success().get_output().clone();
+        let doc = stdout_json(&output);
+        let node = &doc["commands"][0];
+        assert_eq!(node["effect"], effect, "{path:?}");
+        assert_eq!(node["json_supported"], json_ok, "{path:?}");
+        assert_eq!(node["accepts_idempotency_key"], false, "{path:?}");
+    }
+}

@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WebSocketError};
 
-use super::bootstrap;
-use crate::cli::{CiCommand, Cli};
+use super::{bootstrap, confirm, map_ci_not_found, show};
+use crate::cli::{CiArtifactCommand, CiCommand, Cli};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
@@ -53,6 +53,18 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
         CiCommand::Cancel { id } => act(&ctx, cli, &repo, *id, "cancel").await,
         CiCommand::Retry { id } => act(&ctx, cli, &repo, *id, "retry").await,
         CiCommand::Approve { id, job } => approve(&ctx, cli, &repo, *id, job).await,
+        CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
+        CiCommand::Download {
+            id,
+            artifact,
+            dir,
+            clobber,
+        } => download_artifact(&ctx, cli, &repo, *id, artifact, dir, *clobber).await,
+        CiCommand::Artifact { command } => match command {
+            CiArtifactCommand::Delete { id, artifact, yes } => {
+                delete_artifact(&ctx, cli, &repo, *id, artifact, *yes).await
+            }
+        },
     }
 }
 
@@ -62,6 +74,18 @@ fn print_result(cli: &Cli, value: &Value) {
     } else {
         output::print_json(value);
     }
+}
+
+/// Public entry point for `workflow run --wait`: the same polling and exit
+/// codes `ci wait` uses, so a dispatched pipeline behaves like any other.
+pub(crate) async fn wait_for_pipeline(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    timeout: u64,
+) -> Result<(), AppError> {
+    wait_pipeline(ctx, cli, repo, id, timeout).await
 }
 
 async fn wait_pipeline(
@@ -682,6 +706,287 @@ async fn approve(
         output::line!("Approved job {} in pipeline {id}.", selected.name);
     }
     super::show(cli, &value);
+    Ok(())
+}
+
+async fn artifacts(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    pipeline_id: i64,
+) -> Result<(), AppError> {
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    if cli.json || cli.template.is_some() {
+        let value = ci
+            .artifacts_raw(pipeline_id)
+            .await
+            .map_err(|error| map_ci_not_found(error, "`ifg ci artifacts`", "pipeline artifacts"))?;
+        show(cli, &value);
+        return Ok(());
+    }
+    let items = ci
+        .artifacts(pipeline_id)
+        .await
+        .map_err(|error| map_ci_not_found(error, "`ifg ci artifacts`", "pipeline artifacts"))?;
+    if items.is_empty() {
+        output::line!("No artifacts in pipeline {pipeline_id}.");
+        return Ok(());
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|artifact| {
+            vec![
+                artifact.id.to_string(),
+                artifact.name.clone(),
+                artifact.size.to_string(),
+                artifact.job_id.to_string(),
+                short_date(artifact.created_at.as_deref()),
+                short_date(artifact.expires_at.as_deref()),
+            ]
+        })
+        .collect();
+    output::print_table(&["ID", "NAME", "SIZE", "JOB", "CREATED", "EXPIRES"], &rows);
+    Ok(())
+}
+
+/// Resolve an artifact selector (numeric id or exact name) inside the
+/// pipeline's own artifact list, so an id from another pipeline or repository
+/// can never be addressed.
+fn select_artifact(
+    items: &[ifg_client::Artifact],
+    selector: &str,
+    pipeline_id: i64,
+) -> Result<ifg_client::Artifact, AppError> {
+    if let Ok(id) = selector.parse::<i64>() {
+        if let Some(artifact) = items.iter().find(|artifact| artifact.id == id) {
+            return Ok(artifact.clone());
+        }
+    }
+    let matches: Vec<&ifg_client::Artifact> = items
+        .iter()
+        .filter(|artifact| artifact.name == selector)
+        .collect();
+    match matches.as_slice() {
+        [] => Err(AppError::NotFound(format!(
+            "no artifact '{selector}' (by id or name) in pipeline {pipeline_id}"
+        ))),
+        [artifact] => Ok((*artifact).clone()),
+        many => {
+            let ids: Vec<String> = many
+                .iter()
+                .map(|artifact| artifact.id.to_string())
+                .collect();
+            Err(AppError::Usage(format!(
+                "artifact name '{selector}' matches several artifacts in pipeline {pipeline_id} \
+                 (ids {}); pass the artifact id instead",
+                ids.join(", ")
+            )))
+        }
+    }
+}
+
+async fn download_artifact(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    pipeline_id: i64,
+    selector: &str,
+    dir: &std::path::Path,
+    clobber: bool,
+) -> Result<(), AppError> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let items = ci
+        .artifacts(pipeline_id)
+        .await
+        .map_err(|error| map_ci_not_found(error, "`ifg ci download`", "pipeline artifacts"))?;
+    let artifact = select_artifact(&items, selector, pipeline_id)?;
+    let filename = safe_artifact_filename(&artifact.name)?;
+
+    if !dir.exists() {
+        std::fs::create_dir_all(dir).map_err(|error| {
+            AppError::Io(format!(
+                "could not create directory {}: {error}",
+                dir.display()
+            ))
+        })?;
+    }
+    if !dir.is_dir() {
+        return Err(AppError::Usage(format!(
+            "{} is not a directory",
+            dir.display()
+        )));
+    }
+    let final_path = dir.join(&filename);
+    if !clobber && final_path.exists() {
+        return Err(AppError::Other(format!(
+            "{} already exists; pass --clobber to overwrite",
+            final_path.display()
+        )));
+    }
+
+    let response = ci
+        .download_artifact(artifact.id)
+        .await
+        .map_err(|error| map_ci_not_found(error, "`ifg ci download`", "artifact content"))?;
+    let content_length = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+
+    let temp = tempfile::Builder::new()
+        .prefix(".ifg-artifact-")
+        .suffix(".part")
+        .tempfile_in(dir)
+        .map_err(|error| {
+            AppError::Io(format!(
+                "could not create a temporary file in {}: {error}",
+                dir.display()
+            ))
+        })?;
+    let mut file =
+        tokio::fs::File::from_std(temp.reopen().map_err(|error| {
+            AppError::Io(format!("could not reopen the temporary file: {error}"))
+        })?);
+    let mut stream = response.bytes_stream();
+    let mut written: u64 = 0;
+    let mut failure: Option<AppError> = None;
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(chunk) => {
+                written += chunk.len() as u64;
+                if let Err(error) = file.write_all(&chunk).await {
+                    failure = Some(AppError::Io(format!("write failed: {error}")));
+                    break;
+                }
+            }
+            Err(error) => {
+                failure = Some(AppError::Other(format!("download interrupted: {error}")));
+                break;
+            }
+        }
+    }
+    let flush_error = file.flush().await.err();
+    drop(file);
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if let Some(error) = flush_error {
+        return Err(AppError::Io(format!("write failed: {error}")));
+    }
+    if let Some(expected) = content_length {
+        if written != expected {
+            return Err(AppError::Other(format!(
+                "artifact download is incomplete ({written} of {expected} bytes); the partial file was deleted"
+            )));
+        }
+    }
+    if artifact.size > 0 && written != artifact.size as u64 {
+        return Err(AppError::Other(format!(
+            "artifact download size mismatch for {}: expected {} bytes, got {written}; the partial file was deleted",
+            artifact.name, artifact.size
+        )));
+    }
+
+    let persisted = if clobber {
+        temp.persist(&final_path)
+    } else {
+        temp.persist_noclobber(&final_path)
+    };
+    persisted.map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            AppError::Other(format!(
+                "{} already exists; pass --clobber to overwrite",
+                final_path.display()
+            ))
+        } else {
+            AppError::Io(format!(
+                "could not finalize {}: {}",
+                final_path.display(),
+                error.error
+            ))
+        }
+    })?;
+
+    if cli.json || cli.template.is_some() {
+        let value = serde_json::json!({
+            "id": artifact.id,
+            "job_id": artifact.job_id,
+            "name": artifact.name,
+            "size": written,
+            "pipeline_id": pipeline_id,
+            "path": final_path.display().to_string(),
+            "created_at": artifact.created_at,
+            "expires_at": artifact.expires_at,
+        });
+        show(cli, &value);
+    } else {
+        output::line!("Downloaded {} ({written} bytes)", final_path.display());
+    }
+    Ok(())
+}
+
+/// A server-supplied artifact name becomes a plain file name in the target
+/// directory only: no separators, no parent/current components.
+fn safe_artifact_filename(server_name: &str) -> Result<String, AppError> {
+    let reject = || {
+        AppError::Other(format!(
+            "refusing to download artifact with unsafe filename {server_name:?}"
+        ))
+    };
+    if server_name.is_empty() || server_name.contains(['/', '\\', '\0']) {
+        return Err(reject());
+    }
+    let mut components = std::path::Path::new(server_name).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(name)), None) => {
+            name.to_str().map(str::to_string).ok_or_else(reject)
+        }
+        _ => Err(reject()),
+    }
+}
+
+async fn delete_artifact(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    pipeline_id: i64,
+    selector: &str,
+    yes: bool,
+) -> Result<(), AppError> {
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let items = ci.artifacts(pipeline_id).await.map_err(|error| {
+        map_ci_not_found(error, "`ifg ci artifact delete`", "pipeline artifacts")
+    })?;
+    let artifact = select_artifact(&items, selector, pipeline_id)?;
+    if !yes
+        && !confirm(&format!(
+            "Delete artifact {} ({}) from pipeline {pipeline_id} in {repo}?",
+            artifact.name, artifact.id
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    ci.delete_artifact_raw(artifact.id)
+        .await
+        .map_err(|error| map_ci_not_found(error, "`ifg ci artifact delete`", "artifact"))?;
+    if cli.json || cli.template.is_some() {
+        show(
+            cli,
+            &serde_json::json!({
+                "deleted": true,
+                "id": artifact.id,
+                "name": artifact.name,
+                "pipeline_id": pipeline_id,
+            }),
+        );
+    } else {
+        output::line!("Deleted artifact {} ({}).", artifact.name, artifact.id);
+    }
     Ok(())
 }
 

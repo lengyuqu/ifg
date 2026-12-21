@@ -34,6 +34,9 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             notes_file,
             draft,
             prerelease,
+            generate_notes,
+            notes_start_tag,
+            verify_tag,
             files,
         } => {
             create(
@@ -46,6 +49,9 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                 notes_file.clone(),
                 *draft,
                 *prerelease,
+                *generate_notes,
+                notes_start_tag.clone(),
+                *verify_tag,
                 files,
             )
             .await
@@ -72,6 +78,9 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         ReleaseCommand::Delete { tag, yes } => delete(&ctx, &repo, tag, *yes).await,
+        ReleaseCommand::DeleteAsset { tag, filename, yes } => {
+            delete_asset(&ctx, cli, &repo, tag, filename, *yes).await
+        }
         ReleaseCommand::Upload { tag, files } => upload(&ctx, &repo, tag, files).await,
         ReleaseCommand::Download {
             tag,
@@ -197,9 +206,17 @@ async fn create(
     notes_file: Option<String>,
     draft: bool,
     prerelease: bool,
+    generate_notes: bool,
+    notes_start_tag: Option<String>,
+    verify_tag: bool,
     files: &[String],
 ) -> Result<(), AppError> {
-    let body = match (notes, notes_file) {
+    if notes_start_tag.is_some() && !generate_notes {
+        return Err(AppError::Usage(
+            "--notes-start-tag requires --generate-notes".into(),
+        ));
+    }
+    let manual = match (notes, notes_file) {
         (Some(_), Some(_)) => {
             return Err(AppError::Usage(
                 "-n and --notes-file are mutually exclusive".into(),
@@ -211,6 +228,65 @@ async fn create(
         }
         (None, None) => None,
     };
+
+    // Every validation and read-only lookup happens before the first write:
+    // tag existence (--verify-tag), then generated notes, then attachments.
+    if verify_tag {
+        let tags = ctx
+            .client
+            .repos()
+            .list_tags(&repo.owner, &repo.name)
+            .await?;
+        if !tags.iter().any(|existing| existing == tag) {
+            return Err(AppError::NotFound(format!(
+                "tag '{tag}' does not exist in {repo}; --verify-tag refuses to create a release"
+            )));
+        }
+    }
+
+    let body = if generate_notes {
+        let options = ifg_client::GenerateNotesOptions {
+            tag_name: tag.to_string(),
+            target_commitish: None,
+            previous_tag_name: notes_start_tag.clone(),
+        };
+        let generated = ctx
+            .client
+            .releases(&repo.owner, &repo.name)
+            .generate_notes(&options)
+            .await
+            .map_err(|error| {
+                if error.is_not_found() {
+                    let detail = error.to_string();
+                    if let Some(start) = &notes_start_tag {
+                        if detail.contains("tag '") || detail.contains("not found in repository") {
+                            return AppError::NotFound(format!(
+                                "--notes-start-tag: tag '{start}' does not exist in {repo}: {detail}"
+                            ));
+                        }
+                    }
+                    AppError::NotFound(format!(
+                        "this server does not support generated release notes \
+                         (POST /repos/{}/{}/releases/generate-notes returned 404); \
+                         upgrade IronForge or pass -n/--notes: {detail}",
+                        repo.owner, repo.name
+                    ))
+                } else {
+                    AppError::Client(error)
+                }
+            })?;
+        let generated_body = generated.body;
+        match manual {
+            Some(manual) if !manual.trim().is_empty() => {
+                Some(format!("{}\n\n{}", manual.trim_end(), generated_body))
+            }
+            Some(manual) => Some(manual),
+            None => Some(generated_body),
+        }
+    } else {
+        manual
+    };
+
     let options = ifg_client::CreateReleaseOptions {
         tag_name: tag.to_string(),
         title: title.unwrap_or_else(|| tag.to_string()),
@@ -676,6 +752,89 @@ async fn delete(
     }
     releases.delete(release.id).await?;
     output::line!("Deleted release {}.", release.tag_name);
+    Ok(())
+}
+
+/// `release delete-asset <tag> <filename>`.
+async fn delete_asset(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    tag: &str,
+    filename: &str,
+    yes: bool,
+) -> Result<(), AppError> {
+    if filename.trim().is_empty() {
+        return Err(AppError::Usage("asset filename cannot be empty".into()));
+    }
+    let releases = ctx.client.releases(&repo.owner, &repo.name);
+    let release = releases
+        .get_by_tag(tag)
+        .await?
+        .ok_or_else(|| not_found(tag))?;
+    let assets = releases.assets(release.id).await?;
+    let matching: Vec<&ifg_client::Asset> = assets
+        .iter()
+        .filter(|asset| asset.filename == filename)
+        .collect();
+    let asset = match matching.as_slice() {
+        [] => {
+            return Err(AppError::NotFound(format!(
+                "asset '{filename}' not found in release '{}' in {repo}",
+                release.tag_name
+            )))
+        }
+        [asset] => *asset,
+        many => {
+            let ids: Vec<String> = many.iter().map(|asset| asset.id.to_string()).collect();
+            return Err(AppError::Other(format!(
+                "release '{}' has {} assets named '{filename}' (ids {}); refusing an ambiguous delete",
+                release.tag_name,
+                many.len(),
+                ids.join(", ")
+            )));
+        }
+    };
+    if !yes
+        && !super::confirm(&format!(
+            "Delete asset '{}' ({}) from release {} in {repo}?",
+            output::sanitize(&asset.filename),
+            asset.id,
+            output::sanitize(&release.tag_name)
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    releases.delete_asset(asset.id).await.map_err(|error| {
+        if error.is_not_found() {
+            AppError::NotFound(format!(
+                "asset '{}' was not found when deleting (it may have been deleted concurrently, \
+                     or the server predates release delete-asset; upgrade IronForge): {error}",
+                output::sanitize(&asset.filename)
+            ))
+        } else {
+            AppError::Client(error)
+        }
+    })?;
+    let result = serde_json::json!({
+        "deleted": true,
+        "asset_id": asset.id,
+        "filename": asset.filename,
+        "tag_name": release.tag_name,
+    });
+    if cli.json || cli.template.is_some() {
+        match &cli.template {
+            Some(template) => output::print_template(std::slice::from_ref(&result), template),
+            None => output::print_json(&result),
+        }
+        return Ok(());
+    }
+    output::line!(
+        "Deleted asset {} from release {}.",
+        output::sanitize(&asset.filename),
+        output::sanitize(&release.tag_name)
+    );
     Ok(())
 }
 

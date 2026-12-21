@@ -21,7 +21,7 @@ mod version;
 mod web;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
-use cli::{Cli, Command, RepoCommand};
+use cli::{Cli, Command, RepoCommand, RepoTemplateCommand};
 
 /// Stack for the thread that runs the CLI. Building the full command tree
 /// (`completions`, `schema`) needs more than the 1 MiB Windows gives the main
@@ -48,7 +48,8 @@ fn real_main() -> std::process::ExitCode {
     // Parse through `ArgMatches` so the leaf command path stays available to
     // `validate_output`; this is what `Cli::parse()` does internally, except
     // that a refusal goes through `parse_failure` instead of exiting here.
-    let matches = match Cli::command().try_get_matches() {
+    let args = preprocess_args(std::env::args_os().collect());
+    let matches = match Cli::command().try_get_matches_from(args) {
         Ok(matches) => matches,
         Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
             let Some(args) = cmd::preferences::expand() else {
@@ -89,6 +90,70 @@ fn real_main() -> std::process::ExitCode {
     }
     let code = u8::try_from(code.max(0)).unwrap_or(1);
     std::process::ExitCode::from(code)
+}
+
+/// `repo create --template OWNER/NAME` selects a source template, while the
+/// global `-q/--template` formats output. clap cannot give one command two
+/// `--template` long flags, so a non-format value after `--template` on
+/// `repo create` is rewritten to the command's `--template-repo` argument.
+/// Values containing `{{` stay the global output template.
+fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut path: Vec<String> = Vec::new();
+    // argv[0] is the program name, not a command word.
+    let mut index = 1usize;
+    while index < args.len() {
+        let text = args[index].to_string_lossy().into_owned();
+        if text == "--" {
+            break;
+        }
+        if text.starts_with('-') {
+            if matches!(
+                text.as_str(),
+                "--host" | "-R" | "--repo" | "--template" | "-q" | "--idempotency-key"
+            ) {
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        path.push(text);
+        index += 1;
+        if path.len() == 2 {
+            break;
+        }
+    }
+    if path != ["repo", "create"] {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len());
+    let mut index = 0usize;
+    while index < args.len() {
+        let text = args[index].to_string_lossy().into_owned();
+        if text == "--template" {
+            if let Some(value) = args.get(index + 1) {
+                let value_text = value.to_string_lossy();
+                if value_text.contains("{{") {
+                    out.push(args[index].clone());
+                    out.push(value.clone());
+                } else {
+                    out.push(std::ffi::OsString::from("--template-repo"));
+                    out.push(value.clone());
+                }
+                index += 2;
+                continue;
+            }
+        } else if let Some(rest) = text.strip_prefix("--template=") {
+            if !rest.contains("{{") {
+                out.push(std::ffi::OsString::from(format!("--template-repo={rest}")));
+                index += 1;
+                continue;
+            }
+        }
+        out.push(args[index].clone());
+        index += 1;
+    }
+    out
 }
 
 /// A command line clap refused (or `--help`/`--version`). Output and exit
@@ -140,7 +205,12 @@ fn positional_target(command: &Command) -> Option<String> {
         RepoCommand::View { target, .. }
         | RepoCommand::Edit { target, .. }
         | RepoCommand::Fork { target, .. }
+        | RepoCommand::Archive { target, .. }
+        | RepoCommand::Unarchive { target, .. }
         | RepoCommand::Delete { target, .. } => target.clone(),
+        RepoCommand::Template {
+            command: RepoTemplateCommand::Set { target, .. },
+        } => target.clone(),
         RepoCommand::Clone { target, .. } => Some(target.clone()),
         _ => None,
     }
@@ -204,6 +274,10 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Tag { command } => cmd::branch::run_tag(command, &cli).await,
         Command::Webhook { command } => cmd::webhook::run(command, &cli).await,
         Command::Ci { command } => cmd::ci::run(command, &cli).await,
+        Command::Secret { command } => cmd::secret::run(command, &cli).await,
+        Command::Variable { command } => cmd::variable::run(command, &cli).await,
+        Command::Cache { command } => cmd::cache::run(command, &cli).await,
+        Command::Workflow { command } => cmd::workflow::run(command, &cli).await,
         Command::Events { command } => cmd::events::run(command, &cli).await,
         Command::Collab {
             command,

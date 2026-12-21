@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::{bootstrap, CommandContext};
-use crate::cli::{Cli, RepoCollaboratorsCommand, RepoCommand};
+use crate::cli::{Cli, RepoCollaboratorsCommand, RepoCommand, RepoTemplateCommand};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
@@ -23,8 +23,22 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     match command {
         RepoCommand::SetDefault { .. } => unreachable!(),
-        RepoCommand::Sync { source, branch } => {
-            sync(&ctx, cli, source.as_deref(), branch.as_deref())
+        RepoCommand::Sync {
+            source,
+            branch,
+            fork,
+        } => {
+            if *fork {
+                fork_sync(&ctx, cli, branch.as_deref()).await
+            } else {
+                if cli.json || cli.template.is_some() {
+                    return Err(AppError::Usage(
+                        "--json/--template need `repo sync --fork`; local sync prints plain status"
+                            .into(),
+                    ));
+                }
+                sync(&ctx, cli, source.as_deref(), branch.as_deref())
+            }
         }
         RepoCommand::Collaborators { command } => {
             let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
@@ -99,6 +113,10 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             org,
             init,
             default_branch,
+            template_repo,
+            readme,
+            license,
+            gitignore,
         } => {
             let args = CreateArgs {
                 name: name.clone(),
@@ -107,6 +125,10 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 org: org.clone(),
                 init: *init,
                 default_branch: default_branch.clone(),
+                template: template_repo.clone(),
+                readme: readme.clone(),
+                license: license.clone(),
+                gitignore: gitignore.clone(),
             };
             create(&ctx, cli, &args).await
         }
@@ -120,6 +142,35 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             let repo = resolve_target(cli, &ctx, target.clone())?;
             delete(&ctx, &repo, *yes).await
         }
+        RepoCommand::Rename {
+            new_name,
+            expected_version,
+            yes,
+        } => rename(&ctx, cli, new_name, expected_version.as_deref(), *yes).await,
+        RepoCommand::Archive { target, yes } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            set_archived(&ctx, cli, &repo, true, *yes).await
+        }
+        RepoCommand::Unarchive { target, yes } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            set_archived(&ctx, cli, &repo, false, *yes).await
+        }
+        RepoCommand::Template { command } => template(&ctx, cli, command).await,
+    }
+}
+
+/// A 404/405 with no JSON error code means the route is absent on this
+/// server (an older IronForge), not a missing resource. Say so plainly.
+fn capability_hint(error: ifg_client::Error, capability: &str) -> AppError {
+    match &error {
+        ifg_client::Error::Api {
+            status: 404 | 405,
+            code: None,
+            ..
+        } => AppError::Other(format!(
+            "server does not support {capability}; it is older than this ifg — upgrade IronForge"
+        )),
+        _ => AppError::Client(error),
     }
 }
 
@@ -232,6 +283,10 @@ struct CreateArgs {
     org: Option<String>,
     init: bool,
     default_branch: Option<String>,
+    template: Option<String>,
+    readme: Option<String>,
+    license: Option<String>,
+    gitignore: Vec<String>,
 }
 
 fn resolve_target(
@@ -305,6 +360,11 @@ async fn list(
                 visibility(repo.is_private),
                 repo.default_branch.clone(),
                 repo.stars_count.to_string(),
+                if repo.archived {
+                    "yes".into()
+                } else {
+                    "no".into()
+                },
                 shorten(repo.description.as_deref(), 48),
                 short_date(repo.updated_at.as_deref()),
             ]
@@ -320,6 +380,7 @@ async fn list(
             "VISIBILITY",
             "BRANCH",
             "STARS",
+            "ARCHIVED",
             "DESCRIPTION",
             "UPDATED",
         ],
@@ -347,6 +408,10 @@ async fn view(
         row("owner/repo", repo.to_string()),
         row("description", info.description.clone().unwrap_or_default()),
         row("visibility", visibility(info.is_private)),
+        row(
+            "archived",
+            if info.archived { "yes" } else { "no" }.to_string(),
+        ),
         row("default branch", info.default_branch.clone()),
         row("stars", info.stars_count.to_string()),
         row("forks", info.forks_count.to_string()),
@@ -365,7 +430,33 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         org,
         init,
         default_branch,
+        template,
+        readme,
+        license,
+        gitignore,
     } = args.clone();
+    // A template is named OWNER/NAME; resolve its numeric id for the create
+    // body. The server enforces that it is marked as a template and readable.
+    let template_repo_id = match &template {
+        Some(target) => {
+            let template = resolve_repo(Some(target), &ctx.host)?;
+            Some(
+                ctx.client
+                    .repos()
+                    .get(&template.owner, &template.name)
+                    .await?
+                    .id,
+            )
+        }
+        None => None,
+    };
+    let gitignores = if gitignore.is_empty() {
+        None
+    } else {
+        Some(gitignore.join(","))
+    };
+    // Supplying any auto-init file option implies initialization.
+    let auto_init = init || readme.is_some() || license.is_some() || gitignores.is_some();
     // A personal repository belongs to the account, not to the host: the old
     // fallback printed `Created forge.example.com/demo` and a remote URL under
     // `/git/forge.example.com/`, which does not exist.
@@ -374,8 +465,12 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         description,
         is_private: Some(private),
         org: org.clone(),
-        auto_init: Some(init),
+        auto_init: Some(auto_init),
         default_branch,
+        gitignores,
+        license,
+        readme,
+        template_repo_id,
         ..Default::default()
     };
     if cli.json || cli.template.is_some() {
@@ -393,7 +488,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
     match display_owner(ctx, org.as_deref()).await {
         Owner::Known(owner) => {
             output::line!("Created {owner}/{} ({})", repo.name, ctx.host.url);
-            if !init {
+            if !auto_init && template_repo_id.is_none() {
                 output::line!(
                     "Empty repository. Push an existing project with:
   git remote add origin {}/git/{owner}/{name}.git
@@ -410,7 +505,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
                 "ifg: note: could not read the account name (GET /users/me failed); \
                  the repository belongs to the token's user"
             );
-            if !init {
+            if !auto_init && template_repo_id.is_none() {
                 output::line!(
                     "Empty repository. Push an existing project with (replace OWNER with your account):
   git remote add origin {}/git/OWNER/{name}.git
@@ -616,6 +711,278 @@ async fn delete(ctx: &CommandContext, repo: &RepoContext, yes: bool) -> Result<(
     }
     ctx.client.repos().delete(&repo.owner, &repo.name).await?;
     output::line!("Deleted {repo}.");
+    Ok(())
+}
+
+async fn rename(
+    ctx: &CommandContext,
+    cli: &Cli,
+    new_name: &str,
+    expected_version: Option<&str>,
+    yes: bool,
+) -> Result<(), AppError> {
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    if !yes
+        && !super::confirm(&format!(
+            "Rename {repo} to {new_name}? Existing clones keep the old URL."
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    let repos = ctx.client.repos();
+    let version = match expected_version {
+        Some(version) => version.to_string(),
+        None => repos
+            .get(&repo.owner, &repo.name)
+            .await
+            .map_err(|error| capability_hint(error, "repository rename"))?
+            .settings_version
+            .ok_or_else(|| {
+                AppError::Other(
+                    "server does not support repository rename: GET returned no settings_version;                      upgrade IronForge or pass --expected-version"
+                        .into(),
+                )
+            })?,
+    };
+    let updated = repos
+        .rename(&repo.owner, &repo.name, new_name, &version)
+        .await
+        .map_err(|error| capability_hint(error, "repository rename"))?;
+    if cli.json || cli.template.is_some() {
+        super::show(cli, &updated);
+        return Ok(());
+    }
+    let new = updated["name"].as_str().unwrap_or(new_name);
+    let new = output::sanitize(new);
+    output::line!("Renamed {repo} to {}/{new}.", repo.owner);
+    let old_url = http_clone_url(&ctx.host.url, &repo);
+    let new_repo = RepoContext {
+        owner: repo.owner.clone(),
+        name: new.clone(),
+    };
+    let new_url = http_clone_url(&ctx.host.url, &new_repo);
+    output::line!("Existing clones still point at the old URL ({old_url}); update them with:");
+    output::line!("  git remote set-url origin {new_url}");
+    Ok(())
+}
+
+async fn set_archived(
+    ctx: &CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    archive: bool,
+    yes: bool,
+) -> Result<(), AppError> {
+    let (action, consequence) = if archive {
+        (
+            "Archive",
+            "The repository becomes read-only until an administrator unarchives it.",
+        )
+    } else {
+        ("Unarchive", "The repository becomes writable again.")
+    };
+    if !yes && !super::confirm(&format!("{action} {repo}? {consequence}"))? {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    let repos = ctx.client.repos();
+    let value = if archive {
+        repos
+            .archive(&repo.owner, &repo.name)
+            .await
+            .map_err(|error| capability_hint(error, "repository archiving"))?
+    } else {
+        repos
+            .unarchive(&repo.owner, &repo.name)
+            .await
+            .map_err(|error| capability_hint(error, "repository unarchiving"))?
+    };
+    if cli.json || cli.template.is_some() {
+        super::show(cli, &value);
+    } else if archive {
+        output::line!("Archived {repo}. It is read-only until unarchived.");
+    } else {
+        output::line!("Unarchived {repo}.");
+    }
+    Ok(())
+}
+
+async fn template(
+    ctx: &CommandContext,
+    cli: &Cli,
+    command: &RepoTemplateCommand,
+) -> Result<(), AppError> {
+    let repos = ctx.client.repos();
+    match command {
+        RepoTemplateCommand::List => {
+            let value = repos
+                .available_templates_raw()
+                .await
+                .map_err(|error| capability_hint(error, "repository templates"))?;
+            if cli.json || cli.template.is_some() {
+                super::show(cli, &value);
+                return Ok(());
+            }
+            let items = value["data"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                output::line!("No templates available.");
+                return Ok(());
+            }
+            let rows: Vec<Vec<String>> = items
+                .iter()
+                .map(|item| {
+                    vec![
+                        item["id"]
+                            .as_i64()
+                            .map(|id| id.to_string())
+                            .unwrap_or_default(),
+                        output::sanitize(item["name"].as_str().unwrap_or("")),
+                        visibility(item["is_private"].as_bool().unwrap_or(false)),
+                        shorten(item["description"].as_str(), 48),
+                    ]
+                })
+                .collect();
+            output::print_table(&["ID", "NAME", "VISIBILITY", "DESCRIPTION"], &rows);
+        }
+        RepoTemplateCommand::Options { kind } => {
+            if let Some(kind) = kind {
+                let value = repos
+                    .template_options_raw(kind)
+                    .await
+                    .map_err(|error| capability_hint(error, "repository template options"))?;
+                if cli.json || cli.template.is_some() {
+                    super::show(cli, &value);
+                } else {
+                    let items = value["data"].as_array().cloned().unwrap_or_default();
+                    print_options(&items);
+                }
+            } else {
+                let mut map = serde_json::Map::new();
+                let mut rows: Vec<Vec<String>> = Vec::new();
+                for kind_name in ["gitignores", "licenses", "readmes", "labels"] {
+                    let value = repos
+                        .template_options_raw(kind_name)
+                        .await
+                        .map_err(|error| capability_hint(error, "repository template options"))?;
+                    let data = value["data"].clone();
+                    if let Some(items) = data.as_array() {
+                        for item in items {
+                            rows.push(vec![
+                                kind_name.to_string(),
+                                output::sanitize(item["key"].as_str().unwrap_or("")),
+                                output::sanitize(item["name"].as_str().unwrap_or("")),
+                                output::sanitize(item["description"].as_str().unwrap_or("")),
+                            ]);
+                        }
+                    }
+                    map.insert(kind_name.to_string(), data);
+                }
+                let combined = Value::Object(map);
+                if cli.json || cli.template.is_some() {
+                    super::show(cli, &combined);
+                } else {
+                    output::print_table(&["KIND", "KEY", "NAME", "DESCRIPTION"], &rows);
+                }
+            }
+        }
+        RepoTemplateCommand::Set {
+            target,
+            enable,
+            disable,
+        } => {
+            let is_template = match (*enable, *disable) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => {
+                    return Err(AppError::Usage(
+                        "pass exactly one of --enable or --disable".into(),
+                    ))
+                }
+            };
+            let repo = resolve_target(cli, ctx, target.clone())?;
+            let value = repos
+                .set_template(&repo.owner, &repo.name, is_template)
+                .await
+                .map_err(|error| capability_hint(error, "repository template management"))?;
+            if cli.json || cli.template.is_some() {
+                super::show(cli, &value);
+            } else if is_template {
+                output::line!("Template enabled for {repo}.");
+            } else {
+                output::line!("Template disabled for {repo}.");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_options(items: &[Value]) {
+    if items.is_empty() {
+        output::line!("No template options.");
+        return;
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            vec![
+                output::sanitize(item["key"].as_str().unwrap_or("")),
+                output::sanitize(item["name"].as_str().unwrap_or("")),
+                output::sanitize(item["description"].as_str().unwrap_or("")),
+            ]
+        })
+        .collect();
+    output::print_table(&["KEY", "NAME", "DESCRIPTION"], &rows);
+}
+
+async fn fork_sync(ctx: &CommandContext, cli: &Cli, branch: Option<&str>) -> Result<(), AppError> {
+    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    let value = ctx
+        .client
+        .repos()
+        .sync_fork(&repo.owner, &repo.name, branch)
+        .await
+        .map_err(|error| capability_hint(error, "server-side fork sync"))?;
+    if cli.json || cli.template.is_some() {
+        super::show(cli, &value);
+        return Ok(());
+    }
+    let source = value["source_repository"]
+        .as_str()
+        .map(output::sanitize)
+        .unwrap_or_else(|| "(unknown upstream)".into());
+    let target = value["target_repository"]
+        .as_str()
+        .map(output::sanitize)
+        .unwrap_or_else(|| repo.to_string());
+    let branch = value["branch"]
+        .as_str()
+        .map(output::sanitize)
+        .unwrap_or_else(|| branch.unwrap_or("main").to_string());
+    let source_sha = value["source_sha"]
+        .as_str()
+        .map(output::sanitize)
+        .unwrap_or_default();
+    match value["status"].as_str().unwrap_or("") {
+        "synced" => {
+            let previous = value["previous_sha"]
+                .as_str()
+                .map(output::sanitize)
+                .unwrap_or_else(|| "(none)".into());
+            output::line!(
+                "Synced fork {target} (target) from upstream {source} (source) on branch {branch}: {previous} -> {source_sha}."
+            );
+        }
+        "up_to_date" => output::line!(
+            "Fork {target} (target) is up to date with upstream {source} (source) on branch {branch} ({source_sha})."
+        ),
+        "ahead" => output::line!(
+            "Fork {target} (target) is ahead of upstream {source} (source) on branch {branch}; nothing to fast-forward."
+        ),
+        other => output::line!(
+            "Fork {target} (target) vs upstream {source} (source) on branch {branch}: {other}."
+        ),
+    }
     Ok(())
 }
 

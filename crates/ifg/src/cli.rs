@@ -265,9 +265,51 @@ pub enum Command {
     /// from the last printed line when the connection drops; servers without
     /// WebSocket support fall back to polling. `ci approve` clears an
     /// environment gate; `ci retry` re-runs a finished pipeline.
+    /// `ci artifacts` lists a pipeline's artifacts, `ci download` streams one
+    /// into a directory (by id or name), and `ci artifact delete` removes one.
     Ci {
         #[command(subcommand)]
         command: CiCommand,
+    },
+    /// Manage repository CI secrets
+    ///
+    /// Secret values are only read from a hidden terminal prompt, `--file` or
+    /// stdin; they are never accepted as arguments and never printed in
+    /// output, logs or errors. Managing secrets needs repository admin.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
+    /// Manage repository CI variables (plain configuration)
+    ///
+    /// Variables are injected as environment variables into pipeline jobs.
+    /// `--environment` scopes a value to jobs that name that deployment
+    /// environment; an environment value overrides the repository value, and
+    /// a secret with the same name overrides both at job runtime.
+    Variable {
+        #[command(subcommand)]
+        command: VariableCommand,
+    },
+    /// List and delete repository CI caches
+    ///
+    /// Cache archives are listed by opaque id and the SHA-256 of their key.
+    /// Both commands need repository admin; a runner token is not accepted.
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+    /// Inspect and run the repository's workflow definitions
+    ///
+    /// A workflow is a file the repository declares (`.gitea/workflows/*.yml`
+    /// or `.ironforge-ci.yml`); a pipeline is one run of it. `workflow list`
+    /// shows the definitions and whether each is enabled, `workflow run`
+    /// starts one by hand and prints the pipeline number to hand to
+    /// `ci wait`, and `workflow enable` / `workflow disable` switch a
+    /// definition's triggers on or off. Disabling is a write that changes
+    /// whether pushes run CI, so it asks for confirmation unless `--yes`.
+    Workflow {
+        #[command(subcommand)]
+        command: WorkflowCommand,
     },
     /// Read the repository event log by cursor
     ///
@@ -1305,11 +1347,23 @@ pub enum RepoCommand {
         unset: bool,
     },
     /// Fetch a remote branch and fast-forward the checked-out branch
+    ///
+    /// Without --fork this is the local fast-forward-only sync: it requires a
+    /// clean working tree, fetches the same branch from -R/--source and
+    /// fast-forwards the checked-out branch. With --fork it instead asks the
+    /// server to fast-forward the fork's branch from its upstream
+    /// (`POST /repos/{owner}/{name}/fork/sync`): no checkout is needed, the
+    /// target is -R/the current repository and the upstream is the fork's
+    /// source. Diverged history and branch protection are refused, never
+    /// overwritten; mirror refresh is a different operation.
     Sync {
         #[arg(short = 's', long)]
         source: Option<String>,
         #[arg(short = 'b', long)]
         branch: Option<String>,
+        /// Sync a fork on the server from its upstream (REST; fast-forward only)
+        #[arg(long, conflicts_with = "source")]
+        fork: bool,
     },
     /// List or manage direct repository collaborators
     Collaborators {
@@ -1364,6 +1418,26 @@ pub enum RepoCommand {
         init: bool,
         #[arg(long, value_name = "BRANCH")]
         default_branch: Option<String>,
+        /// Copy an existing template repository (OWNER/NAME) instead of auto-init
+        ///
+        /// `--template OWNER/NAME` is accepted on this command; `-q/--template`
+        /// with a `{{...}}` format still selects output templating.
+        #[arg(long = "template-repo", value_name = "OWNER/NAME")]
+        template_repo: Option<String>,
+        /// README template key for --init (e.g. default); implies --init
+        #[arg(long, value_name = "KEY")]
+        readme: Option<String>,
+        /// LICENSE template key for --init (e.g. mit, apache-2.0); implies --init
+        #[arg(long, value_name = "KEY")]
+        license: Option<String>,
+        /// .gitignore template keys for --init (repeat or separate with commas); implies --init
+        #[arg(
+            long = "gitignore",
+            value_name = "KEY",
+            value_delimiter = ',',
+            action = ArgAction::Append
+        )]
+        gitignore: Vec<String>,
     },
     /// Fork a repository into the authenticated account
     Fork {
@@ -1398,6 +1472,65 @@ pub enum RepoCommand {
         target: Option<String>,
         #[arg(short = 'y', long)]
         yes: bool,
+    },
+    /// Rename a repository in its namespace (asks for confirmation unless --yes)
+    ///
+    /// The target is `-R OWNER/OLD` or the current repository. The server
+    /// checks `expected_version` (read from `repo view --json` when omitted);
+    /// existing clones keep the old URL until their remote is updated.
+    Rename {
+        /// New repository name (same owner namespace)
+        new_name: String,
+        /// Settings version captured earlier from `repo view --json`
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Archive a repository (read-only until unarchived; confirms unless --yes)
+    Archive {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Unarchive a repository (repository administrator; confirms unless --yes)
+    Unarchive {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// List templates, inspect template keys and mark a repository as a template
+    Template {
+        #[command(subcommand)]
+        command: RepoTemplateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoTemplateCommand {
+    /// List repositories you can start a new repository from
+    List,
+    /// List available template keys for gitignores, licenses, readmes or labels
+    Options {
+        /// Catalog to list (default: all four catalogs)
+        #[arg(long, value_parser = ["gitignores", "licenses", "readmes", "labels"])]
+        kind: Option<String>,
+    },
+    /// Mark a repository as a template (or stop offering it as one)
+    Set {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Allow this repository to be used as a template
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Stop offering this repository as a template
+        #[arg(long, conflicts_with = "enable")]
+        disable: bool,
     },
 }
 
@@ -1544,6 +1677,15 @@ pub enum IssueCommand {
         label: Option<String>,
         #[arg(long)]
         assignee: Option<String>,
+        /// Filter by author username
+        #[arg(long)]
+        author: Option<String>,
+        /// Filter by milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long)]
+        milestone: Option<String>,
+        /// Case-insensitive text match on the title and body
+        #[arg(short = 'S', long)]
+        search: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -1598,6 +1740,45 @@ pub enum IssueCommand {
         /// Attach a milestone by title
         #[arg(long)]
         milestone: Option<String>,
+    },
+    /// Pin an issue to the top of the issue list
+    Pin { number: i64 },
+    /// Remove an issue's pinned state
+    Unpin { number: i64 },
+    /// Lock an issue conversation (only users with write access may comment)
+    Lock { number: i64 },
+    /// Unlock an issue conversation
+    Unlock { number: i64 },
+    /// Transfer an issue to another repository (asks for confirmation unless --yes)
+    ///
+    /// The target is `OWNER/REPO` or a repository name under the same owner.
+    /// The issue gets a new number in the target repository; the old number
+    /// redirects there. Issues on boards or collaboration tasks, with linked
+    /// development branches, or whose labels or milestone do not exist in the
+    /// target repository are refused rather than losing data.
+    Transfer {
+        number: i64,
+        /// Target repository: OWNER/REPO, or REPO under the same owner
+        target: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Manage development branches linked to an issue
+    ///
+    /// Without --list, creates a branch from --base (default: the repository
+    /// default branch) and links it to the issue. The default branch name is
+    /// `issue-<number>-<slug of title>`. Fails if the branch already exists.
+    Develop {
+        number: i64,
+        /// Base branch to create the development branch from
+        #[arg(long)]
+        base: Option<String>,
+        /// Name of the branch to create
+        #[arg(short = 'n', long)]
+        name: Option<String>,
+        /// List branches already linked to the issue instead of creating one
+        #[arg(short = 'l', long)]
+        list: bool,
     },
 }
 
@@ -1928,6 +2109,100 @@ pub enum TagCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum WorkflowCommand {
+    /// List the workflow definitions at a ref
+    ///
+    /// Shows each definition's stable id (its repository-relative path),
+    /// display name, source format, triggers, whether it can be run by hand,
+    /// and whether it is enabled. `--ref` reads the definitions from another
+    /// commit; without it the default branch is used.
+    List {
+        /// Git ref or commit SHA to read the definitions from
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+        /// Only show enabled (true) or disabled (false) workflows
+        #[arg(long)]
+        enabled: Option<bool>,
+    },
+    /// Show one workflow definition
+    ///
+    /// `SELECTOR` is the stable id (a repository-relative path such as
+    /// `.gitea/workflows/ci.yml`) or the display name. A name shared by
+    /// several files is refused; pass the path instead.
+    View {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Git ref or commit SHA to read the definition from
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+    },
+    /// Run a workflow by hand and print its pipeline number
+    ///
+    /// Only a workflow that declares `workflow_dispatch` can be run this way.
+    /// Values for its declared inputs are given with `--input`; an input the
+    /// workflow does not declare, or a value of the wrong type, is refused
+    /// before anything runs. The printed pipeline number is the same one
+    /// `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept.
+    Run {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Git ref or commit SHA to run on (default: the default branch)
+        #[arg(long = "ref")]
+        ref_name: Option<String>,
+        /// Declared input as NAME=VALUE; repeat for several
+        #[arg(long = "input", value_name = "NAME=VALUE", value_parser = parse_workflow_input)]
+        inputs: Vec<(String, String)>,
+        /// Wait for a terminal pipeline result
+        #[arg(long)]
+        wait: bool,
+        /// Maximum wait in seconds (used with --wait)
+        #[arg(long, default_value_t = 600, requires = "wait")]
+        timeout: u64,
+    },
+    /// Enable a workflow so its triggers run again
+    Enable {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Do not fail when the workflow is already enabled
+        #[arg(long)]
+        if_changed: bool,
+    },
+    /// Disable a workflow so its triggers stop running (asks for confirmation)
+    ///
+    /// A disabled workflow does not run on push, on a pull request, or by
+    /// hand. The state is stored per repository and survives pushes.
+    Disable {
+        /// Workflow id (repository-relative path) or display name
+        selector: String,
+        /// Do not fail when the workflow is already disabled
+        #[arg(long)]
+        if_changed: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+/// `--input NAME=VALUE`, with the name validated here so a typo is a usage
+/// error rather than a server round trip.
+fn parse_workflow_input(raw: &str) -> Result<(String, String), String> {
+    let (name, value) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("expected NAME=VALUE, got '{raw}'"))?;
+    if name.is_empty() {
+        return Err("the input name is empty".into());
+    }
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return Err(format!(
+            "input name '{name}' may only contain letters, digits, '_' and '-'"
+        ));
+    }
+    Ok((name.to_string(), value.to_string()))
+}
+
+#[derive(Debug, Subcommand)]
 pub enum CiCommand {
     /// Trigger a pipeline on a branch, tag ref or commit
     Run {
@@ -1982,6 +2257,127 @@ pub enum CiCommand {
         /// Job id or name
         job: String,
     },
+    /// List artifacts produced by a pipeline
+    Artifacts { id: i64 },
+    /// Download one pipeline artifact (by id or name) into a directory
+    ///
+    /// The artifact is looked up in the pipeline's artifact list first, so an
+    /// id from another repository or pipeline is refused. The body streams to
+    /// an exclusive temporary file and is renamed only after the byte count
+    /// matches the artifact metadata; a failed transfer leaves no `.part` file.
+    Download {
+        /// Pipeline id
+        id: i64,
+        /// Artifact id or exact name
+        artifact: String,
+        /// Directory to write into (created when missing)
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        dir: std::path::PathBuf,
+        /// Overwrite an existing file with the same name
+        #[arg(long)]
+        clobber: bool,
+    },
+    /// Manage a single pipeline artifact
+    Artifact {
+        #[command(subcommand)]
+        command: CiArtifactCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiArtifactCommand {
+    /// Delete one pipeline artifact (by id or name); asks for --yes
+    Delete {
+        /// Pipeline id
+        id: i64,
+        /// Artifact id or exact name
+        artifact: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretCommand {
+    /// List CI secret names and timestamps (values are never returned)
+    List,
+    /// Create or replace a CI secret
+    ///
+    /// The value is read from --file (use - for stdin), from redirected stdin,
+    /// or from a hidden prompt on a terminal.
+    Set {
+        /// Secret name: [A-Z_][A-Z0-9_]*, at most 100 characters
+        name: String,
+        /// Read the value from FILE; '-' reads stdin
+        #[arg(long, value_name = "FILE|-", conflicts_with = "stdin")]
+        file: Option<String>,
+        /// Read the value from stdin
+        #[arg(long, conflicts_with = "file")]
+        stdin: bool,
+    },
+    /// Delete a CI secret (asks for confirmation unless --yes)
+    Delete {
+        name: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VariableCommand {
+    /// List CI variables in every scope or one environment scope
+    List {
+        /// Only show variables in this deployment environment scope
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Show one CI variable
+    Get {
+        name: String,
+        /// Environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Create or replace a CI variable
+    Set {
+        /// Variable name: [A-Z_][A-Z0-9_]*, at most 100 characters
+        name: String,
+        /// Value to store
+        value: String,
+        /// Deployment environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
+    /// Delete a CI variable (asks for confirmation unless --yes)
+    Delete {
+        name: String,
+        /// Environment scope (default: repository-wide)
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    /// List CI cache entries for the repository (repository admin)
+    List {
+        /// Stop after N entries
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Delete one CI cache entry by id (repository admin; asks for --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2015,6 +2411,15 @@ pub enum ReleaseCommand {
         draft: bool,
         #[arg(long)]
         prerelease: bool,
+        /// Generate release notes from commits since the previous published release
+        #[arg(long)]
+        generate_notes: bool,
+        /// Tag to start generated notes from (requires --generate-notes)
+        #[arg(long, value_name = "TAG")]
+        notes_start_tag: Option<String>,
+        /// Fail before creating anything unless the tag already exists
+        #[arg(long)]
+        verify_tag: bool,
         /// Files to upload as assets after creation
         files: Vec<String>,
     },
@@ -2039,6 +2444,16 @@ pub enum ReleaseCommand {
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
         tag: String,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete one asset of a release by filename (asks for confirmation unless --yes)
+    ///
+    /// The filename must match exactly one asset of the release named by TAG.
+    /// Other assets of the same release are left untouched.
+    DeleteAsset {
+        tag: String,
+        filename: String,
         #[arg(short = 'y', long)]
         yes: bool,
     },

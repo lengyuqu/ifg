@@ -8,6 +8,7 @@
 
 mod agents;
 mod ai;
+mod caches;
 mod ci;
 mod collab;
 mod commits;
@@ -28,16 +29,20 @@ mod releases;
 mod repos;
 mod search;
 mod secret;
+mod secrets;
 mod text;
 mod users;
+mod variables;
 mod wiki;
+mod workflows;
 
 pub use agents::{AgentTokenRequest, Agents};
 pub use ai::{
     Ai, AiListQuery, CodeSearchPage, CodeSearchQuery, MapQuery, PrContextQuery, SymbolsQuery,
     TreeQuery,
 };
-pub use ci::{Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
+pub use caches::{CacheEntry as CiCacheEntry, Caches};
+pub use ci::{Artifact, Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
 /// Untrusted segments must never be able to change the route, so every
 /// user-supplied segment goes through the same encoder as collaboration IDs.
@@ -50,7 +55,10 @@ pub use error::Error;
 pub use events::Events;
 pub use http::{Client, ClientBuilder, DEFAULT_BACKOFF, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT};
 pub use idempotency::{IdempotencyKey, InvalidIdempotencyKey};
-pub use issues::{Comment, CreateIssueOptions, Issue, IssueListFilter, Issues, UpdateIssueOptions};
+pub use issues::{
+    Comment, CreateIssueOptions, DevelopIssueOptions, Issue, IssueBranch, IssueBranches,
+    IssueListFilter, Issues, TransferIssueOptions, UpdateIssueOptions,
+};
 pub use labels::{Label, LabelOptions, Labels};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
@@ -60,11 +68,20 @@ pub use pulls::{
     CreatePrOptions, MergeOutcome, MergeStrategy, PullRequest, Pulls, ReviewAction, ReviewComment,
     UpdatePrOptions,
 };
-pub use releases::{Asset, CreateReleaseOptions, Release, Releases, UpdateReleaseOptions};
+pub use releases::{
+    Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
+    UpdateReleaseOptions,
+};
 pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
 pub use reqwest::Method;
 pub use search::{Search, SearchHit, SearchPage};
 pub use secret::Secret;
+pub use secrets::{SecretEntry, Secrets};
 pub use text::sanitize;
 pub use users::{has_scope, TokenInfo, UserProfile, Users};
+pub use variables::{CiVariable, Variables};
 pub use wiki::Wiki;
+pub use workflows::{
+    Workflow, WorkflowDispatch, WorkflowInput, WorkflowList, WorkflowState, WorkflowTriggers,
+    Workflows,
+};
