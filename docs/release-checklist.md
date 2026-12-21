@@ -27,6 +27,13 @@
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.11.0 发布验收（2026-12-22）
+
+- [v0.11.0](https://github.com/lengyuqu/ifg/releases/tag/v0.11.0) 指向 `6eb3b83ebc7e2a90a26e05b0867451a98fb57ab1`。[主线 CI](https://github.com/lengyuqu/ifg/actions/runs/50864213901) 的 Linux、Windows、固定基线 E2E 均成功。基线为 [IronForge v0.6.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.6.0) 的干净源码构建，提交 `ca635739e68565a418a36d6d968ad737de1a5712`，重建说明见[自托管 runner](ci-e2e-runner.md)。
+- [候选](https://github.com/lengyuqu/ifg/actions/runs/50864227873)与[正式构建](https://github.com/lengyuqu/ifg/actions/runs/50874522128)的五个归档均下载并匹配各自的 SHA256SUMS，每包 41 份手册与源码一致。macOS arm64 在本机验证，Linux arm64 和 amd64 在 Alpine 3.21 容器验证，macOS Intel 和 Windows x86_64 在 GitHub 原生 runner 解包验证。
+- 候选与正式 macOS arm64 包分别连接对应的 IronForge 0.6.0 镜像，通过 14 项基础 E2E、1 项 fork 恢复、2 项工作流专项。另实测浏览器授权、私有仓库与 PR、看板、搜索、扩展安装升级和后台登录。正式 GHCR 镜像的认证 OpenAPI 快照与基线逐字节相同。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/808eced55721d3f7faaa9762bfa9997aeb6d56a8) 在隔离 macOS arm64 前缀安装并通过 `brew test`，二进制与正式包一致。[Scoop](https://github.com/lengyuqu/scoop-ifg/commit/ead4ec5a5196519e062b19f8f046ebcd36d32c89) 清单 URL 及 SHA-256 与正式 ZIP 一致。未实测 Windows Scoop 安装、GUI 和 SmartScreen。
+
 ## v0.10.0 发布验收（2026-12-01）
 
 - `v0.10.0` 指向 `38086e77d068f552e152902e2b35d3feeca3fad2`。Linux 检查、Windows 检查和固定基线 E2E 均通过。自托管 E2E 首次在 Rust 工具链下载时遇到镜像站 HTTP 504，重跑失败任务后通过。[GitHub CI](https://github.com/lengyuqu/ifg/actions/runs/46619588404)

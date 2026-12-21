@@ -1,10 +1,10 @@
 {
     "$schema": "https://schema.scoop.sh/scoop-apps.json/latest",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/lengyuqu/ifg/releases/download/v0.10.0/ifg-0.10.0-x86_64-pc-windows-msvc.zip",
-            "hash": "f6ed721b4ab0dca29ef17dcb89f84d6c1b11293d762e330def869e674df7ba8a"
+            "url": "https://github.com/lengyuqu/ifg/releases/download/v0.11.0/ifg-0.11.0-x86_64-pc-windows-msvc.zip",
+            "hash": "0479f59acb816a77fd92e3a92fb37c9a09a1c766180e068bf777929f45384638"
         }
     },
     "bin": "ifg.exe",
@@ -23,6 +23,6 @@
     },
     "notes": [
         "Credentials are stored in the OS keychain or %APPDATA%\\ironforge\\hosts.toml.",
-        "Register the git credential helper with: git config --global credential.https://YOUR-FORGE.helper '!ifg.exe auth git-credential'"
+        "After signing in, run ifg auth setup-git to configure Git credentials for the IronForge Git URL."
     ]
 }
