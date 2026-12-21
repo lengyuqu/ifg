@@ -296,9 +296,13 @@ impl CacheStore {
     }
 
     pub fn lookup(&self, key: &str) -> Option<Vec<u8>> {
+        self.lookup_at(key, now_ms())
+    }
+
+    fn lookup_at(&self, key: &str, now: u64) -> Option<Vec<u8>> {
         let path = self.path_for(key);
         let bytes = fs::read(&path).ok()?;
-        if let Some(body) = decode_entry(&bytes, now_ms()) {
+        if let Some(body) = decode_entry(&bytes, now) {
             Some(body)
         } else {
             let _ = fs::remove_file(&path);
@@ -550,10 +554,15 @@ mod tests {
     fn entries_expire_are_corrupt_safe_and_respect_limits() {
         let home = tempfile::tempdir().unwrap();
         let store = CacheStore::with_limits(home.path(), 16, 40).unwrap();
-        store.store("aa", b"12345678", Duration::from_millis(30));
-        assert_eq!(store.lookup("aa").as_deref(), Some(b"12345678".as_slice()));
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(store.lookup("aa"), None);
+        // Test the exact boundary without racing the file sync or the scheduler.
+        store.store("aa", b"12345678", Duration::from_secs(60));
+        let bytes = fs::read(store.path_for("aa")).unwrap();
+        let expiry = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
+        assert_eq!(
+            store.lookup_at("aa", expiry - 1).as_deref(),
+            Some(b"12345678".as_slice())
+        );
+        assert_eq!(store.lookup_at("aa", expiry), None);
         assert!(!store.path_for("aa").exists());
 
         // Oversized single entries are skipped.
@@ -562,9 +571,7 @@ mod tests {
         assert_eq!(store.lookup("bb"), None);
         // Total limit evicts older entries but keeps the newest.
         store.store("cc", b"12345678", Duration::from_secs(60));
-        std::thread::sleep(Duration::from_millis(5));
         store.store("dd", b"12345678", Duration::from_secs(60));
-        std::thread::sleep(Duration::from_millis(5));
         store.store("ee", b"12345678", Duration::from_secs(60));
         assert!(store.lookup("cc").is_none());
         assert_eq!(store.lookup("ee").as_deref(), Some(b"12345678".as_slice()));
