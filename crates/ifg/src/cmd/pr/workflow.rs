@@ -204,30 +204,29 @@ fn required_status(report: &Value, sha: &str) -> Result<Value, AppError> {
         ));
     }
     // IronForge requires the whole pipeline as well as each named job.
-    let mut combined = if required["source"] == "rule.required_status_checks" {
-        match required["pipeline_status"].as_str() {
-            Some("success") => "success",
-            None | Some("pending" | "running" | "queued" | "waiting_approval" | "blocked") => {
-                "pending"
-            }
-            _ => "failure",
-        }
-    } else {
-        "success"
-    };
+    let pipeline = required["pipeline_status"].as_str();
+    let active = matches!(
+        pipeline,
+        None | Some("pending" | "running" | "queued" | "manual" | "waiting_approval" | "blocked")
+    );
+    let mut combined =
+        if required["source"] != "rule.required_status_checks" || pipeline == Some("success") {
+            "success"
+        } else if active {
+            "pending"
+        } else {
+            "failure"
+        };
     let mut rows = Vec::new();
     for c in checks {
-        let state = match c["result"].as_str() {
+        let result = c["result"].as_str();
+        // A paused job blocks a merge now but can resume on this same run.
+        let paused = active && matches!(c["status"].as_str(), Some("manual" | "waiting_approval"));
+        let state = match result {
             Some("PASSED") => "success",
             Some("PENDING") => "pending",
-            Some("MISSING")
-                if matches!(
-                    required["pipeline_status"].as_str(),
-                    None | Some("running" | "pending" | "queued" | "blocked" | "waiting_approval")
-                ) =>
-            {
-                "pending"
-            }
+            Some("MISSING") if active => "pending",
+            Some("FAILED") if paused => "pending",
             _ => "failure",
         };
         if state == "failure" || combined == "success" {
@@ -235,7 +234,7 @@ fn required_status(report: &Value, sha: &str) -> Result<Value, AppError> {
         }
         rows.push(json!({
             "context": c["name"], "state": state,
-            "description": c["result"], "job_id": c["job_id"]
+            "description": if paused { &c["status"] } else { &c["result"] }, "job_id": c["job_id"]
         }));
     }
     Ok(json!({"sha":sha,"state":combined,"total_count":rows.len(),"statuses":rows}))

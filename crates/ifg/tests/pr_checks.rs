@@ -352,3 +352,36 @@ async fn required_does_not_pass_a_failed_pipeline_with_a_successful_job() {
         "failure"
     );
 }
+
+#[tokio::test]
+async fn required_manual_jobs_stay_pending_until_approved() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_pr(&server, json!(SHA), 200).await;
+    // The merge gate refuses a paused job, but its result can still change.
+    Mock::given(path("/api/v1/repos/a/r/pulls/12/merge-readiness"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "head": {"sha": SHA},
+            "required_checks": {
+                "source": "rule.required_status_checks", "commit_sha": SHA,
+                "pipeline_status": "manual",
+                "checks": [
+                    {"name": "deploy", "status": "manual", "result": "FAILED"},
+                    {"name": "review", "status": "waiting_approval", "result": "FAILED"},
+                    {"name": "smoke", "result": "MISSING"}
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+    let result = ifg(&server, &home, &["--required", "--json"])
+        .assert()
+        .code(8);
+    let response: Value = serde_json::from_str(&stdout(&result)).unwrap();
+    assert_eq!(response["status"]["state"], "pending");
+    assert!(response["status"]["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["state"] == "pending"));
+}
