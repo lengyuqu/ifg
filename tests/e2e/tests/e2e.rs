@@ -1834,3 +1834,189 @@ async fn meta_chain(harness: &Harness, repo_arg: &str, repo_name: &str) -> Resul
     harness.run_ok(&["-R", repo_arg, "milestone", "delete", "v1", "-y"]);
     Ok(())
 }
+
+/// Repository lifecycle on a live server: template create/options, rename,
+/// archive read-only window and server-side fork sync (including divergence).
+#[tokio::test]
+#[ignore = "needs a live IronForge (scripts/e2e.sh)"]
+async fn repository_lifecycle_templates_and_fork_sync() {
+    let h = harness().await;
+    let id = run_id();
+    let base_name = format!("{id}-life");
+    let copy_name = format!("{id}-copy");
+    let renamed_name = format!("{id}-moved");
+    let upstream_name = format!("{id}-up");
+    // Auto-init template files and template flag.
+    let created: Value = serde_json::from_str(&h.run_ok(&[
+        "--json",
+        "repo",
+        "create",
+        &base_name,
+        "--init",
+        "--readme",
+        "default",
+        "--license",
+        "mit",
+        "--gitignore",
+        "rust",
+    ]))
+    .expect("create json");
+    assert_eq!(created["archived"], false);
+    let base_repo = format!("{}/{}", h.user, base_name);
+    let version = created["settings_version"]
+        .as_str()
+        .expect("version")
+        .to_string();
+    let set: Value = serde_json::from_str(&h.run_ok(&[
+        "--json", "-R", &base_repo, "repo", "template", "set", "--enable",
+    ]))
+    .expect("template set json");
+    assert_eq!(set["is_template"], true);
+    let listed: Value = serde_json::from_str(&h.run_ok(&["--json", "repo", "template", "list"]))
+        .expect("template list json");
+    assert!(listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == created["id"]));
+    let options: Value = serde_json::from_str(&h.run_ok(&[
+        "--json",
+        "repo",
+        "template",
+        "options",
+        "--kind",
+        "gitignores",
+    ]))
+    .expect("template options json");
+    assert!(options["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["key"] == "rust"));
+
+    // Create from template and verify files arrive in a real clone.
+    let copy: Value = serde_json::from_str(&h.run_ok(&[
+        "--json",
+        "repo",
+        "create",
+        &copy_name,
+        "--template",
+        &base_repo,
+    ]))
+    .expect("template create json");
+    assert_eq!(copy["default_branch"], "main");
+    let worktree = h.home_path.join("life-work");
+    std::fs::create_dir_all(&worktree).expect("worktree");
+    let url = h.clone_url(&h.user, &copy_name);
+    git(&worktree, &["clone", &url, "copy"]);
+    let copy_dir = worktree.join("copy");
+    for file in ["README.md", "LICENSE", ".gitignore"] {
+        assert!(copy_dir.join(file).exists(), "missing {file}");
+    }
+
+    // Rename keeps the repo and prints the clone-URL migration hint.
+    let renamed_out = h.run_ok(&[
+        "-R",
+        &base_repo,
+        "repo",
+        "rename",
+        &renamed_name,
+        "--expected-version",
+        &version,
+        "--yes",
+    ]);
+    assert!(
+        renamed_out.contains("git remote set-url origin"),
+        "{renamed_out}"
+    );
+    assert!(pat_client(&h.pat)
+        .repos()
+        .get(&h.user, &base_name)
+        .await
+        .is_err());
+    let moved_repo = format!("{}/{}", h.user, renamed_name);
+
+    // Archive: reads and archive download still work, writes are refused.
+    let archived = h.run_ok(&["-R", &moved_repo, "repo", "archive", "--yes"]);
+    assert!(archived.contains("Archived"), "{archived}");
+    assert!(
+        pat_client(&h.pat)
+            .repos()
+            .get(&h.user, &renamed_name)
+            .await
+            .expect("read archived repo")
+            .archived
+    );
+    h.ifg()
+        .args(["-R", &moved_repo, "issue", "create", "-t", "blocked"])
+        .assert()
+        .failure();
+    let moved_url = h.clone_url(&h.user, &renamed_name);
+    git(&worktree, &["clone", &moved_url, "archived-read"]);
+    let unarchived = h.run_ok(&["-R", &moved_repo, "repo", "unarchive", "--yes"]);
+    assert!(unarchived.contains("Unarchived"), "{unarchived}");
+    h.run_ok(&["-R", &moved_repo, "issue", "create", "-t", "allowed"]);
+
+    // Fork sync: fast-forward the fork from a moved upstream.
+    h.run_ok(&["repo", "create", &upstream_name, "--init"]);
+    let (fork_user, fork_pat) = bootstrap_second(&format!("{}-fs", run_id())).await;
+    let forker = pat_client(&fork_pat);
+    forker
+        .repos()
+        .fork(&h.user, &upstream_name)
+        .await
+        .expect("fork created");
+    let fork_worktree = h.home_path.join("fork-sync-work");
+    std::fs::create_dir_all(&fork_worktree).expect("fork worktree");
+    let upstream_url = h.clone_url(&h.user, &upstream_name);
+    git(&fork_worktree, &["clone", &upstream_url, "upstream"]);
+    let up_dir = fork_worktree.join("upstream");
+    std::fs::write(up_dir.join("up.txt"), "one\n").expect("write");
+    harness_git(&up_dir, &["add", "up.txt"]);
+    harness_git(&up_dir, &["commit", "-m", "upstream one"]);
+    harness_git(&up_dir, &["push", "origin", "HEAD:main"]);
+    let second_home = TempDir::new().expect("second home");
+    let forker_harness = Harness {
+        home_path: second_home.path().to_path_buf(),
+        _home: second_home,
+        user: fork_user.clone(),
+        pat: fork_pat.clone(),
+    };
+    let fork_arg = format!("{}/{}", fork_user, upstream_name);
+    let sync_out =
+        forker_harness.run_ok(&["-R", &fork_arg, "repo", "sync", "--fork", "-b", "main"]);
+    assert!(sync_out.contains("(target)"), "{sync_out}");
+    assert!(sync_out.contains("(source)"), "{sync_out}");
+    assert!(sync_out.contains("Synced fork"), "{sync_out}");
+    let fork_url = forker_harness.clone_url(&fork_user, &upstream_name);
+    git(&fork_worktree, &["clone", &fork_url, "fork-check"]);
+    let fork_check = fork_worktree.join("fork-check");
+    assert!(fork_check.join("up.txt").exists());
+
+    // Diverge the fork, move upstream again, and make sure sync refuses.
+    std::fs::write(fork_check.join("fork-only.txt"), "fork\n").expect("write");
+    harness_git(&fork_check, &["add", "fork-only.txt"]);
+    harness_git(&fork_check, &["commit", "-m", "fork only"]);
+    harness_git(&fork_check, &["push", "origin", "HEAD:main"]);
+    std::fs::write(up_dir.join("up2.txt"), "two\n").expect("write");
+    harness_git(&up_dir, &["add", "up2.txt"]);
+    harness_git(&up_dir, &["commit", "-m", "upstream two"]);
+    harness_git(&up_dir, &["push", "origin", "HEAD:main"]);
+    let refused = forker_harness
+        .ifg()
+        .args(["-R", &fork_arg, "repo", "sync", "--fork"])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert!(stderr.contains("diverged"), "{stderr}");
+
+    // Cleanup both accounts' repositories.
+    cleanup(&h, &[copy_name, renamed_name, format!("{}-up", id)]).await;
+    let _ = forker
+        .raw(
+            Method::DELETE,
+            &format!("repos/{fork_user}/{upstream_name}"),
+            None,
+        )
+        .await;
+}

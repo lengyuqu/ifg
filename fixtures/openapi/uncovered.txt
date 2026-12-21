@@ -29,3 +29,10 @@ GET /user/notification-preferences
 PUT /user/notification-preferences
 # Failed-item CNB import retries were added in IronForge 0.5.3.
 POST /imports/{id}/retry
+# Repository rename/archive and template/fork-sync routes added in IronForge after the snapshot.
+POST /repos/{owner}/{name}/fork/sync
+POST /repos/{owner}/{name}/rename
+POST /repos/{owner}/{name}/archive
+POST /repos/{owner}/{name}/unarchive
+GET /repos/templates/available
+PUT /repos/{owner}/{name}/template

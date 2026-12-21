@@ -36,6 +36,9 @@
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
 | `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
 | `repo fork` | 服务端创建的 fork 对象。`--remote` 成功添加本地 remote 后输出同一对象。 |
+| `repo rename`、`repo archive`、`repo unarchive` | 对应写接口的仓库对象，原样保留（含 `archived` 与新的 `settings_version`）；`repo rename` 的 `--expected-version` 过期返回 409，不自动重试。 |
+| `repo template list`、`repo template options`、`repo template set` | `list` 与单类 `options` 返回服务端 `{data: [...]}` 对象原样保留；不带 `--kind` 的 `options` 返回按 `gitignores`、`licenses`、`readmes`、`labels` 组合的对象，值为各类 `data` 数组。`set` 返回服务端 `{id, is_template}` 对象。 |
+| `repo sync --fork` | 服务端 fork sync 响应对象，原样保留（`source_repository`/`target_repository`、`branch`、`status`、`updated`、`source_sha`、`previous_sha`、`target_sha` 等）。`status` 为 `synced`、`up_to_date` 或 `ahead`；分叉历史或分支保护返回 409，已归档/无权限返回 403，不是 fork 返回 400。 |
 | `repo import` | `list` 返回任务数组，其余命令返回任务对象。省略来源令牌字段，并遮蔽含凭据的来源 URL。等待遇到 `partial` 或 `failed` 时输出终态任务，并返回非零。 |
 | `ssh-key`、`webhook`、`org team` | 读取和写入返回对应资源的数组或对象。Webhook 输出省略 `secret`。删除和移除成员成功时返回带资源标识和 `deleted` 或 `removed` 的对象。 |
 | `schema` | 命令树描述对象，见下节。本地生成，不访问网络，不读取配置或令牌。 |
