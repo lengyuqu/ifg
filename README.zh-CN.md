@@ -107,7 +107,7 @@ ifg pr close 12 && ifg pr reopen 12                    # 关闭、重新打开
 ifg pr comment 12 -b '请检查测试结果'                   # 提交普通评审评论
 ifg pr reviews 12                                      # 查看评审及普通评论
 ifg pr reviewers add 12 alice                          # 请求评审；也可 list / remove
-ifg pr checks 12                                       # 头提交的组合状态与各项检查；待定或失败时仍返回 0
+ifg pr checks 12                                       # 成功返回 0，失败返回 1，待定返回 8
 ifg pr merge 12 --squash --expected-head <SHA>         # 仅当头提交仍是已审查的完整 SHA 时合并；被推进时返回 409 REF_ADVANCED，不自动重试
 ifg pr readiness 12                                    # 合并前预检：冲突文件、保护规则、缺哪些检查；--json 里的 ready 为 true/false/null，退出码恒为 0
 ifg pr update-branch 12 --expected-head <SHA>          # 把基线分支合入 PR 头分支；头提交移动返回 409 REF_ADVANCED，有冲突返回 409 MERGE_CONFLICTS
@@ -181,7 +181,7 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 CI 的取消、重试和审批、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
-以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential`、`repo clone/delete`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
+以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/sync/set-default`, `browse`, `alias set/delete`, `config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`version` 和 `completions`，以及使用 `--web` 的命令。
 
 `pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端；固定基线仅为同仓 PR 提供镜像。
 
@@ -213,6 +213,35 @@ ifg help pr        # 同一份长描述，不装 man 也能看
 ifg completions zsh  > ~/.zfunc/_ifg      # 或 bash / fish / powershell
 ifg completions bash > /etc/bash_completion.d/ifg
 ```
+
+### 日常开发（开发版）
+
+```sh
+ifg auth login --host https://forge.example.com --web
+ifg auth switch --user alice
+ifg auth setup-git
+ifg config set git_protocol https
+ifg config list
+ifg alias set mine 'pr list --author @me'
+ifg mine --base main --draft=false --search fix
+ifg repo set-default alice/demo
+ifg repo sync
+ifg browse --pr 42 --no-browser
+ifg pr create --fill
+ifg pr status
+ifg pr view
+ifg pr checks --watch --interval 5 --timeout 600 --fail-fast
+ifg pr checks --required
+ifg pr merge --squash --delete-branch
+```
+
+**登录与账号。** `--web` 需要支持设备授权的 IronForge 后端及网页，使用 HTTPS 或本机回环地址。无桌面环境可加 `--no-browser`。只在同一实例的网页中输入本人终端给出的 10 分钟验证码。确认后，客户端获得有效期 90 天的 `repo,user` 令牌，包括仓库写入和令牌管理权限。自动化任务仍建议使用受限 PAT 和 `--with-token`。同一实例可分别登录多个可识别用户名的账户，`auth status` 显示备用账户，`auth switch` 切换当前账户。退出仅移除当前账户的本地凭据，服务端撤销请使用「设置 → 访问令牌」。
+
+**本地配置。** `auth setup-git` 默认在全局 Git 配置中仅为所选实例的 Git URL 前缀注册凭据助手，加 `--local` 可仅作用于当前仓库。`config get/set` 支持 `default_host`、`git_protocol`（影响克隆）和 `token_store`（影响后续登录）。别名展开为内置命令和按空白分隔的参数，保留附加参数，不能执行 Shell。使用纯环境变量凭据时跳过别名展开。`repo set-default` 只修改当前工作区的本地 Git 配置，可用 `--view` 查看或 `--unset` 清除，显式 `-R` 优先。`repo sync` 仅在干净的工作区将当前分支快进至远端同名分支，可用 `--source OWNER/NAME` 选择来源。
+
+**PR 工作流。** 省略编号时，使用 `pr checkout` 保存的仓库和 PR 关联，或查找同仓库、同名来源分支唯一的开放 PR。歧义时必须指定编号。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label` 及标题与正文子串 `--search`，匹配后再应用 `--limit`。`pr status` 的待审列表来自服务端个人工作台。`--fill` 使用本地提交补全未指定的标题和正文。
+
+**脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
 
 ### 仓库和组织管理
 
@@ -253,8 +282,8 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
   IRONFORGE_CONFIG_DIR="$HOME/.ifg-agent-a" ifg -R owner/repo issue list
   ```
 
-- 设置 `IRONFORGE_CONFIG_DIR` 时 ifg 不读写系统钥匙串，即使 `hosts.toml` 写有 `token_store = "keyring"`：钥匙串条目只按主机区分，两个配置目录会共用同一个令牌。此时令牌保存在该目录的 `hosts.toml` 中，`auth login` 会提示这一点
-- 仅环境变量凭据：同时设置 `IRONFORGE_URL` 与 `IRONFORGE_PAT` 时，命令不读取 `hosts.toml`、不探测钥匙串，也不创建配置目录或任何文件。适合无可写 HOME、无钥匙串的容器。此时 `--host` 须使用 URL 而不是配置中的名称；`auth login` 与 `auth logout` 仍然读写配置文件
+- 设置 `IRONFORGE_CONFIG_DIR` 时 ifg 不读写系统钥匙串，即使 `hosts.toml` 写有 `token_store = "keyring"`：钥匙串按主机及账号区分，不同配置目录可能共用同一个条目。此时令牌保存在该目录的 `hosts.toml` 中，`auth login` 会提示这一点
+- 仅环境变量凭据：同时设置 `IRONFORGE_URL` 与 `IRONFORGE_PAT` 时，命令不读取 `hosts.toml`、不探测钥匙串，也不创建配置目录或任何文件。适合无可写 HOME、无钥匙串的容器。此时 `--host` 须使用 URL 而不是配置中的名称；显式管理账户、配置和别名的命令仍会访问配置文件
 
   ```bash
   IRONFORGE_URL=https://forge.example.com IRONFORGE_PAT="$TOKEN" ifg api users/me

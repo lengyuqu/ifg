@@ -12,8 +12,20 @@ use crate::output;
 const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
+    if let RepoCommand::SetDefault {
+        target,
+        view,
+        unset,
+    } = command
+    {
+        return set_default(cli, target.as_deref(), *view, *unset);
+    }
     let ctx = bootstrap(cli)?;
     match command {
+        RepoCommand::SetDefault { .. } => unreachable!(),
+        RepoCommand::Sync { source, branch } => {
+            sync(&ctx, cli, source.as_deref(), branch.as_deref())
+        }
         RepoCommand::Collaborators { command } => {
             let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
             collaborators(&ctx, cli, &repo, command).await
@@ -539,7 +551,14 @@ fn clone(
     ssh: bool,
 ) -> Result<(), AppError> {
     let repo = resolve_repo(Some(target), &ctx.host)?;
-    let url = if ssh {
+    let use_ssh = ctx
+        .host
+        .name
+        .as_ref()
+        .and_then(|k| ctx.config.hosts.get(k))
+        .and_then(|h| h.git_protocol.as_deref())
+        == Some("ssh");
+    let url = if ssh || use_ssh {
         ssh_clone_url(&ctx.host.url, &repo)?
     } else {
         http_clone_url(&ctx.host.url, &repo)
@@ -625,4 +644,52 @@ fn shorten(text: Option<&str>, max: usize) -> String {
 
 fn short_date(iso: Option<&str>) -> String {
     crate::output::human_time(iso)
+}
+
+fn set_default(cli: &Cli, target: Option<&str>, view: bool, unset: bool) -> Result<(), AppError> {
+    if unset {
+        return super::pr::git_success(&["config", "--local", "--unset-all", "ifg.repository"]);
+    }
+    if view || target.or(cli.repo.as_deref()).is_none() {
+        let saved = crate::git::default_repo()
+            .ok_or_else(|| AppError::NotFound("no default repository in this checkout".into()))?;
+        output::line!("{}", output::sanitize(&saved));
+        return Ok(());
+    }
+    let ctx = bootstrap(cli)?;
+    let repo = resolve_repo(target.or(cli.repo.as_deref()), &ctx.host)?;
+    let url = http_clone_url(&ctx.host.url, &repo);
+    super::pr::git_success(&["config", "--local", "--replace-all", "ifg.repository", &url])?;
+    output::line!("Default repository: {repo}");
+    Ok(())
+}
+
+fn sync(
+    ctx: &CommandContext,
+    cli: &Cli,
+    source: Option<&str>,
+    branch: Option<&str>,
+) -> Result<(), AppError> {
+    let current = super::pr::current_branch()?;
+    if branch.is_some_and(|b| b != current) {
+        return Err(AppError::Usage(
+            "check out the requested branch before syncing".into(),
+        ));
+    }
+    let target = resolve_repo(source.or(cli.repo.as_deref()), &ctx.host)?;
+    let url = http_clone_url(&ctx.host.url, &target);
+    let original = crate::git::command()
+        .args(["status", "--porcelain"])
+        .output()
+        .map_err(|e| AppError::Io(e.to_string()))?;
+    if !original.status.success() || !original.stdout.is_empty() {
+        return Err(AppError::Usage("sync requires a clean working tree".into()));
+    }
+    super::pr::fetch_ref(ctx, &url, &format!("refs/heads/{current}"))?;
+    if super::pr::current_branch()? != current {
+        return Err(AppError::Other("branch changed during fetch".into()));
+    }
+    super::pr::git_success(&["merge", "--ff-only", "FETCH_HEAD"])?;
+    output::line!("Synced {current} from {target}");
+    Ok(())
 }

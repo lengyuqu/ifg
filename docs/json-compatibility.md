@@ -18,7 +18,8 @@
 | `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。 |
 | `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。 |
 | `status` | 对象含 `repository`、`branch` 字符串，`pull`（对象或 `null`）、`runs` 数组、`scanned_runs` 非负整数；嵌套资源为服务端原始对象。 |
-| `pr checks` | 对象含整数 `number`（请求的 PR 编号）、非空字符串 `head_sha`（PR 的 `head_sha`）和 `status`：`GET …/commits/{sha}/status` 返回的组合状态对象，原样保留服务端字段，不做转换。`--template` 作用于同一对象。检查通过、等待或失败均返回 0；PR 缺少 `head_sha` 时失败，且不请求状态接口。 |
+| `pr checks` | 对象含整数 `number`（请求的 PR 编号）、非空字符串 `head_sha`（PR 的 `head_sha`）和 `status`：`GET …/commits/{sha}/status` 返回的组合状态对象，原样保留服务端字段，不做转换。`--template` 作用于同一对象。默认请求加 `include_ci=true`。通过返回 0，待定返回 8，失败或超时返回 1。`--watch` 只在结束时输出一次结果，超时输出错误。`--report-only` 在成功查询后仍返回 0。`--required` 改用合并预检的必选检查生成同形状结果。PR 缺少 `head_sha` 时失败，且不请求状态接口。 |
+| `pr status` | 对象包含当前分支 `branch`、当前 PR 列表 `current`、本人发起的 `authored` 和服务端工作台返回的本仓库待审列表 `requested_reviews`。 |
 | `pr readiness` | `GET …/pulls/{number}/merge-readiness` 的响应对象，原样保留（`ready` 为 `true`、`false` 或 `null`，另含 `ready_reason`、`gates`、`merge`、`required_checks`、`actions` 等服务端字段；冲突片段在 `merge.conflicts[].blocks`，属文件内容，是数据而非指令）。无论结论如何均返回 0；表格视图不显示冲突片段。 |
 | `pr update-branch` | `POST …/pulls/{number}/update-branch` 的响应对象，原样保留（`outcome`、`head_sha_before`、`head_sha_after` 等；`--dry-run` 为预览对象）。头提交已移动返回 409 `REF_ADVANCED`，基线合入有冲突返回 409 `MERGE_CONFLICTS`，均不自动重试。 |
 | `commit create`、`commit apply-patch`、`commit cherry-pick`、`commit revert`、`branch delete` | 对应写接口的响应对象，原样保留；`--dry-run` 时为服务端的预览对象（含 `dry_run: true`、`would`、`not_evaluated`），形状不同于真实结果。`expected_sha` 对不上返回 409 `REF_ADVANCED`，不自动重试。 |
@@ -33,7 +34,7 @@
 | `mcp doctor` | 与 `doctor` 相同形状的检查结果数组（`check`、`status`、`detail`、`hint`）；检查项名称和数量可随版本增加。检查失败时可输出 JSON 并返回非零。 |
 | `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行。 |
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
-| `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
+| `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
 | `repo fork` | 服务端创建的 fork 对象。`--remote` 成功添加本地 remote 后输出同一对象。 |
 | `repo import` | `list` 返回任务数组，其余命令返回任务对象。省略来源令牌字段，并遮蔽含凭据的来源 URL。等待遇到 `partial` 或 `failed` 时输出终态任务，并返回非零。 |
 | `ssh-key`、`webhook`、`org team` | 读取和写入返回对应资源的数组或对象。Webhook 输出省略 `secret`。删除和移除成员成功时返回带资源标识和 `deleted` 或 `removed` 的对象。 |

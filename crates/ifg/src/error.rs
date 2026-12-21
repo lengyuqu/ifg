@@ -2,7 +2,7 @@
 //!
 //! `0` success, `1` general error, `2` usage error (clap's default),
 //! `4` authentication needed (401/403 or no local token), `8` not found.
-//! `8` is an `ifg` extension; `gh` has no equivalent.
+//! `pr checks` also returns 8 for pending checks, with status on stdout.
 //!
 //! An empty server response is not the only "not found": a tag or name the
 //! server answers 200 for but never lists is the same outcome to the user,
@@ -97,6 +97,8 @@ pub enum AppError {
     /// is already mapped in the `Client` arm).
     #[error("{0}")]
     NotFound(String),
+    #[error("PR checks pending")]
+    Pending,
     /// A filesystem operation failed; exit code 1. Kept separate from
     /// `Other` so I/O sites are greppable and get a uniform prefix.
     #[error("io error: {0}")]
@@ -114,7 +116,9 @@ impl AppError {
             AppError::Auth(_) => ErrorKind::Auth,
             AppError::NotFound(_) => ErrorKind::NotFound,
             AppError::Client(err) => client_kind(err),
-            AppError::Config(_) | AppError::Io(_) | AppError::Other(_) => ErrorKind::Other,
+            AppError::Pending | AppError::Config(_) | AppError::Io(_) | AppError::Other(_) => {
+                ErrorKind::Other
+            }
         }
     }
 
@@ -159,7 +163,7 @@ impl AppError {
         match self {
             AppError::Usage(_) => EXIT_USAGE,
             AppError::Auth(_) => EXIT_AUTH,
-            AppError::NotFound(_) => EXIT_NOT_FOUND,
+            AppError::Pending | AppError::NotFound(_) => EXIT_NOT_FOUND,
             AppError::Io(_) | AppError::Config(_) | AppError::Other(_) => EXIT_GENERAL,
             AppError::Client(err) => {
                 if err.is_unauthorized() || err.is_forbidden() {

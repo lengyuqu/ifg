@@ -21,6 +21,7 @@ pub mod milestone;
 pub mod notifications;
 pub mod org;
 pub mod pr;
+pub mod preferences;
 pub mod release;
 pub mod repo;
 pub mod schema;
@@ -114,6 +115,10 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "issue reopen",
     "issue edit",
     "pr list",
+    "pr status",
+    "config list",
+    "config get",
+    "alias list",
     "pr view",
     "pr create",
     "pr merge",
@@ -242,6 +247,19 @@ pub(crate) fn validate_idempotency(
     let key = IdempotencyKey::parse(&raw)
         .map_err(|error| AppError::Usage(format!("{source} {error}")))?;
     let (path, _) = leaf_of(matches);
+    if matches!(
+        cli.command,
+        crate::cli::Command::Pr {
+            command: crate::cli::PrCommand::Merge {
+                delete_branch: true,
+                ..
+            }
+        }
+    ) {
+        return Err(AppError::Usage(
+            "merge with --delete-branch performs two writes; omit the idempotency key".into(),
+        ));
+    }
     if accepts_idempotency_key(&path) {
         return Ok(Some(key));
     }
@@ -354,6 +372,16 @@ pub(crate) fn confirm(question: &str) -> Result<bool, AppError> {
     ))
 }
 
+pub(super) fn validate_editor() -> Result<(), AppError> {
+    if crate::input::enabled() {
+        return Err(AppError::Usage(
+            "--editor opens $EDITOR, which --no-input forbids; pass -t/--title and -b/--body instead"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Compose a title and body in `$EDITOR` (design doc §5.4). The first
 /// non-empty, non-comment line is the title; everything after it is the body.
 /// Lines starting with `#` are instructions and are dropped.
@@ -361,12 +389,7 @@ pub(crate) fn compose_in_editor(
     initial_title: &str,
     initial_body: &str,
 ) -> Result<(String, String), AppError> {
-    if crate::input::enabled() {
-        return Err(AppError::Usage(
-            "--editor opens $EDITOR, which --no-input forbids; pass -t/--title and -b/--body instead"
-                .into(),
-        ));
-    }
+    validate_editor()?;
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
         .map_err(|_| AppError::Usage("--editor needs $EDITOR (or $VISUAL) to be set".into()))?;

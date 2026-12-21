@@ -70,7 +70,7 @@ pub struct Cli {
 
     /// Target repository as OWNER/NAME, or a full remote URL
     ///
-    /// Inside a git checkout `ifg` infers OWNER/NAME from `origin`, so the
+    /// Inside a checkout `ifg` uses `repo set-default`, then Git remotes. The
     /// flag is only needed outside a repository or to target another one.
     #[arg(short = 'R', long, global = true, value_name = "OWNER/NAME")]
     pub repo: Option<String>,
@@ -136,6 +136,28 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Read or update non-secret settings
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Define shortcuts to built-in commands (no shell execution)
+    Alias {
+        #[command(subcommand)]
+        command: AliasCommand,
+    },
+    /// Open the repository, issue, PR or release list in a browser
+    Browse {
+        #[arg(long, group = "page")]
+        issue: Option<i64>,
+        #[arg(long, group = "page")]
+        pr: Option<i64>,
+        #[arg(long, group = "page")]
+        releases: bool,
+        /// Print the URL without launching a browser
+        #[arg(short = 'n', long)]
+        no_browser: bool,
+    },
     /// Manage credentials for IronForge hosts
     ///
     /// Tokens are personal access tokens created in the web UI
@@ -1104,8 +1126,36 @@ pub enum McpClient {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Show a setting (default_host, token_store or git_protocol)
+    Get { key: String },
+    /// List non-secret settings
+    List,
+    /// Set default_host, token_store (file/keyring) or git_protocol (https/ssh)
+    Set { key: String, value: String },
+}
+#[derive(Debug, Subcommand)]
+pub enum AliasCommand {
+    /// List configured aliases
+    List,
+    /// Bind NAME to a command, e.g. ifg alias set co 'pr checkout'
+    Set { name: String, expansion: String },
+    /// Remove an alias
+    Delete { name: String },
+}
+#[derive(Debug, Subcommand)]
 pub enum AuthCommand {
-    /// Log in with a personal access token
+    /// Activate another saved account on a host
+    Switch {
+        #[arg(short = 'u', long)]
+        user: Option<String>,
+    },
+    /// Configure Git's credential helper for the selected host only
+    SetupGit {
+        #[arg(long)]
+        local: bool,
+    },
+    /// Log in with a personal access token or browser authorization (--web)
     ///
     /// Tokens with account scope are validated against /users/me. For a
     /// repository-scoped token, pass -R OWNER/NAME or run from a checkout
@@ -1114,6 +1164,12 @@ pub enum AuthCommand {
         /// Read the token from stdin instead of an interactive prompt
         #[arg(long)]
         with_token: bool,
+        /// Use the IronForge browser device flow
+        #[arg(short = 'w', long, conflicts_with = "with_token")]
+        web: bool,
+        /// Display the verification URL without launching a browser
+        #[arg(long, requires = "web")]
+        no_browser: bool,
     },
     /// List configured hosts, token prefixes, usable scopes and the credential source
     ///
@@ -1239,6 +1295,22 @@ pub struct ApiArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum RepoCommand {
+    /// Select the default repository for this checkout
+    SetDefault {
+        #[arg(group = "action")]
+        target: Option<String>,
+        #[arg(long, group = "action")]
+        view: bool,
+        #[arg(long, group = "action")]
+        unset: bool,
+    },
+    /// Fetch a remote branch and fast-forward the checked-out branch
+    Sync {
+        #[arg(short = 's', long)]
+        source: Option<String>,
+        #[arg(short = 'b', long)]
+        branch: Option<String>,
+    },
     /// List or manage direct repository collaborators
     Collaborators {
         #[command(subcommand)]
@@ -1554,6 +1626,8 @@ fn parse_full_sha(raw: &str) -> Result<String, String> {
 
 #[derive(Debug, Subcommand)]
 pub enum PrCommand {
+    /// Current branch, authored PRs and outstanding review requests
+    Status,
     /// List pull requests
     List {
         /// open / merged / closed / all
@@ -1562,10 +1636,12 @@ pub enum PrCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        #[command(flatten)]
+        filters: PrFilters,
     },
     /// Show one pull request
     View {
-        number: i64,
+        number: Option<i64>,
         /// Open the pull request page in the browser
         #[arg(long)]
         web: bool,
@@ -1574,7 +1650,7 @@ pub enum PrCommand {
         comments: bool,
     },
     /// Print the diff of a pull request
-    Diff { number: i64 },
+    Diff { number: Option<i64> },
     /// Create a pull request (head defaults to the current branch)
     Create {
         #[arg(long)]
@@ -1591,10 +1667,13 @@ pub enum PrCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
+        /// Fill missing title and body from local commits
+        #[arg(short = 'f', long)]
+        fill: bool,
     },
     /// Update the PR title, body or draft state
     Edit {
-        number: i64,
+        number: Option<i64>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long)]
@@ -1605,17 +1684,17 @@ pub enum PrCommand {
         ready: bool,
     },
     /// Close an open PR
-    Close { number: i64 },
+    Close { number: Option<i64> },
     /// Reopen a closed PR
     Reopen { number: i64 },
     /// Add a general review comment to a PR
     Comment {
-        number: i64,
+        number: Option<i64>,
         #[arg(short = 'b', long)]
         body: String,
     },
     /// List PR reviews and their general comments
-    Reviews { number: i64 },
+    Reviews { number: Option<i64> },
     /// Manage requested reviewers
     Reviewers {
         #[command(subcommand)]
@@ -1623,7 +1702,7 @@ pub enum PrCommand {
     },
     /// Merge a pull request
     Merge {
-        number: i64,
+        number: Option<i64>,
         #[arg(long, group = "strategy")]
         merge: bool,
         #[arg(long, group = "strategy")]
@@ -1635,6 +1714,9 @@ pub enum PrCommand {
         /// --expected-head.
         #[arg(long)]
         auto: bool,
+        /// Delete the merged source branch if unchanged (same repository only)
+        #[arg(short = 'd', long, conflicts_with = "auto")]
+        delete_branch: bool,
         /// Merge only if the head branch still points at this commit: the
         /// full 40-character SHA you reviewed (case-insensitive). The server
         /// refuses the merge with REF_ADVANCED when the head has moved; re-read
@@ -1652,7 +1734,7 @@ pub enum PrCommand {
     /// The rules are the merge's own, so the answer matches what
     /// `ifg pr merge` would do right now.
     Readiness {
-        number: i64,
+        number: Option<i64>,
         /// Merge strategy to evaluate: merge (default), squash or rebase
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
@@ -1668,7 +1750,7 @@ pub enum PrCommand {
     /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
     /// from forks are refused with FORK_PR_UNSUPPORTED.
     UpdateBranch {
-        number: i64,
+        number: Option<i64>,
         /// The head commit you looked at: the full 40-character SHA
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
@@ -1679,7 +1761,7 @@ pub enum PrCommand {
     },
     /// Review a pull request
     Review {
-        number: i64,
+        number: Option<i64>,
         #[arg(long, group = "verdict")]
         approve: bool,
         #[arg(long, group = "verdict")]
@@ -1689,8 +1771,52 @@ pub enum PrCommand {
     },
     /// Fetch the PR head branch and check it out as pr-<number>
     Checkout { number: i64 },
-    /// Show the commit status checks of the PR's head commit
-    Checks { number: i64 },
+    /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
+    Checks {
+        number: Option<i64>,
+        #[command(flatten)]
+        options: CheckOptions,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CheckOptions {
+    /// Wait until all checks have finished
+    #[arg(long)]
+    pub watch: bool,
+    /// Stop waiting on the first failure
+    #[arg(long, requires = "watch")]
+    pub fail_fast: bool,
+    /// Polling interval in seconds
+    #[arg(short='i',long,default_value_t=10,value_parser=clap::value_parser!(u64).range(1..=3600))]
+    pub interval: u64,
+    /// Maximum wait in seconds
+    #[arg(long,default_value_t=600,value_parser=clap::value_parser!(u64).range(1..=86400))]
+    pub timeout: u64,
+    /// Use the required checks from the merge rules
+    #[arg(long)]
+    pub required: bool,
+    /// Keep the previous reporting-only behavior (exit 0 after a successful query)
+    #[arg(long, conflicts_with = "watch")]
+    pub report_only: bool,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct PrFilters {
+    /// Author username or @me
+    #[arg(short = 'A', long)]
+    pub author: Option<String>,
+    #[arg(short = 'B', long)]
+    pub base: Option<String>,
+    #[arg(short = 'H', long)]
+    pub head: Option<String>,
+    #[arg(short = 'l', long)]
+    pub label: Vec<String>,
+    /// Match a literal substring in the title or body
+    #[arg(short = 'S', long)]
+    pub search: Option<String>,
+    #[arg(short='d',long,num_args=0..=1,default_missing_value="true",require_equals=true)]
+    pub draft: Option<bool>,
 }
 
 /// Where a commit goes: the branch and the commit it must still be at.
