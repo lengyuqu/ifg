@@ -52,6 +52,8 @@ Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢�
 
 `e2e` job 只接受所有者仓库 `main` 的 push，并要求 `IFG_E2E_ENABLED=true`；fork PR 不运行自托管任务。保留工作流中的事件、分支与仓库所有者检查。
 
+自托管 E2E 优先用 `$HOME/.cargo/bin/rustup which --toolchain stable rustc` 定位已安装的 stable 工具链。确认同一目录下的 rustc 和 cargo 均可执行后，仅将该目录加入当前任务的 PATH，避免 mise 在临时 CARGO_HOME 中重复下载 rustup。找不到可用工具链时仍通过 `dtolnay/rust-toolchain@stable` 安装。Runner 维护者可定期更新本机 stable，GitHub 托管的 Linux 和 Windows 检查仍安装当前 stable。
+
 CI 不执行 `docker compose up`，不替换已有部署，不复用个人 PAT。所有新建账号、仓库和测试 Release 都位于隔离容器的临时数据目录内。
 
 自托管 job 的 `CARGO_HOME` 指向 runner 临时目录，使用独立缓存前缀。缓存清理不得作用于用户的 `~/.cargo`，否则会清除已有 Cargo 工具和注册表凭据。

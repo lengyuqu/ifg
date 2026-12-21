@@ -73,7 +73,25 @@ jobs:
       - name: isolate Cargo state from the runner user
         run: echo "CARGO_HOME=$RUNNER_TEMP/ifg-cargo" >> "$GITHUB_ENV"
 
+      # mise may try to reinstall rustup when it sees the isolated CARGO_HOME.
+      # Resolve the installed stable binaries without invoking those shims.
+      - name: Check for an installed stable toolchain
+        id: local-rust
+        shell: bash
+        env:
+          RUSTUP_AUTO_INSTALL: "0"
+        run: |
+          rustup="$HOME/.cargo/bin/rustup"
+          if [[ -x "$rustup" ]] && compiler=$("$rustup" which --toolchain stable rustc); then
+            bin=$(dirname "$compiler")
+            if "$bin/rustc" --version && "$bin/cargo" --version; then
+              echo "$bin" >> "$GITHUB_PATH"
+              echo "available=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.local-rust.outputs.available != 'true'
 
       - uses: Swatinem/rust-cache@v2
         with:
