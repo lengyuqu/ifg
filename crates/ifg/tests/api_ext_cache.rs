@@ -107,7 +107,8 @@ async fn anonymous_public_get_hits_expires_and_skips_with_no_cache() {
         .success()
         .get_output()
         .clone();
-    assert_eq!(jq.stdout, b"7\n");
+    // jq writes native line endings on Windows.
+    assert!(matches!(jq.stdout.as_slice(), b"7\n" | b"7\r\n"));
     let json = anonymous(&server, &home)
         .args(["api", "filtered", "--cache", "60s", "--json"])
         .assert()

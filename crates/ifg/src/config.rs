@@ -451,7 +451,11 @@ mod tests {
                 let _ = crate::keyring::delete(&self.0);
             }
         }
-        let host = format!("ifg-native-fallback-{}", std::process::id());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let host = format!("ifg-native-fallback-{}-{nonce}", std::process::id());
         let _cleanup = EntryCleanup(host.clone());
         crate::keyring::store(&host, "old-native-test-credential").unwrap();
         assert_eq!(
@@ -491,8 +495,17 @@ mod tests {
         assert!(!std::fs::read_to_string(&path)
             .unwrap()
             .contains("new-native-test-credential"));
-        drop(_cleanup);
-        assert!(crate::keyring::load(&host).is_none());
+        crate::keyring::delete(&host).expect("remove the temporary native credential");
+        // The native credential service may briefly return the old value.
+        // Keep the cleanup guard for assertion failures and verify deletion.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while crate::keyring::load(&host).is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "native credential still present after deletion"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
