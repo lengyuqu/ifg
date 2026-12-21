@@ -101,13 +101,10 @@ async fn downloads_by_name_or_id_and_creates_target_directory_without_leftovers(
         assert_eq!(value["name"], "report.txt");
         assert_eq!(value["size"], payload.len());
         assert_eq!(value["pipeline_id"], 7);
-        assert!(value["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("nested/out/report.txt"));
-
         let out_dir = work.path().join("nested/out");
-        assert_eq!(std::fs::read(out_dir.join("report.txt")).unwrap(), payload);
+        let reported = work.path().join(value["path"].as_str().unwrap());
+        assert_eq!(reported, out_dir.join("report.txt"));
+        assert_eq!(std::fs::read(reported).unwrap(), payload);
         let names: Vec<String> = std::fs::read_dir(&out_dir)
             .unwrap()
             .filter_map(|entry| entry.ok())
