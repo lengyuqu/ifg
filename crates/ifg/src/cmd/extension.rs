@@ -185,8 +185,7 @@ impl RemoteSource {
     }
 }
 
-/// Install from a file on this machine. The file itself is the program; its
-/// directory is copied next to it so a script can ship a library.
+/// Install a single file or an explicitly selected package directory.
 fn install_local(source: &str, name: Option<&str>, force: bool) -> Result<(), AppError> {
     let path = PathBuf::from(source);
     let meta = std::fs::symlink_metadata(&path).map_err(|error| {
@@ -249,7 +248,22 @@ fn install_local(source: &str, name: Option<&str>, force: bool) -> Result<(), Ap
         },
     };
     let staging = Staging::new(&name)?;
-    extensions::copy_tree(&source_dir, staging.path())?;
+    if prepared.is_some() {
+        let canonical = |path: &Path| {
+            path.canonicalize()
+                .map_err(|e| AppError::Io(format!("could not resolve {}: {e}", path.display())))
+        };
+        if canonical(staging.path())?.starts_with(canonical(&source_dir)?) {
+            return Err(AppError::Usage(
+                "the extension source directory contains the installation directory".into(),
+            ));
+        }
+        extensions::copy_tree(&source_dir, staging.path())?;
+    } else {
+        // Selecting a file does not grant permission to copy its siblings.
+        std::fs::copy(&path, staging.path().join(&filename))
+            .map_err(|e| AppError::Io(format!("could not copy {}: {e}", path.display())))?;
+    }
     // The metadata is rewritten after the copy: `--name` may have renamed the
     // command, and the installed copy must describe itself, not the source.
     std::fs::write(
@@ -508,7 +522,24 @@ fn create(name: &str) -> Result<(), AppError> {
         &extensions::metadata_text(&metadata)?,
     )?;
     write_file(&dir.join("README.md"), &readme(name))?;
+    #[cfg(windows)]
+    {
+        write_file(
+            &dir.join("main.rs"),
+            r#"fn main() {
+    for argument in std::env::args_os().skip(1) {
+        println!("{}", argument.to_string_lossy());
+    }
+}
+"#,
+        )?;
+        output::line!(
+            "Build the Windows template first: rustc ifg-{name}/main.rs -o ifg-{name}/{executable}"
+        );
+    }
+    #[cfg(not(windows))]
     let program = dir.join(&executable);
+    #[cfg(not(windows))]
     write_file(&program, &template_program(name))?;
     #[cfg(unix)]
     {
@@ -537,6 +568,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), AppError> {
 
 /// The shell template. It prints each argument on its own line so the first
 /// run shows exactly what arrived, and never evaluates an argument.
+#[cfg(not(windows))]
 fn template_program(name: &str) -> String {
     let mut out = String::new();
     out.push_str("#!/bin/sh\n");
@@ -559,6 +591,10 @@ fn readme(name: &str) -> String {
     out.push_str("An ifg extension. `ifg` runs the executable directly, so arguments arrive\n");
     out.push_str("exactly as typed and the exit status is passed through.\n\n");
     out.push_str("```bash\n");
+    #[cfg(windows)]
+    out.push_str(&format!(
+        "rustc ifg-{name}/main.rs -o ifg-{name}/ifg-{name}.exe\n"
+    ));
     out.push_str(&format!("ifg extension install ./ifg-{name}\n"));
     out.push_str(&format!("ifg {name} one two\n"));
     out.push_str("ifg extension remove ");

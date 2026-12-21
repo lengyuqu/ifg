@@ -11,6 +11,7 @@ use std::time::Duration;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+#[cfg(unix)]
 use wiremock::{
     matchers::{method, path},
     Mock, MockServer, ResponseTemplate,
@@ -80,6 +81,16 @@ fn create_install_list_exec_and_remove_round_trip() {
     let cfg = tmp.path().join("cfg");
     let source = create_extension(&cfg, tmp.path(), "hello");
     assert!(source.join("extension.toml").is_file());
+    #[cfg(windows)]
+    {
+        assert!(!source.join("ifg-hello.exe").exists());
+        assert!(std::process::Command::new("rustc")
+            .current_dir(&source)
+            .args(["main.rs", "-o", "ifg-hello.exe"])
+            .status()
+            .unwrap()
+            .success());
+    }
 
     // Nothing is installed yet.
     let empty = ifg(&cfg, tmp.path())
@@ -458,8 +469,10 @@ fn installing_requires_an_executable_and_a_plain_name() {
 
 // --- remote ---
 
+#[cfg(unix)]
 const REPO: &str = "alice/ifg-hello";
 
+#[cfg(unix)]
 fn release_json(id: i64, tag: &str) -> Value {
     serde_json::json!({
         "id": id,
@@ -476,6 +489,7 @@ fn release_json(id: i64, tag: &str) -> Value {
     })
 }
 
+#[cfg(unix)]
 fn asset_json(id: i64, release_id: i64, filename: &str, sha256: Option<&str>) -> Value {
     serde_json::json!({
         "id": id,
@@ -489,6 +503,7 @@ fn asset_json(id: i64, release_id: i64, filename: &str, sha256: Option<&str>) ->
     })
 }
 
+#[cfg(unix)]
 fn target_triple() -> &'static str {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -522,11 +537,13 @@ fn target_triple() -> &'static str {
     }
 }
 
+#[cfg(unix)]
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
 
+#[cfg(unix)]
 fn platform_asset(name: &str) -> String {
     format!("ifg-{name}-{}", target_triple())
 }
@@ -534,6 +551,7 @@ fn platform_asset(name: &str) -> String {
 /// Mount a whole release catalog: the release list, the by-tag lookups, the
 /// asset lists and the downloads. One mount per server keeps the mocks
 /// unambiguous, so a test states exactly what the server offers.
+#[cfg(unix)]
 async fn mount_catalog(server: &MockServer, releases: Vec<ReleaseFixture>) {
     let base = format!("/api/v1/repos/{REPO}");
     // The server lists releases newest first, which is what `extension
@@ -583,11 +601,13 @@ async fn mount_catalog(server: &MockServer, releases: Vec<ReleaseFixture>) {
     }
 }
 
+#[cfg(unix)]
 struct ReleaseFixture {
     release: Value,
     assets: Vec<AssetFixture>,
 }
 
+#[cfg(unix)]
 struct AssetFixture {
     json: Value,
     body: Vec<u8>,
@@ -595,6 +615,7 @@ struct AssetFixture {
 }
 
 /// A release with one plain (unarchived) asset per entry.
+#[cfg(unix)]
 fn fixture(id: i64, tag: &str, assets: Vec<(i64, String, Vec<u8>)>) -> ReleaseFixture {
     let rows = assets
         .into_iter()
@@ -933,7 +954,7 @@ fn windows_arguments_reach_the_program_unchanged() {
     let cfg = tmp.path().join("cfg");
     // `ifg --version` proves the copy ran; the arguments are checked by a
     // small batch-free helper built from the test binary itself.
-    let exe = PathBuf::from(assert_cmd::cargo::cargo_bin("ifg"));
+    let exe = assert_cmd::cargo::cargo_bin("ifg");
     let source = tmp.path().join("src/ifg-winargs.exe");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::copy(&exe, &source).unwrap();
@@ -1020,4 +1041,22 @@ fn a_flag_after_the_name_is_the_programs_not_ifgs() {
         "{}",
         stderr_of(&structured)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn single_file_install_does_not_copy_the_parent_directory() {
+    let tmp = TempDir::new().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let source = tmp.path().join("ifg-standalone");
+    script(&source, "#!/bin/sh\nexit 0\n");
+    std::fs::write(tmp.path().join("unrelated"), "sibling file").unwrap();
+    ifg(&cfg, tmp.path())
+        .args(["extension", "install", source.to_str().unwrap()])
+        .assert()
+        .success();
+    let installed = extensions_dir(&cfg).join("standalone");
+    assert!(installed.join("ifg-standalone").is_file());
+    assert!(!installed.join("unrelated").exists());
+    assert!(!installed.join("cfg").exists());
 }

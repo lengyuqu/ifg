@@ -427,7 +427,7 @@ ifg extension remove hello              # 会先询问；脚本里用 --yes
 
 **信任边界。** 扩展是以你本机权限运行的第三方程序。ifg 不注入令牌、不注入任何 `IRONFORGE_*` 变量，也不注入协作会话密钥，所以它拿不到比你启动的任何进程更多的服务端权限；需要调用 API 的程序自己去执行 `ifg`。你 shell 环境里本来就有的东西它照样能看见。名称之前的全局参数（`-R`、`--host`、`--json` 等）属于 ifg，不会转发；名称之后的一切都属于程序，包括后面出现的 `--json`。
 
-**本地与远端。** 本地安装复制文件（连同其目录）并记录 `source = local`，没有 Release 可取，`extension upgrade` 会说明原因后停下。远端安装读取 IronForge Release，为本机挑出唯一匹配的资产，校验服务端记录的 SHA-256，并记下 `origin` 与 `tag`，因此之后可以升级。
+**本地与远端。** 本地安装只复制选中的文件或显式指定的包目录并记录 `source = local`，没有 Release 可取，`extension upgrade` 会说明原因后停下。远端安装读取 IronForge Release，为本机挑出唯一匹配的资产，校验服务端记录的 SHA-256，并记下 `origin` 与 `tag`，因此之后可以升级。
 
 **远端资产命名。** 必须恰好匹配一个资产：`ifg-<名称>-<target>`（也接受 `-<版本>-<target>`，以及同名的 `.tar.gz`），`<target>` 是 Rust 目标三元组，例如 `aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`。三元组按完整匹配，绝不做子串匹配。没有匹配资产返回退出码 8；匹配到两个则报错而不是猜一个；没有记录摘要、或摘要对不上的资产一律拒绝。任何失败都不会影响已安装版本。
 
@@ -435,7 +435,7 @@ ifg extension remove hello              # 会先询问；脚本里用 --yes
 
 **坏目录可见但不会被执行。** 元数据解析失败、`executable` 不是目录内的纯文件名、程序是符号链接、或缺少执行位，都会在 `extension list` 里带着 `error` 原因列出，并以退出码 1 拒绝执行——既不会运行，也不会悄悄从列表里消失。
 
-**平台规则。** Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
+**平台规则。** Windows 上 `extension create hello` 生成 Rust 源码，安装前执行 `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe`。预编译扩展无需安装 Rust。Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。当前基线已包含这些接口，旧服务端可能返回 404。
