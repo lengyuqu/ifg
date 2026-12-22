@@ -134,10 +134,17 @@ git diff | ifg commit apply-patch --branch fix --expected-sha <SHA> --patch-file
 ifg commit cherry-pick <SHA> --branch release --expected-sha <TIP> --dry-run          # 只预演；revert 同理
 ifg branch delete feature/old --expected-sha <SHA> --yes                              # 删分支（默认分支、受保护分支、有开放 PR 的分支会被服务端拒绝）
 ifg ci logs 7 --follow                                 # WebSocket 流式日志（断线自动续传；无 WS 时退回轮询）
+ifg ci logs 7 --failed                                 # 分段输出每个失败 job 的完整日志（保留 ID、名称、原因）
+ifg ci view 7 --log-failed                             # 每个失败 job 的有界失败摘要
+ifg ci runs --commit <完整SHA> --event push --workflow <id>  # 分页前服务端筛选；精确 SHA；工作流稳定标识或唯一名称
 ifg ci run --ref refs/heads/main --wait --timeout 600  # 触发并等待；也可传提交 SHA
 ifg ci wait 7 --timeout 600                            # 等待已有流水线
+ifg ci watch 7 --compact --timeout 600                 # stderr 纯文本进度；stdout 与 ci wait 相同输出终态 JSON；compact 省略成功 job
+ifg ci retry 7 --failed                                # 逐个仅重跑失败 job；--job <ID|唯一名称> 重跑单个；不退化为整条重跑
+ifg ci play 7 deploy                                   # 启动人工 job（环境审批仍用 ci approve）
 ifg ci artifacts 7 -R yourname/demo                    # 列出流水线制品（ID、名称、大小、作业）
 ifg ci download 7 report.txt --dir ./out -R yourname/demo  # 按 ID 或精确名称流式下载到目录；不加 --clobber 不覆盖已有文件
+ifg ci download 7 --pattern '*.txt' --dir ./out -R yourname/demo  # glob 批量下载；同名制品拒绝、不穿越不覆盖
 ifg ci artifact delete 7 report.txt --yes -R yourname/demo  # 删除该流水线的单个制品（按 ID 或精确名称）
 ifg secret set DEPLOY_TOKEN --file ./token.txt -R yourname/demo  # 值仅来自文件/stdin/隐藏输入，任何输出都不回显
 ifg secret list -R yourname/demo                       # 仅显示 Secret 名称与时间
@@ -302,7 +309,9 @@ Variable 是普通、可见的配置。`--environment NAME` 把值限定到指�
 
 `cache list` 与 `cache delete` 都需要仓库管理员权限，Runner 令牌或 CI 作业令牌不能代替用户令牌。`cache list` 返回缓存 ID、key 的 SHA-256、实际大小与时间戳，会清理已过期或归档文件缺失的元数据，并按文件实际大小修正记录；`cache delete` 先确认条目属于目标仓库且存储路径就是受管理的归档路径，再在 Runner 读写共用的每 key 锁下同时删除文件与元数据。原始缓存 key 不会存储，只保存其哈希。每小时清理任务和 `actions/retention/expired` 会一并清理过期缓存文件与记录。
 
-`ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。人工门禁可先用 `ci view` 查看作业并按服务端流程处理。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
+`ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`--status`、`--event`（触发类型）、`--commit` 和 `--workflow` 作为服务端查询参数在分页前过滤：`--commit` 只接受完整 40 位 SHA，仅匹配该精确提交（绝不命中同分支的更新提交）；`--workflow` 接受工作流稳定标识（或唯一显示名，重名拒绝猜测）。旧服务端流水线条目缺少 `workflow_id` 时 `--workflow` 会明确报错；忽略 `--commit` 的旧服务端会在本地过滤并提示，绝不返回未过滤结果。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。`ci watch` 共用这些退出码，并在 stdout 像 `ci wait` 一样只输出最终流水线原始 JSON；纯文本进度快照写 stderr（非 TTY 不输出 ANSI/控制动画），`--compact` 省略成功与跳过 job，并为阻塞 job 提示 play/approve 命令。人工门禁可用 `ci view` 查看，或用 `ci play <流水线> <作业>` 放行人工作业；环境审批仍使用 `ci approve`。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
+
+`ci view --log-failed` 优先使用服务端的 `failure_summary`（旧服务端缺失时从日志本地生成同规则摘要），为每个失败 job 输出有界分段，保留 job ID、名称、状态、退出码与错误行；`ci logs --failed` 输出所有失败 job 的完整日志，并用相同头部（ID、名称、状态、退出码）分段，失败但无日志会明确说明。作业选择器（`--job`、`ci play`、`ci approve`）接受 job ID 或精确唯一名称，重名或来自其他流水线的 ID 会在任何写入前拒绝。不带参数的 `ci retry <流水线>` 仍重跑整条流水线；`--job` 只调用一次单作业 rerun 接口；`--failed` 依次对每个失败 job 调用单作业 rerun 接口，并明确报告依赖拒绝、并发状态变化和部分成功结果，绝不退化成整条重试。`ci download --pattern GLOB` 使用 shell 风格通配符（`*`、`?`、`[...]`）选择制品，写入前预检全部目标，选中多个同名制品时拒绝，不加 `--clobber` 不覆盖，拒绝路径穿越名，报告部分失败，并在 `--json` 下输出与单个下载结果对象同形状的数组。
 
 仓库协作者权限为 `read`、`write` 或 `admin`；列表仅包含直接协作者，用户 ID 和协作者记录 ID 是不同的值。权限调整后会重新读取确认是否生效；旧版服务端可能存在更新未持久化的问题，CLI 会报错而不声称成功。
 

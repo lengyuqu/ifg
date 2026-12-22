@@ -53,7 +53,10 @@ pub use boards::{
     UpdateBoardOptions, UpdateCardOptions, UpdateColumnOptions,
 };
 pub use caches::{CacheEntry as CiCacheEntry, Caches};
-pub use ci::{Artifact, Ci, Job, Pipeline, PipelineDetail, Stage, StageWithJobs};
+pub use ci::{
+    Artifact, Ci, FailureSummary, Job, Pipeline, PipelineDetail, PipelineFilters, Stage,
+    StageWithJobs,
+};
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
 /// Untrusted segments must never be able to change the route, so every
 /// user-supplied segment goes through the same encoder as collaboration IDs.
