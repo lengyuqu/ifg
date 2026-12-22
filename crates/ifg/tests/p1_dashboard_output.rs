@@ -461,7 +461,7 @@ async fn search_new_conditions_are_sent_to_the_server() {
         .and(query_param("checks", "pending"))
         .and(query_param("no_label", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [], "total": 0, "page": 1, "per_page": 30
+            "applied_filters": ["review_requested","checks","no_label"], "results": [], "total": 0, "page": 1, "per_page": 30
         })))
         .mount(&server)
         .await;
@@ -471,7 +471,7 @@ async fn search_new_conditions_are_sent_to_the_server() {
         .and(query_param("no_assignee", "true"))
         .and(query_param("no_label", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [], "total": 0, "page": 1, "per_page": 30
+            "applied_filters": ["no_assignee","no_label"], "results": [], "total": 0, "page": 1, "per_page": 30
         })))
         .mount(&server)
         .await;
@@ -498,6 +498,25 @@ async fn search_new_conditions_are_sent_to_the_server() {
     )
     .assert()
     .success();
+}
+
+#[tokio::test]
+async fn search_rejects_legacy_success_without_filter_acknowledgment() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(path("/api/v1/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results":[{"title":"unfiltered"}],"total":1
+        })))
+        .mount(&server)
+        .await;
+    for args in [
+        vec!["search", "issues", "work", "--no-assignee", "--json"],
+        vec!["search", "prs", "work", "--checks", "success", "--json"],
+    ] {
+        let out = command(&server, &home, &args).assert().failure().stdout("");
+        assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("did not confirm"));
+    }
 }
 
 fn events_path() -> &'static str {
@@ -776,4 +795,85 @@ async fn issue_list_and_ci_runs_support_structured_flags() {
             "missing global {flag}"
         );
     }
+}
+
+#[tokio::test]
+async fn writes_check_jq_before_sending_any_requests() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let args = [
+        "-R",
+        "alice/demo",
+        "issue",
+        "create",
+        "--title",
+        "task",
+        "--jq",
+        ".",
+    ];
+    let out = command(&server, &home, &args)
+        .env("PATH", home.path())
+        .assert()
+        .failure();
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("could not start jq"));
+    if std::process::Command::new("jq")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        let mut bad = args;
+        bad[7] = ".[";
+        command(&server, &home, &bad).assert().code(2);
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn api_field_selection_precedes_jq_for_single_and_paginated_results() {
+    if std::process::Command::new("jq")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(path("/api/v1/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"id":7,"other":9}])))
+        .mount(&server)
+        .await;
+    for paged in [false, true] {
+        let mut cmd = command(
+            &server,
+            &home,
+            &[
+                "api",
+                "items",
+                "--fields",
+                "id",
+                "--jq",
+                r#".[0] | keys | join(",")"#,
+                "--jq-raw",
+            ],
+        );
+        if paged {
+            cmd.arg("--paginate");
+        }
+        let out = cmd.assert().success();
+        assert_eq!(
+            String::from_utf8_lossy(&out.get_output().stdout).trim(),
+            "id"
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_raw_modifier_needs_a_filter() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    command(&server, &home, &["api", "items", "--jq-raw"])
+        .assert()
+        .code(2);
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

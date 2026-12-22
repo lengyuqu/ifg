@@ -120,6 +120,9 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
 }
 
 fn validate_combinations(args: &ApiArgs, cli: &Cli, method: &Method) -> Result<(), AppError> {
+    if args.jq_raw && cli.jq.is_none() {
+        return Err(AppError::Usage("--jq-raw requires --jq".into()));
+    }
     if cli.jq.is_some() && cli.template.is_some() {
         return Err(AppError::Usage(
             "--jq and --template are mutually exclusive".into(),
@@ -311,7 +314,7 @@ fn render_paginated(args: &ApiArgs, cli: &Cli, pagination: ApiPagination) -> Res
     if let Some(expression) = &cli.jq {
         let bytes = serde_json::to_vec(&value)
             .map_err(|e| AppError::Other(format!("could not encode JSON: {e}")))?;
-        output::run_jq(expression, args.jq_raw, &bytes)?;
+        api_jq(cli, expression, args.jq_raw, &bytes)?;
     } else {
         super::show(cli, &value);
     }
@@ -369,8 +372,8 @@ fn append_status_headers(out: &mut Vec<u8>, response: &ApiResponse) {
 
 fn output_body(args: &ApiArgs, cli: &Cli, bytes: &[u8]) -> Result<(), AppError> {
     if let Some(expression) = &cli.jq {
-        output::run_jq(expression, args.jq_raw, bytes)?;
-    } else if cli.structured() || cli.output_fields.is_some() || cli.jsonl {
+        api_jq(cli, expression, args.jq_raw, bytes)?;
+    } else if cli.structured() {
         let value = if bytes.is_empty() {
             Value::Null
         } else {
@@ -382,4 +385,17 @@ fn output_body(args: &ApiArgs, cli: &Cli, bytes: &[u8]) -> Result<(), AppError> 
         output::print_bytes(bytes);
     }
     Ok(())
+}
+
+/// Keep the original API bytes for bare --jq, project fields first if requested.
+fn api_jq(cli: &Cli, expression: &str, raw: bool, bytes: &[u8]) -> Result<(), AppError> {
+    let Some(fields) = &cli.output_fields else {
+        return output::run_jq(expression, raw, bytes);
+    };
+    let fields = output::parse_fields(fields).map_err(AppError::Usage)?;
+    let value = serde_json::from_slice(bytes)
+        .map_err(|_| AppError::Other("--jq requires a JSON response".into()))?;
+    let projected = serde_json::to_vec(&output::project_fields(&value, &fields))
+        .map_err(|e| AppError::Other(format!("could not encode JSON: {e}")))?;
+    output::run_jq(expression, raw, &projected)
 }

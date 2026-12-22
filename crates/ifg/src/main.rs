@@ -325,7 +325,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
     match cmd::validate_idempotency(&cli, matches) {
         Ok(key) => cli.idempotency = key,
         Err(error) => {
-            report_error(&error, json);
+            report_error(&error, machine_json);
             return error.exit_code();
         }
     }

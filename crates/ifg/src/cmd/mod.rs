@@ -434,6 +434,13 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         }
     }
     if !web && !template_refused && structured_output_supported(&path) {
+        // A missing executable or malformed filter must not turn a successful
+        // write into a failed command that the caller might retry.
+        if path != ["api"] && schema::effect_of(&path) != "read" {
+            if let Some(expression) = cli.jq.as_deref() {
+                crate::output::check_jq(expression)?;
+            }
+        }
         Ok(())
     } else {
         Err(AppError::Usage(

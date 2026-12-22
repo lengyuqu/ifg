@@ -38,8 +38,8 @@ struct StructuredMode {
 }
 
 /// Parse and validate the comma-separated `--fields` projection list.
-/// Empty names, duplicates (after trimming) and names containing whitespace
-/// or control characters are rejected; order is preserved.
+/// Empty names and names containing whitespace
+/// or control characters are rejected. Duplicates are removed in input order.
 pub fn parse_fields(raw: &str) -> Result<Vec<String>, String> {
     let mut fields: Vec<String> = Vec::new();
     for part in raw.split(',') {
@@ -123,6 +123,28 @@ pub fn project_fields(value: &Value, fields: &[String]) -> Value {
         ),
         other => other.clone(),
     }
+}
+
+/// Compile the filter with empty input, before performing a mutation.
+/// A filter can still fail at runtime on a particular API response.
+pub fn check_jq(expression: &str) -> Result<(), AppError> {
+    use std::process::{Command, Stdio};
+    let status = Command::new("jq")
+        .args(["-M", "--", expression])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|error| {
+            AppError::Other(format!(
+                "could not start jq (install jq and add it to PATH): {error}"
+            ))
+        })?;
+    if !status.success() {
+        return Err(AppError::Usage(format!(
+            "could not compile --jq filter ({status})"
+        )));
+    }
+    Ok(())
 }
 
 /// Run the system jq executable over one JSON document, inheriting stdout

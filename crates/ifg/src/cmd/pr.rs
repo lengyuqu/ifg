@@ -958,7 +958,7 @@ fn follow_up_error(
         .map(|(reviewer, _)| format!("ifg -R {repo} pr reviewers add {number} {reviewer}"))
         .collect();
     AppError::Other(format!(
-        "created pull request {repo}#{number} ({url}), but follow-up operations failed: {};          recover with: {}",
+        "created pull request {repo}#{number} ({url}), but follow-up operations failed: {}; recover with: {}",
         failed.join("; "),
         recovery.join("; ")
     ))
@@ -1672,7 +1672,7 @@ async fn suggestion(
                         if body_snippet.trim_start().to_ascii_lowercase().starts_with("<!doctype html"))
                 {
                     AppError::NotFound(
-                        "suggestion preview is not available on this server; upgrade IronForge                          (HTTP 404); nothing was applied"
+                        "suggestion preview is not available on this server; upgrade IronForge (HTTP 404); nothing was applied"
                             .into(),
                     )
                 } else {

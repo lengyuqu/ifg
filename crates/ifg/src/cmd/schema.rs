@@ -331,7 +331,7 @@ fn exit_codes() -> Value {
     )
 }
 
-fn effect_of(path: &[&str]) -> &'static str {
+pub(super) fn effect_of(path: &[&str]) -> &'static str {
     let name = path.join(" ");
     if DESTRUCTIVE.contains(&name.as_str()) {
         "destructive"

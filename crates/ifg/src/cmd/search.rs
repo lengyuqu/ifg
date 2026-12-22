@@ -262,6 +262,25 @@ async fn search_global(
             .search()
             .page(&filters, page_no, per_page)
             .await?;
+        // A server predating the explicit P1 filters can silently ignore them.
+        // Never print unfiltered or partially filtered results as a match.
+        for (name, requested) in [
+            ("no_assignee", filters.no_assignee),
+            ("no_label", filters.no_label),
+            ("review_requested", filters.review_requested.is_some()),
+            ("checks", filters.checks.is_some()),
+        ] {
+            if requested
+                && !page["applied_filters"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == name))
+            {
+                return Err(AppError::Other(format!(
+                    "server did not confirm --{}; upgrade IronForge before using this filter",
+                    name.replace('_', "-")
+                )));
+            }
+        }
         total = page["total"].as_u64().unwrap_or(0);
         let results = page["results"].as_array().ok_or_else(|| {
             AppError::Other("invalid search response: results must be an array".into())

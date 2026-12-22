@@ -76,7 +76,7 @@ async fn clone_labels(
     let (source_owner, source_name) = parse_source(source, &repo.owner)?;
     if source_owner == repo.owner && source_name == repo.name {
         return Err(AppError::Usage(
-            "source and target repository are the same; pass the source as the positional              argument and the target with -R"
+            "source and target repository are the same; pass the source as the positional argument and the target with -R"
                 .into(),
         ));
     }

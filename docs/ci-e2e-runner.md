@@ -35,7 +35,7 @@ gh api /repos/OWNER/REPO/actions/runners
 gh variable set IFG_E2E_ENABLED --body true
 ```
 
-当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下两个专项独立运行。
+当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下专项独立运行。
 
 ## 3. Fork 恢复与工作流专项
 
@@ -44,10 +44,18 @@ gh variable set IFG_E2E_ENABLED --body true
 ```bash
 bash scripts/e2e-docker.sh --fork-mirror
 bash scripts/e2e-docker.sh --workflows
+bash scripts/e2e-docker.sh --ci-triage
+bash scripts/e2e-docker.sh --issue-collab
 bash scripts/e2e-docker.sh --dashboard-output
 ```
 
-Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢复同一提交。工作流专项验证定义、手动触发、停用及恢复。`--dashboard-output` 专项（需要包含 `/users/me/work-items` 的服务端镜像）注册两个隔离账号，跨仓创建超过 100 条指派 Issue，在无 Git 工作区下验证分页汇总、`--fields`/`--jsonl`/`--jq` 与非交互脚本。仅该专项会为临时容器中的内嵌 Runner 启用 `--allow-host-execution`，用于在容器内部执行测试仓库的 shell 步骤。容器没有挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+- `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
+- `--workflows` 验证工作流定义、手动触发、停用及恢复。
+- `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
+- `--issue-collab` 验证 Issue 分派、增量修改、附件和标签克隆。
+- `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
+
+只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 

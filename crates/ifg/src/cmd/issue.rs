@@ -1059,7 +1059,7 @@ async fn edit(
         && (!spec.add_label.is_empty() || !spec.remove_label.is_empty() || spec.clear_labels)
     {
         return Err(AppError::Usage(
-            "--label replaces the label set and cannot be combined with --add-label,              --remove-label or --clear-labels"
+            "--label replaces the label set and cannot be combined with --add-label, --remove-label or --clear-labels"
                 .into(),
         ));
     }
@@ -1076,7 +1076,7 @@ async fn edit(
             || spec.clear_assignees)
     {
         return Err(AppError::Usage(
-            "--assignee replaces the assignee and cannot be combined with --add-assignee,              --remove-assignee or --clear-assignees"
+            "--assignee replaces the assignee and cannot be combined with --add-assignee, --remove-assignee or --clear-assignees"
                 .into(),
         ));
     }
@@ -1104,7 +1104,7 @@ async fn edit(
         && !spec.remove_milestone;
     if no_body_change {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/             --clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees,              --milestone or --remove-milestone"
+            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone or --remove-milestone"
                 .into(),
         ));
     }

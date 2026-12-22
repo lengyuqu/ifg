@@ -398,6 +398,12 @@ Pass `--source-token-file FILE` to an import or `--secret-file FILE` to a webhoo
 
 Full migrations: `--full` (alias `--all`) enables every metadata family — issues, pull requests, releases, labels, milestones, wiki, webhooks and release assets. `--git-only` turns every metadata family off. Per-family flags (`--issues/--no-issues`, `--pull-requests/--no-pull-requests`, `--releases/--no-releases`, `--labels/--no-labels`, `--milestones/--no-milestones`, `--wiki/--no-wiki`, `--webhooks/--no-webhooks`, `--release-assets/--no-release-assets`) override the preset; families left unset without a preset are omitted so the server defaults apply (webhooks default off, release assets default on). `repo import status`, `wait` and `list` text output prints the imported/skipped/failed counts from `stats`; `--json` still returns the raw server fields. `repo import retry` works for a partial import on any platform and only fills in what is missing.
 
+### Combining P1 commands
+
+Run `ifg pr list --fields number,title --jsonl` for one object per line. Use `ifg status --all --jq '.sections.requested_reviews.total'` to query the cross-repository inbox. With both `--fields` and `--jq`, projection runs first. A filter can fail on returned data even after a write succeeded. Inspect the resource before retrying.
+
+A detached PR worktree records its checked-out commit. After switching to an unrelated commit, pass a PR number explicitly. Additional search filters require a server that confirms them in `applied_filters`. The P1 server adds a nullable workflow identifier. Older runs can have no recorded workflow.
+
 ## Configuration and credentials
 
 Sign in with a repository-restricted PAT by passing a repository it can read, or by running login from a checkout on the same host.

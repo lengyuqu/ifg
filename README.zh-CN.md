@@ -398,6 +398,12 @@ ifg org team set-repos your-team 3 --repo-id 17 --yes
 
 完整迁移：`--full`（别名 `--all`）打开全部元数据族（issue、PR、release、label、milestone、wiki、webhook、发布资源）；`--git-only` 关闭全部元数据族。单项开关（`--issues/--no-issues`、`--pull-requests/--no-pull-requests`、`--releases/--no-releases`、`--labels/--no-labels`、`--milestones/--no-milestones`、`--wiki/--no-wiki`、`--webhooks/--no-webhooks`、`--release-assets/--no-release-assets`）优先于预设；未使用预设且未指定的族不会出现在请求体中，由服务端默认值决定（webhook 默认关闭，发布资源默认开启）。`repo import status`、`wait`、`list` 的文本输出会打印 `stats` 中的已导入/跳过/失败计数；`--json` 仍返回服务端原始字段。`repo import retry` 支持任意平台的 `partial` 任务，只补导缺失项。
 
+### 组合使用 P1 命令
+
+用 `ifg pr list --fields number,title --jsonl` 逐行输出 PR。用 `ifg status --all --jq '.sections.requested_reviews.total'` 查询跨仓待审总数。组合使用 `--fields` 和 `--jq` 时，先投影再过滤。过滤器可能在写入成功后因返回数据而失败，重试前请先核对服务端状态。
+
+分离 HEAD 的 PR 工作树会记录检出时的提交。手动切换到其他提交后，请明确传入 PR 编号。新增搜索条件需要服务端在 `applied_filters` 中确认生效。P1 服务端新增可空的工作流标识，历史流水线可能没有对应记录。
+
 ## 配置与凭据
 
 用仓库受限 PAT 登录时，可以指定一个该令牌有权读取的仓库，也可以在同一实例的 Git 工作目录中登录。
