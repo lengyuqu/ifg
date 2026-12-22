@@ -751,6 +751,7 @@ struct ResolvedEditSpec {
     remove_labels: Option<Vec<String>>,
     assignee_id: Option<Option<i64>>,
     assignee_name: Option<String>,
+    assignees: Option<Vec<String>>,
     add_assignees: Option<Vec<String>>,
     remove_assignees: Option<Vec<String>>,
     milestone_id: Option<Option<i64>>,
@@ -834,6 +835,7 @@ fn preview_issue_changes(current: &Value, spec: &ResolvedEditSpec) -> Value {
         changes.insert("labels".into(), json!(labels));
     }
     let assignee_touched = spec.assignee_id.is_some()
+        || spec.assignees.is_some()
         || spec.add_assignees.is_some()
         || spec.remove_assignees.is_some();
     if assignee_touched {
@@ -847,6 +849,9 @@ fn preview_issue_changes(current: &Value, spec: &ResolvedEditSpec) -> Value {
             })
             .unwrap_or_default();
         let mut assignees = current_assignees;
+        if let Some(replace) = &spec.assignees {
+            assignees = replace.clone();
+        }
         if spec.assignee_id.is_some() {
             assignees.clear();
             if let Some(Some(id)) = spec.assignee_id {
@@ -1141,6 +1146,7 @@ async fn edit(
         remove_labels: (!spec.remove_label.is_empty()).then(|| spec.remove_label.clone()),
         assignee_id,
         assignee_name,
+        assignees: spec.clear_assignees.then(Vec::new),
         add_assignees,
         remove_assignees,
         milestone_id,
@@ -1197,7 +1203,7 @@ async fn edit(
             labels: resolved.labels.clone(),
             add_labels: resolved.add_labels.clone(),
             remove_labels: resolved.remove_labels.clone(),
-            assignees: None,
+            assignees: resolved.assignees.clone(),
             add_assignees: resolved.add_assignees.clone(),
             remove_assignees: resolved.remove_assignees.clone(),
             assignee_id: resolved.assignee_id,
