@@ -12,28 +12,31 @@ use serde_json::{json, Value};
 pub async fn run(cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let branch = super::pr::current_branch()?;
+    let branch_opt = crate::cmd::local_checkout::current_branch_or_detached()?;
+    let branch = branch_opt
+        .clone()
+        .unwrap_or_else(|| "(detached)".to_string());
 
-    let checkout = super::pr::checkout_number(&ctx, &repo, &branch);
+    let checkout = super::pr::resolve::checkout_marker(&ctx, &repo, branch_opt.as_deref());
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     // Keep raw resource fields for JSON and templates, including fields added
     // by newer servers that the display DTOs do not declare yet.
     let mut pages = pulls.list_raw(Some("open"));
-    let matching = loop {
-        let Some(page) = pages.next_page().await? else {
-            break None;
+    let matching =
+        loop {
+            let Some(page) = pages.next_page().await? else {
+                break None;
+            };
+            if let Some(pr) = page.data.into_iter().find(|pr| {
+                super::pr::resolve::matches_checkout(pr, checkout, branch_opt.as_deref())
+            }) {
+                break Some(pr);
+            }
         };
-        if let Some(pr) = page
-            .data
-            .into_iter()
-            .find(|pr| super::pr::matches_checkout(pr, checkout, &branch))
-        {
-            break Some(pr);
-        }
-    };
 
-    // A synthetic pr-N branch is local. Its name (and a fork's branch name)
-    // cannot identify the correct runs in the target repository.
+    // A synthetic pr-N branch (or a detached PR checkout) is local. Its name
+    // (and a fork's branch name) cannot identify the correct runs in the
+    // target repository.
     let checkout_head = matching
         .as_ref()
         .and_then(|pr| pr["head_sha"].as_str())
@@ -44,7 +47,8 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
     let mut runs: Vec<Value> = Vec::new();
     let mut scanned = 0usize;
     let missing_head = checkout.is_some() && checkout_head.is_none();
-    if !missing_head {
+    let detached_unassociated = checkout.is_none() && branch_opt.is_none();
+    if !missing_head && !detached_unassociated {
         while let Some(page) = paginator.next_page().await? {
             scanned += page.data.len();
             runs.extend(page.data.into_iter().filter(|pipeline| {
@@ -107,6 +111,8 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
             } else {
                 output::line!("runs    (no pipeline runs for the PR head in the latest {scanned})");
             }
+        } else if detached_unassociated {
+            output::line!("runs    (detached HEAD has no pull request association)");
         } else {
             output::line!("runs    (no pipeline runs for this branch in the latest {scanned})");
         }

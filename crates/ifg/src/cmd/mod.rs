@@ -23,7 +23,9 @@ pub mod extension_asset;
 pub mod extension_exec;
 pub mod imports;
 pub mod issue;
+mod issue_checkout;
 pub mod label;
+mod local_checkout;
 pub mod mcp;
 pub mod milestone;
 pub mod notifications;
@@ -152,6 +154,9 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr comment",
     "pr reviews",
     "pr reviewers",
+    "pr resolve",
+    "pr suggestion",
+    "pr queue",
     "pr checks",
     "pr readiness",
     "pr update-branch",
@@ -237,6 +242,10 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "pr update-branch",
     "pr reviewers add",
     "pr reviewers remove",
+    "pr resolve",
+    "pr queue add",
+    "pr queue remove",
+    "pr suggestion apply",
     "label create",
     "label edit",
     "label delete",
@@ -301,6 +310,29 @@ pub(crate) fn validate_idempotency(
     ) {
         return Err(AppError::Usage(
             "merge with --delete-branch performs two writes; omit the idempotency key".into(),
+        ));
+    }
+    if let crate::cli::Command::Pr {
+        command: crate::cli::PrCommand::Create { reviewer, .. },
+    } = &cli.command
+    {
+        if !reviewer.is_empty() {
+            return Err(AppError::Usage(
+                "pr create with --reviewer performs follow-up reviewer requests; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if matches!(
+        cli.command,
+        crate::cli::Command::Pr {
+            command: crate::cli::PrCommand::Suggestion {
+                command: crate::cli::PrSuggestionCommand::Apply { dry_run: true, .. }
+            }
+        }
+    ) {
+        return Err(AppError::Usage(
+            "a --dry-run suggestion preview does not accept an idempotency key".into(),
         ));
     }
     if accepts_idempotency_key(&path) {

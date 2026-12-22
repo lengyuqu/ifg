@@ -1,12 +1,19 @@
 //! `ifg pr …` (design doc §4.4, minus `checkout` which lands in M3).
 
-use crate::cli::{CheckOptions, PrFilters};
-use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
+use crate::cli::{
+    CheckOptions, PrCommand, PrFilters, PrQueueCommand, PrReviewersCommand, PrSuggestionCommand,
+};
+use crate::cmd::local_checkout;
+use ifg_client::{
+    CreatePrOptions, CreateReviewCommentOptions, MergeStrategy, ReviewAction, UpdatePrOptions,
+};
 use serde_json::{json, Value};
+mod checkout;
+pub(crate) mod resolve;
 mod workflow;
 
 use super::bootstrap;
-use crate::cli::{Cli, PrCommand, PrReviewersCommand};
+use crate::cli::Cli;
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
@@ -15,8 +22,8 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
-    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let infer = |number: Option<i64>| workflow::resolve(&ctx, &repo, number);
+    let selector = resolve::command_target(command);
+    let repo = select_repo(&ctx, cli.repo.as_deref(), selector)?;
     match command {
         PrCommand::Status => workflow::status(&ctx, cli, &repo).await,
         PrCommand::List {
@@ -25,51 +32,75 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             filters,
         } => list(&ctx, cli, &repo, state.clone(), *limit, filters).await,
         PrCommand::View {
-            number,
+            target,
             web,
             comments,
         } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             if *web {
-                return crate::web::open(&crate::web::pr_url(
-                    &ctx.host.url,
-                    &repo,
-                    infer(*number).await?,
-                ));
+                return crate::web::open(&crate::web::pr_url(&ctx.host.url, &repo, number));
             }
-            view(&ctx, cli, &repo, infer(*number).await?, *comments).await
+            view(&ctx, cli, &repo, number, *comments).await
         }
-        PrCommand::Diff { number } => diff(&ctx, &repo, infer(*number).await?).await,
+        PrCommand::Diff {
+            target,
+            name_only,
+            patch,
+        } => {
+            diff(
+                &ctx,
+                cli,
+                &repo,
+                resolve_target(&ctx, &repo, target.as_deref()).await?,
+                *name_only,
+                *patch,
+            )
+            .await
+        }
         PrCommand::Create {
             base,
             head,
             title,
             body,
+            body_file,
             draft,
             editor,
             fill,
+            reviewer,
+            milestone,
+            dry_run,
         } => {
             let args = CreateArgs {
                 base: base.clone(),
                 head: head.clone(),
                 title: title.clone(),
                 body: body.clone(),
+                body_file: body_file.clone(),
                 draft: *draft,
                 editor: *editor,
                 fill: *fill,
+                reviewers: reviewer.clone(),
+                milestone: milestone.clone(),
+                dry_run: *dry_run,
             };
             create(&ctx, cli, &repo, &args).await
         }
         PrCommand::Merge {
-            number,
+            target,
             merge: _,
             squash,
             rebase,
             auto,
+            disable_auto,
             delete_branch,
             expected_head,
         } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            if *disable_auto {
+                return disable_auto_merge(&ctx, cli, &repo, number).await;
+            }
             let args = MergeArgs {
-                number: infer(*number).await?,
+                number,
                 squash: *squash,
                 rebase: *rebase,
                 auto: *auto,
@@ -82,11 +113,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             }
         }
         PrCommand::Readiness {
-            number,
+            target,
             strategy,
             conflicts_after,
         } => {
-            let number = infer(*number).await?;
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let strategy = strategy.as_deref().map(parse_strategy);
             let value = ctx
                 .client
@@ -101,11 +132,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         PrCommand::UpdateBranch {
-            number,
+            target,
             expected_head,
             dry_run,
         } => {
-            let number = infer(*number).await?;
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
@@ -133,7 +164,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         PrCommand::Review {
-            number,
+            target,
             approve,
             request_changes,
             body,
@@ -142,19 +173,41 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 &ctx,
                 cli,
                 &repo,
-                infer(*number).await?,
+                resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *approve,
                 *request_changes,
                 body.clone(),
             )
             .await
         }
-        PrCommand::Checkout { number } => checkout(&ctx, &repo, *number).await,
-        PrCommand::Checks { number, options } => {
-            checks(&ctx, cli, &repo, infer(*number).await?, options).await
+        PrCommand::Checkout {
+            target,
+            branch,
+            detach,
+            worktree,
+        } => {
+            checkout::run(
+                &ctx,
+                &repo,
+                target,
+                branch.as_deref(),
+                *detach,
+                worktree.as_deref(),
+            )
+            .await
+        }
+        PrCommand::Checks { target, options } => {
+            checks(
+                &ctx,
+                cli,
+                &repo,
+                resolve_target(&ctx, &repo, target.as_deref()).await?,
+                options,
+            )
+            .await
         }
         PrCommand::Edit {
-            number,
+            target,
             title,
             body,
             draft,
@@ -180,51 +233,61 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .update_raw(infer(*number).await?, &options)
+                .update_raw(
+                    resolve_target(&ctx, &repo, target.as_deref()).await?,
+                    &options,
+                )
                 .await?;
             show_value(cli, &value);
             Ok(())
         }
-        PrCommand::Close { .. } | PrCommand::Reopen { .. } => {
-            let id = match command {
-                PrCommand::Close { number } => infer(*number).await?,
-                PrCommand::Reopen { number } => *number,
-                _ => unreachable!(),
-            };
-            let state = if matches!(command, PrCommand::Close { .. }) {
-                "closed"
-            } else {
-                "open"
-            };
-            let options = UpdatePrOptions {
-                state: Some(state.into()),
-                ..Default::default()
-            };
-            let value = ctx
-                .client
-                .pulls(&repo.owner, &repo.name)
-                .update_raw(id, &options)
-                .await?;
-            show_value(cli, &value);
-            Ok(())
+        PrCommand::Close { target } => {
+            let node = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            set_pr_state(&ctx, cli, &repo, node, "closed").await
         }
-        PrCommand::Comment { number, body } => {
-            if body.trim().is_empty() {
-                return Err(AppError::Usage("comment body must not be empty".into()));
-            }
-            let value = ctx
-                .client
-                .pulls(&repo.owner, &repo.name)
-                .review_raw(infer(*number).await?, ReviewAction::Comment, Some(body))
-                .await?;
-            show_value(cli, &value);
-            Ok(())
+        PrCommand::Reopen { target } => {
+            let node = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
+            set_pr_state(&ctx, cli, &repo, node, "open").await
         }
-        PrCommand::Reviews { number } => {
+        PrCommand::Comment {
+            target,
+            body,
+            path,
+            line,
+            side,
+            start_line,
+            start_side,
+            suggestion,
+            reply_to,
+        } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            let args = CommentArgs {
+                number,
+                body: body.clone(),
+                path: path.clone(),
+                line: *line,
+                side: side.clone(),
+                start_line: *start_line,
+                start_side: start_side.clone(),
+                suggestion: suggestion.clone(),
+                reply_to: *reply_to,
+            };
+            comment(&ctx, cli, &repo, &args).await
+        }
+        PrCommand::Resolve {
+            target,
+            comment,
+            reopen,
+        } => {
+            let number = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
+            resolve_thread(&ctx, cli, &repo, number, *comment, *reopen).await
+        }
+        PrCommand::Suggestion { command } => suggestion(&ctx, cli, &repo, command).await,
+        PrCommand::Reviews { target } => {
             let value = ctx
                 .client
                 .pulls(&repo.owner, &repo.name)
-                .reviews_raw(infer(*number).await?)
+                .reviews_raw(resolve_target(&ctx, &repo, target.as_deref()).await?)
                 .await?;
             show_value(cli, &value);
             Ok(())
@@ -232,19 +295,88 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::Reviewers { command } => {
             let pulls = ctx.client.pulls(&repo.owner, &repo.name);
             let value = match command {
-                PrReviewersCommand::List { number } => pulls.reviewers(*number).await?,
-                PrReviewersCommand::Add { number, username } => {
-                    pulls.request_reviewer(*number, username).await?
+                PrReviewersCommand::List { target } => {
+                    pulls
+                        .reviewers(resolve_target(&ctx, &repo, Some(target.as_str())).await?)
+                        .await?
                 }
-                PrReviewersCommand::Remove { number, username } => {
-                    pulls.remove_reviewer(*number, username).await?;
+                PrReviewersCommand::Add { target, username } => {
+                    pulls
+                        .request_reviewer(
+                            resolve_target(&ctx, &repo, Some(target.as_str())).await?,
+                            username,
+                        )
+                        .await?
+                }
+                PrReviewersCommand::Remove { target, username } => {
+                    pulls
+                        .remove_reviewer(
+                            resolve_target(&ctx, &repo, Some(target.as_str())).await?,
+                            username,
+                        )
+                        .await?;
                     serde_json::json!({"removed":username})
                 }
             };
             show_value(cli, &value);
             Ok(())
         }
+        PrCommand::Queue { command } => queue(&ctx, cli, &repo, command).await,
     }
+}
+
+async fn resolve_target(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    target: Option<&str>,
+) -> Result<i64, AppError> {
+    workflow::resolve(ctx, repo, target).await
+}
+
+/// Resolve the repository for a command. A PR URL names its repository when
+/// `-R` is absent and must agree with `-R` when both are given.
+fn select_repo(
+    ctx: &super::CommandContext,
+    repo_arg: Option<&str>,
+    selector: Option<&str>,
+) -> Result<RepoContext, AppError> {
+    if let Some(raw) = selector.filter(|raw| resolve::is_url_like(raw)) {
+        let parsed = resolve::parse_pull_url(raw).ok_or_else(|| {
+            AppError::Usage(format!(
+                "invalid pull request URL '{raw}'; expected https://HOST[/BASE]/OWNER/REPO/pull/NUMBER"
+            ))
+        })?;
+        let repo = match repo_arg {
+            Some(_) => resolve_repo(repo_arg, &ctx.host)?,
+            None => RepoContext {
+                owner: parsed.owner.clone(),
+                name: parsed.name.clone(),
+            },
+        };
+        resolve::validate_url_for(&parsed, ctx, &repo)?;
+        return Ok(repo);
+    }
+    resolve_repo(repo_arg, &ctx.host)
+}
+
+async fn set_pr_state(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    state: &str,
+) -> Result<(), AppError> {
+    let options = UpdatePrOptions {
+        state: Some(state.into()),
+        ..Default::default()
+    };
+    let value = ctx
+        .client
+        .pulls(&repo.owner, &repo.name)
+        .update_raw(number, &options)
+        .await?;
+    show_value(cli, &value);
+    Ok(())
 }
 
 fn show_value(cli: &Cli, value: &Value) {
@@ -436,19 +568,36 @@ fn check_text(check: &Value, key: &str) -> String {
 
 async fn diff(
     ctx: &super::CommandContext,
+    _cli: &Cli,
     repo: &RepoContext,
     number: i64,
+    name_only: bool,
+    patch_only: bool,
 ) -> Result<(), AppError> {
     let raw = ctx
         .client
         .pulls(&repo.owner, &repo.name)
         .diff(number)
         .await?;
+    let structured = serde_json::from_str::<Value>(&raw)
+        .ok()
+        .filter(|value| value.get("files_changed").is_some());
+    if name_only {
+        for path in changed_paths(structured.as_ref(), &raw) {
+            output::line!("{path}");
+        }
+        return Ok(());
+    }
+    if patch_only {
+        let patch = apply_usable_patch(structured.as_ref(), &raw)?;
+        output::print_bytes(patch.as_bytes());
+        return Ok(());
+    }
     // The server returns a structured JSON diff; render the patches. Older or
     // proxied deployments may answer with a plain text patch — print those
     // verbatim.
-    match serde_json::from_str::<Value>(&raw) {
-        Ok(value) if value.get("files_changed").is_some() => {
+    match structured {
+        Some(value) => {
             let stats = &value["stats"];
             output::line!(
                 "{} file(s) changed, {} insertion(s), {} deletion(s)",
@@ -468,11 +617,121 @@ async fn diff(
             }
             Ok(())
         }
-        Ok(_) | Err(_) => {
+        None => {
             output::print_diff(&raw);
             Ok(())
         }
     }
+}
+
+fn changed_paths(structured: Option<&Value>, raw: &str) -> Vec<String> {
+    if let Some(value) = structured {
+        return value["files_changed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["path"].as_str().map(str::to_string))
+            .collect();
+    }
+    let mut paths = Vec::new();
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            if let Some(path) = plain_diff_path(rest) {
+                if paths.last() != Some(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn plain_diff_path(rest: &str) -> Option<String> {
+    let mut tokens = rest.split_whitespace();
+    let _old = tokens.next()?;
+    let new = tokens.next()?;
+    Some(
+        new.strip_prefix("b/")
+            .unwrap_or(new)
+            .trim_matches('"')
+            .to_string(),
+    )
+}
+
+fn is_binary_patch(patch: &str) -> bool {
+    patch.contains("GIT binary patch")
+        || patch.lines().any(|line| line.starts_with("Binary files "))
+}
+
+/// Build one patch suitable for `git apply`. Anything the server could not
+/// give us completely (binary files, omitted/truncated patches) is an error
+/// instead of a partial patch that would silently apply only half a change.
+fn apply_usable_patch(structured: Option<&Value>, raw: &str) -> Result<String, AppError> {
+    let Some(value) = structured else {
+        let binary: Vec<String> = raw
+            .lines()
+            .filter(|line| line.starts_with("Binary files "))
+            .map(|line| line.to_string())
+            .collect();
+        if !binary.is_empty() {
+            return Err(AppError::Other(format!(
+                "the server returned a plain-text diff containing binary file(s) ({}) that \
+                 `git apply` cannot apply; use --name-only or the web view",
+                binary.join("; ")
+            )));
+        }
+        return Ok(raw.to_string());
+    };
+    for flag in ["files_truncated", "truncated", "patch_truncated"] {
+        if value[flag].as_bool() == Some(true) {
+            return Err(AppError::Other(format!(
+                "the server truncated the diff ({flag}); refusing to print a partial patch for git apply"
+            )));
+        }
+    }
+    let files = value["files_changed"]
+        .as_array()
+        .ok_or_else(|| AppError::Other("diff response lacks files_changed".into()))?;
+    let mut binary = Vec::new();
+    let mut incomplete = Vec::new();
+    let mut out = String::new();
+    for file in files {
+        let path = file["path"].as_str().unwrap_or("?").to_string();
+        if file["binary"].as_bool() == Some(true) {
+            binary.push(path);
+            continue;
+        }
+        if file["patch_omitted"].as_bool() == Some(true) {
+            incomplete.push(path);
+            continue;
+        }
+        match file["patch"].as_str() {
+            Some(patch) if is_binary_patch(patch) => binary.push(path),
+            Some(patch) if !patch.is_empty() => {
+                out.push_str(patch);
+                if !patch.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            Some(_) => {}
+            None => incomplete.push(path),
+        }
+    }
+    if !binary.is_empty() {
+        return Err(AppError::Other(format!(
+            "the diff contains binary file(s) that a text patch cannot apply: {}; \
+             use --name-only or check them out with `ifg pr checkout`",
+            binary.join(", ")
+        )));
+    }
+    if !incomplete.is_empty() {
+        return Err(AppError::Other(format!(
+            "the diff has no complete patch for: {}; refusing to print a patch that `git apply` \
+             would only partially apply",
+            incomplete.join(", ")
+        )));
+    }
+    Ok(out)
 }
 
 /// `pr create` flags, bundled to keep the handler signature sane.
@@ -482,9 +741,13 @@ struct CreateArgs {
     head: Option<String>,
     title: Option<String>,
     body: Option<String>,
+    body_file: Option<String>,
     draft: bool,
     editor: bool,
     fill: bool,
+    reviewers: Vec<String>,
+    milestone: Option<String>,
+    dry_run: bool,
 }
 
 async fn create(
@@ -493,28 +756,60 @@ async fn create(
     repo: &RepoContext,
     args: &CreateArgs,
 ) -> Result<(), AppError> {
-    let CreateArgs {
-        base,
-        head,
-        title,
-        body,
-        draft,
-        editor,
-        fill,
-    } = args.clone();
-    if editor {
+    if args.editor && args.body_file.is_some() {
+        return Err(AppError::Usage(
+            "--editor and --body-file are mutually exclusive".into(),
+        ));
+    }
+    if args.editor {
         super::validate_editor()?;
     }
+    let body = match (args.body.clone(), args.body_file.as_deref()) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::Usage(
+                "-b/--body and --body-file are mutually exclusive".into(),
+            ))
+        }
+        (Some(body), None) => Some(body),
+        (None, Some("-")) => {
+            let text = super::read_input("-", "PR body")?;
+            Some(super::strip_bom(&text).to_string())
+        }
+        (None, Some(file)) => {
+            let text = super::read_input(file, "PR body")?;
+            Some(super::strip_bom(&text).to_string())
+        }
+        (None, None) => None,
+    };
+    let mut reviewers: Vec<String> = Vec::new();
+    for raw in &args.reviewers {
+        let name = raw.trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(AppError::Usage(format!(
+                "invalid reviewer username {raw:?}"
+            )));
+        }
+        if !reviewers.iter().any(|existing| existing == name) {
+            reviewers.push(name.to_string());
+        }
+    }
+    // Resolve the milestone before any write so an unknown title creates
+    // nothing and needs no rollback.
+    let milestone_id = match &args.milestone {
+        Some(title) => Some(resolve_milestone(ctx, repo, title).await?),
+        None => None,
+    };
+
     // Only a head taken from the current checkout must be pushed; an explicit
-    // `--head` names a branch the server may already know. The check used to
-    // depend on whether a title was given, so `-t` bypassed it entirely.
-    let (head, head_is_local) = match head {
-        Some(head) => (head, false),
+    // `--head` names a branch the server may already know. A dry run checks
+    // nothing locally and never publishes a branch.
+    let (head, head_is_local) = match &args.head {
+        Some(head) => (head.clone(), false),
         None => (current_branch()?, true),
     };
 
-    let base = match base {
-        Some(base) => base,
+    let base = match &args.base {
+        Some(base) => base.clone(),
         None => {
             ctx.client
                 .repos()
@@ -524,18 +819,18 @@ async fn create(
         }
     };
 
-    if head_is_local {
+    if head_is_local && !args.dry_run {
         ensure_branch_pushed(ctx, repo, &head)?;
     }
 
-    let (title, body) = if fill {
+    let (title, body) = if args.fill {
         let (subject, notes) = workflow::fill(ctx, repo, &head, &base)?;
-        (title.or(Some(subject)), body.or(notes))
+        (args.title.clone().or(Some(subject)), body.or(notes))
     } else {
-        (title, body)
+        (args.title.clone(), body)
     };
     // `--editor` replaces -t/-b with a composed file.
-    let (title, body) = if editor {
+    let (title, body) = if args.editor {
         let (composed_title, composed_body) = super::compose_in_editor(
             title.as_deref().unwrap_or(""),
             body.as_deref().unwrap_or(""),
@@ -556,55 +851,180 @@ async fn create(
         body,
         head,
         base,
-        draft,
+        draft: args.draft,
+        milestone_id,
+        dry_run: args.dry_run,
     };
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if args.dry_run {
         let value = pulls.create_raw(&options).await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+        if value["dry_run"].as_bool() != Some(true) {
+            return Err(AppError::Other(format!(
+                "the server did not honor --dry-run (response: {value}); a pull request may have been created"
+            )));
         }
+        if cli.json || cli.template.is_some() {
+            show_value(cli, &value);
+            return Ok(());
+        }
+        print_create_preview(repo, &value, args.milestone.as_deref(), &reviewers);
         return Ok(());
     }
-    let pr = pulls.create(&options).await?;
+
+    if cli.json || cli.template.is_some() {
+        let value = pulls.create_raw(&options).await?;
+        let number = value["number"]
+            .as_i64()
+            .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
+        let failures = add_reviewers(&pulls, number, &reviewers).await;
+        if !failures.is_empty() {
+            return Err(follow_up_error(ctx, repo, number, &failures));
+        }
+        show_value(cli, &value);
+        return Ok(());
+    }
+    let value = pulls.create_raw(&options).await?;
+    let number = value["number"]
+        .as_i64()
+        .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
     output::line!(
         "Created {repo}#{}: {} ({} -> {})",
-        pr.number,
-        pr.title,
-        pr.head_branch,
-        pr.base_branch
+        number,
+        value["title"].as_str().unwrap_or(""),
+        value["head_branch"].as_str().unwrap_or(""),
+        value["base_branch"].as_str().unwrap_or("")
     );
+    let failures = add_reviewers(&pulls, number, &reviewers).await;
+    if !failures.is_empty() {
+        return Err(follow_up_error(ctx, repo, number, &failures));
+    }
+    for reviewer in &reviewers {
+        output::line!("Requested review from {reviewer}.");
+    }
     Ok(())
 }
 
-/// Only a marker written by pr checkout for this exact host and repository
-/// associates a local pr-N branch with a pull request.
-pub(super) fn checkout_number(
-    ctx: &super::CommandContext,
-    repo: &RepoContext,
-    branch: &str,
-) -> Option<i64> {
-    let n = branch.strip_prefix("pr-")?.parse::<i64>().ok()?;
-    let out = crate::git::command()
-        .args([
-            "config",
-            "--local",
-            "--get",
-            &format!("branch.{branch}.ifgPull"),
-        ])
-        .output()
-        .ok()?;
-    let expected = format!("{}/git/{repo}.git#{n}", ctx.host.url);
-    (out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == expected).then_some(n)
+/// Add each reviewer; returns `(username, error)` for the ones that failed.
+/// Every reviewer is attempted so one bad username does not hide the rest.
+async fn add_reviewers(
+    pulls: &ifg_client::Pulls<'_>,
+    number: i64,
+    reviewers: &[String],
+) -> Vec<(String, ifg_client::Error)> {
+    let mut failures = Vec::new();
+    for reviewer in reviewers {
+        if let Err(error) = pulls.request_reviewer(number, reviewer).await {
+            failures.push((reviewer.clone(), error));
+        }
+    }
+    failures
 }
 
-/// A validated checkout takes precedence over a same-named branch. In
-/// particular, a fork and the target may have branches with identical names.
-pub(super) fn matches_checkout(pr: &Value, checkout: Option<i64>, branch: &str) -> bool {
-    match checkout {
-        Some(n) => pr["number"] == n,
-        None => pr["head_branch"].as_str() == Some(branch) && pr["head_repo_id"].is_null(),
+fn follow_up_error(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    number: i64,
+    failures: &[(String, ifg_client::Error)],
+) -> AppError {
+    let url = crate::web::pr_url(&ctx.host.url, repo, number);
+    let failed: Vec<String> = failures
+        .iter()
+        .map(|(reviewer, error)| format!("request reviewer '{reviewer}' ({error})"))
+        .collect();
+    let recovery: Vec<String> = failures
+        .iter()
+        .map(|(reviewer, _)| format!("ifg -R {repo} pr reviewers add {number} {reviewer}"))
+        .collect();
+    AppError::Other(format!(
+        "created pull request {repo}#{number} ({url}), but follow-up operations failed: {};          recover with: {}",
+        failed.join("; "),
+        recovery.join("; ")
+    ))
+}
+
+async fn resolve_milestone(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    title: &str,
+) -> Result<i64, AppError> {
+    let milestones: Vec<ifg_client::Milestone> = ctx
+        .client
+        .milestones(&repo.owner, &repo.name)
+        .list()
+        .collect()
+        .await?;
+    let mut matching: Vec<_> = milestones
+        .into_iter()
+        .filter(|milestone| milestone.title == title)
+        .collect();
+    match matching.len() {
+        0 => Err(AppError::Usage(format!(
+            "no milestone '{title}' in {repo}; run `ifg milestone list`"
+        ))),
+        1 => Ok(matching.remove(0).id),
+        _ => Err(AppError::Usage(format!(
+            "multiple milestones titled '{title}' in {repo}; resolve the duplicate first"
+        ))),
+    }
+}
+
+fn print_create_preview(
+    repo: &RepoContext,
+    value: &Value,
+    milestone: Option<&str>,
+    reviewers: &[String],
+) {
+    output::line!("Dry run: no pull request was created and no branch was published.");
+    if let Some(would) = value["would"].as_array().and_then(|items| items.first()) {
+        output::line!(
+            "would create {repo}#{}: {} -> {} ({})",
+            would["number"].as_i64().unwrap_or(0),
+            would["head_branch"].as_str().unwrap_or("?"),
+            would["base_branch"].as_str().unwrap_or("?"),
+            if would["draft"].as_bool() == Some(true) {
+                "draft"
+            } else {
+                "open"
+            }
+        );
+        if would["publishes_pull_ref"].as_bool() == Some(true) {
+            output::line!(
+                "would publish refs/pull/{}/head at {}",
+                would["number"].as_i64().unwrap_or(0),
+                would["head_sha"].as_str().unwrap_or("?")
+            );
+        } else if value["head_branch_found"].as_bool() == Some(false) {
+            output::line!(
+                "head branch was not found on the server; it would need to be pushed first"
+            );
+        }
+        if value["base_branch_found"].as_bool() == Some(false) {
+            output::line!("base branch was not found on the server");
+        }
+    }
+    if let Some(milestone) = milestone {
+        output::line!("milestone: {milestone}");
+    }
+    if !reviewers.is_empty() {
+        output::line!("would request reviewers: {}", reviewers.join(", "));
+    }
+    if let Some(existing) = value["existing_open_pull_requests"].as_array() {
+        if !existing.is_empty() {
+            output::line!(
+                "existing open pull requests for these branches: {}",
+                existing
+                    .iter()
+                    .map(|number| format!("#{number}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
+    if let Some(not_evaluated) = value["not_evaluated"].as_array() {
+        let items: Vec<&str> = not_evaluated.iter().filter_map(Value::as_str).collect();
+        if !items.is_empty() {
+            output::line!("not evaluated: {}", items.join(", "));
+        }
     }
 }
 
@@ -1017,156 +1437,389 @@ fn short_date(iso: Option<&str>) -> String {
     crate::output::human_time(iso)
 }
 
-/// `pr checkout <number>` (design doc §7.2): fetch the PR head branch — from
-/// the fork when the PR came from one — and bring `pr-<number>` up to date.
-/// Re-running on an existing branch fast-forwards it instead of failing.
-async fn checkout(
-    ctx: &super::CommandContext,
-    repo: &RepoContext,
-    number: i64,
-) -> Result<(), AppError> {
-    let pr = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .get(number)
-        .await?;
-    let branch = pr.head_branch.clone();
-    let local = format!("pr-{number}");
-    let target_url = format!("{}/git/{}/{}.git", ctx.host.url, repo.owner, repo.name);
-
-    // Fork PRs: fetch from the head repository (needs the enrichment added
-    // upstream — the PR row alone only knows head_repo_id).
-    let (clone_url, origin_label) = match pr.head_repo_id {
-        None => (Some(target_url.clone()), repo.to_string()),
-        Some(_) => match (pr.head_repo_owner.as_deref(), pr.head_repo_name.as_deref()) {
-            (Some(owner), Some(name)) => (
-                Some(format!("{}/git/{owner}/{name}.git", ctx.host.url)),
-                format!("{owner}/{name}"),
-            ),
-            // The fork may have been deleted. Its PR mirror is still owned
-            // by the target repository and can be fetched without enrichment.
-            _ => (None, "unavailable fork".into()),
-        },
-    };
-
-    // Try the head branch first (always fresh). When it is gone — deleted
-    // after merge, the usual case for re-checkouts — fall back to the
-    // server's refs/pull/<n>/head mirror.
-    let branch_error = match clone_url {
-        Some(url) => fetch_ref(ctx, &url, &format!("refs/heads/{branch}")).err(),
-        None => Some(AppError::Other(
-            "fork head repository is unavailable".into(),
-        )),
-    };
-    if let Some(branch_error) = branch_error {
-        let pull_ref = format!("refs/pull/{number}/head");
-        match fetch_ref(ctx, &target_url, &pull_ref) {
-            Ok(()) => eprintln!(
-                "ifg: note: branch '{branch}' is gone; fetched {pull_ref} instead (server mirror)"
-            ),
-            Err(mirror_error) => {
-                return Err(AppError::Other(format!(
-                    "{branch_error}; target repository mirror is unavailable: {mirror_error}; \
-                 this server may not publish fork PR head mirrors"
-                )))
-            }
-        }
-    }
-
-    if branch_exists(&local) {
-        // Existing branch: switch and fast-forward. A diverged branch keeps
-        // the user's commits — we refuse rather than reset.
-        git_success(&["switch", &local])?;
-        match git_success(&["merge", "--ff-only", "FETCH_HEAD"]) {
-            Ok(()) => output::line!("{repo}#{number} updated ({origin_label}:{branch} → {local})"),
-            Err(_) => {
-                return Err(AppError::Other(format!(
-                    "local branch {local} has diverged from {origin_label}:{branch}; \
-                     resolve it by hand (git log {local}) or delete the branch and re-run"
-                )))
-            }
-        }
-    } else {
-        git_success(&["switch", "-c", &local, "FETCH_HEAD"])?;
-        output::line!("{repo}#{number} '{branch}' checked out as {local} (from {origin_label})");
-    }
-    // Remember exactly which PR supplied this checkout, including forks. A
-    // user-created branch named pr-N must not silently select another PR.
-    git_success(&[
-        "config",
-        "--local",
-        &format!("branch.{local}.ifgPull"),
-        &format!("{target_url}#{number}"),
-    ])
-}
-
-/// `git fetch <url> <refspec>` with the PAT passed through GIT_CONFIG_* so it
-/// never lands in argv or a stored remote URL.
+/// `git fetch <url> <refspec>` wrapper for commands that only need the fetch
+/// side effect. The token is passed through GIT_CONFIG_* so it never lands in
+/// argv or a stored remote URL.
 pub(super) fn fetch_ref(
     ctx: &super::CommandContext,
     url: &str,
     refspec: &str,
 ) -> Result<(), AppError> {
-    if !safe_fetch_ref(refspec) {
-        return Err(AppError::Other(format!(
-            "refusing to fetch an unsafe ref from the server: {refspec:?}"
-        )));
-    }
-    let mut fetch = crate::git::command();
-    fetch.args(["fetch", "--", url, refspec]);
-    if let Some(token) = &ctx.host.token {
-        let existing = std::env::var("GIT_CONFIG_COUNT").ok();
-        for (key, value) in crate::git::bearer_header_env(token.expose(), existing.as_deref()) {
-            fetch.env(key, value);
-        }
-    }
-    let output = fetch
-        .output()
-        .map_err(|e| AppError::Other(format!("could not run git fetch: {e}")))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(AppError::Other(format!(
-            "git fetch {url} {refspec} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
+    local_checkout::fetch_ref(ctx, url, refspec).map(|_| ())
 }
 
 /// Allow exactly one fully qualified source ref. Git validates the ref name
 /// without interpreting it as a fetch refspec or expanding a wildcard.
-fn safe_fetch_ref(reference: &str) -> bool {
-    reference.starts_with("refs/") && git_success(&["check-ref-format", reference]).is_ok()
+pub(super) fn safe_fetch_ref(reference: &str) -> bool {
+    local_checkout::safe_fetch_ref(reference)
 }
 
 /// Whether a local branch with this name exists.
 fn branch_exists(name: &str) -> bool {
-    crate::git::command()
-        .args([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{name}"),
-        ])
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+    local_checkout::branch_exists(name)
 }
 
 /// Run a git command, erroring with its stderr when it fails.
 pub(super) fn git_success(args: &[&str]) -> Result<(), AppError> {
-    let output = crate::git::command()
-        .args(args)
-        .output()
-        .map_err(|e| AppError::Other(format!("could not run git: {e}")))?;
-    if output.status.success() {
-        Ok(())
+    local_checkout::git_success_in(args, None)
+}
+
+async fn disable_auto_merge(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+) -> Result<(), AppError> {
+    let value = ctx
+        .client
+        .pulls(&repo.owner, &repo.name)
+        .disable_auto_merge_raw(number)
+        .await?;
+    if cli.json || cli.template.is_some() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    output::line!("Auto-merge disabled for {repo}#{number}.");
+    Ok(())
+}
+
+struct CommentArgs {
+    number: i64,
+    body: String,
+    path: Option<String>,
+    line: Option<i64>,
+    side: Option<String>,
+    start_line: Option<i64>,
+    start_side: Option<String>,
+    suggestion: Option<String>,
+    reply_to: Option<i64>,
+}
+
+fn normalize_side(side: Option<&str>, default: &str) -> String {
+    side.unwrap_or(default).to_ascii_uppercase()
+}
+
+async fn comment(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    args: &CommentArgs,
+) -> Result<(), AppError> {
+    if args.body.trim().is_empty() {
+        return Err(AppError::Usage("comment body must not be empty".into()));
+    }
+    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+
+    if let Some(parent_id) = args.reply_to {
+        let comments = pulls.comments_raw(args.number).await?;
+        let parent = comments
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|comment| comment["id"].as_i64() == Some(parent_id))
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "inline comment #{parent_id} was not found on {repo}#{}",
+                    args.number
+                ))
+            })?;
+        let path = parent["path"]
+            .as_str()
+            .ok_or_else(|| AppError::Other("parent comment has no path".into()))?
+            .to_string();
+        let options = CreateReviewCommentOptions {
+            path,
+            body: args.body.clone(),
+            reply_to_id: Some(parent_id),
+            ..Default::default()
+        };
+        let value = pulls.create_comment_raw(args.number, &options).await?;
+        if cli.json || cli.template.is_some() {
+            show_value(cli, &value);
+        } else {
+            output::line!("Replied to comment #{parent_id} on {repo}#{}.", args.number);
+        }
+        return Ok(());
+    }
+
+    let Some(path) = args.path.as_ref() else {
+        let value = pulls
+            .review_raw(args.number, ReviewAction::Comment, Some(&args.body))
+            .await?;
+        show_value(cli, &value);
+        return Ok(());
+    };
+    let line = args
+        .line
+        .ok_or_else(|| AppError::Usage("an inline comment requires --line".into()))?;
+    let side = normalize_side(args.side.as_deref(), "RIGHT");
+    let start_side = args
+        .start_side
+        .as_deref()
+        .map(|value| normalize_side(Some(value), "RIGHT"));
+    if let Some(start_line) = args.start_line {
+        if start_line < 1 || start_line > line {
+            return Err(AppError::Usage(
+                "--start-line must be a positive line not after --line".into(),
+            ));
+        }
+    }
+    if let Some(suggestion) = &args.suggestion {
+        if side != "RIGHT" || start_side.as_deref().is_some_and(|side| side != "RIGHT") {
+            return Err(AppError::Usage(
+                "a suggestion must target a RIGHT-side range".into(),
+            ));
+        }
+        if suggestion.is_empty() && args.start_line.is_none() && line < 1 {
+            return Err(AppError::Usage("invalid suggestion range".into()));
+        }
+    }
+    let options = CreateReviewCommentOptions {
+        path: path.clone(),
+        body: args.body.clone(),
+        line: Some(line),
+        start_line: args.start_line,
+        side: Some(side),
+        start_side,
+        suggestion: args.suggestion.clone(),
+        commit_id: None,
+        reply_to_id: None,
+        review_id: None,
+    };
+    let value = pulls.create_comment_raw(args.number, &options).await?;
+    if cli.json || cli.template.is_some() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    if args.suggestion.is_some() {
+        output::line!(
+            "Suggested a change on {repo}#{} ({path}:{line}).",
+            args.number
+        );
     } else {
-        Err(AppError::Other(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
+        output::line!("Commented on {repo}#{} ({path}:{line}).", args.number);
+    }
+    Ok(())
+}
+
+async fn resolve_thread(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    comment: i64,
+    reopen: bool,
+) -> Result<(), AppError> {
+    let value = ctx
+        .client
+        .pulls(&repo.owner, &repo.name)
+        .set_thread_resolution_raw(number, comment, !reopen)
+        .await?;
+    if cli.json || cli.template.is_some() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    let action = if reopen { "Reopened" } else { "Resolved" };
+    output::line!("{action} review thread on {repo}#{number} (comment #{comment}).");
+    Ok(())
+}
+
+async fn suggestion(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    command: &PrSuggestionCommand,
+) -> Result<(), AppError> {
+    let (target, comments, dry_run) = match command {
+        PrSuggestionCommand::Preview { target, comments } => (target, comments, true),
+        PrSuggestionCommand::Apply {
+            target,
+            comments,
+            dry_run,
+        } => (target, comments, *dry_run),
+    };
+    let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
+    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+    let value = if dry_run {
+        pulls
+            .preview_suggestions_raw(number, comments)
+            .await
+            .map_err(|error| {
+                if error.status() == Some(404)
+                    || matches!(&error, ifg_client::Error::Decode { body_snippet, .. }
+                        if body_snippet.trim_start().to_ascii_lowercase().starts_with("<!doctype html"))
+                {
+                    AppError::NotFound(
+                        "suggestion preview is not available on this server; upgrade IronForge                          (HTTP 404); nothing was applied"
+                            .into(),
+                    )
+                } else {
+                    AppError::Client(error)
+                }
+            })?
+    } else if comments.len() == 1 {
+        pulls.apply_suggestion_raw(number, comments[0]).await?
+    } else {
+        pulls.apply_suggestions_raw(number, comments).await?
+    };
+    if cli.json || cli.template.is_some() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    if dry_run || value["dry_run"].as_bool() == Some(true) {
+        print_suggestion_preview(repo, number, &value);
+        return Ok(());
+    }
+    let commit = value["commit_sha"].as_str().map(short_merge_sha);
+    match commit {
+        Some(sha) => output::line!(
+            "Applied {} suggestion(s) to {repo}#{number} in commit {sha}.",
+            comments.len()
+        ),
+        None => output::line!(
+            "Applied {} suggestion(s) to {repo}#{number}.",
+            comments.len()
+        ),
+    }
+    Ok(())
+}
+
+fn print_suggestion_preview(repo: &RepoContext, number: i64, value: &Value) {
+    output::line!("Dry run: no commit was created for {repo}#{number}.");
+    if let Some(head) = value["head_sha"].as_str() {
+        output::line!("head {}", short_merge_sha(head));
+    }
+    if let Some(message) = value["message"].as_str() {
+        output::line!("{}", output::sanitize(message));
+    }
+    if let Some(files) = value["files"].as_array() {
+        for file in files {
+            let path = output::sanitize(file["path"].as_str().unwrap_or("?"));
+            let ids: Vec<String> = file["comment_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .map(|id| format!("#{id}"))
+                .collect();
+            output::line!("  {path} (suggestions {})", ids.join(", "));
+            if let (Some(before), Some(after)) = (file["before"].as_str(), file["after"].as_str()) {
+                print_line_preview(before, after);
+            }
+        }
+    }
+    if let Some(not_evaluated) = value["not_evaluated"].as_array() {
+        let items: Vec<&str> = not_evaluated.iter().filter_map(Value::as_str).collect();
+        if !items.is_empty() {
+            output::line!("not evaluated: {}", items.join(", "));
+        }
+    }
+}
+
+/// Minimal line preview: show removed/added lines around the change without
+/// claiming to be a full patch.
+fn print_line_preview(before: &str, after: &str) {
+    let old: Vec<&str> = before.lines().collect();
+    let new: Vec<&str> = after.lines().collect();
+    let mut prefix = 0usize;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix + prefix < old.len()
+        && suffix + prefix < new.len()
+        && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_end = old.len() - suffix;
+    let new_end = new.len() - suffix;
+    for line in &old[prefix..old_end] {
+        output::line!("    - {line}");
+    }
+    for line in &new[prefix..new_end] {
+        output::line!("    + {line}");
+    }
+}
+
+async fn queue(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    command: &PrQueueCommand,
+) -> Result<(), AppError> {
+    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+    match command {
+        PrQueueCommand::List => {
+            let value = pulls.merge_queue_raw().await?;
+            if cli.json || cli.template.is_some() {
+                show_value(cli, &value);
+                return Ok(());
+            }
+            let entries = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            if entries.is_empty() {
+                output::line!("Merge queue is empty for {repo}.");
+                return Ok(());
+            }
+            let rows: Vec<Vec<String>> = entries
+                .iter()
+                .map(|entry| {
+                    vec![
+                        entry["position"].as_i64().unwrap_or(0).to_string(),
+                        format!("#{}", entry["pr_number"].as_i64().unwrap_or(0)),
+                        entry["status"].as_str().unwrap_or("?").to_string(),
+                        entry["strategy"].as_str().unwrap_or("?").to_string(),
+                        output::sanitize(entry["title"].as_str().unwrap_or("")),
+                    ]
+                })
+                .collect();
+            output::print_table(&["POS", "PR", "STATE", "STRATEGY", "TITLE"], &rows);
+            Ok(())
+        }
+        PrQueueCommand::Add {
+            target,
+            squash,
+            rebase,
+            merge: _,
+        } => {
+            let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
+            let strategy = if *squash {
+                MergeStrategy::Squash
+            } else if *rebase {
+                MergeStrategy::Rebase
+            } else {
+                MergeStrategy::Merge
+            };
+            let value = pulls.enqueue_merge_queue_raw(number, strategy).await?;
+            if cli.json || cli.template.is_some() {
+                show_value(cli, &value);
+                return Ok(());
+            }
+            output::line!(
+                "Added {repo}#{number} to the merge queue ({}).",
+                strategy.as_str()
+            );
+            if let Some(reason) = value["process"]["waiting_reason"].as_str() {
+                output::line!("waiting: {}", output::sanitize(reason));
+            }
+            if let Some(merged) = value["process"]["merged"].as_array() {
+                if !merged.is_empty() {
+                    output::line!("merge queue processed {} entry(ies).", merged.len());
+                }
+            }
+            Ok(())
+        }
+        PrQueueCommand::Remove { target } => {
+            let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
+            pulls.remove_from_merge_queue(number).await?;
+            let value = json!({"removed": true, "number": number});
+            if cli.json || cli.template.is_some() {
+                show_value(cli, &value);
+                return Ok(());
+            }
+            output::line!("Removed {repo}#{number} from the merge queue.");
+            Ok(())
+        }
     }
 }
 

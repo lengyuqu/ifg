@@ -262,6 +262,9 @@ fn report_error(error: &error::AppError, json: bool) {
 /// argument. Only full URLs matter here: `OWNER/NAME` does not name an
 /// instance, so it must keep using the ambient host.
 fn positional_target(command: &Command) -> Option<String> {
+    if let Some(url) = crate::cmd::pr::resolve::positional_url(command) {
+        return Some(url);
+    }
     let Command::Repo { command } = command else {
         return None;
     };
