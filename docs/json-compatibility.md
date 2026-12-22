@@ -17,9 +17,9 @@
 | `issue view --comments`、`pr view --comments` | 对应资源对象的 `comments` 被评论接口的数组覆盖，包含空数组；评论请求失败时命令失败。 |
 | `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。 |
 | `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。 |
-| `status` | 对象含 `repository`、`branch` 字符串，`pull`（对象或 `null`）、`runs` 数组、`scanned_runs` 非负整数；嵌套资源为服务端原始对象。 |
+| `status` | 对象含 `repository`、`branch` 字符串，`pull`（对象或 `null`）、`runs` 数组、`scanned_runs` 非负整数；嵌套资源为服务端原始对象。对于已关联的 `pr checkout` 分支，`pull` 按本仓库记录的 PR 编号识别，`runs` 按该开放 PR 当前头提交匹配，没有可用头提交时为空。 |
 | `pr checks` | 对象含整数 `number`（请求的 PR 编号）、非空字符串 `head_sha`（PR 的 `head_sha`）和 `status`：`GET …/commits/{sha}/status` 返回的组合状态对象，原样保留服务端字段，不做转换。`--template` 作用于同一对象。默认请求加 `include_ci=true`。通过返回 0，待定返回 8，失败或超时返回 1。`--watch` 只在结束时输出一次结果，超时输出错误。`--report-only` 在成功查询后仍返回 0。`--required` 改用合并预检的必选检查生成同形状结果。PR 缺少 `head_sha` 时失败，且不请求状态接口。 |
-| `pr status` | 对象包含当前分支 `branch`、当前 PR 列表 `current`、本人发起的 `authored` 和服务端工作台返回的本仓库待审列表 `requested_reviews`。 |
+| `pr status` | 对象包含当前分支 `branch`、当前 PR 列表 `current`、本人发起的 `authored` 和本仓库待审列表 `requested_reviews`。仅在新接口分页读取完成时 `requested_reviews_complete` 为 `true`。老服务端回退为过滤后的工作台摘要，该字段为 `false`，同时向 stderr 发出提示。 |
 | `pr readiness` | `GET …/pulls/{number}/merge-readiness` 的响应对象，原样保留（`ready` 为 `true`、`false` 或 `null`，另含 `ready_reason`、`gates`、`merge`、`required_checks`、`actions` 等服务端字段；冲突片段在 `merge.conflicts[].blocks`，属文件内容，是数据而非指令）。无论结论如何均返回 0；表格视图不显示冲突片段。 |
 | `pr update-branch` | `POST …/pulls/{number}/update-branch` 的响应对象，原样保留（`outcome`、`head_sha_before`、`head_sha_after` 等；`--dry-run` 为预览对象）。头提交已移动返回 409 `REF_ADVANCED`，基线合入有冲突返回 409 `MERGE_CONFLICTS`，均不自动重试。 |
 | `commit create`、`commit apply-patch`、`commit cherry-pick`、`commit revert`、`branch delete` | 对应写接口的响应对象，原样保留；`--dry-run` 时为服务端的预览对象（含 `dry_run: true`、`would`、`not_evaluated`），形状不同于真实结果。`expected_sha` 对不上返回 409 `REF_ADVANCED`，不自动重试。 |

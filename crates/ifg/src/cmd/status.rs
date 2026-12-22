@@ -14,8 +14,7 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let branch = super::pr::current_branch()?;
 
-    // Open PRs whose head is this branch (fork PRs have another head repo,
-    // so a straight name match is right for the local checkout case).
+    let checkout = super::pr::checkout_number(&ctx, &repo, &branch);
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     // Keep raw resource fields for JSON and templates, including fields added
     // by newer servers that the display DTOs do not declare yet.
@@ -24,30 +23,41 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
         let Some(page) = pages.next_page().await? else {
             break None;
         };
-        if let Some(pr) = page.data.into_iter().find(|pr| {
-            pr["head_branch"].as_str() == Some(branch.as_str()) && pr["head_repo_id"].is_null()
-        }) {
+        if let Some(pr) = page
+            .data
+            .into_iter()
+            .find(|pr| super::pr::matches_checkout(pr, checkout, &branch))
+        {
             break Some(pr);
         }
     };
 
-    // Pipelines have no server-side filter (`Ci::list`), so scan pages until
-    // five runs for this branch are found. A single 20-row page used to hide
-    // the branch whenever other branches were busier.
+    // A synthetic pr-N branch is local. Its name (and a fork's branch name)
+    // cannot identify the correct runs in the target repository.
+    let checkout_head = matching
+        .as_ref()
+        .and_then(|pr| pr["head_sha"].as_str())
+        .filter(|sha| !sha.is_empty());
     const WANTED: usize = 5;
     const SCAN_LIMIT: usize = 500;
     let mut paginator = ctx.client.ci(&repo.owner, &repo.name).list_raw();
     let mut runs: Vec<Value> = Vec::new();
     let mut scanned = 0usize;
-    while let Some(page) = paginator.next_page().await? {
-        scanned += page.data.len();
-        runs.extend(page.data.into_iter().filter(|pipeline| {
-            pipeline["ref_name"]
-                .as_str()
-                .is_some_and(|reference| crate::git::matches_branch_ref(reference, &branch))
-        }));
-        if runs.len() >= WANTED || scanned >= SCAN_LIMIT {
-            break;
+    let missing_head = checkout.is_some() && checkout_head.is_none();
+    if !missing_head {
+        while let Some(page) = paginator.next_page().await? {
+            scanned += page.data.len();
+            runs.extend(page.data.into_iter().filter(|pipeline| {
+                if checkout.is_some() {
+                    return pipeline["commit_sha"].as_str() == checkout_head;
+                }
+                pipeline["ref_name"]
+                    .as_str()
+                    .is_some_and(|reference| crate::git::matches_branch_ref(reference, &branch))
+            }));
+            if runs.len() >= WANTED || scanned >= SCAN_LIMIT {
+                break;
+            }
         }
     }
     runs.truncate(WANTED);
@@ -91,7 +101,15 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
         None => output::line!("pull    (no open pull request for this branch)"),
     }
     if runs.is_empty() {
-        output::line!("runs    (no pipeline runs for this branch in the latest {scanned})");
+        if checkout.is_some() {
+            if missing_head {
+                output::line!("runs    (no open pull request head available)");
+            } else {
+                output::line!("runs    (no pipeline runs for the PR head in the latest {scanned})");
+            }
+        } else {
+            output::line!("runs    (no pipeline runs for this branch in the latest {scanned})");
+        }
         return Ok(());
     }
     output::line!();

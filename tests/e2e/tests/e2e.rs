@@ -1255,6 +1255,22 @@ async fn fork_chain(
         std::fs::read_to_string(upstream_clone.join("fork.txt")).expect("fork file after checkout");
     assert_eq!(content, "from the fork");
 
+    // PR status and top-level status must recognize a synthetic fork checkout.
+    harness.run_in(
+        &upstream_clone,
+        &["pr", "reviewers", "add", "1", &harness.user],
+    );
+    let status: Value =
+        serde_json::from_str(&harness.run_in(&upstream_clone, &["status", "--json"])).unwrap();
+    assert_eq!(status["branch"], "pr-1");
+    assert_eq!(status["pull"]["number"], 1);
+    let prs: Value =
+        serde_json::from_str(&harness.run_in(&upstream_clone, &["pr", "status", "--json"]))
+            .unwrap();
+    assert_eq!(prs["current"][0]["number"], 1);
+    assert_eq!(prs["requested_reviews"][0]["number"], 1);
+    assert_eq!(prs["requested_reviews_complete"], true);
+
     // Second run: fast-forward / already up to date, not an error.
     let out = harness.run_in(&upstream_clone, &["pr", "checkout", "1"]);
     assert!(out.contains("updated"), "second checkout: {out}");
@@ -1267,6 +1283,10 @@ async fn fork_chain(
         assert!(git_refs(&target_url, &harness.pat, pull_ref).starts_with(head_sha));
         // The server refuses deletion while an open PR uses the source branch.
         harness.run_ok(&["-R", upstream_arg, "pr", "close", "1"]);
+        let closed: Value =
+            serde_json::from_str(&harness.run_in(&upstream_clone, &["status", "--json"])).unwrap();
+        assert!(closed["pull"].is_null());
+        assert_eq!(closed["runs"], serde_json::json!([]));
         forker.raw(Method::DELETE,
             &format!("repos/{fork_user}/{upstream_name}/branches/fork-feature?expected_sha={head_sha}"),
             None).await.expect("newer server deletes a closed PR's source branch");
