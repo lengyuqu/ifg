@@ -312,7 +312,7 @@ async fn issue_collaboration_attachments_and_label_clone() {
         .iter()
         .find(|label| label["name"] == "bug")
         .unwrap();
-    assert_eq!(bug["color"], "ff0000");
+    assert_eq!(bug["color"], "#ff0000");
 
     // delete-last
     let deleted = h.json(&[
