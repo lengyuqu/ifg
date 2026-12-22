@@ -2,7 +2,6 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use assert_cmd::Command;
 use serde_json::{json, Value};
@@ -639,6 +638,7 @@ async fn events_watch_rejects_non_jsonl_structured_modes() {
 #[tokio::test]
 async fn events_watch_stops_cleanly_on_sigint() {
     use std::io::{BufRead, BufReader};
+    use std::time::Duration;
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     Mock::given(method("GET"))
