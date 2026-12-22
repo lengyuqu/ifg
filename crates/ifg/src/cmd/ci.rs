@@ -167,7 +167,7 @@ async fn runs(
             }
         }
     }
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(&filtered, template),
             None => output::print_json(&Value::Array(filtered)),
@@ -221,7 +221,7 @@ async fn view(
     id: i64,
 ) -> Result<(), AppError> {
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ci.get_raw(id).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -682,7 +682,7 @@ async fn act(
         "retry" => ci.retry(id).await?,
         _ => unreachable!("action routing is exhaustive"),
     };
-    if !cli.json && cli.template.is_none() {
+    if !cli.structured() {
         output::line!("{action} requested for pipeline {id}.");
     }
     super::show(cli, &value);
@@ -702,7 +702,7 @@ async fn approve(
         .find_job(job)
         .ok_or_else(|| AppError::Usage(format!("no job '{job}' in pipeline {id}")))?;
     let value = ci.approve_job(id, selected.id).await?;
-    if !cli.json && cli.template.is_none() {
+    if !cli.structured() {
         output::line!("Approved job {} in pipeline {id}.", selected.name);
     }
     super::show(cli, &value);
@@ -716,7 +716,7 @@ async fn artifacts(
     pipeline_id: i64,
 ) -> Result<(), AppError> {
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ci
             .artifacts_raw(pipeline_id)
             .await
@@ -911,7 +911,7 @@ async fn download_artifact(
         }
     })?;
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = serde_json::json!({
             "id": artifact.id,
             "job_id": artifact.job_id,
@@ -974,7 +974,7 @@ async fn delete_artifact(
     ci.delete_artifact_raw(artifact.id)
         .await
         .map_err(|error| map_ci_not_found(error, "`ifg ci artifact delete`", "artifact"))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(
             cli,
             &serde_json::json!({

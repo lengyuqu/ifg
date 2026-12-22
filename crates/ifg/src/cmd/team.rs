@@ -23,7 +23,7 @@ pub(crate) async fn run(client: &Client, command: &TeamCommand, cli: &Cli) -> Re
         }
         TeamCommand::View { team } => {
             let value: Value = client.send(Method::GET, &team_path(team)?, None).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &value);
             } else {
                 let rows = ["id", "name", "permission", "description"]
@@ -49,7 +49,7 @@ pub(crate) async fn run(client: &Client, command: &TeamCommand, cli: &Cli) -> Re
             let value: Value = client
                 .send(Method::POST, &teams_path(org)?, Some(&body))
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &value);
             } else {
                 output::line!(
@@ -71,7 +71,7 @@ pub(crate) async fn run(client: &Client, command: &TeamCommand, cli: &Cli) -> Re
                 return Ok(());
             }
             client.raw(Method::DELETE, &team_path(team)?, None).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &json!({"team_id": team.id, "deleted": true}));
             } else {
                 output::line!("Deleted team {}.", team.id);
@@ -101,7 +101,7 @@ pub(crate) async fn run(client: &Client, command: &TeamCommand, cli: &Cli) -> Re
                 body["role"] = json!(role);
             }
             let value: Value = client.send(Method::POST, &path, Some(&body)).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &value);
             } else {
                 output::line!("Added {} to team {}.", output::sanitize(username), team.id);
@@ -127,7 +127,7 @@ pub(crate) async fn run(client: &Client, command: &TeamCommand, cli: &Cli) -> Re
             client
                 .raw(Method::DELETE, &format!("{path}/{}", user.id), None)
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(
                     cli,
                     &json!({"team_id": team.id, "user_id": user.id, "removed": true}),
@@ -204,7 +204,7 @@ fn cell(value: &Value, key: &str) -> String {
 }
 
 fn show_rows(cli: &Cli, rows: Vec<Value>, headers: &[&str], keys: &[&str], empty: &str) {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, &Value::Array(rows));
     } else if rows.is_empty() {
         output::line!("{empty}");
@@ -221,7 +221,7 @@ fn show_repos(cli: &Cli, value: &Value) -> Result<(), AppError> {
     let ids = value["repo_ids"]
         .as_array()
         .ok_or_else(|| AppError::Other("server did not return a team repository list".into()))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, value);
     } else if ids.is_empty() {
         output::line!("All repositories in the organization.");

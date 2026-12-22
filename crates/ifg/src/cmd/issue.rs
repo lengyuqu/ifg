@@ -16,8 +16,19 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    if let IssueCommand::Status { org } = command {
+        return crate::cmd::dashboard::run_sections(
+            &ctx,
+            cli,
+            crate::cmd::dashboard::ISSUE_SECTIONS,
+            org.clone(),
+            true,
+        )
+        .await;
+    }
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
+        IssueCommand::Status { .. } => unreachable!("handled before repository resolution"),
         IssueCommand::List {
             state,
             label,
@@ -215,7 +226,7 @@ async fn list(
     let milestone = resolve_milestone_filter(ctx, repo, &milestone).await?;
     let filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items: Vec<Value> = ctx
             .client
             .issues(&repo.owner, &repo.name)
@@ -269,7 +280,7 @@ async fn view(
     comments: bool,
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let mut value = issues.get_raw(number).await?;
         // `--comments` used to be honoured only by the table renderer: the
         // machine modes returned before fetching them.
@@ -375,7 +386,7 @@ async fn create(
         assignees: None,
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.create_raw(&options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -396,7 +407,7 @@ async fn comment(
     body: &str,
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.add_comment_raw(number, body).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -421,7 +432,7 @@ async fn set_state(
         ..Default::default()
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.update_raw(number, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -501,7 +512,7 @@ async fn edit(
         milestone_id,
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.update_raw(number, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -551,7 +562,7 @@ async fn flag(
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     let operation = format!("issue {}", action.endpoint());
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = match action {
             FlagAction::Pin => issues.pin_raw(number).await,
             FlagAction::Unpin => issues.unpin_raw(number).await,
@@ -614,7 +625,7 @@ async fn transfer(
         repo_name: repo_name.clone(),
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues
             .transfer_raw(number, &options)
             .await
@@ -649,7 +660,7 @@ async fn develop(
     }
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if list {
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             let value = issues
                 .develop_list_raw(number)
                 .await
@@ -675,7 +686,7 @@ async fn develop(
         .develop(number, &options)
         .await
         .map_err(|error| endpoint_error("issue develop", error))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         print_value(cli, &value);
         return Ok(());
     }

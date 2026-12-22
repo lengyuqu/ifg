@@ -2,14 +2,22 @@
 .el .ds Aq '
 .TH ifg-status 1  "ifg-status 0.11.0"
 .SH NAME
-ifg\-status \- Show the current branch\*(Aqs pull request and recent pipeline runs
+ifg\-status \- Show the current branch\*(Aqs pull request and recent pipeline runs, or cross\-repository work with \-\-all / \-\-org
 .SH SYNOPSIS
-\fBifg status\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
+\fBifg status\fR [\fB\-\-all\fR] [\fB\-\-org\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
 .SH DESCRIPTION
-Show the current branch\*(Aqs pull request and recent pipeline runs
+Show the current branch\*(Aqs pull request and recent pipeline runs, or cross\-repository work with \-\-all / \-\-org
 .PP
-A one\-screen answer to "where am I": the repository, the branch, the open PR whose head is this branch, and the last few pipeline runs for it. Must be run inside a git checkout.
+Without flags this is the one\-screen "where am I" answer for the checkout: the repository, branch, the open PR whose head is this branch and the last few pipeline runs for it.
+.PP
+With \-\-all (or \-\-org NAME) it works without a git checkout and summarizes, per repository and organization, issues assigned to you, review requests, open PRs you authored, failed/pending CI runs and unread notifications. Sections that are empty, forbidden or unavailable are reported distinctly; partial results set complete=false.
 .SH OPTIONS
+.TP
+\fB\-\-all\fR
+Aggregate across every repository you can read (no checkout needed)
+.TP
+\fB\-\-org\fR \fI<ORG>\fR
+Restrict the cross\-repository view to one owner or organization (implies \-\-all)
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)

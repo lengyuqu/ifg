@@ -120,7 +120,7 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
 }
 
 fn validate_combinations(args: &ApiArgs, cli: &Cli, method: &Method) -> Result<(), AppError> {
-    if args.jq.is_some() && cli.template.is_some() {
+    if cli.jq.is_some() && cli.template.is_some() {
         return Err(AppError::Usage(
             "--jq and --template are mutually exclusive".into(),
         ));
@@ -131,28 +131,21 @@ fn validate_combinations(args: &ApiArgs, cli: &Cli, method: &Method) -> Result<(
     if args.paginate && method != Method::GET {
         return Err(AppError::Usage("--paginate requires GET".into()));
     }
-    if args.jq.is_some() && method != Method::GET {
+    if cli.jq.is_some() && method != Method::GET {
         return Err(AppError::Usage("--jq requires GET".into()));
     }
-    if args.slurp && (args.jq.is_some() || cli.template.is_some()) {
+    if args.slurp && (cli.jq.is_some() || cli.template.is_some()) {
         return Err(AppError::Usage(
             "--slurp cannot be combined with --jq or --template".into(),
         ));
     }
-    if args.silent && (args.jq.is_some() || cli.template.is_some()) {
+    if args.silent && (cli.jq.is_some() || cli.template.is_some()) {
         return Err(AppError::Usage(
             "--silent cannot be combined with --jq or --template".into(),
         ));
     }
     let cache_active = args.cache.is_some() && !args.no_cache;
-    if args.include
-        && (cli.json
-            || cli.template.is_some()
-            || args.jq.is_some()
-            || args.paginate
-            || args.slurp
-            || cache_active)
-    {
+    if args.include && (cli.structured() || args.paginate || args.slurp || cache_active) {
         return Err(AppError::Usage(
             "--include cannot be combined with --json, --template, --jq, --paginate, --slurp or --cache"
                 .into(),
@@ -299,37 +292,6 @@ fn read_json_body(file: &str) -> Result<Value, AppError> {
         .map_err(|e| AppError::Other(format!("invalid JSON in {file}: {e}")))
 }
 
-fn filter_jq(expression: &str, raw: bool, bytes: &[u8]) -> Result<(), AppError> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    serde_json::from_slice::<Value>(bytes)
-        .map_err(|_| AppError::Other("--jq requires a JSON response".into()))?;
-    let mut command = Command::new("jq");
-    command.arg("-M");
-    if raw {
-        command.arg("-r");
-    }
-    let mut child = command
-        .arg("--")
-        .arg(expression)
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            AppError::Other(format!(
-                "could not start jq (install jq and add it to PATH): {e}"
-            ))
-        })?;
-    let write_result = child.stdin.take().expect("piped stdin").write_all(bytes);
-    let status = child
-        .wait()
-        .map_err(|e| AppError::Other(format!("could not wait for jq: {e}")))?;
-    if !status.success() {
-        return Err(AppError::Other(format!("jq failed ({status})")));
-    }
-    write_result.map_err(|e| AppError::Other(format!("could not send JSON to jq: {e}")))?;
-    Ok(())
-}
-
 fn map_pagination_error(error: ApiPaginationError) -> AppError {
     match error {
         ApiPaginationError::Client(error) => AppError::Client(error),
@@ -346,10 +308,10 @@ fn render_paginated(args: &ApiArgs, cli: &Cli, pagination: ApiPagination) -> Res
     } else {
         Value::Array(pagination.items)
     };
-    if let Some(expression) = &args.jq {
+    if let Some(expression) = &cli.jq {
         let bytes = serde_json::to_vec(&value)
             .map_err(|e| AppError::Other(format!("could not encode JSON: {e}")))?;
-        filter_jq(expression, args.jq_raw, &bytes)?;
+        output::run_jq(expression, args.jq_raw, &bytes)?;
     } else {
         super::show(cli, &value);
     }
@@ -406,9 +368,9 @@ fn append_status_headers(out: &mut Vec<u8>, response: &ApiResponse) {
 }
 
 fn output_body(args: &ApiArgs, cli: &Cli, bytes: &[u8]) -> Result<(), AppError> {
-    if let Some(expression) = &args.jq {
-        filter_jq(expression, args.jq_raw, bytes)?;
-    } else if cli.json || cli.template.is_some() {
+    if let Some(expression) = &cli.jq {
+        output::run_jq(expression, args.jq_raw, bytes)?;
+    } else if cli.structured() || cli.output_fields.is_some() || cli.jsonl {
         let value = if bytes.is_empty() {
             Value::Null
         } else {

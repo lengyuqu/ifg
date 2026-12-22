@@ -21,7 +21,7 @@ const MAX_SECRET_BYTES: usize = 65_536;
 pub async fn run(command: &SecretCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     match command {
         SecretCommand::List => {
             let secrets = ctx.client.secrets(&repo.owner, &repo.name);

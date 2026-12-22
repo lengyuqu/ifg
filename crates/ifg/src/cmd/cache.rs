@@ -15,7 +15,7 @@ use crate::output;
 pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     let caches = ctx.client.caches(&repo.owner, &repo.name);
     match command {
         CacheCommand::List { limit } => {

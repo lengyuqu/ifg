@@ -102,7 +102,7 @@ async fn list(
     enabled_filter: Option<bool>,
 ) -> Result<(), AppError> {
     let workflows = ctx.client.workflows(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = workflows
             .list_raw(git_ref)
             .await
@@ -211,7 +211,7 @@ async fn view(
     git_ref: Option<&str>,
 ) -> Result<(), AppError> {
     let workflow = resolve_selector(ctx, repo, selector, git_ref).await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ctx
             .client
             .workflows(&repo.owner, &repo.name)
@@ -380,7 +380,7 @@ async fn run_workflow(
         );
         return super::ci::wait_for_pipeline(ctx, cli, repo, id, timeout).await;
     }
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, &dispatched);
     } else {
         output::line!(
@@ -430,7 +430,7 @@ async fn set_enabled(
     if workflow.enabled == enabled {
         let word = if enabled { "enabled" } else { "disabled" };
         if if_changed {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(
                     cli,
                     &serde_json::json!({
@@ -468,7 +468,7 @@ async fn set_enabled(
         _ => AppError::Client(error),
     })?;
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(
             cli,
             &serde_json::json!({

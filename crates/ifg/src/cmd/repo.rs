@@ -31,7 +31,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             if *fork {
                 fork_sync(&ctx, cli, branch.as_deref()).await
             } else {
-                if cli.json || cli.template.is_some() {
+                if cli.structured() {
                     return Err(AppError::Usage(
                         "--json/--template need `repo sync --fork`; local sync prints plain status"
                             .into(),
@@ -99,7 +99,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             let updated = repos
                 .update_settings(&repo.owner, &repo.name, &body)
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &updated);
             } else {
                 output::line!("Updated repository settings for {repo}.");
@@ -183,7 +183,7 @@ async fn collaborators(
     let repos = ctx.client.repos();
     match command {
         RepoCollaboratorsCommand::List => {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = repos.collaborators_raw(&repo.owner, &repo.name).await?;
                 if let Some(template) = &cli.template {
                     let items = value
@@ -253,7 +253,7 @@ async fn collaborators(
             repos
                 .remove_collaborator(&repo.owner, &repo.name, user.id)
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_collaborator(
                     cli,
                     &serde_json::json!({"username":username,"user_id":user.id,"removed":true}),
@@ -330,7 +330,7 @@ async fn list(
     };
 
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items: Vec<Value> = ctx
             .client
             .repos()
@@ -394,7 +394,7 @@ async fn view(
     cli: &Cli,
     repo: &crate::context::RepoContext,
 ) -> Result<(), AppError> {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -473,7 +473,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         template_repo_id,
         ..Default::default()
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ctx.client.repos().create_raw(&options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -582,13 +582,13 @@ async fn fork(
                 output::sanitize(remote)
             )));
         }
-        if !cli.json && cli.template.is_none() {
+        if !cli.structured() {
             output::line!(
                 "Created fork {target} and added remote {}.",
                 output::sanitize(remote)
             );
         }
-    } else if !cli.json && cli.template.is_none() {
+    } else if !cli.structured() {
         match display_owner(ctx, None).await {
             Owner::Known(owner) => output::line!(
                 "Created fork {}/{}.",
@@ -600,7 +600,7 @@ async fn fork(
             }
         }
     }
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &value);
     }
     Ok(())
@@ -749,7 +749,7 @@ async fn rename(
         .rename(&repo.owner, &repo.name, new_name, &version)
         .await
         .map_err(|error| capability_hint(error, "repository rename"))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &updated);
         return Ok(());
     }
@@ -798,7 +798,7 @@ async fn set_archived(
             .await
             .map_err(|error| capability_hint(error, "repository unarchiving"))?
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &value);
     } else if archive {
         output::line!("Archived {repo}. It is read-only until unarchived.");
@@ -820,7 +820,7 @@ async fn template(
                 .available_templates_raw()
                 .await
                 .map_err(|error| capability_hint(error, "repository templates"))?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
                 return Ok(());
             }
@@ -851,7 +851,7 @@ async fn template(
                     .template_options_raw(kind)
                     .await
                     .map_err(|error| capability_hint(error, "repository template options"))?;
-                if cli.json || cli.template.is_some() {
+                if cli.structured() {
                     super::show(cli, &value);
                 } else {
                     let items = value["data"].as_array().cloned().unwrap_or_default();
@@ -879,7 +879,7 @@ async fn template(
                     map.insert(kind_name.to_string(), data);
                 }
                 let combined = Value::Object(map);
-                if cli.json || cli.template.is_some() {
+                if cli.structured() {
                     super::show(cli, &combined);
                 } else {
                     output::print_table(&["KIND", "KEY", "NAME", "DESCRIPTION"], &rows);
@@ -905,7 +905,7 @@ async fn template(
                 .set_template(&repo.owner, &repo.name, is_template)
                 .await
                 .map_err(|error| capability_hint(error, "repository template management"))?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
             } else if is_template {
                 output::line!("Template enabled for {repo}.");
@@ -943,7 +943,7 @@ async fn fork_sync(ctx: &CommandContext, cli: &Cli, branch: Option<&str>) -> Res
         .sync_fork(&repo.owner, &repo.name, branch)
         .await
         .map_err(|error| capability_hint(error, "server-side fork sync"))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &value);
         return Ok(());
     }

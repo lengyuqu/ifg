@@ -72,7 +72,7 @@ fn real_main() -> std::process::ExitCode {
         Ok(cli) => cli,
         Err(error) => return parse_failure(error.format(&mut Cli::command())),
     };
-    let json = cli.json;
+    let machine_error_json = cli.machine_error_json();
     input::set(input::resolve(
         cli.no_input,
         std::env::var(input::ENV_VAR).ok().as_deref(),
@@ -86,7 +86,7 @@ fn real_main() -> std::process::ExitCode {
     let mut code = runtime.block_on(run(cli, &matches));
     if let Err(error) = output::finish() {
         eprintln!("ifg: could not write stdout: {error}");
-        if json {
+        if machine_error_json {
             let error = error::AppError::Io(format!("could not write stdout: {error}"));
             eprintln!("{}", error.json_report());
         }
@@ -115,7 +115,14 @@ fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
         if text.starts_with('-') {
             if matches!(
                 text.as_str(),
-                "--host" | "-R" | "--repo" | "--template" | "-q" | "--idempotency-key"
+                "--host"
+                    | "-R"
+                    | "--repo"
+                    | "--template"
+                    | "-q"
+                    | "--fields"
+                    | "--jq"
+                    | "--idempotency-key"
             ) {
                 index += 2;
             } else {
@@ -222,10 +229,20 @@ fn parse_failure(error: clap::Error) -> std::process::ExitCode {
 /// yet, so this is a textual check; it only decides whether an extra line is
 /// printed, never which exit code is used.
 fn json_requested() -> bool {
-    std::env::args_os()
-        .skip(1)
-        .take_while(|arg| arg != "--")
-        .any(|arg| arg == "--json")
+    let args = std::env::args_os().skip(1);
+    for arg in args {
+        let text = arg.to_string_lossy();
+        if text == "--" {
+            break;
+        }
+        if matches!(text.as_ref(), "--json" | "--jsonl" | "--fields" | "--jq") {
+            return true;
+        }
+        if text.starts_with("--fields=") || text.starts_with("--jq=") {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `--json` is one of ifg's own flags, i.e. it appears before the
@@ -295,9 +312,11 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         };
     }
     if let Err(error) = cmd::validate_output(&cli, matches) {
-        report_error(&error, json);
+        report_error(&error, cli.machine_error_json());
         return error.exit_code();
     }
+    output::configure(&cli);
+    let machine_json = cli.machine_error_json();
     // An idempotency key is refused here, before any request, when the command
     // cannot use it.
     match cmd::validate_idempotency(&cli, matches) {
@@ -355,7 +374,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Board { command } => cmd::board::run(command, &cli).await,
         Command::Project { command } => cmd::board::run(command, &cli).await,
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
-        Command::Status => cmd::status::run(&cli).await,
+        Command::Status { .. } => cmd::status::run(&cli).await,
         Command::Search {
             command,
             query,
@@ -405,9 +424,16 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Schema { .. } => unreachable!("handled before dispatch"),
     };
     match result {
-        Ok(()) => 0,
+        Ok(()) => {
+            if let Some(error) = output::take_tool_error() {
+                report_error(&error, machine_json);
+                error.exit_code()
+            } else {
+                0
+            }
+        }
         Err(err) => {
-            report_error(&err, json);
+            report_error(&err, machine_json);
             err.exit_code()
         }
     }

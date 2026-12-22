@@ -11,7 +11,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
         OrgCommand::Team { command } => super::team::run(&ctx.client, command, cli).await,
         OrgCommand::List => {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = orgs.list_raw().await?;
                 match &cli.template {
                     Some(template) => output::print_template(
@@ -42,7 +42,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         OrgCommand::View { name } => {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = orgs.get_raw(name).await?;
                 match &cli.template {
                     Some(template) => {
@@ -101,7 +101,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
                 description: description.clone(),
                 visibility: private.then(|| "private".to_string()),
             };
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = orgs.create_raw(&options).await?;
                 match &cli.template {
                     Some(template) => {
@@ -116,7 +116,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         OrgCommand::Members { name } => {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = orgs.members_raw(name).await?;
                 match &cli.template {
                     Some(template) => output::print_template(
@@ -160,7 +160,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
             }
             let user = ctx.client.users().get(username).await?;
             let value = orgs.add_member(name, user.id, role.as_deref()).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
                 return Ok(());
             }
@@ -177,7 +177,7 @@ pub async fn run(command: &OrgCommand, cli: &Cli) -> Result<(), AppError> {
         OrgCommand::RemoveMember { name, username } => {
             let user = ctx.client.users().get(username).await?;
             let value = orgs.remove_member(name, user.id).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
                 return Ok(());
             }

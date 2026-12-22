@@ -40,7 +40,7 @@ pub async fn run(command: &LabelCommand, cli: &Cli) -> Result<(), AppError> {
 
 async fn list(ctx: &super::CommandContext, cli: &Cli, repo: &RepoContext) -> Result<(), AppError> {
     let labels = ctx.client.labels(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items = labels.list_raw().collect().await?;
         match &cli.template {
             Some(template) => output::print_template(&items, template),
@@ -83,7 +83,7 @@ async fn create(
         description,
     };
     let labels = ctx.client.labels(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = labels.create_raw(&options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -116,7 +116,7 @@ async fn edit(
         color: color.or(existing.color.clone()),
         description: description.or(existing.description.clone()),
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = labels.update_raw(existing.id, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),

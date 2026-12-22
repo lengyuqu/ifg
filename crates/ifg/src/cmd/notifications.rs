@@ -23,7 +23,7 @@ pub async fn run(command: &Option<NotificationsCommand>, cli: &Cli) -> Result<()
             // The endpoint is paginated; asking for 150 used to return the
             // first page of 100 only. `print_template` also used to treat the
             // envelope as an array and print nothing.
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let items: Vec<Value> = notifications
                     .list_raw(unread)
                     .limit(limit)
@@ -67,7 +67,7 @@ pub async fn run(command: &Option<NotificationsCommand>, cli: &Cli) -> Result<()
         Some(NotificationsCommand::Read { id, all }) => {
             if *all {
                 let value = notifications.mark_all_read().await?;
-                if cli.json || cli.template.is_some() {
+                if cli.structured() {
                     super::show(cli, &value);
                 } else {
                     output::line!("Marked every notification as read.");
@@ -78,7 +78,7 @@ pub async fn run(command: &Option<NotificationsCommand>, cli: &Cli) -> Result<()
                 return Err(AppError::Usage("pass a notification id or --all".into()));
             };
             let value = notifications.mark_read(*id).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
             } else {
                 output::line!("Marked notification {id} as read.");
@@ -87,7 +87,7 @@ pub async fn run(command: &Option<NotificationsCommand>, cli: &Cli) -> Result<()
         }
         Some(NotificationsCommand::Delete { id }) => {
             let value = notifications.delete(*id).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &value);
             } else {
                 output::line!("Deleted notification {id}.");
@@ -99,7 +99,7 @@ pub async fn run(command: &Option<NotificationsCommand>, cli: &Cli) -> Result<()
         }
         Some(NotificationsCommand::Count) => {
             let count = notifications.unread_count().await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 super::show(cli, &serde_json::json!({"unread_count":count}));
             } else {
                 output::line!("{count}");
@@ -118,7 +118,7 @@ async fn prefs(
     command: &PrefsCommand,
     cli: &Cli,
 ) -> Result<(), AppError> {
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     match command {
         PrefsCommand::List => {
             let value = notifications.preferences_raw().await?;
