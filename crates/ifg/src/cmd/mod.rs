@@ -7,6 +7,7 @@ pub mod api;
 pub mod api_cache;
 pub mod api_ext;
 pub mod api_fields;
+pub mod attachment;
 pub mod auth;
 pub mod board;
 pub mod branch;
@@ -136,6 +137,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "issue unlock",
     "issue transfer",
     "issue develop",
+    "issue attachment",
     "pr list",
     "pr status",
     "config list",
@@ -155,6 +157,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr checks",
     "pr readiness",
     "pr update-branch",
+    "pr attachment",
     "commit",
     "branch",
     "tag",
@@ -185,6 +188,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "label list",
     "label create",
     "label edit",
+    "label clone",
     "milestone list",
     "milestone create",
     "milestone edit",
@@ -227,6 +231,7 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue lock",
     "issue unlock",
     "issue develop",
+    "issue attachment upload",
     "pr create",
     "pr edit",
     "pr close",
@@ -237,6 +242,7 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "pr update-branch",
     "pr reviewers add",
     "pr reviewers remove",
+    "pr attachment upload",
     "label create",
     "label edit",
     "label delete",
@@ -302,6 +308,17 @@ pub(crate) fn validate_idempotency(
         return Err(AppError::Usage(
             "merge with --delete-branch performs two writes; omit the idempotency key".into(),
         ));
+    }
+    if let crate::cli::Command::Issue {
+        command: crate::cli::IssueCommand::Edit { numbers, .. },
+    } = &cli.command
+    {
+        if numbers.len() > 1 {
+            return Err(AppError::Usage(
+                "editing multiple issues performs one write per issue; omit the idempotency key"
+                    .into(),
+            ));
+        }
     }
     if accepts_idempotency_key(&path) {
         return Ok(Some(key));

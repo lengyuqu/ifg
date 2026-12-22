@@ -153,6 +153,16 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::Checks { number, options } => {
             checks(&ctx, cli, &repo, infer(*number).await?, options).await
         }
+        PrCommand::Attachment { command } => {
+            crate::cmd::attachment::run(
+                &ctx,
+                cli,
+                &repo,
+                ifg_client::AttachmentTarget::PullRequest,
+                command,
+            )
+            .await
+        }
         PrCommand::Edit {
             number,
             title,

@@ -2087,23 +2087,52 @@ pub enum IssueCommand {
         body_file: Option<String>,
         #[arg(long)]
         label: Vec<String>,
+        /// Assign a user by username (repeatable; `@me` is your account)
+        #[arg(long)]
+        assignee: Vec<String>,
+        /// Attach a milestone by title (or numeric id)
+        #[arg(long)]
+        milestone: Option<String>,
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
     },
     /// Comment on an issue
+    ///
+    /// Without --edit-last/--delete-last, posts a new comment from -b or
+    /// --body-file (`-` reads stdin). --edit-last replaces your latest comment
+    /// on this issue; --delete-last deletes it after confirmation (--yes skips).
     Comment {
         number: i64,
         #[arg(short = 'b', long)]
-        body: String,
+        body: Option<String>,
+        /// Read the comment body from FILE (`-` for stdin)
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
+        /// Edit your latest comment on this issue
+        #[arg(long)]
+        edit_last: bool,
+        /// Delete your latest comment on this issue
+        #[arg(long)]
+        delete_last: bool,
+        /// Skip the delete confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Close an issue
     Close { number: i64 },
     /// Reopen an issue
     Reopen { number: i64 },
-    /// Edit an issue's title, body, labels, assignee or milestone
+    /// Edit one or more issues (title, body, labels, assignees, milestone)
+    ///
+    /// Label and assignee flags distinguish three states: absent (unchanged),
+    /// an explicit clear (--clear-labels / --clear-assignees / --remove-milestone)
+    /// and replacement or incremental changes. Conflicts between these flags
+    /// are rejected before any request. Each issue is version-guarded: a
+    /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
-        number: i64,
+        #[arg(required = true, value_name = "NUMBER")]
+        numbers: Vec<i64>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -2111,12 +2140,36 @@ pub enum IssueCommand {
         /// Replace the label set (repeatable)
         #[arg(long)]
         label: Vec<String>,
-        /// Assign a user by name
+        /// Add a label by name without touching other labels (repeatable)
+        #[arg(long)]
+        add_label: Vec<String>,
+        /// Remove a label by name if present (repeatable)
+        #[arg(long)]
+        remove_label: Vec<String>,
+        /// Remove every label from the issue
+        #[arg(long)]
+        clear_labels: bool,
+        /// Replace the single assignee by username (`@me` = yourself)
         #[arg(long)]
         assignee: Option<String>,
-        /// Attach a milestone by title
+        /// Add an assignee by username (repeatable; `@me` = yourself)
+        #[arg(long)]
+        add_assignee: Vec<String>,
+        /// Remove an assignee by username (repeatable; `@me` = yourself)
+        #[arg(long)]
+        remove_assignee: Vec<String>,
+        /// Remove every assignee from the issue
+        #[arg(long)]
+        clear_assignees: bool,
+        /// Set the milestone by title (or numeric id)
         #[arg(long)]
         milestone: Option<String>,
+        /// Clear the milestone
+        #[arg(long)]
+        remove_milestone: bool,
+        /// Print the planned per-issue changes without writing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Pin an issue to the top of the issue list
     Pin { number: i64 },
@@ -2156,6 +2209,40 @@ pub enum IssueCommand {
         /// List branches already linked to the issue instead of creating one
         #[arg(short = 'l', long)]
         list: bool,
+    },
+    /// Manage issue attachments (upload, list, view, download)
+    Attachment {
+        #[command(subcommand)]
+        command: AttachmentCommand,
+    },
+}
+
+/// Attachments on an issue or pull request.
+#[derive(Debug, Subcommand)]
+pub enum AttachmentCommand {
+    /// List attachments
+    List { number: i64 },
+    /// Upload a file (repeatable flags are not accepted; one file per call)
+    Upload {
+        number: i64,
+        #[arg(value_name = "FILE")]
+        file: String,
+        /// Override the attachment filename
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Show one attachment's metadata
+    View { number: i64, attachment_id: i64 },
+    /// Download an attachment to a file
+    Download {
+        number: i64,
+        attachment_id: i64,
+        /// Target file or directory (default: the attachment name in the cwd)
+        #[arg(short = 'o', long, value_name = "PATH")]
+        output: Option<String>,
+        /// Overwrite an existing output file
+        #[arg(long)]
+        clobber: bool,
     },
 }
 
@@ -2334,6 +2421,11 @@ pub enum PrCommand {
         number: Option<i64>,
         #[command(flatten)]
         options: CheckOptions,
+    },
+    /// Manage pull request attachments (upload, list, view, download)
+    Attachment {
+        #[command(subcommand)]
+        command: AttachmentCommand,
     },
 }
 
@@ -2874,6 +2966,21 @@ pub enum LabelCommand {
         name: String,
         #[arg(short = 'y', long)]
         yes: bool,
+    },
+    /// Clone labels from another repository into this one (`-R` target)
+    ///
+    /// The source is OWNER/REPO or REPO under the same owner. Labels with the
+    /// target name are skipped unless --overwrite updates their colour and
+    /// description to match the source. --dry-run previews without writing.
+    Clone {
+        /// Source repository: OWNER/REPO or REPO under the same owner
+        source: String,
+        /// Update existing target labels to match the source instead of skipping
+        #[arg(long)]
+        overwrite: bool,
+        /// Print the plan without writing anything
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

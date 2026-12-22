@@ -4,7 +4,7 @@ use ifg_client::{
     CreateIssueOptions, DevelopIssueOptions, IssueListFilter, TransferIssueOptions,
     UpdateIssueOptions,
 };
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 use super::bootstrap;
 use crate::cli::{Cli, IssueCommand};
@@ -56,43 +56,82 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             body,
             body_file,
             label,
+            assignee,
+            milestone,
             editor,
         } => {
             create(
                 &ctx,
                 cli,
                 &repo,
-                title.clone(),
-                body.clone(),
-                body_file.clone(),
-                label.clone(),
-                *editor,
+                CreateArgs {
+                    title: title.clone(),
+                    body: body.clone(),
+                    body_file: body_file.clone(),
+                    labels: label.clone(),
+                    assignees: assignee.clone(),
+                    milestone: milestone.clone(),
+                    editor: *editor,
+                },
             )
             .await
         }
-        IssueCommand::Comment { number, body } => comment(&ctx, cli, &repo, *number, body).await,
-        IssueCommand::Close { number } => set_state(&ctx, cli, &repo, *number, "closed").await,
-        IssueCommand::Reopen { number } => set_state(&ctx, cli, &repo, *number, "open").await,
-        IssueCommand::Edit {
+        IssueCommand::Comment {
             number,
-            title,
             body,
-            label,
-            assignee,
-            milestone,
+            body_file,
+            edit_last,
+            delete_last,
+            yes,
         } => {
-            edit(
+            comment(
                 &ctx,
                 cli,
                 &repo,
                 *number,
-                title.clone(),
                 body.clone(),
-                label,
-                assignee.clone(),
-                milestone.clone(),
+                body_file.clone(),
+                *edit_last,
+                *delete_last,
+                *yes,
             )
             .await
+        }
+        IssueCommand::Close { number } => set_state(&ctx, cli, &repo, *number, "closed").await,
+        IssueCommand::Reopen { number } => set_state(&ctx, cli, &repo, *number, "open").await,
+        IssueCommand::Edit {
+            numbers,
+            title,
+            body,
+            label,
+            add_label,
+            remove_label,
+            clear_labels,
+            assignee,
+            add_assignee,
+            remove_assignee,
+            clear_assignees,
+            milestone,
+            remove_milestone,
+            dry_run,
+        } => {
+            let spec = EditSpec {
+                numbers: numbers.clone(),
+                title: title.clone(),
+                body: body.clone(),
+                label: label.clone(),
+                add_label: add_label.clone(),
+                remove_label: remove_label.clone(),
+                clear_labels: *clear_labels,
+                assignee: assignee.clone(),
+                add_assignee: add_assignee.clone(),
+                remove_assignee: remove_assignee.clone(),
+                clear_assignees: *clear_assignees,
+                milestone: milestone.clone(),
+                remove_milestone: *remove_milestone,
+                dry_run: *dry_run,
+            };
+            edit(&ctx, cli, &repo, spec).await
         }
         IssueCommand::Pin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Pin).await,
         IssueCommand::Unpin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Unpin).await,
@@ -119,6 +158,16 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 base.clone(),
                 name.clone(),
                 *list_branches,
+            )
+            .await
+        }
+        IssueCommand::Attachment { command } => {
+            crate::cmd::attachment::run(
+                &ctx,
+                cli,
+                &repo,
+                ifg_client::AttachmentTarget::Issue,
+                command,
             )
             .await
         }
@@ -333,17 +382,105 @@ async fn view(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+struct CreateArgs {
+    title: Option<String>,
+    body: Option<String>,
+    body_file: Option<String>,
+    labels: Vec<String>,
+    assignees: Vec<String>,
+    milestone: Option<String>,
+    editor: bool,
+}
+
+/// Expand `@me` to the authenticated username. `me` is fetched at most once
+/// and only when the placeholder is actually used.
+async fn expand_me(
+    ctx: &super::CommandContext,
+    values: &[String],
+) -> Result<Vec<String>, AppError> {
+    let needs_me = values.iter().any(|value| value.trim() == "@me");
+    let me = if needs_me {
+        Some(ctx.client.users().me().await?.username)
+    } else {
+        None
+    };
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        let name = value.trim();
+        if name.is_empty() {
+            return Err(AppError::Usage("username cannot be empty".into()));
+        }
+        out.push(if name == "@me" {
+            me.clone().expect("me fetched")
+        } else {
+            name.to_string()
+        });
+    }
+    Ok(out)
+}
+
+/// Validate a username list: no empty names and no duplicates after `@me`
+/// expansion. This catches duplicate names before any network write.
+async fn resolve_unique_usernames(
+    ctx: &super::CommandContext,
+    values: &[String],
+) -> Result<Vec<String>, AppError> {
+    let names = expand_me(ctx, values).await?;
+    let mut seen = std::collections::BTreeSet::new();
+    for name in &names {
+        if !seen.insert(name.clone()) {
+            return Err(AppError::Usage(format!("duplicate assignee '{name}'")));
+        }
+    }
+    Ok(names)
+}
+
+/// Resolve a milestone by title (or numeric id) within `repo`. Removes the
+/// ambiguity of a cross-repository numeric id: only milestones listed for
+/// this repository are accepted.
+async fn resolve_milestone_id(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    raw: &str,
+) -> Result<i64, AppError> {
+    let title = raw.trim();
+    if title.is_empty() {
+        return Err(AppError::Usage("milestone title cannot be empty".into()));
+    }
+    let milestones = ctx
+        .client
+        .milestones(&repo.owner, &repo.name)
+        .list()
+        .collect()
+        .await?;
+    if let Some(found) = milestones.iter().find(|item| item.title == title) {
+        return Ok(found.id);
+    }
+    if let Ok(id) = title.parse::<i64>() {
+        if let Some(found) = milestones.iter().find(|item| item.id == id) {
+            return Ok(found.id);
+        }
+    }
+    Err(AppError::Usage(format!(
+        "no milestone '{title}' in {repo}; run `ifg milestone list -R {repo}`"
+    )))
+}
+
 async fn create(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    title: Option<String>,
-    body: Option<String>,
-    body_file: Option<String>,
-    label: Vec<String>,
-    editor: bool,
+    args: CreateArgs,
 ) -> Result<(), AppError> {
+    let CreateArgs {
+        title,
+        body,
+        body_file,
+        labels,
+        assignees,
+        milestone,
+        editor,
+    } = args;
     // `--editor` replaces -t/-b: the file is the single source of truth.
     let (title, body) = if editor {
         let (composed_title, composed_body) = super::compose_in_editor(
@@ -362,17 +499,27 @@ async fn create(
             ))
         }
         (Some(body), None) => Some(body),
-        (None, Some(file)) => Some(
-            std::fs::read_to_string(&file)
-                .map_err(|e| AppError::Other(format!("could not read {file}: {e}")))?,
-        ),
+        (None, Some(file)) => {
+            Some(super::strip_bom(&super::read_input(&file, "issue body")?).to_string())
+        }
         (None, None) => None,
+    };
+    // Validate duplicate assignee names locally before any network write.
+    let assignees = if assignees.is_empty() {
+        None
+    } else {
+        Some(resolve_unique_usernames(ctx, &assignees).await?)
+    };
+    let milestone_id = match milestone {
+        Some(raw) => Some(resolve_milestone_id(ctx, repo, &raw).await?),
+        None => None,
     };
     let options = CreateIssueOptions {
         title,
         body,
-        labels: (!label.is_empty()).then_some(label),
-        assignees: None,
+        labels: (!labels.is_empty()).then_some(labels),
+        assignees,
+        milestone_id,
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if cli.json || cli.template.is_some() {
@@ -388,23 +535,125 @@ async fn create(
     Ok(())
 }
 
+/// Locate the current user's latest comment on an issue by `author_id`.
+/// Comments from other users after it are never considered.
+async fn find_own_last_comment(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    number: i64,
+) -> Result<(i64, Value), AppError> {
+    let me = ctx.client.users().me().await?;
+    let comments = ctx
+        .client
+        .issues(&repo.owner, &repo.name)
+        .comments_raw(number)
+        .await?;
+    let list = comments
+        .as_array()
+        .ok_or_else(|| AppError::Other("server returned a non-array comment list".into()))?;
+    let own = list
+        .iter()
+        .rev()
+        .find(|comment| comment["author_id"].as_i64() == Some(me.id))
+        .ok_or_else(|| {
+            AppError::NotFound(format!("no comment by {} on {repo}#{number}", me.username))
+        })?;
+    let id = own["id"]
+        .as_i64()
+        .ok_or_else(|| AppError::Other("comment response lacks id".into()))?;
+    Ok((id, own.clone()))
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn comment(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
     number: i64,
-    body: &str,
+    body: Option<String>,
+    body_file: Option<String>,
+    edit_last: bool,
+    delete_last: bool,
+    yes: bool,
 ) -> Result<(), AppError> {
+    if edit_last && delete_last {
+        return Err(AppError::Usage(
+            "--edit-last and --delete-last are mutually exclusive".into(),
+        ));
+    }
+    if delete_last && (body.is_some() || body_file.is_some()) {
+        return Err(AppError::Usage(
+            "--delete-last does not take a comment body".into(),
+        ));
+    }
+    let body = match (body, body_file) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::Usage(
+                "-b and --body-file are mutually exclusive".into(),
+            ))
+        }
+        (Some(text), None) => Some(text),
+        (None, Some(file)) => {
+            Some(super::strip_bom(&super::read_input(&file, "comment body")?).to_string())
+        }
+        (None, None) => None,
+    };
+    if edit_last && body.is_none() {
+        return Err(AppError::Usage(
+            "--edit-last needs a new body via -b or --body-file".into(),
+        ));
+    }
+    if !edit_last && !delete_last && body.is_none() {
+        return Err(AppError::Usage(
+            "comment body required (-b BODY or --body-file FILE)".into(),
+        ));
+    }
+
     let issues = ctx.client.issues(&repo.owner, &repo.name);
+    if edit_last {
+        let (id, _) = find_own_last_comment(ctx, repo, number).await?;
+        let value = issues
+            .update_comment_raw(id, body.as_deref().unwrap_or_default())
+            .await?;
+        if cli.json || cli.template.is_some() {
+            match &cli.template {
+                Some(template) => output::print_template(std::slice::from_ref(&value), template),
+                None => output::print_json(&value),
+            }
+        } else {
+            output::line!("Updated comment {id} on {repo}#{number}.");
+        }
+        return Ok(());
+    }
+    if delete_last {
+        let (id, _) = find_own_last_comment(ctx, repo, number).await?;
+        if !yes && !super::confirm(&format!("Delete your comment {id} on {repo}#{number}?"))? {
+            output::line!("Aborted.");
+            return Ok(());
+        }
+        issues.delete_comment(id).await?;
+        if cli.json || cli.template.is_some() {
+            let value = json!({"deleted": true, "id": id});
+            match &cli.template {
+                Some(template) => output::print_template(std::slice::from_ref(&value), template),
+                None => output::print_json(&value),
+            }
+        } else {
+            output::line!("Deleted comment {id} on {repo}#{number}.");
+        }
+        return Ok(());
+    }
+
+    let body = body.expect("validated body");
     if cli.json || cli.template.is_some() {
-        let value = issues.add_comment_raw(number, body).await?;
+        let value = issues.add_comment_raw(number, &body).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
         }
         return Ok(());
     }
-    issues.add_comment(number, body).await?;
+    issues.add_comment(number, &body).await?;
     output::line!("Commented on {repo}#{number}.");
     Ok(())
 }
@@ -434,83 +683,421 @@ async fn set_state(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Everything parsed from an `issue edit` invocation before any request.
+struct EditSpec {
+    numbers: Vec<i64>,
+    title: Option<String>,
+    body: Option<String>,
+    label: Vec<String>,
+    add_label: Vec<String>,
+    remove_label: Vec<String>,
+    clear_labels: bool,
+    assignee: Option<String>,
+    add_assignee: Vec<String>,
+    remove_assignee: Vec<String>,
+    clear_assignees: bool,
+    milestone: Option<String>,
+    remove_milestone: bool,
+    dry_run: bool,
+}
+
+/// Resolved per-invocation values shared by every issue in a batch.
+struct ResolvedEditSpec {
+    numbers: Vec<i64>,
+    title: Option<String>,
+    body: Option<String>,
+    labels: Option<Vec<String>>,
+    add_labels: Option<Vec<String>>,
+    remove_labels: Option<Vec<String>>,
+    assignee_id: Option<Option<i64>>,
+    add_assignees: Option<Vec<String>>,
+    remove_assignees: Option<Vec<String>>,
+    milestone_id: Option<Option<i64>>,
+    milestone_label: Option<String>,
+    dry_run: bool,
+}
+
+fn duplicate_name(kind: &str, names: &[String]) -> Result<(), AppError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        if name.trim().is_empty() {
+            return Err(AppError::Usage(format!("{kind} name cannot be empty")));
+        }
+        if !seen.insert(name.trim().to_string()) {
+            return Err(AppError::Usage(format!(
+                "duplicate {kind} '{}'",
+                name.trim()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_intersection(kind: &str, add: &[String], remove: &[String]) -> Result<(), AppError> {
+    if let Some(common) = add.iter().find(|name| remove.contains(name)) {
+        return Err(AppError::Usage(format!(
+            "{kind} '{common}' cannot be both added and removed"
+        )));
+    }
+    Ok(())
+}
+
+async fn resolve_milestone_title(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    id: i64,
+) -> Result<Option<String>, AppError> {
+    let milestones = ctx
+        .client
+        .milestones(&repo.owner, &repo.name)
+        .list()
+        .collect()
+        .await?;
+    Ok(milestones
+        .into_iter()
+        .find(|milestone| milestone.id == id)
+        .map(|milestone| milestone.title))
+}
+
+fn preview_issue_changes(current: &Value, spec: &ResolvedEditSpec) -> Value {
+    let mut changes = Map::new();
+    if let Some(title) = &spec.title {
+        changes.insert("title".into(), json!(title));
+    }
+    if let Some(body) = &spec.body {
+        changes.insert("body".into(), json!(body));
+    }
+    if spec.labels.is_some() || spec.add_labels.is_some() || spec.remove_labels.is_some() {
+        let current_labels: Vec<String> = match &current["labels"] {
+            Value::String(raw) => serde_json::from_str(raw).unwrap_or_default(),
+            Value::Array(items) => items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut labels = current_labels;
+        if let Some(replace) = &spec.labels {
+            labels = replace.clone();
+        }
+        if let Some(add) = &spec.add_labels {
+            for name in add {
+                if !labels.contains(name) {
+                    labels.push(name.clone());
+                }
+            }
+        }
+        if let Some(remove) = &spec.remove_labels {
+            labels.retain(|existing| !remove.contains(existing));
+        }
+        changes.insert("labels".into(), json!(labels));
+    }
+    let assignee_touched = spec.assignee_id.is_some()
+        || spec.add_assignees.is_some()
+        || spec.remove_assignees.is_some();
+    if assignee_touched {
+        let current_assignees: Vec<String> = current["assignees"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut assignees = current_assignees;
+        if spec.assignee_id.is_some() {
+            assignees.clear();
+            if let Some(Some(id)) = spec.assignee_id {
+                assignees.push(format!("id:{id}"));
+            }
+        }
+        if let Some(add) = &spec.add_assignees {
+            for name in add {
+                if !assignees.contains(name) {
+                    assignees.push(name.clone());
+                }
+            }
+        }
+        if let Some(remove) = &spec.remove_assignees {
+            assignees.retain(|existing| !remove.contains(existing));
+        }
+        changes.insert("assignees".into(), json!(assignees));
+    }
+    if spec.milestone_id.is_some() {
+        match (&spec.milestone_id, &spec.milestone_label) {
+            (Some(Some(_)), Some(title)) => {
+                changes.insert("milestone".into(), json!(title));
+            }
+            (Some(None), _) => {
+                changes.insert("milestone".into(), Value::Null);
+            }
+            (Some(Some(id)), None) => {
+                changes.insert("milestone".into(), json!(id));
+            }
+            _ => {}
+        }
+    }
+    Value::Object(changes)
+}
+
+fn item_error(error: &AppError) -> Value {
+    let report = error.json_report();
+    report["error"].clone()
+}
+
 async fn edit(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    number: i64,
-    title: Option<String>,
-    body: Option<String>,
-    labels: &[String],
-    assignee: Option<String>,
-    milestone: Option<String>,
+    spec: EditSpec,
 ) -> Result<(), AppError> {
-    if title.is_none()
-        && body.is_none()
-        && labels.is_empty()
-        && assignee.is_none()
-        && milestone.is_none()
-    {
+    // ── Local validation: all conflicts fail before the first request ──
+    if spec.numbers.is_empty() {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, --body, --label, --assignee or --milestone".into(),
+            "at least one issue number is required".into(),
         ));
     }
-    // Names to ids where the server wants ids.
-    let assignee_id = match &assignee {
-        Some(username) => Some(
-            ctx.client
-                .users()
-                .get(username)
-                .await
-                .map_err(|e| AppError::Usage(format!("unknown assignee '{username}': {e}")))?
-                .id,
-        ),
-        None => None,
-    };
-    let milestone_id = match &milestone {
-        Some(title) => {
-            let found = ctx
-                .client
-                .milestones(&repo.owner, &repo.name)
-                .list()
-                .collect()
-                .await?
-                .into_iter()
-                .find(|milestone| milestone.title == *title);
-            Some(
-                found
-                    .ok_or_else(|| {
-                        AppError::Usage(format!("no milestone '{title}'; run `ifg milestone list`"))
-                    })?
-                    .id,
-            )
+    let mut seen_numbers = std::collections::BTreeSet::new();
+    for number in &spec.numbers {
+        if !seen_numbers.insert(*number) {
+            return Err(AppError::Usage(format!(
+                "issue #{number} is listed more than once"
+            )));
         }
-        None => None,
-    };
-    let options = UpdateIssueOptions {
-        title,
-        body,
-        state: None,
-        labels: if labels.is_empty() {
-            None
-        } else {
-            Some(labels.to_vec())
-        },
-        assignee_id,
-        milestone_id,
-    };
-    let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
-        let value = issues.update_raw(number, &options).await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
-        }
-        return Ok(());
     }
-    let issue = issues.update(number, &options).await?;
-    output::line!("Updated {repo}#{}.", issue.number);
+    if spec.label.iter().any(|l| l.trim().is_empty())
+        || spec.add_label.iter().any(|l| l.trim().is_empty())
+        || spec.remove_label.iter().any(|l| l.trim().is_empty())
+    {
+        return Err(AppError::Usage("label name cannot be empty".into()));
+    }
+    duplicate_name("label", &spec.label)?;
+    duplicate_name("label", &spec.add_label)?;
+    duplicate_name("label", &spec.remove_label)?;
+    if !spec.label.is_empty()
+        && (!spec.add_label.is_empty() || !spec.remove_label.is_empty() || spec.clear_labels)
+    {
+        return Err(AppError::Usage(
+            "--label replaces the label set and cannot be combined with --add-label,              --remove-label or --clear-labels"
+                .into(),
+        ));
+    }
+    if spec.clear_labels && (!spec.add_label.is_empty() || !spec.remove_label.is_empty()) {
+        return Err(AppError::Usage(
+            "--clear-labels cannot be combined with --add-label or --remove-label".into(),
+        ));
+    }
+    check_intersection("label", &spec.add_label, &spec.remove_label)?;
+
+    if spec.assignee.is_some()
+        && (!spec.add_assignee.is_empty()
+            || !spec.remove_assignee.is_empty()
+            || spec.clear_assignees)
+    {
+        return Err(AppError::Usage(
+            "--assignee replaces the assignee and cannot be combined with --add-assignee,              --remove-assignee or --clear-assignees"
+                .into(),
+        ));
+    }
+    if spec.clear_assignees && (!spec.add_assignee.is_empty() || !spec.remove_assignee.is_empty()) {
+        return Err(AppError::Usage(
+            "--clear-assignees cannot be combined with --add-assignee or --remove-assignee".into(),
+        ));
+    }
+    if spec.milestone.is_some() && spec.remove_milestone {
+        return Err(AppError::Usage(
+            "--milestone and --remove-milestone are mutually exclusive".into(),
+        ));
+    }
+    let no_body_change = spec.title.is_none()
+        && spec.body.is_none()
+        && spec.label.is_empty()
+        && spec.add_label.is_empty()
+        && spec.remove_label.is_empty()
+        && !spec.clear_labels
+        && spec.assignee.is_none()
+        && spec.add_assignee.is_empty()
+        && spec.remove_assignee.is_empty()
+        && !spec.clear_assignees
+        && spec.milestone.is_none()
+        && !spec.remove_milestone;
+    if no_body_change {
+        return Err(AppError::Usage(
+            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/             --clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees,              --milestone or --remove-milestone"
+                .into(),
+        ));
+    }
+
+    // Resolve @me and duplicates for assignee lists.
+    let add_assignees = if spec.add_assignee.is_empty() {
+        None
+    } else {
+        Some(resolve_unique_usernames(ctx, &spec.add_assignee).await?)
+    };
+    let remove_assignees = if spec.remove_assignee.is_empty() {
+        None
+    } else {
+        Some(resolve_unique_usernames(ctx, &spec.remove_assignee).await?)
+    };
+    if let (Some(add), Some(remove)) = (&add_assignees, &remove_assignees) {
+        check_intersection("assignee", add, remove)?;
+    }
+
+    let assignee_id = match &spec.assignee {
+        Some(raw) => {
+            let names = resolve_unique_usernames(ctx, std::slice::from_ref(raw)).await?;
+            let username = &names[0];
+            let user = ctx.client.users().get(username).await.map_err(|error| {
+                AppError::Usage(format!("unknown assignee '{username}': {error}"))
+            })?;
+            Some(Some(user.id))
+        }
+        None => None,
+    };
+
+    let milestone_id = match (&spec.milestone, spec.remove_milestone) {
+        (Some(raw), _) => Some(Some(resolve_milestone_id(ctx, repo, raw).await?)),
+        (None, true) => Some(None),
+        (None, false) => None,
+    };
+    let milestone_label = match (&spec.milestone, &milestone_id) {
+        (Some(_), Some(Some(id))) => resolve_milestone_title(ctx, repo, *id).await?,
+        _ => None,
+    };
+
+    let resolved = ResolvedEditSpec {
+        numbers: spec.numbers.clone(),
+        title: spec.title.clone(),
+        body: spec.body.clone(),
+        labels: if !spec.label.is_empty() {
+            Some(spec.label.clone())
+        } else if spec.clear_labels {
+            Some(Vec::new())
+        } else {
+            None
+        },
+        add_labels: (!spec.add_label.is_empty()).then(|| spec.add_label.clone()),
+        remove_labels: (!spec.remove_label.is_empty()).then(|| spec.remove_label.clone()),
+        assignee_id,
+        add_assignees,
+        remove_assignees,
+        milestone_id,
+        milestone_label,
+        dry_run: spec.dry_run,
+    };
+
+    let single_live = resolved.numbers.len() == 1 && !resolved.dry_run;
+    let issues = ctx.client.issues(&repo.owner, &repo.name);
+    let mut items: Vec<Value> = Vec::new();
+    let mut human_lines: Vec<String> = Vec::new();
+    let mut failures: Vec<(i64, AppError)> = Vec::new();
+
+    for number in resolved.numbers.clone() {
+        let current = match issues.get_raw(number).await {
+            Ok(value) => value,
+            Err(error) => {
+                let error = AppError::Client(error);
+                if single_live {
+                    return Err(error);
+                }
+                human_lines.push(format!("{repo}#{number}: failed: {error}"));
+                let item = json!({
+                    "number": number,
+                    "ok": false,
+                    "error": item_error(&error),
+                });
+                items.push(item);
+                failures.push((number, error));
+                continue;
+            }
+        };
+
+        if resolved.dry_run {
+            let changes = preview_issue_changes(&current, &resolved);
+            items.push(json!({
+                "number": number,
+                "ok": true,
+                "dry_run": true,
+                "changes": changes,
+            }));
+            human_lines.push(format!(
+                "Would update {repo}#{number}: {}",
+                serde_json::to_string(&changes).unwrap_or_else(|_| "{}".into())
+            ));
+            continue;
+        }
+
+        let expected_updated_at = current["updated_at"].as_str().map(str::to_string);
+        let options = UpdateIssueOptions {
+            title: resolved.title.clone(),
+            body: resolved.body.clone(),
+            state: None,
+            labels: resolved.labels.clone(),
+            add_labels: resolved.add_labels.clone(),
+            remove_labels: resolved.remove_labels.clone(),
+            assignees: None,
+            add_assignees: resolved.add_assignees.clone(),
+            remove_assignees: resolved.remove_assignees.clone(),
+            assignee_id: resolved.assignee_id,
+            milestone_id: resolved.milestone_id,
+            expected_updated_at,
+        };
+        match issues.update_raw(number, &options).await {
+            Ok(value) => {
+                if single_live {
+                    if cli.json || cli.template.is_some() {
+                        match &cli.template {
+                            Some(template) => {
+                                output::print_template(std::slice::from_ref(&value), template)
+                            }
+                            None => output::print_json(&value),
+                        }
+                        return Ok(());
+                    }
+                    output::line!("Updated {repo}#{number}.");
+                    return Ok(());
+                }
+                human_lines.push(format!("Updated {repo}#{number}."));
+                items.push(json!({
+                    "number": number,
+                    "ok": true,
+                    "issue": value,
+                }));
+            }
+            Err(error) => {
+                let error = AppError::Client(error);
+                if single_live {
+                    return Err(error);
+                }
+                human_lines.push(format!("{repo}#{number}: failed: {error}"));
+                items.push(json!({
+                    "number": number,
+                    "ok": false,
+                    "error": item_error(&error),
+                }));
+                failures.push((number, error));
+            }
+        }
+    }
+
+    if cli.json || cli.template.is_some() {
+        match &cli.template {
+            Some(template) => output::print_template(&items, template),
+            None => output::print_json(&Value::Array(items)),
+        }
+    } else {
+        for line in &human_lines {
+            output::line!("{line}");
+        }
+    }
+    if !failures.is_empty() {
+        let total = resolved.numbers.len();
+        return Err(AppError::Other(format!(
+            "{} of {total} issue(s) failed",
+            failures.len()
+        )));
+    }
     Ok(())
 }
 

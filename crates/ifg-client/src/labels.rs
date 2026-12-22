@@ -34,6 +34,18 @@ pub struct LabelOptions {
     pub description: Option<String>,
 }
 
+/// `PATCH …/labels/{id}` body with tri-state description: absent leaves it
+/// alone, `Some(None)` clears it (JSON null), `Some(Some(text))` replaces it.
+#[derive(Debug, Default, Serialize)]
+pub struct LabelPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Option<String>>,
+}
+
 /// Accessor for label endpoints of one repository.
 pub struct Labels<'a> {
     client: &'a Client,
@@ -98,6 +110,28 @@ impl Labels<'_> {
 
     /// Raw JSON twin of [`Labels::update`].
     pub async fn update_raw(&self, id: i64, options: &LabelOptions) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &self.label_path(id),
+                Some(&to_body(options)?),
+            )
+            .await
+    }
+
+    /// `PATCH …/labels/{id}` with optional field clearing.
+    pub async fn update_patch(&self, id: i64, options: &LabelPatch) -> Result<Label, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &self.label_path(id),
+                Some(&to_body(options)?),
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Labels::update_patch`].
+    pub async fn update_patch_raw(&self, id: i64, options: &LabelPatch) -> Result<Value, Error> {
         self.client
             .send(
                 crate::Method::PATCH,

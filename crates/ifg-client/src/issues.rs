@@ -114,10 +114,12 @@ pub struct CreateIssueOptions {
     pub labels: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignees: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<i64>,
 }
 
 /// `PATCH …/issues/{number}` request body — close, reopen and edit.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Clone)]
 pub struct UpdateIssueOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -126,15 +128,33 @@ pub struct UpdateIssueOptions {
     /// `open` / `closed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
-    /// Replace the label set.
+    /// Replace the label set. An empty array clears all labels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
-    /// Assign a user by id (the CLI resolves names).
+    /// Incrementally add labels by name.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub assignee_id: Option<i64>,
-    /// Attach a milestone by id.
+    pub add_labels: Option<Vec<String>>,
+    /// Incrementally remove labels by name.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub milestone_id: Option<i64>,
+    pub remove_labels: Option<Vec<String>>,
+    /// Replace the full assignee set by username; empty clears all assignees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
+    /// Incrementally add assignees by username.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_assignees: Option<Vec<String>>,
+    /// Incrementally remove assignees by username.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_assignees: Option<Vec<String>>,
+    /// Assign a user by id (legacy single-assignee field; `Some(None)` clears).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Option<i64>>,
+    /// Attach a milestone by id; `Some(None)` clears the milestone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<Option<i64>>,
+    /// Optimistic concurrency token from a previous issue response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_updated_at: Option<String>,
 }
 
 /// Issue comment (plain JSON array endpoint, not paginated).
@@ -210,6 +230,13 @@ impl Issues<'_> {
 
     fn comments_path(&self, number: i64) -> String {
         format!("{}/comments", self.issue_path(number))
+    }
+
+    fn comment_path(&self, comment_id: i64) -> String {
+        format!(
+            "{}/issues/comments/{comment_id}",
+            repo_path(&self.owner, &self.repo)
+        )
     }
 
     /// List issues with filters (paginated).
@@ -330,6 +357,37 @@ impl Issues<'_> {
                 Some(&serde_json::json!({ "body": body })),
             )
             .await
+    }
+
+    /// `PATCH …/issues/comments/{comment_id}` — edit an own comment.
+    pub async fn update_comment(&self, comment_id: i64, body: &str) -> Result<Comment, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &self.comment_path(comment_id),
+                Some(&serde_json::json!({ "body": body })),
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Issues::update_comment`].
+    pub async fn update_comment_raw(&self, comment_id: i64, body: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &self.comment_path(comment_id),
+                Some(&serde_json::json!({ "body": body })),
+            )
+            .await
+    }
+
+    /// `DELETE …/issues/comments/{comment_id}` — delete an own comment.
+    pub async fn delete_comment(&self, comment_id: i64) -> Result<Value, Error> {
+        let bytes = self
+            .client
+            .raw(crate::Method::DELETE, &self.comment_path(comment_id), None)
+            .await?;
+        crate::error::json_or_null(&bytes)
     }
 
     /// `POST …/issues/{number}/pin`.

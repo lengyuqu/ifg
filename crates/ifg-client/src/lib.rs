@@ -11,6 +11,7 @@ mod ai;
 mod api;
 mod api_paginate;
 mod api_path;
+mod attachments;
 mod boards;
 mod caches;
 mod ci;
@@ -48,6 +49,9 @@ pub use ai::{
 pub use api::{is_reserved_request_header, ApiRequest, ApiResponse, RESERVED_REQUEST_HEADERS};
 pub use api_paginate::{paginate_api, ApiPagination, ApiPaginationError, MAX_API_PAGES};
 pub use api_path::{placeholder_needs, resolve_api_path, PathNeeds, PathPlaceholders};
+pub use attachments::{
+    Attachment, AttachmentTarget, Attachments, IDEMPOTENT_UPLOAD_MAX, MAX_ATTACHMENT_SIZE,
+};
 pub use boards::{
     Board, BoardCard, BoardCardFull, BoardColumn, BoardColumnFull, BoardFull, Boards,
     UpdateBoardOptions, UpdateCardOptions, UpdateColumnOptions,
@@ -70,7 +74,7 @@ pub use issues::{
     Comment, CreateIssueOptions, DevelopIssueOptions, Issue, IssueBranch, IssueBranches,
     IssueListFilter, Issues, TransferIssueOptions, UpdateIssueOptions,
 };
-pub use labels::{Label, LabelOptions, Labels};
+pub use labels::{Label, LabelOptions, LabelPatch, Labels};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
 pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
