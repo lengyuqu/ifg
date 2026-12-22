@@ -316,3 +316,174 @@ async fn develop_creates_and_lists_linked_branches() {
     .code(2);
     assert_eq!(server.received_requests().await.unwrap().len(), before);
 }
+
+fn relations() -> Value {
+    json!({
+        "parent":{"repo_id":2,"number":1,"title":"Roadmap","state":"open"},
+        "children":[],
+        "blocked_by":[{"repo_id":2,"number":7,"title":"Review","state":"closed"}],
+        "blocks":[{"repo_id":2,"number":9,"title":"Ship","state":"open"}],
+        "updated_at":"2026-12-22T00:01:00+00:00",
+        "unknown_field":"preserved"
+    })
+}
+
+#[tokio::test]
+async fn issue_relation_reads_preserve_shape_direction_and_structured_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/3/relations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(relations()))
+        .expect(4)
+        .mount(&server)
+        .await;
+    let out = ifg(&server, &home, &["issue", "relation", "3"])
+        .assert()
+        .success();
+    let text = String::from_utf8_lossy(&out.get_output().stdout);
+    for name in [
+        "Parent",
+        "Roadmap",
+        "Blocks",
+        "Ship",
+        "Blocked by",
+        "Review",
+        "closed",
+    ] {
+        assert!(text.contains(name), "{text}");
+    }
+    let out = ifg(&server, &home, &["--json", "issue", "relation", "3"])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap(),
+        relations()
+    );
+    let out = ifg(
+        &server,
+        &home,
+        &[
+            "issue",
+            "relation",
+            "view",
+            "3",
+            "--template",
+            "{{.parent.title}}",
+        ],
+    )
+    .assert()
+    .success();
+    assert_eq!(
+        String::from_utf8_lossy(&out.get_output().stdout).trim(),
+        "Roadmap"
+    );
+    let out = ifg(
+        &server,
+        &home,
+        &["issue", "relation", "3", "--fields", "blocks", "--jsonl"],
+    )
+    .assert()
+    .success();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap(),
+        json!({"blocks":relations()["blocks"]})
+    );
+}
+
+#[tokio::test]
+async fn issue_relation_writes_validate_locally_and_send_one_scoped_request() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for args in [
+        vec!["issue", "relation", "set-parent", "3", "3"],
+        vec!["issue", "relation", "add-dependency", "3", "3"],
+        vec!["issue", "relation", "set-parent", "3", "other/repo#2"],
+        vec!["issue", "relation", "clear-parent", "3", "--no-input"],
+        vec![
+            "issue",
+            "relation",
+            "remove-dependency",
+            "3",
+            "7",
+            "--no-input",
+        ],
+        vec!["issue", "relation", "0"],
+        vec!["issue", "relation", "3", "--idempotency-key", "unexpected"],
+    ] {
+        ifg(&server, &home, &args).assert().code(2);
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    for (verb, suffix, body, args) in [
+        (
+            "PUT",
+            "parent",
+            Some(json!({"parent":1})),
+            vec!["set-parent", "3", "1"],
+        ),
+        ("DELETE", "parent", None, vec!["clear-parent", "3", "--yes"]),
+        (
+            "POST",
+            "dependencies",
+            Some(json!({"depends_on":7})),
+            vec!["add-dependency", "3", "7"],
+        ),
+        (
+            "DELETE",
+            "dependencies/7",
+            None,
+            vec!["remove-dependency", "3", "7", "--yes"],
+        ),
+    ] {
+        let ts = "2026-12-22T00:01:00+00:00";
+        let mut mock = Mock::given(method(verb))
+            .and(path(format!("/api/v1/repos/alice/demo/issues/3/{suffix}")))
+            .and(query_param("expected_updated_at", ts))
+            .and(wiremock::matchers::header(
+                "Idempotency-Key",
+                "relation-test",
+            ));
+        if let Some(payload) = body {
+            mock = mock.and(body_json(payload));
+        }
+        mock.respond_with(ResponseTemplate::new(200).set_body_json(relations()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = ifg(&server, &home, &["issue", "relation"])
+            .args(args)
+            .args([
+                "--json",
+                "--expected-updated-at",
+                ts,
+                "--idempotency-key",
+                "relation-test",
+            ])
+            .assert()
+            .success();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap(),
+            relations()
+        );
+    }
+}
+
+#[tokio::test]
+async fn issue_relation_never_treats_an_old_server_as_an_empty_graph() {
+    for response in [
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(200).set_body_string("<!doctype html><html></html>"),
+        ResponseTemplate::new(200).set_body_json(json!({})),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        Mock::given(method("GET"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        ifg(&server, &home, &["issue", "relation", "1", "--json"])
+            .assert()
+            .failure()
+            .stdout("");
+    }
+}

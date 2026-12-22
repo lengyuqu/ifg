@@ -26,6 +26,7 @@ pub mod extension_exec;
 pub mod imports;
 pub mod issue;
 mod issue_checkout;
+mod issue_relation;
 pub mod label;
 mod local_checkout;
 pub mod mcp;
@@ -129,6 +130,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo import",
     "issue list",
     "issue status",
+    "issue relation",
     "issue view",
     "issue create",
     "issue comment",
@@ -242,6 +244,10 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue unlock",
     "issue develop",
     "issue attachment upload",
+    "issue relation set-parent",
+    "issue relation clear-parent",
+    "issue relation add-dependency",
+    "issue relation remove-dependency",
     "pr create",
     "pr edit",
     "pr close",

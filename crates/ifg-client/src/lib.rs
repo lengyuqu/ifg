@@ -76,7 +76,7 @@ pub use http::{Client, ClientBuilder, DEFAULT_BACKOFF, DEFAULT_MAX_RETRIES, DEFA
 pub use idempotency::{IdempotencyKey, InvalidIdempotencyKey};
 pub use issues::{
     Comment, CreateIssueOptions, DevelopIssueOptions, Issue, IssueBranch, IssueBranches,
-    IssueListFilter, Issues, TransferIssueOptions, UpdateIssueOptions,
+    IssueListFilter, Issues, RelationChange, TransferIssueOptions, UpdateIssueOptions,
 };
 pub use labels::{Label, LabelOptions, LabelPatch, Labels};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};

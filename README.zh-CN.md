@@ -222,6 +222,11 @@ ifg issue develop 3 --base main                         # 创建并关联开发�
 ifg issue develop 3 --checkout                          # 同时获取并在当前工作区检出该分支
 ifg issue develop 3 --worktree ../issue-3               # 或检出到独立工作树
 ifg issue develop 3 --list                              # 列出已关联的开发分支
+ifg issue relation 12                              # 查询父项、子项、阻塞和被阻塞关系
+ifg issue relation set-parent 12 3                 # 把 #12 设为 #3 的子项
+ifg issue relation add-dependency 12 7             # #12 被 #7 阻塞
+ifg issue relation remove-dependency 12 7 --yes
+ifg issue relation clear-parent 12 --yes
 ifg issue transfer 3 teammate/target --yes              # 转移到其他仓库（未加 --yes 会确认）
 ifg board list -R yourname/demo                         # 仓库看板
 ifg board view "Sprint 1" -R yourname/demo              # 看板列、卡片与关联 Issue
@@ -295,6 +300,8 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
 
 **Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`--checkout` 会获取创建的远程分支并在当前工作区检出，`--worktree PATH` 则检出到独立工作树；两者都会拒绝已有非工作树目录、被占用分支、脏工作区或分叉更新，若远程已创建但本地检出失败，错误会说明服务端已创建的分支和恢复命令。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
+
+**Issue 关系。** 只接受同一仓库内的 Issue 编号。每个 Issue 最多有一个父项，可以依赖多个 Issue，父子关系与依赖关系分别检查环。需使用支持关系接口的新版 IronForge。可从 `ifg issue relation 12 --json` 读取 `updated_at`，写入时传入 `--expected-updated-at` 拒绝过期版本。四个写命令均支持 `--idempotency-key`。跨仓转移前请先解除所有相关关系。关闭 Issue 会保留关系。
 
 **Issue 协作与附件。** `issue create` 支持重复 `--assignee`（`@me` 为当前账号）和 `--milestone`（标题或本仓库数字 ID）；重名/未知负责人和跨仓里程碑 ID 会在创建前报错。`issue edit` 支持一个或多个编号，并区分未指定、显式清空与替换：`--label` 仍为整体替换，新增 `--add-label`/`--remove-label`/`--clear-labels`、`--add-assignee`/`--remove-assignee`/`--clear-assignees` 与 `--remove-milestone` 提交原子增量修改。冲突参数在发出请求前以退出码 2 拒绝；每次修改带版本保护，并发改动返回 409 而不会静默覆盖。多个编号或 `--dry-run` 输出逐项结果，部分失败返回非零且不隐藏已成功项。`issue comment` 支持 `--body-file -`（标准输入）、`--edit-last` 与 `--delete-last`（确认或 `--yes`），编辑/删除只定位当前账号自己的最新评论。`issue attachment` 与 `pr attachment` 提供 `list`、`upload`、`view`、`download`，校验大小、类型、文件名，目标已存在时需 `--clobber`。`label clone <源仓库>` 克隆到 `-R` 目标仓库，默认跳过同名标签，`--overwrite` 才更新，`--dry-run` 仅预览。多编号 `issue edit` 与 `label clone` 不接受 `--idempotency-key`；单编号附件上传在体积满足服务端幂等缓冲时会发送该键。
 
