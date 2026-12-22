@@ -206,6 +206,16 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
+        PrCommand::Attachment { command } => {
+            crate::cmd::attachment::run(
+                &ctx,
+                cli,
+                &repo,
+                ifg_client::AttachmentTarget::PullRequest,
+                command,
+            )
+            .await
+        }
         PrCommand::Edit {
             target,
             title,

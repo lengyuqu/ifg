@@ -1,3 +1,5 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
 POST /repos/{owner}/{name}/pulls/{number}/suggestions/preview
+PATCH /repos/{owner}/{name}/issues/comments/{comment_id}
+DELETE /repos/{owner}/{name}/issues/comments/{comment_id}

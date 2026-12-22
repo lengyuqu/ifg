@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 ifg-client = { workspace = true }
+reqwest = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
 comfy-table = { workspace = true }

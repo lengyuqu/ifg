@@ -652,6 +652,43 @@ impl Client {
         }
     }
 
+    /// Send a multipart upload (issue/PR attachments). Uses the transfer
+    /// client (no total timeout); the optional idempotency key is only sent
+    /// when the caller enables it for a body small enough for the server's
+    /// idempotency buffer.
+    pub(crate) async fn send_multipart_raw(
+        &self,
+        path: &str,
+        form: reqwest::multipart::Form,
+        allow_idempotency: bool,
+    ) -> Result<reqwest::Response, Error> {
+        let url = join_path(&self.base, path)?;
+        let started = std::time::Instant::now();
+        let mut request = self.transfer_http.post(url.clone()).multipart(form);
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token.expose());
+        }
+        if allow_idempotency {
+            if let Some(key) = &self.idempotency_key {
+                request = request.header("Idempotency-Key", key.as_str());
+            }
+        }
+        let response = request.send().await.map_err(Error::Transport)?;
+        let status = response.status();
+        tracing::info!(
+            method = "upload",
+            url = %url,
+            status = status.as_u16(),
+            elapsed = ?started.elapsed(),
+            "request"
+        );
+        if !status.is_success() {
+            let bytes = response.bytes().await.map_err(Error::Transport)?;
+            return Err(error::api_error(status.as_u16(), &bytes));
+        }
+        Ok(response)
+    }
+
     /// Send a streaming request body (release asset upload, design doc
     /// §4.5: never buffer the whole file in memory). Stream bodies cannot be
     /// cloned, so there is no retry: a failure surfaces and the caller
