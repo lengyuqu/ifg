@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--dashboard-output) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--dashboard-output]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
