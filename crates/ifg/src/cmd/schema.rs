@@ -86,6 +86,7 @@ const WRITE: &[&str] = &[
     "ci run",
     "ci cancel",
     "ci retry",
+    "ci play",
     "ci approve",
     "ci download",
     "secret set",

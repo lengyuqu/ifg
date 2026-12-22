@@ -20,6 +20,9 @@ pub struct Pipeline {
     pub ref_name: String,
     pub status: String,
     pub trigger_type: String,
+    /// Stable workflow definition id (repository-relative path), or null.
+    #[serde(default)]
+    pub workflow_id: Option<String>,
     #[serde(default, deserialize_with = "triggered_by_string")]
     pub triggered_by: Option<String>,
     #[serde(default)]
@@ -72,6 +75,135 @@ pub struct Stage {
     pub finished_at: Option<String>,
 }
 
+/// Bounded failure triage attached to failed jobs by newer servers: the exit
+/// code, the last lines of the ANSI-stripped log, and error-looking lines from
+/// anywhere in it. [`FailureSummary::from_log`] builds the same shape locally
+/// when talking to a server that predates the field.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FailureSummary {
+    #[serde(default)]
+    pub exit_code: Option<i64>,
+    #[serde(default)]
+    pub tail: Vec<String>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub error_lines: Vec<String>,
+}
+
+const SUMMARY_TAIL_LINES: usize = 50;
+const MAX_SUMMARY_ERROR_LINES: usize = 10;
+const MAX_SUMMARY_LINE_CHARS: usize = 300;
+
+const ERROR_MARKERS: &[&str] = &[
+    "error[E",
+    "error:",
+    "Error:",
+    "ERROR",
+    "FAILED",
+    "FAIL ",
+    "panicked at",
+    "Traceback (most recent call last)",
+    "AssertionError",
+    "npm ERR!",
+    "fatal:",
+];
+
+impl FailureSummary {
+    /// Bounded summary of `log` using the server's documented rules. Used
+    /// only when the server response has no `failure_summary`.
+    pub fn from_log(log: Option<&str>, exit_code: Option<i64>) -> Self {
+        let Some(log) = log else {
+            return Self {
+                exit_code,
+                ..Self::default()
+            };
+        };
+        let clean = strip_ansi(log);
+        let lines: Vec<&str> = clean.lines().collect();
+        let tail_start = lines.len().saturating_sub(SUMMARY_TAIL_LINES);
+        let tail = lines[tail_start..]
+            .iter()
+            .map(|line| clip_line(line))
+            .collect();
+        let mut error_lines = Vec::new();
+        for line in &lines {
+            if error_lines.len() >= MAX_SUMMARY_ERROR_LINES {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() || !ERROR_MARKERS.iter().any(|marker| trimmed.contains(marker)) {
+                continue;
+            }
+            let clipped = clip_line(trimmed);
+            if !error_lines.contains(&clipped) {
+                error_lines.push(clipped);
+            }
+        }
+        Self {
+            exit_code,
+            tail,
+            truncated: tail_start > 0,
+            error_lines,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tail.is_empty() && self.error_lines.is_empty()
+    }
+}
+
+fn clip_line(line: &str) -> String {
+    if line.chars().count() <= MAX_SUMMARY_LINE_CHARS {
+        return line.to_string();
+    }
+    let mut clipped: String = line.chars().take(MAX_SUMMARY_LINE_CHARS).collect();
+    clipped.push('…');
+    clipped
+}
+
+/// Remove ANSI CSI/OSC escape sequences (the display sanitizer later drops
+/// leftover control characters).
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(next) = chars.next() {
+                    if next == '\u{7}' {
+                        break;
+                    }
+                    if next == '\u{1b}' {
+                        if chars.peek() == Some(&'\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
 /// A job inside a stage. `log` carries the accumulated output (§7.1-A).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Job {
@@ -87,6 +219,9 @@ pub struct Job {
     pub allow_failure: Option<bool>,
     #[serde(default)]
     pub log: Option<String>,
+    /// Present only for failed jobs on servers with CI feedback support.
+    #[serde(default)]
+    pub failure_summary: Option<FailureSummary>,
     #[serde(default)]
     pub started_at: Option<String>,
     #[serde(default)]
@@ -116,6 +251,24 @@ impl Job {
     pub fn is_blocked(&self) -> bool {
         matches!(self.status.as_str(), "manual" | "waiting_approval")
     }
+
+    /// A job that ran and did not succeed (the statuses failure triage covers).
+    pub fn is_failed(&self) -> bool {
+        matches!(self.status.as_str(), "failed" | "failure" | "error")
+    }
+
+    /// Whether the job can be rerun through the per-job rerun endpoint.
+    pub fn is_rerunnable(&self) -> bool {
+        self.is_failed() || self.status == "canceled"
+    }
+
+    /// The failure summary from the server, or one derived locally from the
+    /// log when talking to a server without `failure_summary`.
+    pub fn summary(&self) -> FailureSummary {
+        self.failure_summary
+            .clone()
+            .unwrap_or_else(|| FailureSummary::from_log(self.log.as_deref(), self.exit_code))
+    }
 }
 
 /// `GET …/pipelines/{id}`: pipeline plus stages with their jobs.
@@ -140,11 +293,104 @@ impl PipelineDetail {
             .collect()
     }
 
-    /// Find a job by id or by name (first match).
+    /// Find a job by id or by name (first match). Legacy helper; new code
+    /// that takes user input should use [`PipelineDetail::select_job`], which
+    /// refuses a name shared by several jobs instead of picking one.
     pub fn find_job(&self, selector: &str) -> Option<&Job> {
         self.jobs()
             .into_iter()
             .find(|job| job.id.to_string() == selector || job.name == selector)
+    }
+
+    /// Resolve a user selector (`<id>` or exact name) to exactly one job.
+    ///
+    /// A numeric selector matching an id wins; otherwise every job with that
+    /// exact name must be unique. Ambiguous names report all matching ids.
+    pub fn select_job(&self, selector: &str) -> Result<&Job, String> {
+        let jobs = self.jobs();
+        if let Ok(id) = selector.parse::<i64>() {
+            if let Some(job) = jobs.iter().find(|job| job.id == id) {
+                return Ok(job);
+            }
+        }
+        let by_name: Vec<&Job> = jobs
+            .into_iter()
+            .filter(|job| job.name == selector)
+            .collect();
+        match by_name.as_slice() {
+            [job] => Ok(job),
+            [] => {
+                let names: Vec<String> = self
+                    .jobs()
+                    .into_iter()
+                    .map(|job| format!("{} ({})", job.id, job.name))
+                    .collect();
+                Err(format!(
+                    "no job '{selector}' in this pipeline; jobs: {}",
+                    if names.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ))
+            }
+            many => {
+                let ids: Vec<String> = many.iter().map(|job| job.id.to_string()).collect();
+                Err(format!(
+                    "job name '{selector}' is ambiguous (ids {}); pass the job id instead",
+                    ids.join(", ")
+                ))
+            }
+        }
+    }
+
+    /// Failed jobs in stage/job order, as triage commands show them.
+    pub fn failed_jobs(&self) -> Vec<&Job> {
+        self.jobs()
+            .into_iter()
+            .filter(|job| job.is_failed())
+            .collect()
+    }
+}
+
+/// Server-side pipeline list filters. Every field maps to one query
+/// parameter the server applies before pagination; `trigger` is named
+/// `event` on the CLI.
+#[derive(Debug, Clone, Default)]
+pub struct PipelineFilters {
+    /// Branch name, tag ref or full Git ref (`ref` query parameter).
+    pub reference: Option<String>,
+    pub status: Option<String>,
+    /// Pipeline trigger type (`trigger` query parameter).
+    pub trigger: Option<String>,
+    /// Exact commit SHA.
+    pub commit: Option<String>,
+    /// Stable workflow definition id.
+    pub workflow: Option<String>,
+}
+
+impl PipelineFilters {
+    fn query_suffix(&self) -> String {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        let mut any = false;
+        for (key, value) in [
+            ("ref", &self.reference),
+            ("status", &self.status),
+            ("trigger", &self.trigger),
+            ("commit", &self.commit),
+            ("workflow", &self.workflow),
+        ] {
+            if let Some(value) = value {
+                pairs.append_pair(key, value);
+                any = true;
+            }
+        }
+        let encoded = pairs.finish();
+        if any {
+            format!("?{encoded}")
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -194,6 +440,15 @@ impl Ci<'_> {
     /// Raw JSON twin of [`Ci::list`].
     pub fn list_raw(&self) -> Paginator<Value> {
         self.client.paginate(self.pipelines_path())
+    }
+
+    /// Raw pipeline list with server-side filters applied before pagination.
+    pub fn list_filtered(&self, filters: &PipelineFilters) -> Paginator<Value> {
+        self.client.paginate(format!(
+            "{}{}",
+            self.pipelines_path(),
+            filters.query_suffix()
+        ))
     }
 
     /// `GET …/pipelines/{id}` — pipeline with stages and jobs.
@@ -368,6 +623,71 @@ mod tests {
             "created_at": null
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn failure_summary_falls_back_to_log_rules() {
+        let mut log = String::from("\u{1b}[31merror[E0308]\u{1b}[0m: mismatched types\n");
+        for n in 0..80 {
+            log.push_str(&format!("line {n}\n"));
+        }
+        let summary = FailureSummary::from_log(Some(&log), Some(101));
+        assert_eq!(summary.exit_code, Some(101));
+        assert!(summary.truncated);
+        assert_eq!(summary.tail.len(), SUMMARY_TAIL_LINES);
+        assert_eq!(summary.tail.last().unwrap(), "line 79");
+        assert_eq!(summary.error_lines, vec!["error[E0308]: mismatched types"]);
+        let none = FailureSummary::from_log(None, Some(2));
+        assert!(none.is_empty());
+        assert_eq!(none.exit_code, Some(2));
+    }
+
+    #[test]
+    fn job_states_cover_failed_and_rerunnable() {
+        assert!(job("failed").is_failed());
+        assert!(job("failure").is_failed());
+        assert!(job("error").is_failed());
+        assert!(!job("canceled").is_failed());
+        assert!(job("canceled").is_rerunnable());
+        assert!(!job("success").is_rerunnable());
+    }
+
+    #[test]
+    fn select_job_refuses_duplicate_names_and_accepts_ids() {
+        let detail: PipelineDetail = serde_json::from_value(serde_json::json!({
+            "pipeline": {"id": 1, "repo_id": 1, "ref_name": "main", "status": "failed",
+                         "trigger_type": "push"},
+            "stages": [{"stage": {"id": 1, "pipeline_id": 1, "name": "s", "stage_order": 0,
+                                  "status": "failed"},
+                        "jobs": [
+                            {"id": 10, "stage_id": 1, "name": "build", "status": "failed"},
+                            {"id": 11, "stage_id": 1, "name": "build", "status": "failed"},
+                            {"id": 12, "stage_id": 1, "name": "lint", "status": "success"}
+                        ]}]
+        }))
+        .unwrap();
+        assert_eq!(detail.select_job("10").unwrap().id, 10);
+        assert_eq!(detail.select_job("lint").unwrap().id, 12);
+        let ambiguity = detail.select_job("build").unwrap_err();
+        assert!(ambiguity.contains("ambiguous") && ambiguity.contains("10, 11"));
+        assert!(detail.select_job("99").is_err());
+        assert_eq!(detail.failed_jobs().len(), 2);
+    }
+
+    #[test]
+    fn pipeline_filters_encode_every_server_parameter() {
+        let filters = PipelineFilters {
+            reference: Some("refs/heads/feature/ship+qa".into()),
+            status: Some("failed".into()),
+            trigger: Some("manual".into()),
+            commit: Some("a".repeat(40)),
+            workflow: Some(".gitea/workflows/release.yml".into()),
+        };
+        assert_eq!(
+            filters.query_suffix(),
+            "?ref=refs%2Fheads%2Ffeature%2Fship%2Bqa&status=failed&trigger=manual&commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&workflow=.gitea%2Fworkflows%2Frelease.yml"
+        );
+        assert_eq!(PipelineFilters::default().query_suffix(), "");
     }
 
     #[test]

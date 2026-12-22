@@ -486,7 +486,7 @@ async fn set_enabled(
 }
 
 /// Resolve a selector to one definition, refusing an ambiguous name.
-async fn resolve_selector(
+pub(crate) async fn resolve_selector(
     ctx: &CommandContext,
     repo: &RepoContext,
     selector: &str,

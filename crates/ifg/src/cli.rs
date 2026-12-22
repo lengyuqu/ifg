@@ -2601,37 +2601,99 @@ pub enum CiCommand {
         timeout: u64,
     },
     /// List pipeline runs
+    ///
+    /// Filters are applied by the server before pagination. `--branch`
+    /// matches a short branch name or `refs/heads/…` and never a same-named
+    /// tag; `--event` filters the trigger type; `--commit` matches the exact
+    /// full SHA only; `--workflow` takes the stable workflow id (or a unique
+    /// display name) and fails on an ambiguous name.
     Runs {
-        /// Filter by ref (branch or tag), applied locally
+        /// Filter by ref (branch or tag)
         #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
-        /// Filter by status, applied locally
+        /// Filter by status
         #[arg(long)]
         status: Option<String>,
+        /// Filter by exact full 40-character commit SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        commit: Option<String>,
+        /// Filter by workflow id (repository-relative path) or unique name
+        #[arg(long, value_name = "ID|NAME")]
+        workflow: Option<String>,
+        /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
+        #[arg(long, value_name = "EVENT")]
+        event: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
     },
     /// Show a pipeline with its stages and jobs
-    View { id: i64 },
+    View {
+        id: i64,
+        /// Print a bounded failure summary for each failed job
+        #[arg(long)]
+        log_failed: bool,
+    },
     /// Print a job log; --follow polls until the job finishes
     Logs {
         id: i64,
-        /// Job id or name (default: the pipeline's only job)
-        #[arg(long, value_name = "ID|NAME")]
+        /// Job id or unique name (default: the pipeline's only job)
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
         job: Option<String>,
         /// Keep polling every 2s and print increments (§7.1-A)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "failed")]
         follow: bool,
+        /// Print the full log of every failed job, separated by job header
+        #[arg(long, conflicts_with_all = ["job", "follow"])]
+        failed: bool,
+    },
+    /// Watch a pipeline until it finishes, showing progress
+    ///
+    /// Final output, exit codes and blocking/timeout handling match `ci wait`:
+    /// success is 0; failure, cancellation, manual gates and timeout are
+    /// nonzero. Progress goes to stderr, one plain snapshot per state change
+    /// (no control characters when not a TTY), so `--json` stdout stays the
+    /// final pipeline object.
+    Watch {
+        id: i64,
+        /// Show only non-successful jobs in progress snapshots
+        #[arg(long)]
+        compact: bool,
+        /// Maximum wait in seconds
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
     },
     /// Cancel a running pipeline
     Cancel { id: i64 },
-    /// Retry a pipeline
-    Retry { id: i64 },
+    /// Retry a pipeline, one job, or all failed jobs
+    ///
+    /// Without selection flags the whole pipeline is retried. `--job` reruns
+    /// one job by id or unique name; `--failed` reruns each failed job
+    /// individually through the per-job rerun endpoint and reports per-job
+    /// failures (dependencies, partial failures, concurrent state changes)
+    /// instead of falling back to a whole-pipeline retry.
+    Retry {
+        id: i64,
+        /// Rerun one job by id or unique name
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
+        job: Option<String>,
+        /// Rerun every failed job individually
+        #[arg(long, conflicts_with = "job")]
+        failed: bool,
+    },
+    /// Start a manual job (not an environment approval)
+    ///
+    /// Calls the job play endpoint only; an environment-gated job waiting for
+    /// approval is refused with a pointer to `ifg ci approve`.
+    Play {
+        id: i64,
+        /// Job id or unique name
+        job: String,
+    },
     /// Approve an environment-gated job
     Approve {
         id: i64,
-        /// Job id or name
+        /// Job id or unique name
         job: String,
     },
     /// List artifacts produced by a pipeline
@@ -2646,7 +2708,19 @@ pub enum CiCommand {
         /// Pipeline id
         id: i64,
         /// Artifact id or exact name
-        artifact: String,
+        #[arg(
+            value_name = "ARTIFACT",
+            required_unless_present = "pattern",
+            conflicts_with = "pattern"
+        )]
+        artifact: Option<String>,
+        /// Download every artifact whose name matches GLOB (*, ?, [...])
+        ///
+        /// All matched names are validated before anything is written;
+        /// several artifacts sharing one name are refused rather than
+        /// overwriting each other or an existing file.
+        #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
+        pattern: Option<String>,
         /// Directory to write into (created when missing)
         #[arg(long, value_name = "DIR", default_value = ".")]
         dir: std::path::PathBuf,

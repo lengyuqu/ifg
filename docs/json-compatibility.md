@@ -29,6 +29,13 @@
 | `notifications count` | 对象含非负整数 `unread_count`。 |
 | `agent list`、`agent create`、`agent view`、`agent edit`、`agent token list`、`draft list`、`draft create`、`draft extend`、`draft close`、`notifications prefs list`、`notifications prefs set` | 对应接口的响应，原样保留（`agent list`、`agent token list`、`draft list` 为数组，其余为对象；`prefs` 为含 `default_enabled` 与 `preferences` 的对象）。`agent token revoke` 的响应为 `null`（服务端 204）。 |
 | `agent token create` | 服务端响应去掉 `token`（密钥只写入 `--token-file`，不出现在任何输出里），并增加 `token_file`（写入路径）；其余字段原样保留。 |
+| `ci runs` | 服务器原始流水线对象数组（一般资源列表规则），按服务端顺序保留 `workflow_id` 等字段；`--branch`/`--status`/`--event`/`--commit`/`--workflow` 由服务端分页前筛选，旧服务端忽略 `--commit` 时本地过滤并在 stderr 说明，缺少 `workflow_id` 时 `--workflow` 失败。 |
+| `ci view [--log-failed]` | 服务端流水线详情对象原样保留（含各 job 的 `failure_summary` 与 `log`）；`--log-failed` 只影响人类可读文本，每个失败 job 增加有界摘要段。 |
+| `ci watch` | stdout 是终态流水线详情对象，与 `ci wait` 相同；进度快照只写 stderr。退出码与 `ci wait` 一致（成功 0，失败/取消/阻塞/未知/超时非零）。`--compact` 只改变 stderr 进度内容。 |
+| `ci retry <id>`、`ci retry <id> --job`、`ci play`、`ci approve` | 对应服务端写接口的响应对象，原样保留。 |
+| `ci retry <id> --failed` | 客户端汇总对象：`pipeline_id`、`requested`、`succeeded`（每项 `job_id`/`name`/`response`）、`failed`（每项 `job_id`/`name`/`kind`/`http_status`/`message`，`kind` 含 `dependency`、`state_changed` 等）、`complete`、`partial`。任一项失败时命令返回非零，但完整汇总仍先写到 stdout。 |
+| `ci download`（单制品） | 结果对象含 `id`、`job_id`、`name`、`size`、`pipeline_id`、`path`、`created_at`、`expires_at`。 |
+| `ci download --pattern` | 成功时是上述结果对象数组（按服务端制品顺序）；任一制品失败时命令返回非零，不输出成功 JSON 数组，已在失败前完成的文件保留且无 `.part` 残留。 |
 | `search`（旧形式与 `search repos/issues/prs/wiki`） | 以首个响应对象为基础，`results` 替换为跨页合并并按 `--limit` 截断的数组；如果首个响应有 `total`，使用最后取得页面的 `total`（非数字时为 0）；其余首屏字段保留，因此 `page` 等元数据仍描述首屏。每项含服务端字段 `result_type`（`repo`/`issue`/`pull`/`wiki`）、`id`、`title`，以及可选的 `excerpt`、`repo_owner`、`repo_name`、`state`、`number`。`search issues` 与 `search prs` 的 `result_type` 分别是 `issue` 与 `pull`，因此同编号的 Issue 与 PR 不会混淆。 |
 | `search commits` | 服务端仓库级提交搜索对象原样保留：`ref`、`commit_sha`、`commits`（每项含 `sha`、`message`、`author`、`author_email`、`date`、`parents`）、`total`、`limit`、`offset`、`truncated`。`truncated` 为真时 `total` 只是下界。 |
 | `search code` | 与 `context search` 相同：`/ai/repos/.../search/code` 的数组原样保留（每项含 `repo_id`、`file_path`、`file_name`、`language`、`snippet`）。 |
