@@ -64,6 +64,12 @@ pub struct CreatePrOptions {
     pub base: String,
     #[serde(default)]
     pub draft: bool,
+    /// Attach a milestone by id; the server checks it belongs to the repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<i64>,
+    /// Preview only: nothing is created and no pull ref is published.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// Partial PR update; omitted fields remain unchanged.
@@ -122,6 +128,30 @@ impl ReviewAction {
             ReviewAction::RequestChanges => "request_changes",
         }
     }
+}
+
+/// `POST …/pulls/{number}/comments` request body: an inline review comment,
+/// a reply (`reply_to_id`) or a suggestion (`suggestion` replacing the range).
+#[derive(Debug, Default, Serialize)]
+pub struct CreateReviewCommentOptions {
+    pub path: String,
+    pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_side: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_id: Option<i64>,
 }
 
 /// Accessor for pull-request endpoints of one repository.
@@ -395,6 +425,142 @@ impl Pulls<'_> {
                 crate::Method::POST,
                 &format!("{}/update-branch", self.pull_path(number)),
                 Some(&body),
+            )
+            .await
+    }
+
+    /// `DELETE …/pulls/{number}/auto-merge` — turn auto-merge off again.
+    pub async fn disable_auto_merge_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::DELETE,
+                &format!("{}/auto-merge", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// `GET …/merge-queue` — repository merge queue entries in order.
+    pub async fn merge_queue_raw(&self) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/merge-queue", repo_path(&self.owner, &self.repo)),
+                None,
+            )
+            .await
+    }
+
+    /// `PUT …/pulls/{number}/merge-queue` — enqueue a pull request. The server
+    /// answers with the queue entry and the processing result; merging itself
+    /// happens asynchronously.
+    pub async fn enqueue_merge_queue_raw(
+        &self,
+        number: i64,
+        strategy: MergeStrategy,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PUT,
+                &format!("{}/merge-queue", self.pull_path(number)),
+                Some(&serde_json::json!({ "strategy": strategy.as_str() })),
+            )
+            .await
+    }
+
+    /// `DELETE …/pulls/{number}/merge-queue` — remove a pull request from the
+    /// queue. The server answers 204; a PR that is not queued is 404, which is
+    /// surfaced as an error rather than treated as success.
+    pub async fn remove_from_merge_queue(&self, number: i64) -> Result<(), Error> {
+        self.client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/merge-queue", self.pull_path(number)),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// `POST …/pulls/{number}/comments` — inline review comment, reply or
+    /// suggestion.
+    pub async fn create_comment_raw(
+        &self,
+        number: i64,
+        options: &CreateReviewCommentOptions,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/{number}/comments", self.pulls_path()),
+                Some(&to_body(options)?),
+            )
+            .await
+    }
+
+    /// `PATCH …/pulls/{number}/comments/{id}/resolution` — resolve (`true`)
+    /// or reopen (`false`) the thread containing the comment.
+    pub async fn set_thread_resolution_raw(
+        &self,
+        number: i64,
+        comment_id: i64,
+        resolved: bool,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!(
+                    "{}/{number}/comments/{comment_id}/resolution",
+                    self.pulls_path()
+                ),
+                Some(&serde_json::json!({ "resolved": resolved })),
+            )
+            .await
+    }
+
+    /// `POST …/pulls/{number}/comments/{id}/suggestion/apply` — apply one
+    /// suggestion as a commit on the PR head.
+    pub async fn apply_suggestion_raw(&self, number: i64, comment_id: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!(
+                    "{}/{number}/comments/{comment_id}/suggestion/apply",
+                    self.pulls_path()
+                ),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/pulls/{number}/suggestions/apply` for one or more suggestions.
+    pub async fn apply_suggestions_raw(
+        &self,
+        number: i64,
+        comment_ids: &[i64],
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/{number}/suggestions/apply", self.pulls_path()),
+                Some(&serde_json::json!({ "comment_ids": comment_ids })),
+            )
+            .await
+    }
+
+    /// `POST …/pulls/{number}/suggestions/preview`: runs the same validations
+    /// as apply and returns the files that would change without committing.
+    /// Older servers answer 404 (or the SPA HTML), never applying anything.
+    pub async fn preview_suggestions_raw(
+        &self,
+        number: i64,
+        comment_ids: &[i64],
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/{number}/suggestions/preview", self.pulls_path()),
+                Some(&serde_json::json!({ "comment_ids": comment_ids })),
             )
             .await
     }

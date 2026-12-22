@@ -110,6 +110,8 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             base,
             name,
             list: list_branches,
+            checkout,
+            worktree,
         } => {
             develop(
                 &ctx,
@@ -119,6 +121,8 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 base.clone(),
                 name.clone(),
                 *list_branches,
+                *checkout,
+                worktree.clone(),
             )
             .await
         }
@@ -633,6 +637,7 @@ async fn transfer(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn develop(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -641,10 +646,12 @@ async fn develop(
     base: Option<String>,
     name: Option<String>,
     list: bool,
+    checkout: bool,
+    worktree: Option<String>,
 ) -> Result<(), AppError> {
-    if list && (base.is_some() || name.is_some()) {
+    if list && (base.is_some() || name.is_some() || checkout || worktree.is_some()) {
         return Err(AppError::Usage(
-            "--list cannot be combined with --base or --name".into(),
+            "--list cannot be combined with --base, --name, --checkout or --worktree".into(),
         ));
     }
     let issues = ctx.client.issues(&repo.owner, &repo.name);
@@ -670,27 +677,65 @@ async fn develop(
         }
         return Ok(());
     }
+    if checkout || worktree.is_some() {
+        // Fail before creating a server branch when the local target cannot
+        // possibly work: outside a git worktree, or an existing directory that
+        // is not already a worktree of this repository.
+        if !super::local_checkout::inside_git_worktree() {
+            return Err(AppError::Usage(
+                "--checkout/--worktree requires running inside a git work tree".into(),
+            ));
+        }
+        if let Some(path) = worktree.as_deref() {
+            let path = std::path::Path::new(path);
+            if path.exists() && super::local_checkout::find_worktree(path)?.is_none() {
+                return Err(AppError::Usage(format!(
+                    "path '{}' already exists and is not a worktree of this repository; \
+                     choose another --worktree path",
+                    path.display()
+                )));
+            }
+        }
+    }
     let options = DevelopIssueOptions { name, base };
     let value = issues
         .develop(number, &options)
         .await
         .map_err(|error| endpoint_error("issue develop", error))?;
-    if cli.json || cli.template.is_some() {
-        print_value(cli, &value);
-        return Ok(());
-    }
     let branch = value["name"].as_str().unwrap_or("?");
     let base = value["base"].as_str().unwrap_or("?");
     let sha = value["sha"]
         .as_str()
         .map(|sha| sha.chars().take(12).collect::<String>())
         .unwrap_or_default();
+    if cli.json || cli.template.is_some() {
+        if checkout || worktree.is_some() {
+            super::issue_checkout::run(ctx, repo, branch, worktree.as_deref()).map_err(
+                |error| {
+                    super::issue_checkout::partial_error(
+                        ctx,
+                        repo,
+                        branch,
+                        worktree.as_deref(),
+                        error,
+                    )
+                },
+            )?;
+        }
+        print_value(cli, &value);
+        return Ok(());
+    }
     output::line!(
         "Created branch {} from {} for {repo}#{number} ({}).",
         output::sanitize(branch),
         output::sanitize(base),
         output::sanitize(&sha)
     );
+    if checkout || worktree.is_some() {
+        super::issue_checkout::run(ctx, repo, branch, worktree.as_deref()).map_err(|error| {
+            super::issue_checkout::partial_error(ctx, repo, branch, worktree.as_deref(), error)
+        })?;
+    }
     Ok(())
 }
 

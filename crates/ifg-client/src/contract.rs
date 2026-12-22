@@ -191,6 +191,27 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/pulls/{number}/diff"),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/merge"),
     ("PUT", "/repos/{owner}/{name}/pulls/{number}/auto-merge"),
+    ("DELETE", "/repos/{owner}/{name}/pulls/{number}/auto-merge"),
+    ("GET", "/repos/{owner}/{name}/merge-queue"),
+    ("PUT", "/repos/{owner}/{name}/pulls/{number}/merge-queue"),
+    ("DELETE", "/repos/{owner}/{name}/pulls/{number}/merge-queue"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/comments"),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/pulls/{number}/comments/{id}/resolution",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/comments/{id}/suggestion/apply",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/suggestions/apply",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/suggestions/preview",
+    ),
     ("GET", "/repos/{owner}/{name}/pulls/{number}/reviews"),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/reviews"),
     ("GET", "/repos/{owner}/{name}/commits/{sha}/status"),

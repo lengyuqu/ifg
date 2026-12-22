@@ -76,8 +76,8 @@ pub use notifications::{Notification, Notifications};
 pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
 pub use pulls::{
-    CreatePrOptions, MergeOutcome, MergeStrategy, PullRequest, Pulls, ReviewAction, ReviewComment,
-    UpdatePrOptions,
+    CreatePrOptions, CreateReviewCommentOptions, MergeOutcome, MergeStrategy, PullRequest, Pulls,
+    ReviewAction, ReviewComment, UpdatePrOptions,
 };
 pub use releases::{
     Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,

@@ -2156,17 +2156,34 @@ pub enum IssueCommand {
         /// List branches already linked to the issue instead of creating one
         #[arg(short = 'l', long)]
         list: bool,
+        /// Fetch the created branch and check it out in the current worktree
+        #[arg(long, conflicts_with_all = ["worktree", "list"])]
+        checkout: bool,
+        /// Fetch the created branch and check it out in a linked worktree at PATH
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["checkout", "list"])]
+        worktree: Option<String>,
     },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum PrReviewersCommand {
     /// List requested reviewers
-    List { number: i64 },
+    List {
+        /// PR number, URL or branch
+        target: String,
+    },
     /// Request a reviewer by username
-    Add { number: i64, username: String },
+    Add {
+        /// PR number, URL or branch
+        target: String,
+        username: String,
+    },
     /// Remove a requested reviewer
-    Remove { number: i64, username: String },
+    Remove {
+        /// PR number, URL or branch
+        target: String,
+        username: String,
+    },
 }
 
 /// Value parser for `--expected-head`: exactly 40 hex digits, lower-cased.
@@ -2180,6 +2197,51 @@ fn parse_full_sha(raw: &str) -> Result<String, String> {
             "expected a full 40-character commit SHA, got {raw:?}"
         ))
     }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PrQueueCommand {
+    /// List the repository merge queue in order
+    List,
+    /// Add a pull request to the merge queue
+    Add {
+        /// PR number, URL or branch
+        target: String,
+        #[arg(long, group = "strategy")]
+        merge: bool,
+        #[arg(long, group = "strategy")]
+        squash: bool,
+        #[arg(long, group = "strategy")]
+        rebase: bool,
+    },
+    /// Remove a pull request from the merge queue
+    Remove {
+        /// PR number, URL or branch
+        target: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PrSuggestionCommand {
+    /// Show what applying suggestions would change, without writing
+    Preview {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id(s) carrying the suggestion
+        #[arg(required = true, num_args = 1.., value_name = "COMMENT_ID")]
+        comments: Vec<i64>,
+    },
+    /// Apply one or more suggestions as a single commit on the PR head
+    Apply {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id(s) carrying the suggestion
+        #[arg(required = true, num_args = 1.., value_name = "COMMENT_ID")]
+        comments: Vec<i64>,
+        /// Validate and show the change without committing
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2199,7 +2261,8 @@ pub enum PrCommand {
     },
     /// Show one pull request
     View {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// Open the pull request page in the browser
         #[arg(long)]
         web: bool,
@@ -2208,7 +2271,16 @@ pub enum PrCommand {
         comments: bool,
     },
     /// Print the diff of a pull request
-    Diff { number: Option<i64> },
+    Diff {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Print only the paths of changed files
+        #[arg(long, conflicts_with = "patch")]
+        name_only: bool,
+        /// Print a unified patch suitable for `git apply`
+        #[arg(long, conflicts_with = "name_only")]
+        patch: bool,
+    },
     /// Create a pull request (head defaults to the current branch)
     Create {
         #[arg(long)]
@@ -2218,8 +2290,11 @@ pub enum PrCommand {
         head: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
         #[arg(long)]
         draft: bool,
         /// Compose the title and body in $EDITOR (first line = title)
@@ -2228,10 +2303,20 @@ pub enum PrCommand {
         /// Fill missing title and body from local commits
         #[arg(short = 'f', long)]
         fill: bool,
+        /// Request a reviewer by username (repeatable)
+        #[arg(short = 'r', long = "reviewer", value_name = "USER")]
+        reviewer: Vec<String>,
+        /// Attach a milestone by title
+        #[arg(long, value_name = "TITLE")]
+        milestone: Option<String>,
+        /// Preview what would be created without publishing a branch or opening a PR
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Update the PR title, body or draft state
     Edit {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long)]
@@ -2242,17 +2327,73 @@ pub enum PrCommand {
         ready: bool,
     },
     /// Close an open PR
-    Close { number: Option<i64> },
+    Close {
+        /// PR number, URL or branch
+        target: Option<String>,
+    },
     /// Reopen a closed PR
-    Reopen { number: i64 },
-    /// Add a general review comment to a PR
+    Reopen {
+        /// PR number, URL or branch
+        target: String,
+    },
+    /// Add a general or line review comment, or reply to an inline comment
+    ///
+    /// Without `--path` this posts a general review comment (the historical
+    /// behavior). With `--path` and `--line` it posts an inline diff comment;
+    /// `--reply-to` answers an existing inline comment thread, and
+    /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(short = 'b', long)]
         body: String,
+        /// File path for an inline comment
+        #[arg(
+            long,
+            value_name = "PATH",
+            requires = "line",
+            conflicts_with = "reply_to"
+        )]
+        path: Option<String>,
+        /// Line number for the inline comment
+        #[arg(long, value_name = "LINE", requires = "path")]
+        line: Option<i64>,
+        /// Diff side for --line (default RIGHT)
+        #[arg(long, value_parser = ["LEFT", "RIGHT", "left", "right"], requires = "path")]
+        side: Option<String>,
+        /// First line of a multi-line inline comment
+        #[arg(long, value_name = "LINE", requires = "line")]
+        start_line: Option<i64>,
+        /// Diff side for --start-line (default RIGHT)
+        #[arg(long, value_parser = ["LEFT", "RIGHT", "left", "right"], requires = "start_line")]
+        start_side: Option<String>,
+        /// Replacement text for the commented range (requires --path and --line)
+        #[arg(long, value_name = "TEXT", requires_all = ["path", "line"])]
+        suggestion: Option<String>,
+        /// Reply to an existing inline comment id
+        #[arg(long, value_name = "COMMENT_ID", conflicts_with_all = ["path", "line", "side", "start_line", "start_side", "suggestion"])]
+        reply_to: Option<i64>,
+    },
+    /// Resolve or reopen an inline review thread
+    Resolve {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id in the thread (a root comment or a reply)
+        comment: i64,
+        /// Reopen the thread instead of resolving it
+        #[arg(long)]
+        reopen: bool,
+    },
+    /// Preview or apply code suggestions attached to review comments
+    Suggestion {
+        #[command(subcommand)]
+        command: PrSuggestionCommand,
     },
     /// List PR reviews and their general comments
-    Reviews { number: Option<i64> },
+    Reviews {
+        /// PR number, URL or branch
+        target: Option<String>,
+    },
     /// Manage requested reviewers
     Reviewers {
         #[command(subcommand)]
@@ -2260,7 +2401,8 @@ pub enum PrCommand {
     },
     /// Merge a pull request
     Merge {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(long, group = "strategy")]
         merge: bool,
         #[arg(long, group = "strategy")]
@@ -2272,6 +2414,9 @@ pub enum PrCommand {
         /// --expected-head.
         #[arg(long)]
         auto: bool,
+        /// Turn auto-merge off instead of merging
+        #[arg(long, conflicts_with_all = ["auto", "delete_branch", "merge", "squash", "rebase", "expected_head"])]
+        disable_auto: bool,
         /// Delete the merged source branch if unchanged (same repository only)
         #[arg(short = 'd', long, conflicts_with = "auto")]
         delete_branch: bool,
@@ -2292,7 +2437,8 @@ pub enum PrCommand {
     /// The rules are the merge's own, so the answer matches what
     /// `ifg pr merge` would do right now.
     Readiness {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// Merge strategy to evaluate: merge (default), squash or rebase
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
@@ -2308,7 +2454,8 @@ pub enum PrCommand {
     /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
     /// from forks are refused with FORK_PR_UNSUPPORTED.
     UpdateBranch {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// The head commit you looked at: the full 40-character SHA
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
@@ -2319,7 +2466,8 @@ pub enum PrCommand {
     },
     /// Review a pull request
     Review {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(long, group = "verdict")]
         approve: bool,
         #[arg(long, group = "verdict")]
@@ -2327,13 +2475,36 @@ pub enum PrCommand {
         #[arg(short = 'b', long)]
         body: Option<String>,
     },
-    /// Fetch the PR head branch and check it out as pr-<number>
-    Checkout { number: i64 },
+    /// Fetch the PR head and check it out in this or another worktree
+    ///
+    /// Prefers the live source branch (from the fork for fork PRs) and falls
+    /// back to the target repository's `refs/pull/<number>/head` mirror, so a
+    /// deleted fork branch or repository still restores the PR. Never resets or
+    /// stashes local work.
+    Checkout {
+        /// PR number, URL or branch
+        target: String,
+        /// Local branch name to create or update (default pr-<number>)
+        #[arg(short = 'b', long, conflicts_with = "detach")]
+        branch: Option<String>,
+        /// Check out the PR head as a detached HEAD
+        #[arg(long, conflicts_with = "branch")]
+        detach: bool,
+        /// Create or update a linked git worktree at PATH
+        #[arg(long, value_name = "PATH")]
+        worktree: Option<String>,
+    },
     /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
     Checks {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[command(flatten)]
         options: CheckOptions,
+    },
+    /// Manage the repository merge queue
+    Queue {
+        #[command(subcommand)]
+        command: PrQueueCommand,
     },
 }
 
