@@ -187,6 +187,8 @@ async fn cross_repo_pagination_and_non_interactive_scripts() {
             "list",
             "-R",
             &format!("{owner}/{first}"),
+            "--limit",
+            "105",
             "--jsonl",
             "--fields",
             "number,title",
