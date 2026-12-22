@@ -857,3 +857,73 @@ async fn label_clone_reports_partial_failures_and_rejects_same_repo() {
     assert_eq!(items[1]["action"], "failed");
     assert_eq!(items[1]["error"]["http_status"], 409);
 }
+
+#[tokio::test]
+async fn old_server_ignoring_incremental_fields_is_reported_not_faked_as_success() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(issue(
+            1,
+            "old",
+            "[]",
+            json!([]),
+            "2026-01-01T00:00:01Z",
+        )))
+        .expect(2)
+        .mount(&server)
+        .await;
+    // An older server accepts the PATCH but ignores add_labels.
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/repos/alice/demo/issues/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(issue(
+            1,
+            "old",
+            "[]",
+            json!([]),
+            "2026-01-01T00:00:02Z",
+        )))
+        .expect(2)
+        .mount(&server)
+        .await;
+    for args in [
+        vec!["--json", "issue", "edit", "1", "--add-label", "bug"],
+        vec!["issue", "edit", "1", "--add-label", "bug"],
+    ] {
+        let failed = ifg(&server, &home, &args).assert().failure().code(1);
+        let stderr = String::from_utf8_lossy(&failed.get_output().stderr);
+        assert!(stderr.contains("did not apply"), "{stderr}");
+    }
+
+    // Old server missing comment edit/delete routes gets an upgrade hint.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/me"))
+        .respond_with(me())
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/3/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 7, "issue_id": 1, "author_id": 10, "body": "own"}
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/repos/alice/demo/issues/comments/7"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": {"code": "NOT_FOUND", "message": "not found"}
+        })))
+        .mount(&server)
+        .await;
+    let missing = ifg(
+        &server,
+        &home,
+        &["issue", "comment", "3", "--edit-last", "-b", "x"],
+    )
+    .assert()
+    .failure()
+    .code(8);
+    let stderr = String::from_utf8_lossy(&missing.get_output().stderr);
+    assert!(stderr.contains("upgrade IronForge"), "{stderr}");
+}

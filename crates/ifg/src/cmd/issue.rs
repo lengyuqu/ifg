@@ -187,6 +187,42 @@ fn endpoint_error(operation: &str, error: ifg_client::Error) -> AppError {
     }
 }
 
+fn comment_endpoint_error(operation: &str, error: ifg_client::Error) -> AppError {
+    if error.is_not_found() {
+        AppError::NotFound(format!(
+            "{operation}: comment not found, or the server does not support this operation \
+             (HTTP 404; upgrade IronForge if the comment exists): {error}"
+        ))
+    } else {
+        AppError::Client(error)
+    }
+}
+
+fn parse_issue_label_names(value: &Value) -> Vec<String> {
+    match &value["labels"] {
+        Value::String(raw) => serde_json::from_str(raw).unwrap_or_default(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn sorted_names(value: &Value) -> Vec<String> {
+    let mut names: Vec<String> = value["assignees"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
 fn print_value(cli: &Cli, value: &Value) {
     match &cli.template {
         Some(template) => output::print_template(std::slice::from_ref(value), template),
@@ -614,7 +650,8 @@ async fn comment(
         let (id, _) = find_own_last_comment(ctx, repo, number).await?;
         let value = issues
             .update_comment_raw(id, body.as_deref().unwrap_or_default())
-            .await?;
+            .await
+            .map_err(|error| comment_endpoint_error("issue comment --edit-last", error))?;
         if cli.json || cli.template.is_some() {
             match &cli.template {
                 Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -631,7 +668,10 @@ async fn comment(
             output::line!("Aborted.");
             return Ok(());
         }
-        issues.delete_comment(id).await?;
+        issues
+            .delete_comment(id)
+            .await
+            .map_err(|error| comment_endpoint_error("issue comment --delete-last", error))?;
         if cli.json || cli.template.is_some() {
             let value = json!({"deleted": true, "id": id});
             match &cli.template {
@@ -710,6 +750,7 @@ struct ResolvedEditSpec {
     add_labels: Option<Vec<String>>,
     remove_labels: Option<Vec<String>>,
     assignee_id: Option<Option<i64>>,
+    assignee_name: Option<String>,
     add_assignees: Option<Vec<String>>,
     remove_assignees: Option<Vec<String>>,
     milestone_id: Option<Option<i64>>,
@@ -846,6 +887,125 @@ fn item_error(error: &AppError) -> Value {
     report["error"].clone()
 }
 
+/// Confirm that a 200 PATCH actually applied the fields supported only by
+/// newer servers. An older server silently ignores unknown JSON fields, so
+/// without this check a successful HTTP status would be reported as success.
+fn verify_edit_applied(
+    current: &Value,
+    options: &UpdateIssueOptions,
+    response: &Value,
+) -> Result<(), AppError> {
+    if let Some(title) = &options.title {
+        if response["title"].as_str() != Some(title.as_str()) {
+            return Err(AppError::Other(
+                "server response title does not match the requested edit".into(),
+            ));
+        }
+    }
+    if let Some(body) = &options.body {
+        if response["body"].as_str() != Some(body.as_str()) {
+            return Err(AppError::Other(
+                "server response body does not match the requested edit".into(),
+            ));
+        }
+    }
+    let labels_touched =
+        options.labels.is_some() || options.add_labels.is_some() || options.remove_labels.is_some();
+    if labels_touched {
+        let mut expected = parse_issue_label_names(current);
+        if let Some(replace) = &options.labels {
+            expected = replace.clone();
+        }
+        if let Some(add) = &options.add_labels {
+            for name in add {
+                if !expected.contains(name) {
+                    expected.push(name.clone());
+                }
+            }
+        }
+        if let Some(remove) = &options.remove_labels {
+            expected.retain(|name| !remove.contains(name));
+        }
+        let actual = parse_issue_label_names(response);
+        if actual != expected {
+            return Err(AppError::Other(format!(
+                "server did not apply the requested label changes (expected {expected:?}, \
+                 got {actual:?}); an older IronForge server may ignore incremental label \
+                 fields — upgrade IronForge and retry"
+            )));
+        }
+    }
+    let assignees_touched = options.assignee_id.is_some()
+        || options.assignees.is_some()
+        || options.add_assignees.is_some()
+        || options.remove_assignees.is_some();
+    if assignees_touched {
+        let mut expected = sorted_names(current);
+        if let Some(replace) = &options.assignees {
+            expected = replace.clone();
+        }
+        if let Some(None) = options.assignee_id {
+            expected = Vec::new();
+        }
+        if let Some(add) = &options.add_assignees {
+            for name in add {
+                if !expected.contains(name) && !expected.iter().any(|n| n == &format!("id:{name}"))
+                {
+                    expected.push(name.clone());
+                }
+            }
+        }
+        if let Some(remove) = &options.remove_assignees {
+            expected.retain(|name| !remove.contains(name));
+        }
+        // Legacy single-assignee edits are checked separately by the caller
+        // when the username is known; skip the generic set compare there.
+        if options.assignee_id.is_none() {
+            expected.sort();
+            let actual = sorted_names(response);
+            if actual != expected {
+                return Err(AppError::Other(format!(
+                    "server did not apply the requested assignee changes (expected {expected:?}, \
+                     got {actual:?}); an older IronForge server may ignore incremental assignee \
+                     fields — upgrade IronForge and retry"
+                )));
+            }
+        }
+    }
+    if let Some(milestone) = options.milestone_id {
+        let actual = response["milestone_id"].as_i64();
+        if actual != milestone {
+            return Err(AppError::Other(format!(
+                "server did not apply the requested milestone change (expected {milestone:?}, \
+                 got {actual:?})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verify the legacy single-assignee response when the username is known.
+fn verify_legacy_assignee(
+    assignee_name: Option<&str>,
+    options: &UpdateIssueOptions,
+    response: &Value,
+) -> Result<(), AppError> {
+    if options.assignee_id.is_none() {
+        return Ok(());
+    }
+    if let Some(name) = assignee_name {
+        let actual = sorted_names(response);
+        let expected = vec![name.to_string()];
+        if actual != expected {
+            return Err(AppError::Other(format!(
+                "server did not apply the assignee change (expected {expected:?}, got {actual:?}); \
+                 upgrade IronForge and retry"
+            )));
+        }
+    }
+    Ok(())
+}
+
 async fn edit(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -944,16 +1104,16 @@ async fn edit(
         check_intersection("assignee", add, remove)?;
     }
 
-    let assignee_id = match &spec.assignee {
+    let (assignee_id, assignee_name) = match &spec.assignee {
         Some(raw) => {
             let names = resolve_unique_usernames(ctx, std::slice::from_ref(raw)).await?;
-            let username = &names[0];
-            let user = ctx.client.users().get(username).await.map_err(|error| {
+            let username = names[0].clone();
+            let user = ctx.client.users().get(&username).await.map_err(|error| {
                 AppError::Usage(format!("unknown assignee '{username}': {error}"))
             })?;
-            Some(Some(user.id))
+            (Some(Some(user.id)), Some(username))
         }
-        None => None,
+        None => (None, None),
     };
 
     let milestone_id = match (&spec.milestone, spec.remove_milestone) {
@@ -980,6 +1140,7 @@ async fn edit(
         add_labels: (!spec.add_label.is_empty()).then(|| spec.add_label.clone()),
         remove_labels: (!spec.remove_label.is_empty()).then(|| spec.remove_label.clone()),
         assignee_id,
+        assignee_name,
         add_assignees,
         remove_assignees,
         milestone_id,
@@ -1045,6 +1206,22 @@ async fn edit(
         };
         match issues.update_raw(number, &options).await {
             Ok(value) => {
+                let verification = verify_edit_applied(&current, &options, &value).and_then(|()| {
+                    verify_legacy_assignee(resolved.assignee_name.as_deref(), &options, &value)
+                });
+                if let Err(error) = verification {
+                    if single_live {
+                        return Err(error);
+                    }
+                    human_lines.push(format!("{repo}#{number}: failed: {error}"));
+                    items.push(json!({
+                        "number": number,
+                        "ok": false,
+                        "error": item_error(&error),
+                    }));
+                    failures.push((number, error));
+                    continue;
+                }
                 if single_live {
                     if cli.json || cli.template.is_some() {
                         match &cli.template {
