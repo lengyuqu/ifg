@@ -15713,6 +15713,172 @@
         }
       }
     },
+    "/repos/{owner}/{name}/issues/{number}/dependencies": {
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "summary": "Mark an issue as blocked by another issue.",
+        "operationId": "add_dependency",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_updated_at",
+            "in": "query",
+            "description": "Reject a stale issue version (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDependency"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current parent, children, blocks, blocked_by, and updated_at",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid relationship"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied or archived repository"
+          },
+          "404": {
+            "description": "Repository or issue not found"
+          },
+          "409": {
+            "description": "Cycle or stale version"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/dependencies/{issue_number}": {
+      "delete": {
+        "tags": [
+          "Issues"
+        ],
+        "summary": "Remove one blocking dependency.",
+        "operationId": "remove_dependency",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "issue_number",
+            "in": "path",
+            "description": "Blocker issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_updated_at",
+            "in": "query",
+            "description": "Reject a stale issue version (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current parent, children, blocks, blocked_by, and updated_at",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid relationship"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied or archived repository"
+          },
+          "404": {
+            "description": "Repository or issue not found"
+          },
+          "409": {
+            "description": "Cycle or stale version"
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/issues/{number}/develop": {
       "post": {
         "tags": [
@@ -15938,6 +16104,160 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/parent": {
+      "put": {
+        "tags": [
+          "Issues"
+        ],
+        "summary": "Set or replace the single parent.",
+        "operationId": "set_parent",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_updated_at",
+            "in": "query",
+            "description": "Reject a stale issue version (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetParent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current parent, children, blocks, blocked_by, and updated_at",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid relationship"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied or archived repository"
+          },
+          "404": {
+            "description": "Repository or issue not found"
+          },
+          "409": {
+            "description": "Cycle or stale version"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Issues"
+        ],
+        "summary": "Clear the parent.",
+        "operationId": "clear_parent",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_updated_at",
+            "in": "query",
+            "description": "Reject a stale issue version (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current parent, children, blocks, blocked_by, and updated_at",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid relationship"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied or archived repository"
+          },
+          "404": {
+            "description": "Repository or issue not found"
+          },
+          "409": {
+            "description": "Cycle or stale version"
           }
         }
       }
@@ -16206,6 +16526,64 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/relations": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "summary": "List parent, children, blockers and blocked issues.",
+        "operationId": "list_relations",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Issue number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current parent, children, blocks, blocked_by, and updated_at",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied or archived repository"
+          },
+          "404": {
+            "description": "Repository or issue not found"
           }
         }
       }
@@ -28172,6 +28550,20 @@
           }
         }
       },
+      "AddDependency": {
+        "type": "object",
+        "required": [
+          "depends_on"
+        ],
+        "properties": {
+          "depends_on": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of the issue that blocks this one."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddDependencyBody": {
         "type": "object",
         "required": [
@@ -33117,6 +33509,20 @@
           "unit": {
             "type": "string",
             "description": "Required, 1-32 of `[A-Za-z0-9._:/@+-]`. Compared exactly and never\nconverted (`USD` and `usd` are different units)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetParent": {
+        "type": "object",
+        "required": [
+          "parent"
+        ],
+        "properties": {
+          "parent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Repository-local parent issue number."
           }
         },
         "additionalProperties": false
