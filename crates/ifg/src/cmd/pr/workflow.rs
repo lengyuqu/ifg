@@ -2,21 +2,6 @@ use super::*;
 use crate::cmd::CommandContext;
 use std::time::Duration;
 
-fn checkout_number(ctx: &CommandContext, repo: &RepoContext, branch: &str) -> Option<i64> {
-    let n = branch.strip_prefix("pr-")?.parse::<i64>().ok()?;
-    let out = crate::git::command()
-        .args([
-            "config",
-            "--local",
-            "--get",
-            &format!("branch.{branch}.ifgPull"),
-        ])
-        .output()
-        .ok()?;
-    let expected = format!("{}/git/{repo}.git#{n}", ctx.host.url);
-    (out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == expected).then_some(n)
-}
-
 pub(super) async fn resolve(
     ctx: &CommandContext,
     repo: &RepoContext,
@@ -42,7 +27,7 @@ pub(super) async fn resolve(
     let mut found = None;
     while let Some(page) = pages.next_page().await? {
         for p in page.data {
-            if p["head_branch"] == branch && p["head_repo_id"].is_null() {
+            if matches_checkout(&p, None, &branch) {
                 let n = p["number"]
                     .as_i64()
                     .ok_or_else(|| AppError::Other("missing PR number".into()))?;
@@ -125,18 +110,72 @@ pub(super) async fn filtered(
     Ok(items)
 }
 
+// Only a missing route on the first page can mean an older server.
+// Never hide a permission error or a failed subsequent page behind a preview.
+async fn requested_reviews(
+    ctx: &CommandContext,
+    repo: &RepoContext,
+) -> Result<(Vec<Value>, bool), AppError> {
+    let mut pages = ctx
+        .client
+        .pulls(&repo.owner, &repo.name)
+        .review_requests_raw();
+    let mut items = Vec::new();
+    loop {
+        match pages.next_page().await {
+            Ok(Some(page)) => {
+                if page.data.is_empty() && page.pagination.has_next {
+                    return Err(AppError::Other(
+                        "empty review request page with more results advertised".into(),
+                    ));
+                }
+                items.extend(page.data);
+            }
+            Ok(None) => return Ok((items, true)),
+            // v0.6.0 with the web UI serves its SPA for unknown API routes.
+            Err(ifg_client::Error::Decode { body_snippet, .. })
+                if items.is_empty()
+                    && body_snippet
+                        .trim_start()
+                        .to_ascii_lowercase()
+                        .starts_with("<!doctype html") =>
+            {
+                break
+            }
+            Err(err) if items.is_empty() && err.status() == Some(404) => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let work: Value = ctx
+        .client
+        .send(ifg_client::Method::GET, "users/me/work", None)
+        .await?;
+    let preview = work["requested_reviews"]
+        .as_array()
+        .ok_or_else(|| AppError::Other("dashboard response lacks requested_reviews".into()))?;
+    items.extend(
+        preview
+            .iter()
+            .filter(|p| p["owner"] == repo.owner && p["repo"] == repo.name)
+            .cloned(),
+    );
+    eprintln!(
+        "ifg: repository review requests unavailable; the dashboard preview may be incomplete"
+    );
+    Ok((items, false))
+}
+
 pub(super) async fn status(
     ctx: &CommandContext,
     cli: &Cli,
     repo: &RepoContext,
 ) -> Result<(), AppError> {
     let me = ctx.client.users().me().await?;
-    let branch = current_branch()
-        .ok()
-        .filter(|_| !matching_remotes(ctx, repo).is_empty());
+    let branch = current_branch().ok();
     let checkout = branch
         .as_deref()
         .and_then(|b| checkout_number(ctx, repo, b));
+    let branch = branch.filter(|_| checkout.is_some() || !matching_remotes(ctx, repo).is_empty());
     let open = ctx
         .client
         .pulls(&repo.owner, &repo.name)
@@ -145,34 +184,34 @@ pub(super) async fn status(
         .await?;
     let current: Vec<_> = open
         .iter()
-        .filter(|p| match checkout {
-            Some(n) => p["number"] == n,
-            None => branch
-                .as_ref()
-                .is_some_and(|b| p["head_branch"] == *b && p["head_repo_id"].is_null()),
+        .filter(|p| {
+            branch
+                .as_deref()
+                .is_some_and(|b| matches_checkout(p, checkout, b))
         })
         .collect();
     let authored: Vec<_> = open.iter().filter(|p| p["author_id"] == me.id).collect();
-    let work: Value = ctx
-        .client
-        .send(ifg_client::Method::GET, "users/me/work", None)
-        .await?;
-    let requests: Vec<_> = work["requested_reviews"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["owner"] == repo.owner && p["repo"] == repo.name)
-        .collect();
+    let (requests, complete) = requested_reviews(ctx, repo).await?;
     if cli.json || cli.template.is_some() {
         show_value(
             cli,
-            &json!({"branch":branch,"current":current,"authored":authored,"requested_reviews":requests}),
+            &json!({
+                "branch": branch, "current": current, "authored": authored,
+                "requested_reviews": requests, "requested_reviews_complete": complete
+            }),
         );
     } else {
         for (title, items) in [
             ("Current branch", current),
             ("Created by you", authored),
-            ("Review requested", requests),
+            (
+                if complete {
+                    "Review requested"
+                } else {
+                    "Review requests in dashboard preview"
+                },
+                requests.iter().collect(),
+            ),
         ] {
             output::line!("{title} ({})", items.len());
             for p in items {

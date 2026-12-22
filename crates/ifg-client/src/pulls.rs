@@ -244,6 +244,14 @@ impl Pulls<'_> {
         self.client.paginate(self.list_path(state))
     }
 
+    /// All open review requests for the authenticated user in this repository.
+    pub fn review_requests_raw(&self) -> Paginator<Value> {
+        self.client.paginate(format!(
+            "{}/review-requests",
+            repo_path(&self.owner, &self.repo)
+        ))
+    }
+
     /// `GET …/pulls/{number}`.
     pub async fn get(&self, number: i64) -> Result<PullRequest, Error> {
         self.client

@@ -578,6 +578,36 @@ async fn create(
     Ok(())
 }
 
+/// Only a marker written by pr checkout for this exact host and repository
+/// associates a local pr-N branch with a pull request.
+pub(super) fn checkout_number(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    branch: &str,
+) -> Option<i64> {
+    let n = branch.strip_prefix("pr-")?.parse::<i64>().ok()?;
+    let out = crate::git::command()
+        .args([
+            "config",
+            "--local",
+            "--get",
+            &format!("branch.{branch}.ifgPull"),
+        ])
+        .output()
+        .ok()?;
+    let expected = format!("{}/git/{repo}.git#{n}", ctx.host.url);
+    (out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == expected).then_some(n)
+}
+
+/// A validated checkout takes precedence over a same-named branch. In
+/// particular, a fork and the target may have branches with identical names.
+pub(super) fn matches_checkout(pr: &Value, checkout: Option<i64>, branch: &str) -> bool {
+    match checkout {
+        Some(n) => pr["number"] == n,
+        None => pr["head_branch"].as_str() == Some(branch) && pr["head_repo_id"].is_null(),
+    }
+}
+
 /// Current branch via `git symbolic-ref --short HEAD`.
 pub(crate) fn current_branch() -> Result<String, AppError> {
     let output = crate::git::command()

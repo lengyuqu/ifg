@@ -144,6 +144,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ),
     // users
     ("GET", "/users/me"),
+    ("GET", "/users/me/work"),
     ("GET", "/users/{username}"),
     ("GET", "/users/tokens"),
     ("POST", "/users/register"),
@@ -177,6 +178,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("POST", "/repos/{owner}/{name}/issues/{number}/comments"),
     // pulls
     ("GET", "/repos/{owner}/{name}/pulls"),
+    ("GET", "/repos/{owner}/{name}/review-requests"),
     ("POST", "/repos/{owner}/{name}/pulls"),
     ("GET", "/repos/{owner}/{name}/pulls/{number}"),
     ("PATCH", "/repos/{owner}/{name}/pulls/{number}"),

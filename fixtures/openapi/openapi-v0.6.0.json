@@ -23214,6 +23214,78 @@
         }
       }
     },
+    "/repos/{owner}/{name}/review-requests": {
+      "get": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "summary": "List all outstanding review requests for the current user in one repository.\nThe dashboard's cross-repository preview limits do not apply here.",
+        "operationId": "repo_review_requests",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number (1-based)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page (1-100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Open pull requests awaiting your review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_WorkItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Repository access denied"
+          },
+          "404": {
+            "description": "Repository not found"
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/search/commits": {
       "get": {
         "tags": [
@@ -31276,6 +31348,46 @@
                     "string",
                     "null"
                   ]
+                }
+              }
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
+      "PaginatedResponse_WorkItem": {
+        "type": "object",
+        "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "owner",
+                "repo",
+                "number",
+                "title"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
                 }
               }
             }
