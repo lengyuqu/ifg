@@ -219,9 +219,65 @@ impl Client {
     }
 }
 
+/// Repository-local relationships. Dependencies point from the blocked
+/// issue to its blocker, using issue numbers rather than database IDs.
+#[derive(Debug, Clone, Copy)]
+pub enum RelationChange {
+    SetParent(i64),
+    ClearParent,
+    AddDependency(i64),
+    RemoveDependency(i64),
+}
+
 impl Issues<'_> {
     fn issues_path(&self) -> String {
         format!("{}/issues", repo_path(&self.owner, &self.repo))
+    }
+
+    /// Read the parent, children and both directions of blocking edges.
+    pub async fn relations(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/relations", self.issue_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Apply one change and return the server's updated relationship view.
+    pub async fn change_relation(
+        &self,
+        number: i64,
+        change: RelationChange,
+        expected: Option<&str>,
+    ) -> Result<Value, Error> {
+        use crate::Method;
+        use serde_json::json;
+        let (method, suffix, body) = match change {
+            RelationChange::SetParent(parent) => {
+                (Method::PUT, "parent".into(), Some(json!({"parent":parent})))
+            }
+            RelationChange::ClearParent => (Method::DELETE, "parent".into(), None),
+            RelationChange::AddDependency(blocker) => (
+                Method::POST,
+                "dependencies".into(),
+                Some(json!({"depends_on":blocker})),
+            ),
+            RelationChange::RemoveDependency(blocker) => {
+                (Method::DELETE, format!("dependencies/{blocker}"), None)
+            }
+        };
+        let mut path = format!("{}/{suffix}", self.issue_path(number));
+        if let Some(token) = expected {
+            path.push('?');
+            path.push_str(
+                &url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("expected_updated_at", token)
+                    .finish(),
+            );
+        }
+        self.client.send(method, &path, body.as_ref()).await
     }
 
     fn issue_path(&self, number: i64) -> String {

@@ -68,6 +68,8 @@ const WRITE: &[&str] = &[
     "issue unlock",
     "issue transfer",
     "issue develop",
+    "issue relation set-parent",
+    "issue relation add-dependency",
     "issue attachment upload",
     "issue attachment download",
     "pr create",
@@ -167,6 +169,8 @@ const WRITE: &[&str] = &[
 
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
+    "issue relation clear-parent",
+    "issue relation remove-dependency",
     "repo delete",
     "extension remove",
     "branch delete",

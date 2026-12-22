@@ -19,6 +19,7 @@
 | `issue attachment list`、`issue attachment view`、`issue attachment upload`、`pr attachment list`、`pr attachment view`、`pr attachment upload` | 对应附件的服务端响应原样保留（列表/查看/上传响应）。 |
 | `issue attachment download`、`pr attachment download` | 对象含 `id`、`name`、`size`、`path`（实际写入的本地路径）。 |
 | `label clone` | 数组，每项含 `name`、`action`（`created`/`updated`/`unchanged`/`skipped`/`failed`）、`dry_run`、可选的 `id`；失败项含 `error`（与失败错误对象相同字段）。部分失败仍输出完整数组并返回非零。 |
+| `issue relation NUMBER`、`issue relation view` 和四个关系写命令 | 同一仓库内的直接关系对象。含 `parent`（无父项时为 null）、`children`、`blocks`（本项阻塞的 Issue）、`blocked_by`（阻塞本项的 Issue）和本项 `updated_at`。修改返回操作后的关系，重复设置、重复解除不产生新事件。未知字段保留。 |
 | `issue view --comments`、`pr view --comments` | 对应资源对象的 `comments` 被评论接口的数组覆盖，包含空数组；评论请求失败时命令失败。 |
 | `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。 |
 | `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。 |

@@ -336,3 +336,59 @@ async fn issue_collaboration_attachments_and_label_clone() {
         .raw(Method::DELETE, &format!("repos/{source_repo}"), None)
         .await;
 }
+
+#[tokio::test]
+#[ignore = "needs an IronForge build with issue relationships"]
+async fn relation_round_trip_with_reverse_links_cycles_and_versions() {
+    let h = harness().await;
+    let name = run_id();
+    let repo = format!("{}/{}", h.user, name);
+    h.run_ok(&["repo", "create", &name, "--init", "--private"]);
+    for title in ["Parent", "Child", "Blocker"] {
+        h.run_ok(&["-R", &repo, "issue", "create", "--title", title]);
+    }
+    let links = |args: &[&str]| {
+        let mut all = vec!["-R", repo.as_str(), "--json", "issue", "relation"];
+        all.extend_from_slice(args);
+        h.json(&all)
+    };
+    let initial = links(&["2"]);
+    let ts = initial["updated_at"].as_str().unwrap();
+    let parent = links(&["set-parent", "2", "1", "--expected-updated-at", ts]);
+    assert_eq!(parent["parent"]["number"], 1);
+    assert_eq!(links(&["1"])["children"][0]["number"], 2);
+    for args in [
+        vec!["set-parent", "1", "2"],
+        vec!["clear-parent", "2", "--yes", "--expected-updated-at", ts],
+    ] {
+        h.ifg()
+            .args(["-R", &repo, "issue", "relation"])
+            .args(args)
+            .assert()
+            .failure();
+    }
+    let result = links(&[
+        "add-dependency",
+        "2",
+        "3",
+        "--idempotency-key",
+        "rel-blocker",
+    ]);
+    assert_eq!(result["blocked_by"][0]["number"], 3);
+    assert_eq!(links(&["3"])["blocks"][0]["number"], 2);
+    h.ifg()
+        .args(["-R", &repo, "issue", "relation", "add-dependency", "3", "2"])
+        .assert()
+        .failure();
+    assert!(links(&["clear-parent", "2", "--yes"])["parent"].is_null());
+    assert_eq!(
+        links(&["remove-dependency", "2", "3", "--yes"])["blocked_by"],
+        json!([])
+    );
+    assert_eq!(links(&["3"])["blocks"], json!([]));
+    assert_eq!(links(&["1"])["children"], json!([]));
+    pat_client(&h.pat)
+        .raw(Method::DELETE, &format!("repos/{repo}"), None)
+        .await
+        .unwrap();
+}

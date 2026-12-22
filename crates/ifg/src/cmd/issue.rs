@@ -28,6 +28,9 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
     }
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
+        IssueCommand::Relation { number, command } => {
+            super::issue_relation::run(&ctx, cli, &repo, *number, command.as_ref()).await
+        }
         IssueCommand::Status { .. } => unreachable!("handled before repository resolution"),
         IssueCommand::List {
             state,

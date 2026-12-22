@@ -2118,7 +2118,69 @@ pub enum RepoCollaboratorsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum IssueRelationCommand {
+    /// Show the same links as "issue relation NUMBER"
+    View {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+    },
+    /// Set or replace the parent of NUMBER
+    SetParent {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        parent: i64,
+        /// Refuse changes if NUMBER has changed since this updated_at (RFC 3339)
+        #[arg(long)]
+        expected_updated_at: Option<String>,
+    },
+    /// Remove the parent link from NUMBER
+    ClearParent {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Refuse changes if NUMBER has changed since this updated_at (RFC 3339)
+        #[arg(long)]
+        expected_updated_at: Option<String>,
+        /// Confirm removal without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Mark NUMBER as blocked by BLOCKER
+    AddDependency {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        blocker: i64,
+        /// Refuse changes if NUMBER has changed since this updated_at (RFC 3339)
+        #[arg(long)]
+        expected_updated_at: Option<String>,
+    },
+    /// Stop marking NUMBER as blocked by BLOCKER
+    RemoveDependency {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        blocker: i64,
+        /// Refuse changes if NUMBER has changed since this updated_at (RFC 3339)
+        #[arg(long)]
+        expected_updated_at: Option<String>,
+        /// Confirm removal without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum IssueCommand {
+    /// Show or change same-repository parent and blocking links
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
+    Relation {
+        /// Issue to inspect (or use an explicit subcommand)
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: Option<i64>,
+        #[command(subcommand)]
+        command: Option<IssueRelationCommand>,
+    },
     /// List issues
     List {
         /// open / closed / all
