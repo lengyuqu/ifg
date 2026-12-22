@@ -308,7 +308,7 @@ fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
 async fn status(cli: &Cli) -> Result<(), AppError> {
     let hosts = listed_hosts()?;
     if hosts.is_empty() {
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             super::show(cli, &json!([]));
             return Ok(());
         }
@@ -397,7 +397,7 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
         });
         if !host.inactive.is_empty() {
             row["inactive_users"] = json!(host.inactive);
-            if !cli.json && cli.template.is_none() {
+            if !cli.structured() {
                 output::line!(
                     "{} inactive accounts: {}",
                     host.name,
@@ -411,7 +411,7 @@ async fn status(cli: &Cli) -> Result<(), AppError> {
         json_rows.push(row);
     }
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &serde_json::Value::Array(json_rows));
     } else {
         output::print_table(

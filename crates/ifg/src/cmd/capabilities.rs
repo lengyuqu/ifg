@@ -49,7 +49,7 @@ pub async fn run(has: Option<&str>, cli: &Cli) -> Result<(), AppError> {
             )))
         };
     }
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, &value);
     } else {
         print_human(&value, repo.as_ref());

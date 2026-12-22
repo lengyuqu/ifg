@@ -22,10 +22,22 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    if let PrCommand::Status { all, org } = command {
+        if *all || org.is_some() {
+            return crate::cmd::dashboard::run_sections(
+                &ctx,
+                cli,
+                crate::cmd::dashboard::PR_SECTIONS,
+                org.clone(),
+                false,
+            )
+            .await;
+        }
+    }
     let selector = resolve::command_target(command);
     let repo = select_repo(&ctx, cli.repo.as_deref(), selector)?;
     match command {
-        PrCommand::Status => workflow::status(&ctx, cli, &repo).await,
+        PrCommand::Status { .. } => workflow::status(&ctx, cli, &repo).await,
         PrCommand::List {
             state,
             limit,
@@ -124,7 +136,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 .pulls(&repo.owner, &repo.name)
                 .merge_readiness_raw(number, strategy, conflicts_after.as_deref())
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_value(cli, &value);
             } else {
                 print_readiness(&repo, number, &value);
@@ -156,7 +168,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                         }
                     }
                 })?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_value(cli, &value);
             } else {
                 print_update_branch(&repo, number, &value);
@@ -411,7 +423,7 @@ async fn list(
 ) -> Result<(), AppError> {
     let items =
         workflow::filtered(ctx, repo, &state, limit.unwrap_or(DEFAULT_LIMIT), filters).await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(cli, &Value::Array(items));
         return Ok(());
     }
@@ -448,7 +460,7 @@ async fn view(
     comments: bool,
 ) -> Result<(), AppError> {
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let mut value = pulls.get_raw(number).await?;
         if comments {
             let list = pulls.comments_raw(number).await?;
@@ -531,7 +543,7 @@ async fn checks(
 }
 
 fn render_checks(cli: &Cli, number: i64, head_sha: &str, status: &Value) -> Result<(), AppError> {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = serde_json::json!({
             "number": number,
             "head_sha": head_sha,
@@ -873,7 +885,7 @@ async fn create(
                 "the server did not honor --dry-run (response: {value}); a pull request may have been created"
             )));
         }
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             show_value(cli, &value);
             return Ok(());
         }
@@ -881,7 +893,7 @@ async fn create(
         return Ok(());
     }
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = pulls.create_raw(&options).await?;
         let number = value["number"]
             .as_i64()
@@ -1227,7 +1239,7 @@ async fn merge(
         let value = pulls.enable_auto_merge(number, strategy).await?;
         // Machine-readable modes keep stdout pure: the confirmation goes to
         // stderr, because `--json` output must parse as one JSON document.
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             match &cli.template {
                 Some(template) => output::print_template(std::slice::from_ref(&value), template),
                 None => output::print_json(&value),
@@ -1245,7 +1257,7 @@ async fn merge(
         output::print_json(&value);
         return Ok(());
     }
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = pulls
             .merge_with_expected_head_raw(number, strategy, expected_head)
             .await?;
@@ -1485,7 +1497,7 @@ async fn disable_auto_merge(
         .pulls(&repo.owner, &repo.name)
         .disable_auto_merge_raw(number)
         .await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(cli, &value);
         return Ok(());
     }
@@ -1544,7 +1556,7 @@ async fn comment(
             ..Default::default()
         };
         let value = pulls.create_comment_raw(args.number, &options).await?;
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             show_value(cli, &value);
         } else {
             output::line!("Replied to comment #{parent_id} on {repo}#{}.", args.number);
@@ -1597,7 +1609,7 @@ async fn comment(
         review_id: None,
     };
     let value = pulls.create_comment_raw(args.number, &options).await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(cli, &value);
         return Ok(());
     }
@@ -1625,7 +1637,7 @@ async fn resolve_thread(
         .pulls(&repo.owner, &repo.name)
         .set_thread_resolution_raw(number, comment, !reopen)
         .await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(cli, &value);
         return Ok(());
     }
@@ -1672,7 +1684,7 @@ async fn suggestion(
     } else {
         pulls.apply_suggestions_raw(number, comments).await?
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(cli, &value);
         return Ok(());
     }
@@ -1762,7 +1774,7 @@ async fn queue(
     match command {
         PrQueueCommand::List => {
             let value = pulls.merge_queue_raw().await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_value(cli, &value);
                 return Ok(());
             }
@@ -1801,7 +1813,7 @@ async fn queue(
                 MergeStrategy::Merge
             };
             let value = pulls.enqueue_merge_queue_raw(number, strategy).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_value(cli, &value);
                 return Ok(());
             }
@@ -1823,7 +1835,7 @@ async fn queue(
             let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
             pulls.remove_from_merge_queue(number).await?;
             let value = json!({"removed": true, "number": number});
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show_value(cli, &value);
                 return Ok(());
             }

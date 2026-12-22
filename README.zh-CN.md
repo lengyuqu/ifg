@@ -159,6 +159,7 @@ ifg workflow run release --input target=staging        # 手动运行一个工�
 ifg workflow disable release --yes                     # 停用其触发器（默认需确认）；状态按仓库持久化，跨推送保留
 ifg workflow enable release                            # 重新启用触发器
 ifg events list -R yourname/demo --since 40            # 仓库事件：读一次 --since 之后的事件，next cursor 在 stderr
+ifg events watch -R yourname/demo --jsonl              # 跟随事件日志：每行一条事件 JSON，断线重连、去重、Ctrl-C 正常退出
 ifg label create bug -c ff0000 -d "坏了"                # 标签
 ifg milestone create v1 --due 2026-12-31               # 里程碑
 ifg issue edit 3 --label bug --milestone v1 --assignee alice
@@ -168,9 +169,13 @@ ifg schema pr merge                                    # 命令树的 JSON 描�
 ifg mcp config --client claude-code                    # 打印 MCP 客户端配置（不含令牌，需自行导出 IRONFORGE_PAT）
 ifg mcp doctor                                         # 自检 MCP 服务能否在本机使用（服务端声明、二进制、IRONFORGE_PAT）；不运行服务
 ifg status                                             # 当前分支的 PR + 最近流水线
+ifg status --all --json                                # 跨仓汇总：分派 Issue、待评审、我的开放 PR、失败/待处理 CI、未读通知（无需 Git 工作区）
+ifg issue status --org acme                            # 某组织内分派给我的 Issue
 ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki），旧形式不变
 ifg search issues "超时" --state open --label bug       # 按类型搜索，只带该类型支持的筛选；另有 repos / prs / wiki
 ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
+ifg search prs --review-requested @me --checks pending # 待我评审且头提交 CI 待定的 PR；--checks 取 pending/success/failure
+ifg search issues --no-assignee --no-label             # 无负责人且无标签的 Issue
 ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
 ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
 ifg search code "needle" --language rust               # 默认分支索引（需 -R 或在仓库内）
@@ -234,7 +239,7 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 `--editor` 支持带参数的 `VISUAL` 或 `EDITOR`，例如 `EDITOR='code --wait'`；含空格的程序路径需加引号，例如 `EDITOR='"/path with spaces/editor" --wait'`。命令直接启动程序而不经过 shell，不会展开变量、管道或重定向；可执行文件路径本身含空格时也可单独指定完整路径。
 
-`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。该选项当前仅属于 `api` 子命令且仅支持 GET；其他子命令可继续使用 `--json | jq ...`。
+`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。支持 `--json` 的命令也可使用全局 `--fields A,B`（字段投影，缺失为 `null`，隐含 JSON）、`--jq '<表达式>'`（对同一 JSON 运行 jq）与 `--jsonl`（每条一行紧凑 JSON，空数组无输出）；四者与 `-q/--template` 按 `docs/json-compatibility.md` 互斥。`events watch --jsonl` 仅支持流式 JSONL。
 
 `ifg api` 默认输出服务端原始字节，不追加换行，**不做**终端控制字符清洗（它的用途是管道给 jq 或重定向到文件）。显式使用 `--json` 或 `--template` 时会解析 JSON，非 JSON 响应返回非零，合法空响应按 `null` 处理；模板对数组逐项渲染。其余子命令会剥离 `ESC` 等控制序列，避免仓库里的正文劫持终端；直接查看不受信任的原始响应时请走 `--jq` 或 `| cat -v`。
 

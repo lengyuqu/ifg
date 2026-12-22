@@ -97,7 +97,7 @@ async fn list(
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items: Vec<Value> = ctx
             .client
             .releases(&repo.owner, &repo.name)
@@ -149,7 +149,7 @@ async fn view(
         .find_by_tag(tag)
         .await?
         .ok_or_else(|| not_found(tag))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let mut value = releases.get_raw(release.id).await?;
         value["assets"] = releases.assets_raw(release.id).await?;
         match &cli.template {
@@ -303,7 +303,7 @@ async fn create(
         attachments.push((path, open_attachment(path).await?));
     }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let mut value = releases.create_raw(&options).await?;
         if !attachments.is_empty() {
             let id = value["id"].as_i64().ok_or_else(|| {
@@ -700,7 +700,7 @@ async fn edit(
         is_draft: draft,
         is_prerelease: prerelease,
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = releases.update_raw(release.id, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -823,7 +823,7 @@ async fn delete_asset(
         "filename": asset.filename,
         "tag_name": release.tag_name,
     });
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&result), template),
             None => output::print_json(&result),

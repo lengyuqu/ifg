@@ -23,6 +23,9 @@
 | `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。 |
 | `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。 |
 | `status` | 对象含 `repository`、`branch` 字符串，`pull`（对象或 `null`）、`runs` 数组、`scanned_runs` 非负整数；嵌套资源为服务端原始对象。对于已关联的 `pr checkout` 分支，`pull` 按本仓库记录的 PR 编号识别，`runs` 按该开放 PR 当前头提交匹配，没有可用头提交时为空。detached PR 检出（工作树标记匹配）时 `branch` 为 `"(detached)"`，仍按标记识别 `pull` 和 `runs`；未关联的 detached HEAD 不扫描 runs。 |
+| `status --all`、`status --org` | 跨仓对象含 `scope`（`all`/`org`）、`org`（字符串或 `null`）、`complete` 布尔、`sections` 对象（键为 `assigned_issues`、`requested_reviews`、`authored_pulls`、`failed_ci`、`pending_ci`、`unread_notifications`），每个区块含 `status`（`ok`/`forbidden`/`unavailable`/`incomplete`/`error`）、`empty`、`items`、`total`（有计数时）和 `error`；另含按仓库与组织的汇总数组 `repositories`、`organizations` 及 `errors`。`status` 区块为 `ok` 且 `items` 为空才表示空列表；`forbidden` 表示无权限，`incomplete` 表示旧服务端回退到摘要预览（stdout 不伪装完整，stderr 有提示），`unavailable` 表示能力缺失。部分结果 `complete` 为 `false`，退出码仍为 0；全部失败或全部无权限时返回非零。每个可读区块由 `GET /users/me/work-items` 在分页前完成授权、筛选与稳定排序，结果不含不可见仓库的行或计数。`--org` 隐含 `--all`，无需 Git 工作区。 |
+| `issue status` | 与 `status --all` 相同的跨仓结构，只含 `assigned_issues` 区块，并在顶层额外给出该区块的 `section`、`status`、`items`、`total`、`empty`、`error`。旧服务端回退到摘要时区块状态为 `incomplete`。 |
+| `pr status --all`、`pr status --org` | 与 `status --all` 相同的跨仓结构，只含 `requested_reviews` 与 `authored_pulls` 区块；不需要 Git 检出。不带 `--all`/`--org` 时仍保持上面的仓库级 `pr status` 形状不变。 |
 | `pr checks` | 对象含整数 `number`（请求的 PR 编号）、非空字符串 `head_sha`（PR 的 `head_sha`）和 `status`：`GET …/commits/{sha}/status` 返回的组合状态对象，原样保留服务端字段，不做转换。`--template` 作用于同一对象。默认请求加 `include_ci=true`。通过返回 0，待定返回 8，失败或超时返回 1。`--watch` 只在结束时输出一次结果，超时输出错误。`--report-only` 在成功查询后仍返回 0。`--required` 改用合并预检的必选检查生成同形状结果。PR 缺少 `head_sha` 时失败，且不请求状态接口。 |
 | `pr status` | 对象包含当前分支 `branch`、当前 PR 列表 `current`、本人发起的 `authored` 和本仓库待审列表 `requested_reviews`。仅在新接口分页读取完成时 `requested_reviews_complete` 为 `true`。老服务端回退为过滤后的工作台摘要，该字段为 `false`，同时向 stderr 发出提示。detached 检出且无分支时 `branch` 为 `null`，`current` 仍按工作树标记匹配。 |
 | `pr create --dry-run` | 服务端 `dry_run` 预览响应原样保留（含 `dry_run`、`would`、`head_branch_found`、`base_branch_found`、`existing_open_pull_requests`、`not_evaluated`）；不创建 PR、不发布分支。若服务端响应缺少 `dry_run: true`，命令报错。 |
@@ -33,6 +36,7 @@
 | `pr update-branch` | `POST …/pulls/{number}/update-branch` 的响应对象，原样保留（`outcome`、`head_sha_before`、`head_sha_after` 等；`--dry-run` 为预览对象）。头提交已移动返回 409 `REF_ADVANCED`，基线合入有冲突返回 409 `MERGE_CONFLICTS`，均不自动重试。 |
 | `commit create`、`commit apply-patch`、`commit cherry-pick`、`commit revert`、`branch delete` | 对应写接口的响应对象，原样保留；`--dry-run` 时为服务端的预览对象（含 `dry_run: true`、`would`、`not_evaluated`），形状不同于真实结果。`expected_sha` 对不上返回 409 `REF_ADVANCED`，不自动重试。 |
 | `events list` | 服务端事件接口的响应对象，原样保留：`events` 数组（每项含 `id`、`type`、`created_at`、`payload` 等服务端字段）与 `next_cursor`，以及服务端附带的其他字段。不带 `--since` 时 `events` 为空，`next_cursor` 是起始位置。 |
+| `events watch` | 流式命令，只接受 `--jsonl`（可配 `--fields`），拒绝 `--json`、`--template` 与 `--jq`。stdout 每条事件一行紧凑 JSON（字段投影后），写入并立即刷新；空轮询不输出。未给 `--since` 时先读取起始游标并从该处开始，不打印历史事件。同一事件 `id` 只输出一次（重连后的重复响应被跳过）；瞬时网络/5xx 失败从同一游标重试并退避；`--max-events N` 达到后正常退出；Ctrl-C 或消费者提前关闭 stdout（BrokenPipe）正常结束。事件对象保留服务端全部字段。 |
 | `context repo`、`context tree`、`context map`、`context symbols`、`context index`、`context search`、`context pr`、`context issues`、`context prs` | 对应 `/ai/repos/...` 接口的响应，原样保留；`context search`、`context issues`、`context prs` 为数组，其余为对象（`context symbols` 的行在 `items` 里，`partial` 与 `limitations` 一并保留）。`context map`、`context symbols` 需要服务端 `65428452` 或更新；旧服务端返回 404。`context pr --budget` 只增加服务端 `budget` 查询参数，不改变响应形状；不带 `--budget` 时不发送该参数。 |
 | `capabilities` | 服务端 capabilities 响应对象，原样保留；带 `-R` 时为仓库级响应。`--has` 不产生 stdout 输出，只用退出码表示结果。 |
 | `notifications count` | 对象含非负整数 `unread_count`。 |
@@ -45,7 +49,7 @@
 | `ci retry <id> --failed` | 客户端汇总对象：`pipeline_id`、`requested`、`succeeded`（每项 `job_id`/`name`/`response`）、`failed`（每项 `job_id`/`name`/`kind`/`http_status`/`message`，`kind` 含 `dependency`、`state_changed` 等）、`complete`、`partial`。任一项失败时命令返回非零，但完整汇总仍先写到 stdout。 |
 | `ci download`（单制品） | 结果对象含 `id`、`job_id`、`name`、`size`、`pipeline_id`、`path`、`created_at`、`expires_at`。 |
 | `ci download --pattern` | 成功时是上述结果对象数组（按服务端制品顺序）；任一制品失败时命令返回非零，不输出成功 JSON 数组，已在失败前完成的文件保留且无 `.part` 残留。 |
-| `search`（旧形式与 `search repos/issues/prs/wiki`） | 以首个响应对象为基础，`results` 替换为跨页合并并按 `--limit` 截断的数组；如果首个响应有 `total`，使用最后取得页面的 `total`（非数字时为 0）；其余首屏字段保留，因此 `page` 等元数据仍描述首屏。每项含服务端字段 `result_type`（`repo`/`issue`/`pull`/`wiki`）、`id`、`title`，以及可选的 `excerpt`、`repo_owner`、`repo_name`、`state`、`number`。`search issues` 与 `search prs` 的 `result_type` 分别是 `issue` 与 `pull`，因此同编号的 Issue 与 PR 不会混淆。 |
+| `search`（旧形式与 `search repos/issues/prs/wiki`） | 以首个响应对象为基础，`results` 替换为跨页合并并按 `--limit` 截断的数组；如果首个响应有 `total`，使用最后取得页面的 `total`（非数字时为 0）；其余首屏字段保留，因此 `page` 等元数据仍描述首屏。每项含服务端字段 `result_type`（`repo`/`issue`/`pull`/`wiki`）、`id`、`title`，以及可选的 `excerpt`、`repo_owner`、`repo_name`、`state`、`number`。`search issues` 与 `search prs` 的 `result_type` 分别是 `issue` 与 `pull`，因此同编号的 Issue 与 PR 不会混淆。`search prs --review-requested USER|@me`、`--checks pending|success|failure`、`--no-label` 与 `search issues --no-assignee`、`--no-label` 在服务端分页与 `--limit` 之前过滤：`review-requested` 只匹配开放 PR 上尚未被当前头提交的批准/要求修改评审满足的评审邀请（换头后旧评审失效，重新邀请重新生效）；`checks` 使用与 `pr checks` 相同的组合状态含义（存在失败/错误即 `failure`，否则无状态或存在 pending/活动状态为 `pending`，其余为 `success`）。 |
 | `search commits` | 服务端仓库级提交搜索对象原样保留：`ref`、`commit_sha`、`commits`（每项含 `sha`、`message`、`author`、`author_email`、`date`、`parents`）、`total`、`limit`、`offset`、`truncated`。`truncated` 为真时 `total` 只是下界。 |
 | `search code` | 与 `context search` 相同：`/ai/repos/.../search/code` 的数组原样保留（每项含 `repo_id`、`file_path`、`file_name`、`language`、`snippet`）。 |
 | `doctor` | 检查结果数组，每项含字符串 `check`、`status`、`detail` 和字符串或 `null` 的 `hint`；检查集合可随环境或版本增加。 |
@@ -81,13 +85,28 @@
 - `about`：字符串或 `null`，简短描述。
 - `args`：参数数组。每项含 `name`、`long`（如 `"--merge"`，无则 `null`）、`short`（如 `"-R"`，无则 `null`）、`positional`、`required`、`takes_value`、`multiple`（布尔）、`possible_values`（字符串数组或 `null`）、`help`（字符串或 `null`）。
 - `subcommands`：子命令对象数组；叶子命令为 `[]`。
-- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。
+- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。`events watch` 仅支持流式 `--jsonl`，因此该字段为 `false`。
+- `fields_supported`、`jq_supported`、`jsonl_supported`（1.x 新增）：叶子命令为布尔值，表示是否接受对应的全局结构化输出选项；非叶子命令为 `null`。`events watch` 的 `jsonl_supported` 与 `fields_supported` 为 `true`，`jq_supported` 为 `false`。
 - `effect`：叶子命令为 `"read"`、`"write"` 或 `"destructive"`；非叶子命令为 `null`。`api` 固定为 `write`，因为其 HTTP 方法在运行时决定。
 - `accepts_idempotency_key`：叶子命令为布尔值，表示是否接受全局参数 `--idempotency-key`（见 README 的“幂等写入”一节）；非叶子命令为 `null`。取值来自 `cmd::IDEMPOTENT_WRITES` 表，该表只列出一次请求、且路由受服务端支持的写命令。
 
 兼容规则：1.x 内可以新增字段和新的枚举值（例如新的 `effect` 取值），但不删除或改变已列出字段的类型与含义。`accepts_idempotency_key` 即为 1.x 内新增的字段，旧版本的使用方应忽略它。使用方应忽略不认识的字段；遇到不认识的 `effect` 值按 `write` 处理，不把它当作只读。`json_supported` 与 `effect` 的依据分别是 `cmd::STRUCTURED_OUTPUT` 表和 `cmd/schema.rs` 中的副作用列表，新增命令时须同步更新，未列出的叶子命令默认为 `read`。`accepts_idempotency_key` 的依据是 `cmd::IDEMPOTENT_WRITES`，同样须与命令同步更新。
 
 其他客户端构造的结果按当前命令语义使用；不把它们误认为单个服务端响应。模板输出不是 JSON 契约的一部分。
+
+## 结构化输出修饰选项（`--fields`、`--jq`、`--jsonl`）
+
+以下选项是全局参数，但只对 `cmd::STRUCTURED_OUTPUT` 表中的命令（即支持 `--json` 的命令）生效；其他命令在发起任何请求或本地副作用之前以退出码 2 拒绝。`events watch` 是流式特例，只接受 `--jsonl`（以及与之搭配的 `--fields`）。
+
+| 选项 | 行为 | 与其它选项的关系 |
+| --- | --- | --- |
+| `--json` | 保持原有行为：一个完整 JSON 值（数组或对象），不改变服务端原字段。 | 与 `--template`、`--jsonl` 互斥。 |
+| `--fields A,B` | 把输出投影到指定字段（逗号分隔、去重保序）。对象输出投影为一个对象；数组输出逐项投影其中对象元素，非对象元素原样保留；缺失字段输出 `null`。可单独使用（隐含 `--json`），也可与 `--json`、`--jsonl`、`--jq` 搭配。空字段名、含空白/控制字符的字段名在请求前以退出码 2 拒绝。 | 不与 `--template` 同用。 |
+| `--jsonl` | 数组逐项输出一行紧凑 JSON（空数组输出 0 字节）；对象输出一行。可配 `--fields`。 | 与 `--json`、`--jq`、`--template` 互斥。 |
+| `--jq EXPR` | 把与 `--json` 相同的 JSON 文档（应用 `--fields` 之后）经 stdin 交给系统 `jq -M -- EXPR`；stdout/stderr 由 jq 继承。表达式为空、jq 不存在或 jq 退出非零时命令返回非零（退出码 1），并保留已有错误对象约定。`api` 的 `--jq`/`--jq-raw` 保持原有原始响应与 GET 限制。 | 与 `--template`、`--jsonl` 互斥；可配 `--json`、`--fields`。 |
+| `-q/--template` | 保持原有行为，不参与字段投影、jq 或 JSONL。 | 与 `--json`、`--fields`、`--jq`、`--jsonl` 互斥。 |
+
+输出失败时：BrokenPipe（消费者提前关闭管道）视为正常结束；其他写 stdout 失败返回非零（退出码 1），并在使用 `--json`/`--fields`/`--jq`/`--jsonl` 时于 stderr 追加单行错误对象。写入命令先完成服务端请求再输出；请求失败时 stdout 不写出任何部分成功结果，stderr 保持普通提示与（机器输出模式下）错误对象，退出码沿用 0/1/2/4/8。`--template` 失败时仍不输出错误对象。
 
 ## 失败时的错误对象
 
@@ -110,4 +129,4 @@
 
 ## 验证
 
-`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`api_ext_headers.rs`、`api_ext_fields.rs`、`api_ext_paginate.rs`、`api_ext_cache.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；`p1_issue_collab.rs` 覆盖 Issue 协作、附件与标签克隆；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。
+`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`api_ext_headers.rs`、`api_ext_fields.rs`、`api_ext_paginate.rs`、`api_ext_cache.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；`p1_dashboard_output.rs` 覆盖跨仓查询、结构化输出与事件监听，`p1_issue_collab.rs` 覆盖 Issue 协作、附件与标签克隆；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。

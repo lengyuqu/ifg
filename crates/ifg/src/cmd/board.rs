@@ -27,7 +27,7 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
     validate(command)?;
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     let boards = ctx.client.boards(&repo.owner, &repo.name);
     match command {
         BoardCommand::List => {

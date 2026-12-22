@@ -3,3 +3,4 @@
 POST /repos/{owner}/{name}/pulls/{number}/suggestions/preview
 PATCH /repos/{owner}/{name}/issues/comments/{comment_id}
 DELETE /repos/{owner}/{name}/issues/comments/{comment_id}
+GET /users/me/work-items

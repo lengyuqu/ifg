@@ -19,7 +19,7 @@ use crate::output;
 pub async fn run(command: &VariableCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     match command {
         VariableCommand::List { environment } => {
             let environment = normalize_environment(environment.as_deref())?;

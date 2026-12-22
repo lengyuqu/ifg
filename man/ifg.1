@@ -4,7 +4,7 @@
 .SH NAME
 ifg \- Work with IronForge repositories, issues, pull requests, CI and releases from the terminal
 .SH SYNOPSIS
-\fBifg\fR [\fB\-\-host\fR] [\fB\-R\fR|\fB\-\-repo\fR] [\fB\-\-json\fR] [\fB\-q\fR|\fB\-\-template\fR] [\fB\-\-no\-color\fR] [\fB\-\-no\-input\fR] [\fB\-\-idempotency\-key\fR] [\fB\-v\fR|\fB\-\-verbose\fR]... [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBifg\fR [\fB\-\-host\fR] [\fB\-R\fR|\fB\-\-repo\fR] [\fB\-\-json\fR] [\fB\-q\fR|\fB\-\-template\fR] [\fB\-\-fields\fR] [\fB\-\-jq\fR] [\fB\-\-jsonl\fR] [\fB\-\-no\-color\fR] [\fB\-\-no\-input\fR] [\fB\-\-idempotency\-key\fR] [\fB\-v\fR|\fB\-\-verbose\fR]... [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Work with IronForge repositories, issues, pull requests, CI and releases from the terminal.
 .PP
@@ -36,6 +36,21 @@ Field names are the server\*(Aqs own, so `jq` expressions from the API docs work
 Render each result through a small template (`{{.number}} {{.title}}`, nested paths allowed; lists render once per row)
 
 Supported subset: `{{.field}}`, `{{.nested.field}}`, `{{.array.0}}`, `{{range .list}}…{{end}}` (nestable; objects iterate their values) and the escapes `\\n` / `\\t`. Missing fields render empty. Lists render the template once per item, so `{{range}}` is only needed for nested arrays such as an issue\*(Aqs labels.
+.TP
+\fB\-\-fields\fR \fI<FIELDS>\fR
+Project structured JSON output onto these comma\-separated fields
+
+Applies to every command that supports structured output. Array outputs project each object item; an object output is projected as one object. Missing fields appear as null. Works with \-\-json, \-\-jsonl and \-\-jq, or on its own (which implies \-\-json). Not valid with \-\-template.
+.TP
+\fB\-\-jq\fR \fI<EXPRESSION>\fR
+Filter structured JSON output with the system jq executable
+
+Sends the same JSON document that \-\-json would print (after \-\-fields, when given) to `jq \-M \-\- EXPRESSION` on stdin. Not valid with \-\-template or \-\-jsonl. For `api`, this keeps the existing raw\-response semantics and supports \-\-jq\-raw. Exit status is nonzero when jq is missing or fails.
+.TP
+\fB\-\-jsonl\fR
+Print one compact JSON value per line (JSON Lines / NDJSON)
+
+Arrays print one line per item (an empty array prints nothing); an object prints one line. Works with \-\-fields. Not valid with \-\-json, \-\-jq or \-\-template.
 .TP
 \fB\-\-no\-color\fR
 Disable colored output (also honors NO_COLOR)
@@ -145,7 +160,7 @@ ifg\-project(1)
 Alias for `ifg board`: manage repository boards
 .TP
 ifg\-status(1)
-Show the current branch\*(Aqs pull request and recent pipeline runs
+Show the current branch\*(Aqs pull request and recent pipeline runs, or cross\-repository work with \-\-all / \-\-org
 .TP
 ifg\-search(1)
 Search repositories, issues, pull requests, wiki pages and code

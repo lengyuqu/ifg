@@ -16,8 +16,19 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    if let IssueCommand::Status { org } = command {
+        return crate::cmd::dashboard::run_sections(
+            &ctx,
+            cli,
+            crate::cmd::dashboard::ISSUE_SECTIONS,
+            org.clone(),
+            true,
+        )
+        .await;
+    }
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
+        IssueCommand::Status { .. } => unreachable!("handled before repository resolution"),
         IssueCommand::List {
             state,
             label,
@@ -304,7 +315,7 @@ async fn list(
     let milestone = resolve_milestone_filter(ctx, repo, &milestone).await?;
     let filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items: Vec<Value> = ctx
             .client
             .issues(&repo.owner, &repo.name)
@@ -358,7 +369,7 @@ async fn view(
     comments: bool,
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let mut value = issues.get_raw(number).await?;
         // `--comments` used to be honoured only by the table renderer: the
         // machine modes returned before fetching them.
@@ -562,7 +573,7 @@ async fn create(
         milestone_id,
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.create_raw(&options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -656,7 +667,7 @@ async fn comment(
             .update_comment_raw(id, body.as_deref().unwrap_or_default())
             .await
             .map_err(|error| comment_endpoint_error("issue comment --edit-last", error))?;
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             match &cli.template {
                 Some(template) => output::print_template(std::slice::from_ref(&value), template),
                 None => output::print_json(&value),
@@ -676,7 +687,7 @@ async fn comment(
             .delete_comment(id)
             .await
             .map_err(|error| comment_endpoint_error("issue comment --delete-last", error))?;
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             let value = json!({"deleted": true, "id": id});
             match &cli.template {
                 Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -689,7 +700,7 @@ async fn comment(
     }
 
     let body = body.expect("validated body");
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.add_comment_raw(number, &body).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -714,7 +725,7 @@ async fn set_state(
         ..Default::default()
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues.update_raw(number, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -1233,7 +1244,7 @@ async fn edit(
                     continue;
                 }
                 if single_live {
-                    if cli.json || cli.template.is_some() {
+                    if cli.structured() {
                         match &cli.template {
                             Some(template) => {
                                 output::print_template(std::slice::from_ref(&value), template)
@@ -1268,7 +1279,7 @@ async fn edit(
         }
     }
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(&items, template),
             None => output::print_json(&Value::Array(items)),
@@ -1325,7 +1336,7 @@ async fn flag(
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     let operation = format!("issue {}", action.endpoint());
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = match action {
             FlagAction::Pin => issues.pin_raw(number).await,
             FlagAction::Unpin => issues.unpin_raw(number).await,
@@ -1388,7 +1399,7 @@ async fn transfer(
         repo_name: repo_name.clone(),
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = issues
             .transfer_raw(number, &options)
             .await
@@ -1426,7 +1437,7 @@ async fn develop(
     }
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if list {
-        if cli.json || cli.template.is_some() {
+        if cli.structured() {
             let value = issues
                 .develop_list_raw(number)
                 .await
@@ -1478,7 +1489,7 @@ async fn develop(
         .as_str()
         .map(|sha| sha.chars().take(12).collect::<String>())
         .unwrap_or_default();
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         if checkout || worktree.is_some() {
             super::issue_checkout::run(ctx, repo, branch, worktree.as_deref()).map_err(
                 |error| {

@@ -91,6 +91,35 @@ pub struct Cli {
     /// arrays such as an issue's labels.
     #[arg(short = 'q', long, global = true, value_name = "TEMPLATE")]
     pub template: Option<String>,
+    /// Project structured JSON output onto these comma-separated fields
+    ///
+    /// Applies to every command that supports structured output. Array outputs
+    /// project each object item; an object output is projected as one object.
+    /// Missing fields appear as null. Works with --json, --jsonl and --jq, or
+    /// on its own (which implies --json). Not valid with --template.
+    #[arg(
+        id = "output_fields",
+        long = "fields",
+        global = true,
+        value_name = "FIELDS"
+    )]
+    pub output_fields: Option<String>,
+    /// Filter structured JSON output with the system jq executable
+    ///
+    /// Sends the same JSON document that --json would print (after --fields,
+    /// when given) to `jq -M -- EXPRESSION` on stdin. Not valid with
+    /// --template or --jsonl. For `api`, this keeps the existing raw-response
+    /// semantics and supports --jq-raw. Exit status is nonzero when jq is
+    /// missing or fails.
+    #[arg(long, global = true, value_name = "EXPRESSION")]
+    pub jq: Option<String>,
+    /// Print one compact JSON value per line (JSON Lines / NDJSON)
+    ///
+    /// Arrays print one line per item (an empty array prints nothing); an
+    /// object prints one line. Works with --fields. Not valid with --json,
+    /// --jq or --template.
+    #[arg(long, global = true)]
+    pub jsonl: bool,
 
     /// Disable colored output (also honors NO_COLOR)
     #[arg(long, global = true)]
@@ -132,6 +161,25 @@ pub struct Cli {
 
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Cli {
+    /// Whether any machine-readable structured output mode was requested.
+    #[allow(dead_code)]
+    pub fn structured(&self) -> bool {
+        self.json
+            || self.template.is_some()
+            || self.output_fields.is_some()
+            || self.jq.is_some()
+            || self.jsonl
+    }
+
+    /// Whether failures should append the single-line JSON error object to
+    /// stderr. `--template` keeps its historical behavior (no error object).
+    #[allow(dead_code)]
+    pub fn machine_error_json(&self) -> bool {
+        self.json || self.output_fields.is_some() || self.jq.is_some() || self.jsonl
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -382,12 +430,27 @@ pub enum Command {
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Show the current branch's pull request and recent pipeline runs
+    /// Show the current branch's pull request and recent pipeline runs, or
+    /// cross-repository work with --all / --org
     ///
-    /// A one-screen answer to "where am I": the repository, the branch, the
-    /// open PR whose head is this branch, and the last few pipeline runs for
-    /// it. Must be run inside a git checkout.
-    Status,
+    /// Without flags this is the one-screen "where am I" answer for the
+    /// checkout: the repository, branch, the open PR whose head is this branch
+    /// and the last few pipeline runs for it.
+    ///
+    /// With --all (or --org NAME) it works without a git checkout and
+    /// summarizes, per repository and organization, issues assigned to you,
+    /// review requests, open PRs you authored, failed/pending CI runs and
+    /// unread notifications. Sections that are empty, forbidden or unavailable
+    /// are reported distinctly; partial results set complete=false.
+    Status {
+        /// Aggregate across every repository you can read (no checkout needed)
+        #[arg(long)]
+        all: bool,
+        /// Restrict the cross-repository view to one owner or organization
+        /// (implies --all)
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Search repositories, issues, pull requests, wiki pages and code
     ///
     /// Without a subcommand, `ifg search QUERY` keeps its original meaning:
@@ -575,6 +638,12 @@ pub enum SearchCommand {
         /// Assignee filter: a username, or @me
         #[arg(long, value_name = "USER")]
         assignee: Option<String>,
+        /// Only issues without any assignee
+        #[arg(long, conflicts_with = "assignee")]
+        no_assignee: bool,
+        /// Only issues without any label
+        #[arg(long, conflicts_with = "label")]
+        no_label: bool,
         /// open / closed
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -617,6 +686,15 @@ pub enum SearchCommand {
         /// true / false
         #[arg(long, value_name = "BOOL")]
         draft: Option<String>,
+        /// Only PRs with a pending review request for this user, or @me
+        #[arg(long, value_name = "USER")]
+        review_requested: Option<String>,
+        /// Only PRs whose head commit CI state is pending, success or failure
+        #[arg(long, value_name = "STATE", value_parser = ["pending", "success", "failure"])]
+        checks: Option<String>,
+        /// Only PRs without any label
+        #[arg(long, conflicts_with = "label")]
+        no_label: bool,
         /// Base branch
         #[arg(long, value_name = "BRANCH")]
         base: Option<String>,
@@ -1703,12 +1781,8 @@ pub struct ApiArgs {
     #[arg(long)]
     pub no_cache: bool,
 
-    /// Filter a GET response with the system jq executable
-    #[arg(long, value_name = "EXPRESSION")]
-    pub jq: Option<String>,
-
-    /// Output jq string results without JSON quoting
-    #[arg(long, requires = "jq")]
+    /// Output jq string results without JSON quoting (requires --jq)
+    #[arg(long)]
     pub jq_raw: bool,
 }
 
@@ -2067,6 +2141,16 @@ pub enum IssueCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// Show issues assigned to you across repositories
+    ///
+    /// Works without a git checkout. Reads the cross-repository work endpoint
+    /// (paginated before filtering); empty, forbidden and unavailable sections
+    /// are distinct and partial results set complete=false.
+    Status {
+        /// Restrict to one owner or organization
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Show one issue
     View {
         number: i64,
@@ -2334,7 +2418,18 @@ pub enum PrSuggestionCommand {
 #[derive(Debug, Subcommand)]
 pub enum PrCommand {
     /// Current branch, authored PRs and outstanding review requests
-    Status,
+    ///
+    /// Without --all this is the repository-scoped view. With --all (or --org)
+    /// it summarizes requested reviews and authored open PRs across every
+    /// repository you can read, without needing a git checkout.
+    Status {
+        /// Aggregate across all readable repositories (no checkout needed)
+        #[arg(long)]
+        all: bool,
+        /// Restrict --all to one owner or organization
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// List pull requests
     List {
         /// open / merged / closed / all
@@ -3448,6 +3543,30 @@ pub enum EventsCommand {
         /// Most events to return (server default 100, at most 200)
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(0..=200))]
         limit: Option<u64>,
+    },
+    /// Follow the event log, printing each new event once (--jsonl for NDJSON)
+    ///
+    /// Without --since the starting cursor is read first and nothing is
+    /// printed. Polls with the latest cursor, retries transient failures from
+    /// the same cursor, drops duplicate event ids and stops cleanly on Ctrl-C
+    /// or a closed stdout. --max-events stops after N events; --interval sets
+    /// the idle poll delay in seconds (default 2).
+    Watch {
+        /// Start after this cursor; omit to read the current cursor first
+        #[arg(long, value_name = "CURSOR", allow_hyphen_values = true)]
+        since: Option<i64>,
+        /// Event name to include; repeat for several
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// Idle delay between polls in seconds (default 2, minimum 0.01)
+        #[arg(long, value_name = "SECONDS", default_value_t = 2.0)]
+        interval: f64,
+        /// Most events per poll request (default 100, at most 200)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(0..=200))]
+        limit: Option<u64>,
+        /// Stop after printing this many events
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+        max_events: Option<u64>,
     },
 }
 

@@ -152,7 +152,7 @@ pub(super) async fn status(
         .collect();
     let authored: Vec<_> = open.iter().filter(|p| p["author_id"] == me.id).collect();
     let (requests, complete) = requested_reviews(ctx, repo).await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(
             cli,
             &json!({

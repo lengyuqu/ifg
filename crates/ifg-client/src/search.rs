@@ -94,6 +94,15 @@ pub struct SearchQuery {
     pub base: Option<String>,
     /// Head branch (pull requests only).
     pub head: Option<String>,
+    /// Issues: only issues with no assignee.
+    pub no_assignee: bool,
+    /// Issues/PRs: only items with no label.
+    pub no_label: bool,
+    /// Pull requests: reviewer username, or `@me` for the caller.
+    pub review_requested: Option<String>,
+    /// Pull requests: combined CI state of the head commit (`pending`,
+    /// `success` or `failure`).
+    pub checks: Option<String>,
     /// Visibility (repositories only).
     pub visibility: Option<String>,
     /// Archived state (repositories only).
@@ -122,10 +131,18 @@ impl SearchQuery {
             ("head", self.head.as_deref()),
             ("visibility", self.visibility.as_deref()),
             ("archived", self.archived.as_deref()),
+            ("review_requested", self.review_requested.as_deref()),
+            ("checks", self.checks.as_deref()),
         ] {
             if let Some(value) = value {
                 pairs.push(format!("{key}={}", urlencode(value)));
             }
+        }
+        if self.no_assignee {
+            pairs.push("no_assignee=true".to_string());
+        }
+        if self.no_label {
+            pairs.push("no_label=true".to_string());
         }
         for label in &self.label {
             pairs.push(format!("label={}", urlencode(label)));

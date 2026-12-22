@@ -159,6 +159,7 @@ ifg workflow run release --input target=staging        # run one workflow by han
 ifg workflow disable release --yes                     # stop its triggers (asks for confirmation); state is stored per repository and survives pushes
 ifg workflow enable release                            # let its triggers run again
 ifg events list -R yourname/demo --since 40            # repository events: one read of events after --since; next cursor goes to stderr
+ifg events watch -R yourname/demo --jsonl              # follow the event log: one JSON event per line; reconnects, dedupes, exits cleanly on Ctrl-C
 ifg label create bug -c ff0000 -d "Broken"             # labels
 ifg milestone create v1 --due 2026-12-31               # milestones
 ifg issue edit 3 --label bug --milestone v1 --assignee alice
@@ -168,9 +169,13 @@ ifg schema pr merge                                    # JSON description of the
 ifg mcp config --client claude-code                    # print an MCP client config (without the token; export IRONFORGE_PAT yourself)
 ifg mcp doctor                                         # self-check whether the MCP server can be used here (server declaration, binary, IRONFORGE_PAT); never runs it
 ifg status                                             # the current branch's PR + recent pipeline runs
+ifg status --all --json                                # cross-repo summary: assigned issues, review requests, authored open PRs, failed/pending CI, unread notifications (no checkout needed)
+ifg issue status --org acme                            # issues assigned to you in one organization
 ifg search "login timeout" --type issue                # global search (repo / issue / wiki); unchanged legacy form
 ifg search issues "timeout" --state open --label bug   # one type, with the filters that type has; also repos / prs / wiki
 ifg search prs "retry" --state merged --author @me     # merged PRs only: merged is distinct from closed, and from an issue with the same number
+ifg search prs --review-requested @me --checks pending # PRs awaiting your review whose head commit CI is pending; --checks is pending/success/failure
+ifg search issues --no-assignee --no-label             # issues with no assignee and no label
 ifg search -- code                                     # a query spelled like a subcommand needs the `--` escape
 ifg search commits "fix" --ref main --path src/        # commits of one repository (needs -R or a checkout); --path uses git history simplification
 ifg search code "needle" --language rust               # indexed default branch (needs -R or a checkout)
@@ -234,7 +239,7 @@ Wiki editing requires server-side version protection. When `--expected-version` 
 
 `--editor` accepts a `VISUAL` or `EDITOR` value with arguments, e.g. `EDITOR='code --wait'`; a program path containing spaces must be quoted, e.g. `EDITOR='"/path with spaces/editor" --wait'`. The command starts the program directly without a shell, so variables, pipes and redirections are not expanded; when the executable path itself contains spaces, you can also pass the full path on its own.
 
-`ifg api <path> --jq '<expression>'` processes a JSON GET response with `jq` from PATH; `--jq-raw` prints string results without JSON quoting. A missing `jq`, a non-JSON response or an expression error returns nonzero. `--paginate --jq` first merges the pages into one array, then runs the expression. The option currently belongs to the `api` subcommand and supports GET only; other subcommands can keep using `--json | jq ...`.
+`ifg api <path> --jq '<expression>'` processes a JSON GET response with `jq` from PATH; `--jq-raw` prints string results without JSON quoting. A missing `jq`, a non-JSON response or an expression error returns nonzero. `--paginate --jq` first merges the pages into one array, then runs the expression. Commands that support `--json` also accept global `--fields A,B` (projection with `null` for missing fields; implies JSON), `--jq '<expression>'` (runs jq on the same JSON) and `--jsonl` (one compact JSON value per line; empty arrays print nothing); these four modes and `-q/--template` are mutually exclusive as described in `docs/json-compatibility.md`. `events watch --jsonl` is streaming-only.
 
 `ifg api` prints the server's raw bytes by default, appending no newline, and does **not** sanitize terminal control characters (its purpose is piping into jq or redirecting to a file). With an explicit `--json` or `--template` the response is parsed as JSON, a non-JSON response returns nonzero, and a valid empty response becomes `null`; templates render arrays item by item. Other subcommands strip control sequences such as `ESC` so a repository's body text cannot hijack the terminal; when viewing untrusted raw responses directly, use `--jq` or `| cat -v`.
 

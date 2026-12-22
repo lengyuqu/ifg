@@ -25,7 +25,7 @@ pub async fn run(command: &WebhookCommand, cli: &Cli) -> Result<(), AppError> {
             for hook in &mut hooks {
                 redact_secret(hook);
             }
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &Value::Array(hooks));
             } else if hooks.is_empty() {
                 output::line!("No webhooks in {repo}.");
@@ -39,7 +39,7 @@ pub async fn run(command: &WebhookCommand, cli: &Cli) -> Result<(), AppError> {
                 .send(Method::GET, &format!("{path}/{id}"), None)
                 .await?;
             redact_secret(&mut hook);
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &hook);
             } else {
                 output::print_table(&["ID", "URL", "EVENTS", "ACTIVE"], &[fields(&hook)]);
@@ -143,7 +143,7 @@ fn fields(value: &Value) -> Vec<String> {
 }
 
 fn show_result(cli: &Cli, verb: &str, value: &Value) {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, value);
     } else {
         output::line!("{verb} webhook {}.", value["id"]);

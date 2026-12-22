@@ -18,6 +18,7 @@ mod ci;
 mod collab;
 mod commits;
 mod contract;
+mod dashboard;
 mod drafts;
 mod error;
 mod events;

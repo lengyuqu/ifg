@@ -126,7 +126,7 @@ pub(crate) async fn run(
     let attachments = ctx.client.attachments(&repo.owner, &repo.name);
     match command {
         AttachmentCommand::List { number } => {
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = attachments.list_raw(target, *number).await?;
                 match &cli.template {
                     Some(template) => {
@@ -174,7 +174,7 @@ pub(crate) async fn run(
                         "attachment {attachment_id} not found on {repo}#{number}"
                     ))
                 })?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 match &cli.template {
                     Some(template) => {
                         output::print_template(std::slice::from_ref(&found), template)
@@ -234,7 +234,7 @@ pub(crate) async fn run(
             let value = attachments
                 .upload_file_raw(target, *number, path, &filename, content_type)
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 match &cli.template {
                     Some(template) => {
                         output::print_template(std::slice::from_ref(&value), template)
@@ -303,7 +303,7 @@ pub(crate) async fn run(
                     "downloaded size {written} does not match attachment size {expected_size}"
                 )));
             }
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 let value = serde_json::json!({
                     "id": attachment.id,
                     "name": attachment.name,

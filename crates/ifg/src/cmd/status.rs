@@ -2,7 +2,7 @@
 //! latest pipeline runs for it. Pure aggregation of endpoints the other
 //! commands already use.
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Command};
 use crate::cmd::bootstrap;
 use crate::context::resolve_repo;
 use crate::error::AppError;
@@ -10,6 +10,19 @@ use crate::output;
 use serde_json::{json, Value};
 
 pub async fn run(cli: &Cli) -> Result<(), AppError> {
+    if let Command::Status { all, org } = &cli.command {
+        if *all || org.is_some() {
+            let ctx = bootstrap(cli)?;
+            return crate::cmd::dashboard::run_sections(
+                &ctx,
+                cli,
+                crate::cmd::dashboard::ALL_SECTIONS,
+                org.clone(),
+                false,
+            )
+            .await;
+        }
+    }
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let branch_opt = crate::cmd::local_checkout::current_branch_or_detached()?;
@@ -65,7 +78,7 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
         }
     }
     runs.truncate(WANTED);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = json!({
             "repository": repo.to_string(),
             "branch": branch,

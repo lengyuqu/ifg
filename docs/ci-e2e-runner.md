@@ -44,9 +44,10 @@ gh variable set IFG_E2E_ENABLED --body true
 ```bash
 bash scripts/e2e-docker.sh --fork-mirror
 bash scripts/e2e-docker.sh --workflows
+bash scripts/e2e-docker.sh --dashboard-output
 ```
 
-Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢复同一提交。工作流专项验证定义、手动触发、停用及恢复。仅该专项会为临时容器中的内嵌 Runner 启用 `--allow-host-execution`，用于在容器内部执行测试仓库的 shell 步骤。容器没有挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢复同一提交。工作流专项验证定义、手动触发、停用及恢复。`--dashboard-output` 专项（需要包含 `/users/me/work-items` 的服务端镜像）注册两个隔离账号，跨仓创建超过 100 条指派 Issue，在无 Git 工作区下验证分页汇总、`--fields`/`--jsonl`/`--jq` 与非交互脚本。仅该专项会为临时容器中的内嵌 Runner 启用 `--allow-host-execution`，用于在容器内部执行测试仓库的 shell 步骤。容器没有挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 

@@ -12,7 +12,7 @@ pub async fn run(command: &DraftCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let drafts = ctx.client.drafts(&repo.owner, &repo.name);
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     match command {
         DraftCommand::List => {
             let value = drafts.list_raw().await?;

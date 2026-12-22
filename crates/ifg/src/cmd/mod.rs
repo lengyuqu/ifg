@@ -16,6 +16,7 @@ pub mod capabilities;
 pub mod ci;
 pub mod collab;
 pub mod commit;
+pub mod dashboard;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -127,6 +128,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo template",
     "repo import",
     "issue list",
+    "issue status",
     "issue view",
     "issue create",
     "issue comment",
@@ -187,6 +189,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "workflow enable",
     "workflow disable",
     "events list",
+    "events watch",
     "release list",
     "release view",
     "release create",
@@ -368,8 +371,38 @@ pub(crate) fn validate_idempotency(
 /// silently accept structured-output flags. Validate before any side effect.
 /// `matches` is the parse result behind `cli`; it gives the leaf command path.
 pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), AppError> {
-    if !cli.json && cli.template.is_none() {
+    if !cli.structured() {
         return Ok(());
+    }
+    // Combination rules are checked before any request or local side effect.
+    if cli.json && cli.jsonl {
+        return Err(AppError::Usage(
+            "--json and --jsonl are mutually exclusive".into(),
+        ));
+    }
+    if cli.template.is_some()
+        && (cli.json || cli.output_fields.is_some() || cli.jq.is_some() || cli.jsonl)
+    {
+        return Err(AppError::Usage(
+            "--template cannot be combined with --json, --jsonl, --fields or --jq".into(),
+        ));
+    }
+    if cli.jq.is_some() && cli.jsonl {
+        return Err(AppError::Usage(
+            "--jq and --jsonl are mutually exclusive".into(),
+        ));
+    }
+    if let Some(raw) = &cli.output_fields {
+        crate::output::parse_fields(raw).map_err(AppError::Usage)?;
+    }
+    if cli
+        .jq
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(AppError::Usage(
+            "--jq requires a non-empty expression".into(),
+        ));
     }
     let (path, leaf) = leaf_of(matches);
     // `--web` opens a browser page instead of printing a result.
@@ -383,11 +416,29 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
     // only reshape it, so `--json` is accepted and `--template` is not.
     // `mcp doctor` prints check items like `doctor`, so it takes both.
     let template_refused = path.starts_with(&["mcp", "config"]) && cli.template.is_some();
+    // `events watch` streams; only line-oriented output makes sense.
+    if path == ["events", "watch"] {
+        if cli.json || cli.template.is_some() || cli.jq.is_some() {
+            return Err(AppError::Usage(
+                "events watch supports --jsonl (and --fields), not --json, --template or --jq"
+                    .into(),
+            ));
+        }
+        if cli.output_fields.is_some() && !cli.jsonl {
+            return Err(AppError::Usage(
+                "--fields requires --jsonl with events watch".into(),
+            ));
+        }
+        if cli.jsonl {
+            return Ok(());
+        }
+    }
     if !web && !template_refused && structured_output_supported(&path) {
         Ok(())
     } else {
         Err(AppError::Usage(
-            "this command does not support --json or --template".into(),
+            "this command does not support --json or --template (nor --fields, --jq, --jsonl)"
+                .into(),
         ))
     }
 }

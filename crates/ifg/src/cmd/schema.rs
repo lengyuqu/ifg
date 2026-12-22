@@ -235,7 +235,12 @@ fn document(root: &ClapCommand, command_path: &[String]) -> Result<Value, AppErr
 fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value {
     let children: Vec<&'a ClapCommand> = visible_subcommands(cmd).collect();
     let leaf = children.is_empty();
-    let json_supported = leaf.then(|| structured_output_supported(&path));
+    let structured = structured_output_supported(&path);
+    let watch = path.as_slice() == ["events", "watch"];
+    let json_supported = leaf.then_some(structured && !watch);
+    let fields_supported = leaf.then_some(structured);
+    let jq_supported = leaf.then_some(structured && !watch);
+    let jsonl_supported = leaf.then_some(structured);
     let effect = leaf.then(|| effect_of(&path));
     let accepts_key = leaf.then(|| accepts_idempotency_key(&path));
     let subcommands: Vec<Value> = children
@@ -261,6 +266,9 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
         "args": args,
         "subcommands": subcommands,
         "json_supported": json_supported,
+        "fields_supported": fields_supported,
+        "jq_supported": jq_supported,
+        "jsonl_supported": jsonl_supported,
         "effect": effect,
         "accepts_idempotency_key": accepts_key,
     })
@@ -417,6 +425,9 @@ mod tests {
                 .map(|segment| segment.as_str().expect("segment"))
                 .collect();
             assert!(node["json_supported"].is_boolean(), "{path:?}");
+            assert!(node["fields_supported"].is_boolean(), "{path:?}");
+            assert!(node["jq_supported"].is_boolean(), "{path:?}");
+            assert!(node["jsonl_supported"].is_boolean(), "{path:?}");
             assert!(node["accepts_idempotency_key"].is_boolean(), "{path:?}");
             assert!(
                 matches!(
@@ -428,6 +439,9 @@ mod tests {
             out.insert(path.join(" "));
         } else {
             assert!(node["json_supported"].is_null(), "{node}");
+            assert!(node["fields_supported"].is_null(), "{node}");
+            assert!(node["jq_supported"].is_null(), "{node}");
+            assert!(node["jsonl_supported"].is_null(), "{node}");
             assert!(node["effect"].is_null(), "{node}");
             assert!(node["accepts_idempotency_key"].is_null(), "{node}");
         }
@@ -575,6 +589,9 @@ mod tests {
             ],
             "subcommands": [],
             "json_supported": true,
+            "fields_supported": true,
+            "jq_supported": true,
+            "jsonl_supported": true,
             "effect": "write",
             "accepts_idempotency_key": true,
         }])

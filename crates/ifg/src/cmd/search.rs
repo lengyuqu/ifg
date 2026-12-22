@@ -64,6 +64,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             query,
             author,
             assignee,
+            no_assignee,
+            no_label,
             state,
             label,
             sort,
@@ -76,6 +78,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 q: query.clone().unwrap_or_default(),
                 kind: Some("issues".to_string()),
                 author: author.clone(),
+                no_assignee: *no_assignee,
+                no_label: *no_label,
                 state: state.clone(),
                 label: label.clone(),
                 sort: sort.clone(),
@@ -95,6 +99,9 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             state,
             label,
             draft,
+            review_requested,
+            checks,
+            no_label,
             base,
             head,
             sort,
@@ -111,6 +118,9 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 state: state.clone(),
                 label: label.clone(),
                 draft: draft.clone(),
+                review_requested: review_requested.clone(),
+                checks: checks.clone(),
+                no_label: *no_label,
                 base: base.clone(),
                 head: head.clone(),
                 sort: sort.clone(),
@@ -269,7 +279,7 @@ async fn search_global(
     }
     hits.truncate(limit as usize);
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(&hits, template),
             None => {
@@ -351,7 +361,7 @@ async fn search_code(
         .ai()
         .search_code_filtered(&repo.owner, &repo.name, &query_args, &filters)
         .await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, &page.results);
         return Ok(());
     }
@@ -415,7 +425,7 @@ async fn search_commits(
         .search()
         .commits(&repo.owner, &repo.name, &query_args)
         .await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, &page);
         return Ok(());
     }
