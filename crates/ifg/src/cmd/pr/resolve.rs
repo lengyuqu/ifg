@@ -92,7 +92,19 @@ pub(crate) fn checkout_marker(
 ) -> Option<i64> {
     let value = match branch {
         Some(branch) => local_checkout::branch_marker(branch)?,
-        None => local_checkout::worktree_marker_in(None)?,
+        None => {
+            // Git keeps worktree config across subsequent manual checkouts.
+            // Do not infer a PR for an unrelated detached commit.
+            let expected = local_checkout::git_stdout(
+                &["config", "--worktree", "--get", "ifg.pullHead"],
+                None,
+            )
+            .ok()?;
+            if local_checkout::head_sha_in(None)? != expected {
+                return None;
+            }
+            local_checkout::worktree_marker_in(None)?
+        }
     };
     parse_marker(&value, &ctx.host.url, repo)
 }

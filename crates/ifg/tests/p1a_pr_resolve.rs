@@ -343,6 +343,8 @@ async fn detached_worktree_marker_identifies_same_pr_across_commands() {
             &format!("{}/git/alice/demo.git#12", server.uri()),
         ],
     );
+    let head = git(&wt, &["rev-parse", "HEAD"]);
+    git(&wt, &["config", "--worktree", "ifg.pullHead", &head]);
     mount_common(&server, vec![pr(12, "feature")], 12).await;
 
     let view = ifg(&server, &home, &wt)
@@ -369,6 +371,12 @@ async fn detached_worktree_marker_identifies_same_pr_across_commands() {
     assert_eq!(status["pull"]["number"], 12);
     assert_eq!(status["runs"].as_array().unwrap().len(), 1);
     assert_eq!(status["runs"][0]["id"], 4);
+    git(repo.path(), &["commit", "--allow-empty", "-m", "unrelated"]);
+    git(&wt, &["switch", "--detach", "main"]);
+    ifg(&server, &home, &wt)
+        .args(["pr", "view"])
+        .assert()
+        .failure();
 }
 
 #[tokio::test]

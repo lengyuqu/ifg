@@ -287,7 +287,10 @@ pub(crate) fn set_worktree_marker(dir: Option<&Path>, value: &str) -> Result<(),
             ));
         }
     }
+    let head =
+        head_sha_in(dir).ok_or_else(|| AppError::Other("cannot identify detached HEAD".into()))?;
     git_success_in(&["config", "--worktree", "ifg.pull", value], dir)?;
+    git_success_in(&["config", "--worktree", "ifg.pullHead", &head], dir)?;
     if worktree_marker_in(dir).as_deref() != Some(value) {
         return Err(AppError::Other(
             "could not persist the per-worktree PR marker".into(),

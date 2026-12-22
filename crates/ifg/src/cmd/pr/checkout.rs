@@ -129,6 +129,9 @@ pub(super) async fn run(
         Some(path) => {
             if let Some(entry) = reentry {
                 update_worktree_in_place(&entry.path, &fetched, repo, number, &head_branch)?;
+                if detach {
+                    local_checkout::set_worktree_marker(Some(&entry.path), &marker)?;
+                }
                 output::line!(
                     "{}",
                     updated_message(
@@ -395,6 +398,7 @@ fn update_current(
             let current_sha = local_checkout::rev_parse("HEAD");
             if local_checkout::worktree_marker_in(None).as_deref() == Some(marker) {
                 if current_sha.as_deref() == Some(fetched) {
+                    local_checkout::set_worktree_marker(None, marker)?;
                     output::line!(
                         "{}",
                         updated_message(repo, number, head_branch, None, Path::new("."))
@@ -415,6 +419,7 @@ fn update_current(
                         "could not update detached HEAD for PR #{number}: {error}; nothing was reset or stashed"
                     ))
                 })?;
+                local_checkout::set_worktree_marker(None, marker)?;
                 output::line!(
                     "{}",
                     updated_message(repo, number, head_branch, None, Path::new("."))
@@ -430,7 +435,7 @@ fn update_current(
         if let Err(error) = local_checkout::set_worktree_marker(None, marker) {
             return Err(AppError::Other(format!(
                 "detached HEAD at {fetched}, but saving the PR marker failed ({error}); \
-                 recover with: git config --worktree ifg.pull '{marker}'"
+                 rerun pr checkout {number} --detach to restore the marker"
             )));
         }
         output::line!(
