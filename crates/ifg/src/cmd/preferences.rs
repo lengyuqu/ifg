@@ -69,7 +69,7 @@ pub fn settings(cli: &Cli, cmd: &ConfigCommand) -> Result<(), AppError> {
         let value = values
             .get(key)
             .ok_or_else(|| AppError::Usage("unknown setting".into()))?;
-        if !cli.json && cli.template.is_none() {
+        if !cli.structured() {
             output::line!("{}", output::sanitize(value.as_str().unwrap_or_default()));
             return Ok(());
         }
@@ -80,7 +80,7 @@ pub fn settings(cli: &Cli, cmd: &ConfigCommand) -> Result<(), AppError> {
 }
 
 fn show(cli: &Cli, values: &serde_json::Value) {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, values);
     } else if let Some(map) = values.as_object() {
         for (k, v) in map {

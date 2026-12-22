@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-2026-12-22 的 0.6.0 开发基线（含正式版之后的仓库待审分页接口）使用 [IronForge 提交 `4e374a2cf0a9`](https://github.com/lengyuqu/ironforge/commit/4e374a2cf0a9ed395e4c87ff773972cb1fe0ddba) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:6230b200054ee78d07b38bd8fec008719dc58d3f0b6eadd2c43f57689f5a550c`，服务端版本为 `0.6.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.6.0.json`。
+2026-12-22 的 0.6.0 开发基线（含 P1 的建议预览、评论、工作台与 CI 筛选接口）使用 [IronForge 提交 `28a58bed6a4f`](https://github.com/lengyuqu/ironforge/commit/28a58bed6a4f64c1b42060ef468e8d315b971f1f) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:8dd8c7da2234d8ee07ef9705cff88f27707babc0112ee5c0413f465922ef896c`，服务端版本为 `0.6.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.6.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=4e374a2cf0a9ed395e4c87ff773972cb1fe0ddba
+sha=28a58bed6a4f64c1b42060ef468e8d315b971f1f
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-status-4e374a2cf0a9 -
+  -t ironforge:ifg-p1-accept-28a58bed6a4f -
 ```
 
 ## 2. 注册与开关
@@ -35,7 +35,7 @@ gh api /repos/OWNER/REPO/actions/runners
 gh variable set IFG_E2E_ENABLED --body true
 ```
 
-当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下两个专项独立运行。
+当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下专项独立运行。
 
 ## 3. Fork 恢复与工作流专项
 
@@ -44,9 +44,18 @@ gh variable set IFG_E2E_ENABLED --body true
 ```bash
 bash scripts/e2e-docker.sh --fork-mirror
 bash scripts/e2e-docker.sh --workflows
+bash scripts/e2e-docker.sh --ci-triage
+bash scripts/e2e-docker.sh --issue-collab
+bash scripts/e2e-docker.sh --dashboard-output
 ```
 
-Fork 专项在删除源分支及源仓库后，从目标仓库的 PR 镜像恢复同一提交。工作流专项验证定义、手动触发、停用及恢复。仅该专项会为临时容器中的内嵌 Runner 启用 `--allow-host-execution`，用于在容器内部执行测试仓库的 shell 步骤。容器没有挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+- `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
+- `--workflows` 验证工作流定义、手动触发、停用及恢复。
+- `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
+- `--issue-collab` 验证 Issue 分派、增量修改、附件和标签克隆。
+- `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
+
+只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 

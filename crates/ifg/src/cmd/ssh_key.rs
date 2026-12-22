@@ -14,7 +14,7 @@ pub async fn run(command: &SshKeyCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
         SshKeyCommand::List => {
             let keys: Vec<Value> = ctx.client.send(Method::GET, "users/ssh-keys", None).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &Value::Array(keys));
             } else if keys.is_empty() {
                 output::line!("No SSH public keys.");
@@ -50,7 +50,7 @@ pub async fn run(command: &SshKeyCommand, cli: &Cli) -> Result<(), AppError> {
                 .client
                 .send(Method::POST, "users/ssh-keys", Some(&body))
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &created);
             } else {
                 output::line!("Added SSH public key {}.", created["id"]);
@@ -64,7 +64,7 @@ pub async fn run(command: &SshKeyCommand, cli: &Cli) -> Result<(), AppError> {
             ctx.client
                 .raw(Method::DELETE, &format!("users/ssh-keys/{id}"), None)
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &json!({"id": id, "deleted": true}));
             } else {
                 output::line!("Deleted SSH public key {id}.");

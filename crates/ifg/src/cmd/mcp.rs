@@ -119,7 +119,7 @@ async fn doctor(server_command: Option<&str>, cli: &Cli) -> Result<(), AppError>
     checks.push(token_env_check());
 
     let failed = failed_count(&checks);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         print_structured(cli, &checks);
     } else {
         output::line!("ifg {} — MCP setup check", env!("CARGO_PKG_VERSION"));

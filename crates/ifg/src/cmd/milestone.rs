@@ -41,7 +41,7 @@ pub async fn run(command: &MilestoneCommand, cli: &Cli) -> Result<(), AppError> 
 
 async fn list(ctx: &super::CommandContext, cli: &Cli, repo: &RepoContext) -> Result<(), AppError> {
     let milestones = ctx.client.milestones(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items = milestones.list_raw().collect().await?;
         match &cli.template {
             Some(template) => output::print_template(&items, template),
@@ -90,7 +90,7 @@ async fn create(
         due_date: due,
     };
     let milestones = ctx.client.milestones(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = milestones.create_raw(&options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -122,7 +122,7 @@ async fn edit(
         state: state.or(existing.state.clone()),
         due_date: due.or(existing.due_date.clone()),
     };
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = milestones.update_raw(existing.id, &options).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),

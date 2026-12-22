@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -28,7 +28,7 @@ printf 'IRONFORGE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
 # disposable container, without host mounts or a Docker socket.
 scenario=${1:-}
 set -- "$image"
-if [[ "$scenario" == --workflows ]]; then
+if [[ "$scenario" == --workflows || "$scenario" == --ci-triage ]]; then
     set -- "$image" ironforge serve --repo-root /data/repos --db-url 'sqlite:///data/ironforge.db?mode=rwc' \
         --http-addr 0.0.0.0:8080 --ssh-addr 0.0.0.0:2222 --allow-host-execution
 fi

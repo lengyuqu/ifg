@@ -58,7 +58,7 @@ pub async fn run(command: &ExtensionCommand, cli: &Cli) -> Result<(), AppError> 
 /// `error`, so it can be seen and removed rather than silently disappearing.
 fn list(cli: &Cli) -> Result<(), AppError> {
     let installed = extensions::list()?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let items: Vec<serde_json::Value> = installed.iter().map(row).collect();
         super::show(cli, &serde_json::Value::Array(items));
         return Ok(());

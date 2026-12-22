@@ -145,6 +145,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     // users
     ("GET", "/users/me"),
     ("GET", "/users/me/work"),
+    ("GET", "/users/me/work-items"),
     ("GET", "/users/{username}"),
     ("GET", "/users/tokens"),
     ("POST", "/users/register"),
@@ -175,6 +176,26 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("POST", "/repos/{owner}/{name}/issues/{number}/develop"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/branches"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/comments"),
+    ("GET", "/repos/{owner}/{name}/issues/{number}/assets"),
+    ("POST", "/repos/{owner}/{name}/issues/{number}/assets"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/issues/{number}/assets/{attachment_id}",
+    ),
+    ("GET", "/repos/{owner}/{name}/pulls/{number}/assets"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/assets"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/pulls/{number}/assets/{attachment_id}",
+    ),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/issues/comments/{comment_id}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/issues/comments/{comment_id}",
+    ),
     ("POST", "/repos/{owner}/{name}/issues/{number}/comments"),
     // pulls
     ("GET", "/repos/{owner}/{name}/pulls"),
@@ -191,6 +212,27 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/pulls/{number}/diff"),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/merge"),
     ("PUT", "/repos/{owner}/{name}/pulls/{number}/auto-merge"),
+    ("DELETE", "/repos/{owner}/{name}/pulls/{number}/auto-merge"),
+    ("GET", "/repos/{owner}/{name}/merge-queue"),
+    ("PUT", "/repos/{owner}/{name}/pulls/{number}/merge-queue"),
+    ("DELETE", "/repos/{owner}/{name}/pulls/{number}/merge-queue"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/comments"),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/pulls/{number}/comments/{id}/resolution",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/comments/{id}/suggestion/apply",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/suggestions/apply",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/suggestions/preview",
+    ),
     ("GET", "/repos/{owner}/{name}/pulls/{number}/reviews"),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/reviews"),
     ("GET", "/repos/{owner}/{name}/commits/{sha}/status"),

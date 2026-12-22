@@ -91,6 +91,35 @@ pub struct Cli {
     /// arrays such as an issue's labels.
     #[arg(short = 'q', long, global = true, value_name = "TEMPLATE")]
     pub template: Option<String>,
+    /// Project structured JSON output onto these comma-separated fields
+    ///
+    /// Applies to every command that supports structured output. Array outputs
+    /// project each object item; an object output is projected as one object.
+    /// Missing fields appear as null. Works with --json, --jsonl and --jq, or
+    /// on its own (which implies --json). Not valid with --template.
+    #[arg(
+        id = "output_fields",
+        long = "fields",
+        global = true,
+        value_name = "FIELDS"
+    )]
+    pub output_fields: Option<String>,
+    /// Filter structured JSON output with the system jq executable
+    ///
+    /// Sends the same JSON document that --json would print (after --fields,
+    /// when given) to `jq -M -- EXPRESSION` on stdin. Not valid with
+    /// --template or --jsonl. For `api`, this keeps the existing raw-response
+    /// semantics and supports --jq-raw. Exit status is nonzero when jq is
+    /// missing or fails.
+    #[arg(long, global = true, value_name = "EXPRESSION")]
+    pub jq: Option<String>,
+    /// Print one compact JSON value per line (JSON Lines / NDJSON)
+    ///
+    /// Arrays print one line per item (an empty array prints nothing); an
+    /// object prints one line. Works with --fields. Not valid with --json,
+    /// --jq or --template.
+    #[arg(long, global = true)]
+    pub jsonl: bool,
 
     /// Disable colored output (also honors NO_COLOR)
     #[arg(long, global = true)]
@@ -132,6 +161,25 @@ pub struct Cli {
 
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Cli {
+    /// Whether any machine-readable structured output mode was requested.
+    #[allow(dead_code)]
+    pub fn structured(&self) -> bool {
+        self.json
+            || self.template.is_some()
+            || self.output_fields.is_some()
+            || self.jq.is_some()
+            || self.jsonl
+    }
+
+    /// Whether failures should append the single-line JSON error object to
+    /// stderr. `--template` keeps its historical behavior (no error object).
+    #[allow(dead_code)]
+    pub fn machine_error_json(&self) -> bool {
+        self.json || self.output_fields.is_some() || self.jq.is_some() || self.jsonl
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -382,12 +430,27 @@ pub enum Command {
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Show the current branch's pull request and recent pipeline runs
+    /// Show the current branch's pull request and recent pipeline runs, or
+    /// cross-repository work with --all / --org
     ///
-    /// A one-screen answer to "where am I": the repository, the branch, the
-    /// open PR whose head is this branch, and the last few pipeline runs for
-    /// it. Must be run inside a git checkout.
-    Status,
+    /// Without flags this is the one-screen "where am I" answer for the
+    /// checkout: the repository, branch, the open PR whose head is this branch
+    /// and the last few pipeline runs for it.
+    ///
+    /// With --all (or --org NAME) it works without a git checkout and
+    /// summarizes, per repository and organization, issues assigned to you,
+    /// review requests, open PRs you authored, failed/pending CI runs and
+    /// unread notifications. Sections that are empty, forbidden or unavailable
+    /// are reported distinctly; partial results set complete=false.
+    Status {
+        /// Aggregate across every repository you can read (no checkout needed)
+        #[arg(long)]
+        all: bool,
+        /// Restrict the cross-repository view to one owner or organization
+        /// (implies --all)
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Search repositories, issues, pull requests, wiki pages and code
     ///
     /// Without a subcommand, `ifg search QUERY` keeps its original meaning:
@@ -575,6 +638,12 @@ pub enum SearchCommand {
         /// Assignee filter: a username, or @me
         #[arg(long, value_name = "USER")]
         assignee: Option<String>,
+        /// Only issues without any assignee
+        #[arg(long, conflicts_with = "assignee")]
+        no_assignee: bool,
+        /// Only issues without any label
+        #[arg(long, conflicts_with = "label")]
+        no_label: bool,
         /// open / closed
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -617,6 +686,15 @@ pub enum SearchCommand {
         /// true / false
         #[arg(long, value_name = "BOOL")]
         draft: Option<String>,
+        /// Only PRs with a pending review request for this user, or @me
+        #[arg(long, value_name = "USER")]
+        review_requested: Option<String>,
+        /// Only PRs whose head commit CI state is pending, success or failure
+        #[arg(long, value_name = "STATE", value_parser = ["pending", "success", "failure"])]
+        checks: Option<String>,
+        /// Only PRs without any label
+        #[arg(long, conflicts_with = "label")]
+        no_label: bool,
         /// Base branch
         #[arg(long, value_name = "BRANCH")]
         base: Option<String>,
@@ -1703,12 +1781,8 @@ pub struct ApiArgs {
     #[arg(long)]
     pub no_cache: bool,
 
-    /// Filter a GET response with the system jq executable
-    #[arg(long, value_name = "EXPRESSION")]
-    pub jq: Option<String>,
-
-    /// Output jq string results without JSON quoting
-    #[arg(long, requires = "jq")]
+    /// Output jq string results without JSON quoting (requires --jq)
+    #[arg(long)]
     pub jq_raw: bool,
 }
 
@@ -2067,6 +2141,16 @@ pub enum IssueCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// Show issues assigned to you across repositories
+    ///
+    /// Works without a git checkout. Reads the cross-repository work endpoint
+    /// (paginated before filtering); empty, forbidden and unavailable sections
+    /// are distinct and partial results set complete=false.
+    Status {
+        /// Restrict to one owner or organization
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Show one issue
     View {
         number: i64,
@@ -2087,23 +2171,52 @@ pub enum IssueCommand {
         body_file: Option<String>,
         #[arg(long)]
         label: Vec<String>,
+        /// Assign a user by username (repeatable; `@me` is your account)
+        #[arg(long)]
+        assignee: Vec<String>,
+        /// Attach a milestone by title (or numeric id)
+        #[arg(long)]
+        milestone: Option<String>,
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
     },
     /// Comment on an issue
+    ///
+    /// Without --edit-last/--delete-last, posts a new comment from -b or
+    /// --body-file (`-` reads stdin). --edit-last replaces your latest comment
+    /// on this issue; --delete-last deletes it after confirmation (--yes skips).
     Comment {
         number: i64,
         #[arg(short = 'b', long)]
-        body: String,
+        body: Option<String>,
+        /// Read the comment body from FILE (`-` for stdin)
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
+        /// Edit your latest comment on this issue
+        #[arg(long)]
+        edit_last: bool,
+        /// Delete your latest comment on this issue
+        #[arg(long)]
+        delete_last: bool,
+        /// Skip the delete confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Close an issue
     Close { number: i64 },
     /// Reopen an issue
     Reopen { number: i64 },
-    /// Edit an issue's title, body, labels, assignee or milestone
+    /// Edit one or more issues (title, body, labels, assignees, milestone)
+    ///
+    /// Label and assignee flags distinguish three states: absent (unchanged),
+    /// an explicit clear (--clear-labels / --clear-assignees / --remove-milestone)
+    /// and replacement or incremental changes. Conflicts between these flags
+    /// are rejected before any request. Each issue is version-guarded: a
+    /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
-        number: i64,
+        #[arg(required = true, value_name = "NUMBER")]
+        numbers: Vec<i64>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -2111,12 +2224,36 @@ pub enum IssueCommand {
         /// Replace the label set (repeatable)
         #[arg(long)]
         label: Vec<String>,
-        /// Assign a user by name
+        /// Add a label by name without touching other labels (repeatable)
+        #[arg(long)]
+        add_label: Vec<String>,
+        /// Remove a label by name if present (repeatable)
+        #[arg(long)]
+        remove_label: Vec<String>,
+        /// Remove every label from the issue
+        #[arg(long)]
+        clear_labels: bool,
+        /// Replace the single assignee by username (`@me` = yourself)
         #[arg(long)]
         assignee: Option<String>,
-        /// Attach a milestone by title
+        /// Add an assignee by username (repeatable; `@me` = yourself)
+        #[arg(long)]
+        add_assignee: Vec<String>,
+        /// Remove an assignee by username (repeatable; `@me` = yourself)
+        #[arg(long)]
+        remove_assignee: Vec<String>,
+        /// Remove every assignee from the issue
+        #[arg(long)]
+        clear_assignees: bool,
+        /// Set the milestone by title (or numeric id)
         #[arg(long)]
         milestone: Option<String>,
+        /// Clear the milestone
+        #[arg(long)]
+        remove_milestone: bool,
+        /// Print the planned per-issue changes without writing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Pin an issue to the top of the issue list
     Pin { number: i64 },
@@ -2156,17 +2293,68 @@ pub enum IssueCommand {
         /// List branches already linked to the issue instead of creating one
         #[arg(short = 'l', long)]
         list: bool,
+        /// Fetch the created branch and check it out in the current worktree
+        #[arg(long, conflicts_with_all = ["worktree", "list"])]
+        checkout: bool,
+        /// Fetch the created branch and check it out in a linked worktree at PATH
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["checkout", "list"])]
+        worktree: Option<String>,
+    },
+    /// Manage issue attachments (upload, list, view, download)
+    Attachment {
+        #[command(subcommand)]
+        command: AttachmentCommand,
+    },
+}
+
+/// Attachments on an issue or pull request.
+#[derive(Debug, Subcommand)]
+pub enum AttachmentCommand {
+    /// List attachments
+    List { number: i64 },
+    /// Upload a file (repeatable flags are not accepted; one file per call)
+    Upload {
+        number: i64,
+        #[arg(value_name = "FILE")]
+        file: String,
+        /// Override the attachment filename
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Show one attachment's metadata
+    View { number: i64, attachment_id: i64 },
+    /// Download an attachment to a file
+    Download {
+        number: i64,
+        attachment_id: i64,
+        /// Target file or directory (default: the attachment name in the cwd)
+        #[arg(short = 'o', long, value_name = "PATH")]
+        output: Option<String>,
+        /// Overwrite an existing output file
+        #[arg(long)]
+        clobber: bool,
     },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum PrReviewersCommand {
     /// List requested reviewers
-    List { number: i64 },
+    List {
+        /// PR number, URL or branch
+        target: String,
+    },
     /// Request a reviewer by username
-    Add { number: i64, username: String },
+    Add {
+        /// PR number, URL or branch
+        target: String,
+        username: String,
+    },
     /// Remove a requested reviewer
-    Remove { number: i64, username: String },
+    Remove {
+        /// PR number, URL or branch
+        target: String,
+        username: String,
+    },
 }
 
 /// Value parser for `--expected-head`: exactly 40 hex digits, lower-cased.
@@ -2183,9 +2371,65 @@ fn parse_full_sha(raw: &str) -> Result<String, String> {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PrQueueCommand {
+    /// List the repository merge queue in order
+    List,
+    /// Add a pull request to the merge queue
+    Add {
+        /// PR number, URL or branch
+        target: String,
+        #[arg(long, group = "strategy")]
+        merge: bool,
+        #[arg(long, group = "strategy")]
+        squash: bool,
+        #[arg(long, group = "strategy")]
+        rebase: bool,
+    },
+    /// Remove a pull request from the merge queue
+    Remove {
+        /// PR number, URL or branch
+        target: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PrSuggestionCommand {
+    /// Show what applying suggestions would change, without writing
+    Preview {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id(s) carrying the suggestion
+        #[arg(required = true, num_args = 1.., value_name = "COMMENT_ID")]
+        comments: Vec<i64>,
+    },
+    /// Apply one or more suggestions as a single commit on the PR head
+    Apply {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id(s) carrying the suggestion
+        #[arg(required = true, num_args = 1.., value_name = "COMMENT_ID")]
+        comments: Vec<i64>,
+        /// Validate and show the change without committing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum PrCommand {
     /// Current branch, authored PRs and outstanding review requests
-    Status,
+    ///
+    /// Without --all this is the repository-scoped view. With --all (or --org)
+    /// it summarizes requested reviews and authored open PRs across every
+    /// repository you can read, without needing a git checkout.
+    Status {
+        /// Aggregate across all readable repositories (no checkout needed)
+        #[arg(long)]
+        all: bool,
+        /// Restrict --all to one owner or organization
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// List pull requests
     List {
         /// open / merged / closed / all
@@ -2199,7 +2443,8 @@ pub enum PrCommand {
     },
     /// Show one pull request
     View {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// Open the pull request page in the browser
         #[arg(long)]
         web: bool,
@@ -2208,7 +2453,16 @@ pub enum PrCommand {
         comments: bool,
     },
     /// Print the diff of a pull request
-    Diff { number: Option<i64> },
+    Diff {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Print only the paths of changed files
+        #[arg(long, conflicts_with = "patch")]
+        name_only: bool,
+        /// Print a unified patch suitable for `git apply`
+        #[arg(long, conflicts_with = "name_only")]
+        patch: bool,
+    },
     /// Create a pull request (head defaults to the current branch)
     Create {
         #[arg(long)]
@@ -2218,8 +2472,11 @@ pub enum PrCommand {
         head: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
         #[arg(long)]
         draft: bool,
         /// Compose the title and body in $EDITOR (first line = title)
@@ -2228,10 +2485,20 @@ pub enum PrCommand {
         /// Fill missing title and body from local commits
         #[arg(short = 'f', long)]
         fill: bool,
+        /// Request a reviewer by username (repeatable)
+        #[arg(short = 'r', long = "reviewer", value_name = "USER")]
+        reviewer: Vec<String>,
+        /// Attach a milestone by title
+        #[arg(long, value_name = "TITLE")]
+        milestone: Option<String>,
+        /// Preview what would be created without publishing a branch or opening a PR
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Update the PR title, body or draft state
     Edit {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long)]
@@ -2242,17 +2509,73 @@ pub enum PrCommand {
         ready: bool,
     },
     /// Close an open PR
-    Close { number: Option<i64> },
+    Close {
+        /// PR number, URL or branch
+        target: Option<String>,
+    },
     /// Reopen a closed PR
-    Reopen { number: i64 },
-    /// Add a general review comment to a PR
+    Reopen {
+        /// PR number, URL or branch
+        target: String,
+    },
+    /// Add a general or line review comment, or reply to an inline comment
+    ///
+    /// Without `--path` this posts a general review comment (the historical
+    /// behavior). With `--path` and `--line` it posts an inline diff comment;
+    /// `--reply-to` answers an existing inline comment thread, and
+    /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(short = 'b', long)]
         body: String,
+        /// File path for an inline comment
+        #[arg(
+            long,
+            value_name = "PATH",
+            requires = "line",
+            conflicts_with = "reply_to"
+        )]
+        path: Option<String>,
+        /// Line number for the inline comment
+        #[arg(long, value_name = "LINE", requires = "path")]
+        line: Option<i64>,
+        /// Diff side for --line (default RIGHT)
+        #[arg(long, value_parser = ["LEFT", "RIGHT", "left", "right"], requires = "path")]
+        side: Option<String>,
+        /// First line of a multi-line inline comment
+        #[arg(long, value_name = "LINE", requires = "line")]
+        start_line: Option<i64>,
+        /// Diff side for --start-line (default RIGHT)
+        #[arg(long, value_parser = ["LEFT", "RIGHT", "left", "right"], requires = "start_line")]
+        start_side: Option<String>,
+        /// Replacement text for the commented range (requires --path and --line)
+        #[arg(long, value_name = "TEXT", requires_all = ["path", "line"])]
+        suggestion: Option<String>,
+        /// Reply to an existing inline comment id
+        #[arg(long, value_name = "COMMENT_ID", conflicts_with_all = ["path", "line", "side", "start_line", "start_side", "suggestion"])]
+        reply_to: Option<i64>,
+    },
+    /// Resolve or reopen an inline review thread
+    Resolve {
+        /// PR number, URL or branch
+        target: String,
+        /// Comment id in the thread (a root comment or a reply)
+        comment: i64,
+        /// Reopen the thread instead of resolving it
+        #[arg(long)]
+        reopen: bool,
+    },
+    /// Preview or apply code suggestions attached to review comments
+    Suggestion {
+        #[command(subcommand)]
+        command: PrSuggestionCommand,
     },
     /// List PR reviews and their general comments
-    Reviews { number: Option<i64> },
+    Reviews {
+        /// PR number, URL or branch
+        target: Option<String>,
+    },
     /// Manage requested reviewers
     Reviewers {
         #[command(subcommand)]
@@ -2260,7 +2583,8 @@ pub enum PrCommand {
     },
     /// Merge a pull request
     Merge {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(long, group = "strategy")]
         merge: bool,
         #[arg(long, group = "strategy")]
@@ -2272,6 +2596,9 @@ pub enum PrCommand {
         /// --expected-head.
         #[arg(long)]
         auto: bool,
+        /// Turn auto-merge off instead of merging
+        #[arg(long, conflicts_with_all = ["auto", "delete_branch", "merge", "squash", "rebase", "expected_head"])]
+        disable_auto: bool,
         /// Delete the merged source branch if unchanged (same repository only)
         #[arg(short = 'd', long, conflicts_with = "auto")]
         delete_branch: bool,
@@ -2292,7 +2619,8 @@ pub enum PrCommand {
     /// The rules are the merge's own, so the answer matches what
     /// `ifg pr merge` would do right now.
     Readiness {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// Merge strategy to evaluate: merge (default), squash or rebase
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
@@ -2308,7 +2636,8 @@ pub enum PrCommand {
     /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
     /// from forks are refused with FORK_PR_UNSUPPORTED.
     UpdateBranch {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         /// The head commit you looked at: the full 40-character SHA
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
@@ -2319,7 +2648,8 @@ pub enum PrCommand {
     },
     /// Review a pull request
     Review {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[arg(long, group = "verdict")]
         approve: bool,
         #[arg(long, group = "verdict")]
@@ -2327,13 +2657,41 @@ pub enum PrCommand {
         #[arg(short = 'b', long)]
         body: Option<String>,
     },
-    /// Fetch the PR head branch and check it out as pr-<number>
-    Checkout { number: i64 },
+    /// Fetch the PR head and check it out in this or another worktree
+    ///
+    /// Prefers the live source branch (from the fork for fork PRs) and falls
+    /// back to the target repository's `refs/pull/<number>/head` mirror, so a
+    /// deleted fork branch or repository still restores the PR. Never resets or
+    /// stashes local work.
+    Checkout {
+        /// PR number, URL or branch
+        target: String,
+        /// Local branch name to create or update (default pr-<number>)
+        #[arg(short = 'b', long, conflicts_with = "detach")]
+        branch: Option<String>,
+        /// Check out the PR head as a detached HEAD
+        #[arg(long, conflicts_with = "branch")]
+        detach: bool,
+        /// Create or update a linked git worktree at PATH
+        #[arg(long, value_name = "PATH")]
+        worktree: Option<String>,
+    },
     /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
     Checks {
-        number: Option<i64>,
+        /// PR number, URL or branch
+        target: Option<String>,
         #[command(flatten)]
         options: CheckOptions,
+    },
+    /// Manage the repository merge queue
+    Queue {
+        #[command(subcommand)]
+        command: PrQueueCommand,
+    },
+    /// Manage pull request attachments (upload, list, view, download)
+    Attachment {
+        #[command(subcommand)]
+        command: AttachmentCommand,
     },
 }
 
@@ -2601,37 +2959,99 @@ pub enum CiCommand {
         timeout: u64,
     },
     /// List pipeline runs
+    ///
+    /// Filters are applied by the server before pagination. `--branch`
+    /// matches a short branch name or `refs/heads/…` and never a same-named
+    /// tag; `--event` filters the trigger type; `--commit` matches the exact
+    /// full SHA only; `--workflow` takes the stable workflow id (or a unique
+    /// display name) and fails on an ambiguous name.
     Runs {
-        /// Filter by ref (branch or tag), applied locally
+        /// Filter by ref (branch or tag)
         #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
-        /// Filter by status, applied locally
+        /// Filter by status
         #[arg(long)]
         status: Option<String>,
+        /// Filter by exact full 40-character commit SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        commit: Option<String>,
+        /// Filter by workflow id (repository-relative path) or unique name
+        #[arg(long, value_name = "ID|NAME")]
+        workflow: Option<String>,
+        /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
+        #[arg(long, value_name = "EVENT")]
+        event: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
     },
     /// Show a pipeline with its stages and jobs
-    View { id: i64 },
+    View {
+        id: i64,
+        /// Print a bounded failure summary for each failed job
+        #[arg(long)]
+        log_failed: bool,
+    },
     /// Print a job log; --follow polls until the job finishes
     Logs {
         id: i64,
-        /// Job id or name (default: the pipeline's only job)
-        #[arg(long, value_name = "ID|NAME")]
+        /// Job id or unique name (default: the pipeline's only job)
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
         job: Option<String>,
         /// Keep polling every 2s and print increments (§7.1-A)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "failed")]
         follow: bool,
+        /// Print the full log of every failed job, separated by job header
+        #[arg(long, conflicts_with_all = ["job", "follow"])]
+        failed: bool,
+    },
+    /// Watch a pipeline until it finishes, showing progress
+    ///
+    /// Final output, exit codes and blocking/timeout handling match `ci wait`:
+    /// success is 0; failure, cancellation, manual gates and timeout are
+    /// nonzero. Progress goes to stderr, one plain snapshot per state change
+    /// (no control characters when not a TTY), so `--json` stdout stays the
+    /// final pipeline object.
+    Watch {
+        id: i64,
+        /// Show only non-successful jobs in progress snapshots
+        #[arg(long)]
+        compact: bool,
+        /// Maximum wait in seconds
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
     },
     /// Cancel a running pipeline
     Cancel { id: i64 },
-    /// Retry a pipeline
-    Retry { id: i64 },
+    /// Retry a pipeline, one job, or all failed jobs
+    ///
+    /// Without selection flags the whole pipeline is retried. `--job` reruns
+    /// one job by id or unique name; `--failed` reruns each failed job
+    /// individually through the per-job rerun endpoint and reports per-job
+    /// failures (dependencies, partial failures, concurrent state changes)
+    /// instead of falling back to a whole-pipeline retry.
+    Retry {
+        id: i64,
+        /// Rerun one job by id or unique name
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
+        job: Option<String>,
+        /// Rerun every failed job individually
+        #[arg(long, conflicts_with = "job")]
+        failed: bool,
+    },
+    /// Start a manual job (not an environment approval)
+    ///
+    /// Calls the job play endpoint only; an environment-gated job waiting for
+    /// approval is refused with a pointer to `ifg ci approve`.
+    Play {
+        id: i64,
+        /// Job id or unique name
+        job: String,
+    },
     /// Approve an environment-gated job
     Approve {
         id: i64,
-        /// Job id or name
+        /// Job id or unique name
         job: String,
     },
     /// List artifacts produced by a pipeline
@@ -2646,7 +3066,19 @@ pub enum CiCommand {
         /// Pipeline id
         id: i64,
         /// Artifact id or exact name
-        artifact: String,
+        #[arg(
+            value_name = "ARTIFACT",
+            required_unless_present = "pattern",
+            conflicts_with = "pattern"
+        )]
+        artifact: Option<String>,
+        /// Download every artifact whose name matches GLOB (*, ?, [...])
+        ///
+        /// All matched names are validated before anything is written;
+        /// several artifacts sharing one name are refused rather than
+        /// overwriting each other or an existing file.
+        #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
+        pattern: Option<String>,
         /// Directory to write into (created when missing)
         #[arg(long, value_name = "DIR", default_value = ".")]
         dir: std::path::PathBuf,
@@ -2875,6 +3307,21 @@ pub enum LabelCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+    /// Clone labels from another repository into this one (`-R` target)
+    ///
+    /// The source is OWNER/REPO or REPO under the same owner. Labels with the
+    /// target name are skipped unless --overwrite updates their colour and
+    /// description to match the source. --dry-run previews without writing.
+    Clone {
+        /// Source repository: OWNER/REPO or REPO under the same owner
+        source: String,
+        /// Update existing target labels to match the source instead of skipping
+        #[arg(long)]
+        overwrite: bool,
+        /// Print the plan without writing anything
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3096,6 +3543,30 @@ pub enum EventsCommand {
         /// Most events to return (server default 100, at most 200)
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(0..=200))]
         limit: Option<u64>,
+    },
+    /// Follow the event log, printing each new event once (--jsonl for NDJSON)
+    ///
+    /// Without --since the starting cursor is read first and nothing is
+    /// printed. Polls with the latest cursor, retries transient failures from
+    /// the same cursor, drops duplicate event ids and stops cleanly on Ctrl-C
+    /// or a closed stdout. --max-events stops after N events; --interval sets
+    /// the idle poll delay in seconds (default 2).
+    Watch {
+        /// Start after this cursor; omit to read the current cursor first
+        #[arg(long, value_name = "CURSOR", allow_hyphen_values = true)]
+        since: Option<i64>,
+        /// Event name to include; repeat for several
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// Idle delay between polls in seconds (default 2, minimum 0.01)
+        #[arg(long, value_name = "SECONDS", default_value_t = 2.0)]
+        interval: f64,
+        /// Most events per poll request (default 100, at most 200)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(0..=200))]
+        limit: Option<u64>,
+        /// Stop after printing this many events
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+        max_events: Option<u64>,
     },
 }
 

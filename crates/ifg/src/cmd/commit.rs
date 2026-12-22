@@ -143,7 +143,7 @@ async fn pick(
 }
 
 fn report(cli: &Cli, value: &Value, target: &CommitTarget, kind: Kind) {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, value);
         return;
     }

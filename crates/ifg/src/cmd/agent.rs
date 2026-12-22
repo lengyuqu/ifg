@@ -18,7 +18,7 @@ use crate::output;
 pub async fn run(command: &AgentCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let agents = ctx.client.agents();
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
     match command {
         AgentCommand::List => {
             let value = agents.list_raw().await?;

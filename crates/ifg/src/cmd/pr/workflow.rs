@@ -5,43 +5,9 @@ use std::time::Duration;
 pub(super) async fn resolve(
     ctx: &CommandContext,
     repo: &RepoContext,
-    number: Option<i64>,
+    target: Option<&str>,
 ) -> Result<i64, AppError> {
-    if let Some(n) = number {
-        return Ok(n);
-    }
-    let branch = current_branch()
-        .map_err(|_| AppError::Usage("pass a PR number outside a branch checkout".into()))?;
-    if let Some(n) = checkout_number(ctx, repo, &branch) {
-        return Ok(n);
-    }
-    if matching_remotes(ctx, repo).is_empty() {
-        return Err(AppError::Usage(
-            "no matching remote for this checkout; pass a PR number".into(),
-        ));
-    }
-    let mut pages = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .list_raw(Some("open"));
-    let mut found = None;
-    while let Some(page) = pages.next_page().await? {
-        for p in page.data {
-            if matches_checkout(&p, None, &branch) {
-                let n = p["number"]
-                    .as_i64()
-                    .ok_or_else(|| AppError::Other("missing PR number".into()))?;
-                if found.replace(n).is_some() {
-                    return Err(AppError::Usage(
-                        "multiple open PRs for this branch; pass a PR number".into(),
-                    ));
-                }
-            }
-        }
-    }
-    found.ok_or_else(|| {
-        AppError::NotFound(format!("no open PR for {repo}:{branch}; pass a PR number"))
-    })
+    super::resolve::resolve_number(ctx, repo, target).await
 }
 
 fn has_label(labels: &Value, label: &str) -> bool {
@@ -171,10 +137,8 @@ pub(super) async fn status(
     repo: &RepoContext,
 ) -> Result<(), AppError> {
     let me = ctx.client.users().me().await?;
-    let branch = current_branch().ok();
-    let checkout = branch
-        .as_deref()
-        .and_then(|b| checkout_number(ctx, repo, b));
+    let branch = crate::cmd::local_checkout::current_branch();
+    let checkout = super::resolve::checkout_marker(ctx, repo, branch.as_deref());
     let branch = branch.filter(|_| checkout.is_some() || !matching_remotes(ctx, repo).is_empty());
     let open = ctx
         .client
@@ -184,15 +148,11 @@ pub(super) async fn status(
         .await?;
     let current: Vec<_> = open
         .iter()
-        .filter(|p| {
-            branch
-                .as_deref()
-                .is_some_and(|b| matches_checkout(p, checkout, b))
-        })
+        .filter(|p| super::resolve::matches_checkout(p, checkout, branch.as_deref()))
         .collect();
     let authored: Vec<_> = open.iter().filter(|p| p["author_id"] == me.id).collect();
     let (requests, complete) = requested_reviews(ctx, repo).await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show_value(
             cli,
             &json!({

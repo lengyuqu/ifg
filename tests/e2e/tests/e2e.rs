@@ -975,6 +975,31 @@ async fn full_chain(harness: &Harness, repo_arg: &str) -> Result<(), String> {
     let out = harness.run_in(&clone_dir, &["pr", "list"]);
     assert!(out.contains("e2e PR"), "pr list: {out}");
 
+    // Detached PR worktrees and cross-group output flags must work together.
+    let review = worktree.join("review");
+    let review_path = review.to_str().unwrap();
+    let original = git_head(&clone_dir);
+    let pending = clone_dir.join("untracked.txt");
+    std::fs::write(&pending, "local changes").unwrap();
+    for _ in 0..2 {
+        harness.run_in(
+            &clone_dir,
+            &["pr", "checkout", "1", "--detach", "--worktree", review_path],
+        );
+        assert_eq!(git_head(&review), original);
+    }
+    let projected: Value =
+        serde_json::from_str(&harness.run_in(&review, &["pr", "view", "--fields", "number"]))
+            .unwrap();
+    assert_eq!(projected, serde_json::json!({"number":1}));
+    let status: Value =
+        serde_json::from_str(&harness.run_in(&review, &["status", "--json"])).unwrap();
+    assert_eq!(status["pull"]["number"], 1);
+    assert_eq!(status["branch"], "(detached)");
+    assert_eq!(git_head(&clone_dir), original);
+    assert_eq!(std::fs::read_to_string(&pending).unwrap(), "local changes");
+    git(&clone_dir, &["worktree", "remove", review_path]);
+
     // Edit, close/reopen, general review comment and reviewer lifecycle.
     let value: Value = serde_json::from_str(&harness.run_in(
         &clone_dir,

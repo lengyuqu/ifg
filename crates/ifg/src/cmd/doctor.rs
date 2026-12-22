@@ -137,7 +137,7 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
 
     let failed = failed_count(&checks);
 
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         print_structured(cli, &checks);
     } else {
         output::line!(

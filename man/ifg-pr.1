@@ -43,7 +43,13 @@ ifg\-pr\-reopen(1)
 Reopen a closed PR
 .TP
 ifg\-pr\-comment(1)
-Add a general review comment to a PR
+Add a general or line review comment, or reply to an inline comment
+.TP
+ifg\-pr\-resolve(1)
+Resolve or reopen an inline review thread
+.TP
+ifg\-pr\-suggestion(1)
+Preview or apply code suggestions attached to review comments
 .TP
 ifg\-pr\-reviews(1)
 List PR reviews and their general comments
@@ -64,10 +70,16 @@ ifg\-pr\-review(1)
 Review a pull request
 .TP
 ifg\-pr\-checkout(1)
-Fetch the PR head branch and check it out as pr\-<number>
+Fetch the PR head and check it out in this or another worktree
 .TP
 ifg\-pr\-checks(1)
 Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
+.TP
+ifg\-pr\-queue(1)
+Manage the repository merge queue
+.TP
+ifg\-pr\-attachment(1)
+Manage pull request attachments (upload, list, view, download)
 .TP
 ifg\-pr\-help(1)
 Print this message or the help of the given subcommand(s)

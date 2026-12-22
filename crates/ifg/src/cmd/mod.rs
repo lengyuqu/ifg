@@ -7,6 +7,7 @@ pub mod api;
 pub mod api_cache;
 pub mod api_ext;
 pub mod api_fields;
+pub mod attachment;
 pub mod auth;
 pub mod board;
 pub mod branch;
@@ -15,6 +16,7 @@ pub mod capabilities;
 pub mod ci;
 pub mod collab;
 pub mod commit;
+pub mod dashboard;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -23,7 +25,9 @@ pub mod extension_asset;
 pub mod extension_exec;
 pub mod imports;
 pub mod issue;
+mod issue_checkout;
 pub mod label;
+mod local_checkout;
 pub mod mcp;
 pub mod milestone;
 pub mod notifications;
@@ -124,6 +128,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo template",
     "repo import",
     "issue list",
+    "issue status",
     "issue view",
     "issue create",
     "issue comment",
@@ -136,6 +141,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "issue unlock",
     "issue transfer",
     "issue develop",
+    "issue attachment",
     "pr list",
     "pr status",
     "config list",
@@ -152,9 +158,13 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr comment",
     "pr reviews",
     "pr reviewers",
+    "pr resolve",
+    "pr suggestion",
+    "pr queue",
     "pr checks",
     "pr readiness",
     "pr update-branch",
+    "pr attachment",
     "commit",
     "branch",
     "tag",
@@ -162,8 +172,10 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "ci wait",
     "ci runs",
     "ci view",
+    "ci watch",
     "ci cancel",
     "ci retry",
+    "ci play",
     "ci approve",
     "ci artifacts",
     "ci download",
@@ -177,6 +189,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "workflow enable",
     "workflow disable",
     "events list",
+    "events watch",
     "release list",
     "release view",
     "release create",
@@ -185,6 +198,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "label list",
     "label create",
     "label edit",
+    "label clone",
     "milestone list",
     "milestone create",
     "milestone edit",
@@ -227,6 +241,7 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue lock",
     "issue unlock",
     "issue develop",
+    "issue attachment upload",
     "pr create",
     "pr edit",
     "pr close",
@@ -237,6 +252,11 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "pr update-branch",
     "pr reviewers add",
     "pr reviewers remove",
+    "pr resolve",
+    "pr queue add",
+    "pr queue remove",
+    "pr suggestion apply",
+    "pr attachment upload",
     "label create",
     "label edit",
     "label delete",
@@ -303,6 +323,40 @@ pub(crate) fn validate_idempotency(
             "merge with --delete-branch performs two writes; omit the idempotency key".into(),
         ));
     }
+    if let crate::cli::Command::Pr {
+        command: crate::cli::PrCommand::Create { reviewer, .. },
+    } = &cli.command
+    {
+        if !reviewer.is_empty() {
+            return Err(AppError::Usage(
+                "pr create with --reviewer performs follow-up reviewer requests; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if let crate::cli::Command::Issue {
+        command: crate::cli::IssueCommand::Edit { numbers, .. },
+    } = &cli.command
+    {
+        if numbers.len() > 1 {
+            return Err(AppError::Usage(
+                "editing multiple issues performs one write per issue; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if matches!(
+        cli.command,
+        crate::cli::Command::Pr {
+            command: crate::cli::PrCommand::Suggestion {
+                command: crate::cli::PrSuggestionCommand::Apply { dry_run: true, .. }
+            }
+        }
+    ) {
+        return Err(AppError::Usage(
+            "a --dry-run suggestion preview does not accept an idempotency key".into(),
+        ));
+    }
     if accepts_idempotency_key(&path) {
         return Ok(Some(key));
     }
@@ -317,8 +371,38 @@ pub(crate) fn validate_idempotency(
 /// silently accept structured-output flags. Validate before any side effect.
 /// `matches` is the parse result behind `cli`; it gives the leaf command path.
 pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), AppError> {
-    if !cli.json && cli.template.is_none() {
+    if !cli.structured() {
         return Ok(());
+    }
+    // Combination rules are checked before any request or local side effect.
+    if cli.json && cli.jsonl {
+        return Err(AppError::Usage(
+            "--json and --jsonl are mutually exclusive".into(),
+        ));
+    }
+    if cli.template.is_some()
+        && (cli.json || cli.output_fields.is_some() || cli.jq.is_some() || cli.jsonl)
+    {
+        return Err(AppError::Usage(
+            "--template cannot be combined with --json, --jsonl, --fields or --jq".into(),
+        ));
+    }
+    if cli.jq.is_some() && cli.jsonl {
+        return Err(AppError::Usage(
+            "--jq and --jsonl are mutually exclusive".into(),
+        ));
+    }
+    if let Some(raw) = &cli.output_fields {
+        crate::output::parse_fields(raw).map_err(AppError::Usage)?;
+    }
+    if cli
+        .jq
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(AppError::Usage(
+            "--jq requires a non-empty expression".into(),
+        ));
     }
     let (path, leaf) = leaf_of(matches);
     // `--web` opens a browser page instead of printing a result.
@@ -332,11 +416,36 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
     // only reshape it, so `--json` is accepted and `--template` is not.
     // `mcp doctor` prints check items like `doctor`, so it takes both.
     let template_refused = path.starts_with(&["mcp", "config"]) && cli.template.is_some();
+    // `events watch` streams; only line-oriented output makes sense.
+    if path == ["events", "watch"] {
+        if cli.json || cli.template.is_some() || cli.jq.is_some() {
+            return Err(AppError::Usage(
+                "events watch supports --jsonl (and --fields), not --json, --template or --jq"
+                    .into(),
+            ));
+        }
+        if cli.output_fields.is_some() && !cli.jsonl {
+            return Err(AppError::Usage(
+                "--fields requires --jsonl with events watch".into(),
+            ));
+        }
+        if cli.jsonl {
+            return Ok(());
+        }
+    }
     if !web && !template_refused && structured_output_supported(&path) {
+        // A missing executable or malformed filter must not turn a successful
+        // write into a failed command that the caller might retry.
+        if path != ["api"] && schema::effect_of(&path) != "read" {
+            if let Some(expression) = cli.jq.as_deref() {
+                crate::output::check_jq(expression)?;
+            }
+        }
         Ok(())
     } else {
         Err(AppError::Usage(
-            "this command does not support --json or --template".into(),
+            "this command does not support --json or --template (nor --fields, --jq, --jsonl)"
+                .into(),
         ))
     }
 }

@@ -14792,6 +14792,159 @@
         }
       }
     },
+    "/repos/{owner}/{name}/issues/comments/{comment_id}": {
+      "delete": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "delete_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "comment_id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "update_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comment_id",
+            "in": "path",
+            "description": "comment_id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/issues/comments/{comment_id}/assets": {
       "get": {
         "tags": [
@@ -18935,6 +19088,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Exact commit SHA (no branch resolution)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workflow",
+            "in": "query",
+            "description": "Exact workflow definition id (repository-relative path)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -21666,6 +21837,83 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/suggestions/preview": {
+      "post": {
+        "tags": [
+          "Reviews"
+        ],
+        "summary": "Preview applying review suggestions. Runs the same validations as the\napply endpoint and returns the files that would change, but writes no\ncommit and marks no comment as applied.",
+        "operationId": "preview_review_suggestions",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {}
@@ -26418,8 +26666,8 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Free text plus qualifiers such as repo:owner/name, state:open, label:bug",
-            "required": true,
+            "description": "Free text plus qualifiers such as repo:owner/name, state:open, label:bug; optional when another filter is present",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -26492,6 +26740,42 @@
               "items": {
                 "type": "string"
               }
+            }
+          },
+          {
+            "name": "review_requested",
+            "in": "query",
+            "description": "Pull requests only: reviewer username or @me with a pending review request",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "checks",
+            "in": "query",
+            "description": "Pull requests only: combined head-commit CI state: pending, success or failure",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "no_assignee",
+            "in": "query",
+            "description": "Issues only: match issues without any assignee",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "no_label",
+            "in": "query",
+            "description": "Issues/PRs: match items without any label",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -27162,6 +27446,76 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/users/me/work-items": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "GET /api/v1/users/me/work-items?section=...&org=...&page=&per_page=",
+        "description": "Paginated cross-repository work for the current user. Authorization,\nsection predicates and stable ordering are applied in SQL before counting\nand paging; invisible repositories never affect rows or totals.",
+        "operationId": "work_items",
+        "parameters": [
+          {
+            "name": "section",
+            "in": "query",
+            "description": "assigned_issues, requested_reviews, authored_pulls, failed_ci, pending_ci or unread_notifications",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "description": "Restrict to one owner or organization namespace",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number (1-based)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page (1-100)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible work items for the section, filtered and ordered before paging",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_WorkItemRow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid section or parameters"
           },
           "401": {
             "description": "Authentication required"
@@ -31397,6 +31751,112 @@
           }
         }
       },
+      "PaginatedResponse_WorkItemRow": {
+        "type": "object",
+        "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One row of `/users/me/work-items`. Repository-scoped rows fill `owner`,\n`repo`, `number` and resource fields; notifications also carry\n`event_type`. Fields that do not apply are omitted.",
+              "required": [
+                "section",
+                "title"
+              ],
+              "properties": {
+                "commit_sha": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "event_type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "head_sha": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "number": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "owner": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ref_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "section": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
       "PaginationMeta": {
         "type": "object",
         "description": "Pagination metadata in response.",
@@ -33994,6 +34454,96 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "WorkItemRow": {
+        "type": "object",
+        "description": "One row of `/users/me/work-items`. Repository-scoped rows fill `owner`,\n`repo`, `number` and resource fields; notifications also carry\n`event_type`. Fields that do not apply are omitted.",
+        "required": [
+          "section",
+          "title"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "section": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

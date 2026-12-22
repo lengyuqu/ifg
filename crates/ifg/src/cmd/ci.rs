@@ -7,6 +7,8 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WebSocketError};
 
+use ifg_client::{FailureSummary, Job, PipelineDetail, PipelineFilters};
+
 use super::{bootstrap, confirm, map_ci_not_found, show};
 use crate::cli::{CiArtifactCommand, CiCommand, Cli};
 use crate::context::{resolve_repo, RepoContext};
@@ -46,20 +48,62 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
         CiCommand::Runs {
             branch,
             status,
+            commit,
+            workflow,
+            event,
             limit,
-        } => runs(&ctx, cli, &repo, branch, status, *limit).await,
-        CiCommand::View { id } => view(&ctx, cli, &repo, *id).await,
-        CiCommand::Logs { id, job, follow } => logs(&ctx, &repo, *id, job, *follow).await,
+        } => {
+            runs(
+                &ctx,
+                cli,
+                &repo,
+                branch,
+                status,
+                commit.as_deref(),
+                workflow.as_deref(),
+                event.as_deref(),
+                *limit,
+            )
+            .await
+        }
+        CiCommand::View { id, log_failed } => view(&ctx, cli, &repo, *id, *log_failed).await,
+        CiCommand::Logs {
+            id,
+            job,
+            follow,
+            failed,
+        } => logs(&ctx, cli, &repo, *id, job, *follow, *failed).await,
+        CiCommand::Watch {
+            id,
+            compact,
+            timeout,
+        } => watch(&ctx, cli, &repo, *id, *compact, *timeout).await,
         CiCommand::Cancel { id } => act(&ctx, cli, &repo, *id, "cancel").await,
-        CiCommand::Retry { id } => act(&ctx, cli, &repo, *id, "retry").await,
+        CiCommand::Retry { id, job, failed } => {
+            retry(&ctx, cli, &repo, *id, job.as_deref(), *failed).await
+        }
+        CiCommand::Play { id, job } => play(&ctx, cli, &repo, *id, job).await,
         CiCommand::Approve { id, job } => approve(&ctx, cli, &repo, *id, job).await,
         CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
         CiCommand::Download {
             id,
             artifact,
+            pattern,
             dir,
             clobber,
-        } => download_artifact(&ctx, cli, &repo, *id, artifact, dir, *clobber).await,
+        } => {
+            download_artifact(
+                &ctx,
+                cli,
+                &repo,
+                *id,
+                artifact.as_deref(),
+                pattern.as_deref(),
+                dir,
+                *clobber,
+            )
+            .await
+        }
         CiCommand::Artifact { command } => match command {
             CiArtifactCommand::Delete { id, artifact, yes } => {
                 delete_artifact(&ctx, cli, &repo, *id, artifact, *yes).await
@@ -143,31 +187,204 @@ async fn wait_pipeline(
     }
 }
 
+async fn watch(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    compact: bool,
+    timeout: u64,
+) -> Result<(), AppError> {
+    if timeout == 0 {
+        return Err(AppError::Usage("--timeout must be positive".into()));
+    }
+    let deadline = tokio::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(timeout))
+        .ok_or_else(|| AppError::Usage("--timeout is too large".into()))?;
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let mut last_signature: Option<String> = None;
+    loop {
+        let result = tokio::time::timeout_at(deadline, ci.get_raw(id))
+            .await
+            .map_err(|_| {
+                AppError::Other(format!("pipeline {id} did not finish within {timeout}s"))
+            })??;
+        let status = result["pipeline"]["status"]
+            .as_str()
+            .ok_or_else(|| AppError::Other(format!("pipeline {id} response lacks status")))?;
+        let signature = watch_signature(&result);
+        if last_signature.as_deref() != Some(signature.as_str()) {
+            render_watch_progress(id, &result, compact);
+            last_signature = Some(signature);
+        }
+        match status {
+            "success" | "succeeded" => {
+                print_result(cli, &result);
+                return Ok(());
+            }
+            "failed" | "failure" | "error" | "canceled" | "cancelled" => {
+                print_result(cli, &result);
+                return Err(AppError::Other(format!(
+                    "pipeline {id} finished with status {status}"
+                )));
+            }
+            "manual" | "waiting_approval" => {
+                print_result(cli, &result);
+                return Err(AppError::Other(format!(
+                    "pipeline {id} is blocked ({status}); inspect jobs with `ifg ci view {id}`"
+                )));
+            }
+            "pending" | "running" => {}
+            _ => {
+                return Err(AppError::Other(format!(
+                    "pipeline {id} has unknown status {status}"
+                )))
+            }
+        }
+        tokio::time::timeout_at(deadline, tokio::time::sleep(POLL_INTERVAL))
+            .await
+            .map_err(|_| {
+                AppError::Other(format!("pipeline {id} did not finish within {timeout}s"))
+            })?;
+    }
+}
+
+fn watch_signature(result: &Value) -> String {
+    let mut signature = result["pipeline"]["status"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    for stage in result["stages"].as_array().into_iter().flatten() {
+        if let Some(name) = stage["stage"]["name"].as_str() {
+            signature.push_str(&format!("|s:{name}:{}", stage["stage"]["status"]));
+        }
+        for job in stage["jobs"].as_array().into_iter().flatten() {
+            signature.push_str(&format!(
+                "|j:{}:{}:{}",
+                job["id"], job["status"], job["exit_code"]
+            ));
+        }
+    }
+    signature
+}
+
+/// Plain-text progress snapshot on stderr (never stdout: the final pipeline
+/// JSON on stdout stays line-for-line compatible with `ci wait`). `--compact`
+/// drops successful and skipped jobs; blocked jobs carry the command that
+/// releases them. No ANSI or carriage-return animation, so non-TTY runs are
+/// clean.
+fn render_watch_progress(id: i64, result: &Value, compact: bool) {
+    let pipeline = &result["pipeline"];
+    let status = pipeline["status"].as_str().unwrap_or("unknown");
+    let mut total = 0usize;
+    let mut succeeded = 0usize;
+    for stage in result["stages"].as_array().into_iter().flatten() {
+        for job in stage["jobs"].as_array().into_iter().flatten() {
+            total += 1;
+            if matches!(job["status"].as_str(), Some("success" | "succeeded")) {
+                succeeded += 1;
+            }
+        }
+    }
+    eprintln!(
+        "pipeline {id}: {} ({succeeded}/{total} jobs ok)",
+        output::sanitize(status)
+    );
+    for stage in result["stages"].as_array().into_iter().flatten() {
+        let stage_name = stage["stage"]["name"].as_str().unwrap_or("—");
+        for job in stage["jobs"].as_array().into_iter().flatten() {
+            let job_status = job["status"].as_str().unwrap_or("unknown");
+            if compact && matches!(job_status, "success" | "succeeded" | "skipped") {
+                continue;
+            }
+            let job_id = job["id"].as_i64().unwrap_or(0);
+            let job_name = job["name"].as_str().unwrap_or("—");
+            let exit = match job["exit_code"].as_i64() {
+                Some(code) => format!(", exit {code}"),
+                None => String::new(),
+            };
+            eprintln!(
+                "  [{}] job {job_id} ({}): {}{exit}",
+                output::sanitize(stage_name),
+                output::sanitize(job_name),
+                output::sanitize(job_status)
+            );
+            match job_status {
+                "manual" => eprintln!("    -> start with `ifg ci play {id} {job_id}`"),
+                "waiting_approval" => {
+                    eprintln!("    -> approve with `ifg ci approve {id} {job_id}`")
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn runs(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
     branch: &Option<String>,
     status: &Option<String>,
+    commit: Option<&str>,
+    workflow: Option<&str>,
+    event: Option<&str>,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    let mut paginator = ctx.client.ci(&repo.owner, &repo.name).list_raw();
+    let workflow_id = match workflow {
+        Some(selector) => Some(resolve_workflow_filter(ctx, repo, selector).await?),
+        None => None,
+    };
+    let filters = PipelineFilters {
+        reference: branch.clone(),
+        status: status.clone(),
+        trigger: event.map(str::to_string),
+        commit: commit.map(str::to_string),
+        workflow: workflow_id,
+    };
+    let mut paginator = ctx
+        .client
+        .ci(&repo.owner, &repo.name)
+        .list_filtered(&filters);
     let mut filtered = Vec::new();
+    let mut commit_filter_local = false;
     while (filtered.len() as u64) < limit {
         let Some(page) = paginator.next_page().await? else {
             break;
         };
         for item in page.data {
-            if matches_filter(&item, branch, status) {
-                filtered.push(item);
-                if filtered.len() as u64 == limit {
-                    break;
+            // New servers filter before pagination. The same predicates run
+            // again locally so an older server that ignores a query parameter
+            // can never leak unfiltered rows into the result (pagination
+            // continues until enough matching rows are collected or the
+            // server has no more pages).
+            match matches_filtered_pipeline(&item, &filters) {
+                Ok(true) => {}
+                Ok(false) => {
+                    if filters.commit.is_some() {
+                        commit_filter_local = true;
+                    }
+                    continue;
                 }
+                Err(reason) => {
+                    return Err(AppError::NotFound(format!(
+                        "server did not apply the requested pipeline filter: {reason}; \
+                         the server may predate `ci runs --workflow`, upgrade IronForge"
+                    )));
+                }
+            }
+            filtered.push(item);
+            if filtered.len() as u64 == limit {
+                break;
             }
         }
     }
-    if cli.json || cli.template.is_some() {
+    if commit_filter_local {
+        eprintln!("ifg: note: server did not apply --commit before pagination; filtered locally");
+    }
+    if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(&filtered, template),
             None => output::print_json(&Value::Array(filtered)),
@@ -204,14 +421,80 @@ async fn runs(
     Ok(())
 }
 
-fn matches_filter(item: &Value, branch: &Option<String>, status: &Option<String>) -> bool {
-    branch.as_deref().is_none_or(|b| {
-        item["ref_name"]
-            .as_str()
-            .is_some_and(|r| crate::git::matches_ref(r, b))
-    }) && status
-        .as_deref()
-        .is_none_or(|s| item["status"].as_str() == Some(s))
+/// A selector that is clearly a workflow id (stable path) can be passed to
+/// the server directly; otherwise resolve a display name against the declared
+/// workflows so ambiguous names are refused instead of guessing.
+async fn resolve_workflow_filter(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    selector: &str,
+) -> Result<String, AppError> {
+    let trimmed = selector.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Usage("--workflow must not be empty".into()));
+    }
+    if trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.ends_with(".yml")
+        || trimmed.ends_with(".yaml")
+    {
+        return Ok(trimmed
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_string());
+    }
+    let workflow = super::workflow::resolve_selector(ctx, repo, selector, None).await?;
+    Ok(workflow.id)
+}
+
+/// Check one returned pipeline against every requested filter. `Ok(false)`
+/// means the row does not match and must be dropped locally; `Err` means the
+/// server response cannot be checked at all (it predates `workflow_id`).
+fn matches_filtered_pipeline(item: &Value, filters: &PipelineFilters) -> Result<bool, String> {
+    let id = item["id"]
+        .as_i64()
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "?".into());
+    if let Some(want) = &filters.status {
+        let actual = item["status"].as_str().unwrap_or("");
+        let matches = match want.as_str() {
+            "failed" | "failure" | "error" => matches!(actual, "failed" | "failure" | "error"),
+            other => actual == other,
+        };
+        if !matches {
+            return Ok(false);
+        }
+    }
+    if let Some(want) = &filters.trigger {
+        if item["trigger_type"].as_str().unwrap_or("") != want {
+            return Ok(false);
+        }
+    }
+    if let Some(want) = &filters.reference {
+        let actual = item["ref_name"].as_str().unwrap_or("");
+        if !crate::git::matches_ref(actual, want) {
+            return Ok(false);
+        }
+    }
+    if let Some(want) = &filters.commit {
+        if item["commit_sha"].as_str().unwrap_or("") != want {
+            return Ok(false);
+        }
+    }
+    if let Some(want) = &filters.workflow {
+        // New servers always serialize `workflow_id` (null or a string).
+        // A missing field means the response predates workflow-filter support
+        // and cannot be filtered locally at all.
+        let Some(field) = item.get("workflow_id") else {
+            return Err(format!(
+                "--workflow {want} returned pipeline {id} without workflow_id metadata"
+            ));
+        };
+        if field.as_str() != Some(want.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 async fn view(
@@ -219,9 +502,10 @@ async fn view(
     cli: &Cli,
     repo: &RepoContext,
     id: i64,
+    log_failed: bool,
 ) -> Result<(), AppError> {
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ci.get_raw(id).await?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -272,26 +556,114 @@ async fn view(
         output::line!();
         output::print_table(&["STAGE", "JOB", "STATUS", "EXIT", "ENV"], &rows);
     }
+    if log_failed {
+        render_failure_summaries(id, &detail);
+    }
     Ok(())
+}
+
+/// Print one section per failed job using the bounded `failure_summary`
+/// (server-provided when present, derived from the log otherwise). Full logs
+/// belong to `ci logs --failed`; this view stays bounded for triage.
+fn render_failure_summaries(pipeline_id: i64, detail: &PipelineDetail) {
+    let failed = detail.failed_jobs();
+    if failed.is_empty() {
+        output::line!();
+        output::line!("No failed jobs in pipeline {pipeline_id}.");
+        return;
+    }
+    for job in failed {
+        let summary: FailureSummary = job.summary();
+        let exit = summary.exit_code.or(job.exit_code);
+        output::line!();
+        output::line!(
+            "==> job {} ({}): {} ({})",
+            job.id,
+            output::sanitize(&job.name),
+            output::sanitize(&job.status),
+            exit.map(|code| format!("exit {code}"))
+                .unwrap_or_else(|| "exit unknown".into())
+        );
+        if summary.is_empty() {
+            output::line!("  no log recorded");
+            continue;
+        }
+        if !summary.error_lines.is_empty() {
+            output::line!("  failure reason:");
+            for line in &summary.error_lines {
+                output::line!("    {}", output::sanitize(line));
+            }
+        }
+        if !summary.tail.is_empty() {
+            if summary.truncated {
+                output::line!("  ... last {} lines:", summary.tail.len());
+            } else {
+                output::line!("  log tail:");
+            }
+            for line in &summary.tail {
+                output::line!("    {}", output::sanitize(line));
+            }
+        }
+    }
+}
+
+fn job_header(job: &Job) -> String {
+    let exit = job
+        .exit_code
+        .map(|code| format!(", exit {code}"))
+        .unwrap_or_default();
+    format!(
+        "==> job {} ({}): {}{}",
+        job.id,
+        output::sanitize(&job.name),
+        output::sanitize(&job.status),
+        exit
+    )
 }
 
 async fn logs(
     ctx: &super::CommandContext,
+    cli: &Cli,
     repo: &RepoContext,
     id: i64,
     job: &Option<String>,
     follow: bool,
+    failed: bool,
 ) -> Result<(), AppError> {
+    let _ = cli;
     let ci = ctx.client.ci(&repo.owner, &repo.name);
     let detail = ci.get(id).await?;
-    let selected: ifg_client::Job = match job {
-        Some(selector) => detail.find_job(selector).cloned().ok_or_else(|| {
-            let names: Vec<String> = detail.jobs().iter().map(|j| j.name.clone()).collect();
-            AppError::Usage(format!(
-                "no job '{selector}' in pipeline {id}; jobs: {}",
-                names.join(", ")
-            ))
-        })?,
+    if failed {
+        let failed_jobs: Vec<Job> = detail.failed_jobs().into_iter().cloned().collect();
+        if failed_jobs.is_empty() {
+            return Err(AppError::Other(format!("pipeline {id} has no failed jobs")));
+        }
+        for (index, selected) in failed_jobs.iter().enumerate() {
+            if index > 0 {
+                eprintln!();
+            }
+            eprintln!("{}", job_header(selected));
+            let has_log = selected.log.as_deref().is_some_and(|log| !log.is_empty());
+            if !has_log {
+                eprintln!("==> job {} has no log recorded", selected.id);
+                continue;
+            }
+            print_log(&selected.log);
+            if selected
+                .log
+                .as_deref()
+                .is_some_and(|log| !log.ends_with('\n'))
+            {
+                output::line!();
+            }
+        }
+        return Ok(());
+    }
+    let selected: Job = match job {
+        Some(selector) => detail
+            .select_job(selector)
+            .map_err(AppError::Usage)?
+            .clone(),
         None => {
             let jobs = detail.jobs();
             if jobs.len() == 1 {
@@ -305,10 +677,7 @@ async fn logs(
             }
         }
     };
-    eprintln!(
-        "==> job {} ({}): {}",
-        selected.id, selected.name, selected.status
-    );
+    eprintln!("{}", job_header(&selected));
 
     // Initial print, then incremental polling (§7.1-A).
     let mut printed = print_log(&selected.log);
@@ -361,7 +730,7 @@ async fn logs(
         let job = ci.job(id, selected.id).await?;
         printed += print_increment(&job.log, printed);
         if job.is_terminal() {
-            eprintln!("==> job finished: {}", job.status);
+            eprintln!("==> job finished: {}", output::sanitize(&job.status));
             return Ok(());
         }
         if job.is_blocked() {
@@ -575,14 +944,11 @@ async fn follow_websocket(
 
 /// Why `--follow` stops on a job that cannot progress by itself, and how to
 /// unblock it.
-fn blocked_hint(repo: &RepoContext, pipeline: i64, job: &ifg_client::Job) -> String {
+fn blocked_hint(_repo: &RepoContext, pipeline: i64, job: &ifg_client::Job) -> String {
     let action = if job.status == "waiting_approval" {
         format!("approve it with `ifg ci approve {pipeline} {}`", job.id)
     } else {
-        format!(
-            "start it with `ifg api -X POST repos/{}/{}/pipelines/{pipeline}/jobs/{}/play`",
-            repo.owner, repo.name, job.id
-        )
+        format!("start it with `ifg ci play {pipeline} {}`", job.id)
     };
     format!(
         "==> job is {}; it will not progress on its own: {action}",
@@ -682,8 +1048,231 @@ async fn act(
         "retry" => ci.retry(id).await?,
         _ => unreachable!("action routing is exhaustive"),
     };
-    if !cli.json && cli.template.is_none() {
+    if !cli.structured() {
         output::line!("{action} requested for pipeline {id}.");
+    }
+    super::show(cli, &value);
+    Ok(())
+}
+
+fn retry_failure_kind(error: &ifg_client::Error) -> &'static str {
+    let message = error.to_string();
+    match error.status() {
+        Some(400)
+            if message.contains("earlier stage")
+                || message.contains("could not be scheduled")
+                || message.contains("depends on") =>
+        {
+            "dependency"
+        }
+        Some(400)
+            if message.contains("already reset")
+                || message.contains("not in a failed")
+                || message.contains("current:") =>
+        {
+            "state_changed"
+        }
+        Some(400) => "rejected",
+        Some(404) => "not_found",
+        Some(409) => "state_changed",
+        None => {
+            if matches!(error, ifg_client::Error::Transport(_)) {
+                "network"
+            } else {
+                "error"
+            }
+        }
+        Some(500..=599) => "server",
+        _ => "error",
+    }
+}
+
+fn retry_failure_label(kind: &str) -> &'static str {
+    match kind {
+        "dependency" => "blocked by an earlier stage dependency",
+        "state_changed" => "job state changed concurrently",
+        _ => "rerun refused",
+    }
+}
+
+async fn retry(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    job: Option<&str>,
+    failed: bool,
+) -> Result<(), AppError> {
+    if job.is_none() && !failed {
+        return act(ctx, cli, repo, id, "retry").await;
+    }
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let detail = ci.get(id).await?;
+    if let Some(selector) = job {
+        let selected = detail.select_job(selector).map_err(AppError::Usage)?;
+        let (job_id, name, status) = (selected.id, selected.name.clone(), selected.status.clone());
+        if status == "waiting_approval" {
+            return Err(AppError::Other(format!(
+                "job {job_id} ({}) is waiting for environment approval; use `ifg ci approve {id} {job_id}` (retry does not approve)",
+                output::sanitize(&name)
+            )));
+        }
+        if status == "manual" {
+            return Err(AppError::Other(format!(
+                "job {job_id} ({}) is a manual job; start it with `ifg ci play {id} {job_id}` (retry does not start manual jobs)",
+                output::sanitize(&name)
+            )));
+        }
+        if !selected.is_rerunnable() {
+            return Err(AppError::Other(format!(
+                "job {job_id} ({}) is not in a failed/error/canceled state (current: {})",
+                output::sanitize(&name),
+                output::sanitize(&status)
+            )));
+        }
+        let value = ci.rerun_job(id, job_id).await.map_err(|error| {
+            let kind = retry_failure_kind(&error);
+            if matches!(kind, "dependency" | "state_changed") {
+                AppError::Other(format!(
+                    "cannot rerun job {job_id} ({}): {error} ({})",
+                    output::sanitize(&name),
+                    retry_failure_label(kind)
+                ))
+            } else {
+                AppError::Client(error)
+            }
+        })?;
+        if !cli.structured() {
+            output::line!(
+                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                output::sanitize(&name)
+            );
+        }
+        super::show(cli, &value);
+        return Ok(());
+    }
+
+    let failed_jobs: Vec<Job> = detail.failed_jobs().into_iter().cloned().collect();
+    if failed_jobs.is_empty() {
+        return Err(AppError::Other(format!(
+            "pipeline {id} has no failed jobs to rerun"
+        )));
+    }
+    let requested = failed_jobs.len();
+    let mut succeeded: Vec<(i64, String, Value)> = Vec::new();
+    let mut failures: Vec<(i64, String, &'static str, Option<u16>, String)> = Vec::new();
+    for selected in failed_jobs {
+        match ci.rerun_job(id, selected.id).await {
+            Ok(response) => succeeded.push((selected.id, selected.name, response)),
+            Err(error) => {
+                let kind = retry_failure_kind(&error);
+                failures.push((
+                    selected.id,
+                    selected.name,
+                    kind,
+                    error.status(),
+                    error.to_string(),
+                ));
+            }
+        }
+    }
+    let partial = !failures.is_empty() && !succeeded.is_empty();
+    if cli.structured() {
+        let succeeded_json: Vec<Value> = succeeded
+            .iter()
+            .map(|(job_id, name, response)| {
+                serde_json::json!({
+                    "job_id": job_id,
+                    "name": name,
+                    "response": response,
+                })
+            })
+            .collect();
+        let failed_json: Vec<Value> = failures
+            .iter()
+            .map(|(job_id, name, kind, status, message)| {
+                serde_json::json!({
+                    "job_id": job_id,
+                    "name": name,
+                    "kind": kind,
+                    "http_status": status,
+                    "message": message,
+                })
+            })
+            .collect();
+        let summary = serde_json::json!({
+            "pipeline_id": id,
+            "requested": requested,
+            "succeeded": succeeded_json,
+            "failed": failed_json,
+            "complete": failures.is_empty(),
+            "partial": partial,
+        });
+        show(cli, &summary);
+    } else {
+        for (job_id, name, _) in &succeeded {
+            output::line!(
+                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                output::sanitize(name)
+            );
+        }
+        for (job_id, name, kind, status, message) in &failures {
+            let status = status
+                .map(|code| format!("HTTP {code}"))
+                .unwrap_or_else(|| "no HTTP status".into());
+            eprintln!(
+                "Failed to rerun job {job_id} ({}): {} [{kind}, {status}]: {}",
+                output::sanitize(name),
+                retry_failure_label(kind),
+                output::sanitize(message)
+            );
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        let summary: Vec<String> = failures
+            .iter()
+            .map(|(job_id, name, kind, _, _)| {
+                format!(
+                    "job {job_id} ({}) [{}]",
+                    output::sanitize(name),
+                    retry_failure_label(kind)
+                )
+            })
+            .collect();
+        Err(AppError::Other(format!(
+            "rerun incomplete ({}{} of {requested} failed jobs): {}",
+            if partial { "partial: " } else { "" },
+            failures.len(),
+            summary.join("; ")
+        )))
+    }
+}
+
+async fn play(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    job: &str,
+) -> Result<(), AppError> {
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let detail = ci.get(id).await?;
+    let selected = detail.select_job(job).map_err(AppError::Usage)?;
+    let (job_id, name, status) = (selected.id, selected.name.clone(), selected.status.clone());
+    if status == "waiting_approval" {
+        return Err(AppError::Other(format!(
+            "job {job_id} ({}) is waiting for environment approval; use `ifg ci approve {id} {job_id}` — play only starts manual jobs and is not an approval",
+            output::sanitize(&name)
+        )));
+    }
+    let value = ci.play_job(id, job_id).await?;
+    if !cli.structured() {
+        output::line!(
+            "Started manual job {job_id} ({}) in pipeline {id}.",
+            output::sanitize(&name)
+        );
     }
     super::show(cli, &value);
     Ok(())
@@ -698,12 +1287,11 @@ async fn approve(
 ) -> Result<(), AppError> {
     let ci = ctx.client.ci(&repo.owner, &repo.name);
     let detail = ci.get(id).await?;
-    let selected = detail
-        .find_job(job)
-        .ok_or_else(|| AppError::Usage(format!("no job '{job}' in pipeline {id}")))?;
-    let value = ci.approve_job(id, selected.id).await?;
-    if !cli.json && cli.template.is_none() {
-        output::line!("Approved job {} in pipeline {id}.", selected.name);
+    let selected = detail.select_job(job).map_err(AppError::Usage)?;
+    let (job_id, name) = (selected.id, selected.name.clone());
+    let value = ci.approve_job(id, job_id).await?;
+    if !cli.structured() {
+        output::line!("Approved job {} in pipeline {id}.", output::sanitize(&name));
     }
     super::show(cli, &value);
     Ok(())
@@ -716,7 +1304,7 @@ async fn artifacts(
     pipeline_id: i64,
 ) -> Result<(), AppError> {
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         let value = ci
             .artifacts_raw(pipeline_id)
             .await
@@ -785,25 +1373,72 @@ fn select_artifact(
     }
 }
 
+struct DownloadOutcome {
+    value: Value,
+    path: String,
+    written: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn download_artifact(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
     pipeline_id: i64,
-    selector: &str,
+    selector: Option<&str>,
+    pattern: Option<&str>,
     dir: &std::path::Path,
     clobber: bool,
 ) -> Result<(), AppError> {
-    use futures_util::StreamExt;
-    use tokio::io::AsyncWriteExt;
-
     let ci = ctx.client.ci(&repo.owner, &repo.name);
     let items = ci
         .artifacts(pipeline_id)
         .await
         .map_err(|error| map_ci_not_found(error, "`ifg ci download`", "pipeline artifacts"))?;
-    let artifact = select_artifact(&items, selector, pipeline_id)?;
-    let filename = safe_artifact_filename(&artifact.name)?;
+    let batch = pattern.is_some();
+    let selected: Vec<ifg_client::Artifact> = if let Some(selector) = selector {
+        vec![select_artifact(&items, selector, pipeline_id)?]
+    } else {
+        let pattern = pattern.unwrap_or_default();
+        if pattern.is_empty() {
+            return Err(AppError::Usage("--pattern must not be empty".into()));
+        }
+        let matched: Vec<ifg_client::Artifact> = items
+            .into_iter()
+            .filter(|artifact| glob_match(pattern, &artifact.name))
+            .collect();
+        if matched.is_empty() {
+            return Err(AppError::NotFound(format!(
+                "no artifacts match pattern '{pattern}' in pipeline {pipeline_id}"
+            )));
+        }
+        // Several artifacts with one name cannot share one destination file:
+        // refuse the whole selection before anything is written.
+        let mut by_name: std::collections::BTreeMap<&str, Vec<i64>> =
+            std::collections::BTreeMap::new();
+        for artifact in &matched {
+            by_name
+                .entry(artifact.name.as_str())
+                .or_default()
+                .push(artifact.id);
+        }
+        if let Some((name, ids)) = by_name.iter().find(|(_, ids)| ids.len() > 1) {
+            let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+            return Err(AppError::Usage(format!(
+                "pattern '{pattern}' matches several artifacts sharing name '{name}' in pipeline {pipeline_id} \
+                 (ids {}); pass an artifact id instead",
+                ids.join(", ")
+            )));
+        }
+        matched
+    };
+    let resolved: Vec<(ifg_client::Artifact, String)> = selected
+        .into_iter()
+        .map(|artifact| {
+            let filename = safe_artifact_filename(&artifact.name)?;
+            Ok((artifact, filename))
+        })
+        .collect::<Result<_, AppError>>()?;
 
     if !dir.exists() {
         std::fs::create_dir_all(dir).map_err(|error| {
@@ -819,14 +1454,75 @@ async fn download_artifact(
             dir.display()
         )));
     }
-    let final_path = dir.join(&filename);
-    if !clobber && final_path.exists() {
-        return Err(AppError::Other(format!(
-            "{} already exists; pass --clobber to overwrite",
-            final_path.display()
-        )));
+    // Preflight every destination before the first transfer: a refused
+    // overwrite must not leave earlier artifacts already written.
+    for (_, filename) in &resolved {
+        let final_path = dir.join(filename);
+        if !clobber && final_path.exists() {
+            return Err(AppError::Other(format!(
+                "{} already exists; pass --clobber to overwrite",
+                final_path.display()
+            )));
+        }
     }
 
+    if !batch {
+        let (artifact, filename) = resolved.into_iter().next().expect("one artifact");
+        let outcome =
+            download_one_artifact(&ci, &artifact, &filename, dir, clobber, pipeline_id).await?;
+        if cli.structured() {
+            show(cli, &outcome.value);
+        } else {
+            output::line!("Downloaded {} ({} bytes)", outcome.path, outcome.written);
+        }
+        return Ok(());
+    }
+
+    let total = resolved.len();
+    let mut values = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for (artifact, filename) in &resolved {
+        match download_one_artifact(&ci, artifact, filename, dir, clobber, pipeline_id).await {
+            Ok(outcome) => {
+                if !cli.structured() {
+                    output::line!("Downloaded {} ({} bytes)", outcome.path, outcome.written);
+                }
+                values.push(outcome.value);
+            }
+            Err(error) => {
+                failures.push(format!(
+                    "artifact {} ({}): {error}",
+                    artifact.id,
+                    output::sanitize(&artifact.name)
+                ));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(AppError::Other(format!(
+            "{} of {total} artifacts failed to download: {}",
+            failures.len(),
+            failures.join("; ")
+        )));
+    }
+    if cli.structured() {
+        show(cli, &Value::Array(values));
+    }
+    Ok(())
+}
+
+async fn download_one_artifact(
+    ci: &ifg_client::Ci<'_>,
+    artifact: &ifg_client::Artifact,
+    filename: &str,
+    dir: &std::path::Path,
+    clobber: bool,
+    pipeline_id: i64,
+) -> Result<DownloadOutcome, AppError> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let final_path = dir.join(filename);
     let response = ci
         .download_artifact(artifact.id)
         .await
@@ -887,7 +1583,8 @@ async fn download_artifact(
     if artifact.size > 0 && written != artifact.size as u64 {
         return Err(AppError::Other(format!(
             "artifact download size mismatch for {}: expected {} bytes, got {written}; the partial file was deleted",
-            artifact.name, artifact.size
+            output::sanitize(&artifact.name),
+            artifact.size
         )));
     }
 
@@ -911,22 +1608,110 @@ async fn download_artifact(
         }
     })?;
 
-    if cli.json || cli.template.is_some() {
-        let value = serde_json::json!({
-            "id": artifact.id,
-            "job_id": artifact.job_id,
-            "name": artifact.name,
-            "size": written,
-            "pipeline_id": pipeline_id,
-            "path": final_path.display().to_string(),
-            "created_at": artifact.created_at,
-            "expires_at": artifact.expires_at,
-        });
-        show(cli, &value);
-    } else {
-        output::line!("Downloaded {} ({written} bytes)", final_path.display());
+    let value = serde_json::json!({
+        "id": artifact.id,
+        "job_id": artifact.job_id,
+        "name": artifact.name,
+        "size": written,
+        "pipeline_id": pipeline_id,
+        "path": final_path.display().to_string(),
+        "created_at": artifact.created_at,
+        "expires_at": artifact.expires_at,
+    });
+    Ok(DownloadOutcome {
+        value,
+        path: final_path.display().to_string(),
+        written,
+    })
+}
+
+/// Shell-style glob over a flat artifact name: `*` any run (including empty),
+/// `?` one character, `[abc]` / `[a-z]` / `[!a-z]` one of a set, `\\` escapes
+/// the next character. An unclosed `[` is a literal.
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let mut memo = std::collections::HashMap::new();
+    glob_match_at(&p, &t, 0, 0, &mut memo)
+}
+
+fn glob_match_at(
+    p: &[char],
+    t: &[char],
+    pi: usize,
+    ti: usize,
+    memo: &mut std::collections::HashMap<(usize, usize), bool>,
+) -> bool {
+    if let Some(&cached) = memo.get(&(pi, ti)) {
+        return cached;
     }
-    Ok(())
+    let result = if pi == p.len() {
+        ti == t.len()
+    } else {
+        match p[pi] {
+            '*' => {
+                let mut next = pi + 1;
+                while next < p.len() && p[next] == '*' {
+                    next += 1;
+                }
+                (ti..=t.len()).any(|start| glob_match_at(p, t, next, start, memo))
+            }
+            '?' => ti < t.len() && glob_match_at(p, t, pi + 1, ti + 1, memo),
+            '[' => match glob_class(p, pi, t.get(ti).copied()) {
+                Some((matches, next)) => {
+                    ti < t.len() && matches && glob_match_at(p, t, next, ti + 1, memo)
+                }
+                None => ti < t.len() && t[ti] == '[' && glob_match_at(p, t, pi + 1, ti + 1, memo),
+            },
+            '\\' if pi + 1 < p.len() => {
+                ti < t.len() && t[ti] == p[pi + 1] && glob_match_at(p, t, pi + 2, ti + 1, memo)
+            }
+            literal => {
+                ti < t.len() && t[ti] == literal && glob_match_at(p, t, pi + 1, ti + 1, memo)
+            }
+        }
+    };
+    memo.insert((pi, ti), result);
+    result
+}
+
+/// Parse a character class starting at `p[start] == '['`.
+/// Returns `(matched, index after ']')`, or `None` when unclosed.
+fn glob_class(p: &[char], start: usize, ch: Option<char>) -> Option<(bool, usize)> {
+    let mut index = start + 1;
+    let mut negate = false;
+    if matches!(p.get(index), Some('!' | '^')) {
+        negate = true;
+        index += 1;
+    }
+    let mut matched = false;
+    let mut first = true;
+    let mut close = None;
+    while index < p.len() {
+        if p[index] == ']' && !first {
+            close = Some(index);
+            break;
+        }
+        first = false;
+        let Some(ch) = ch else {
+            index += 1;
+            continue;
+        };
+        if index + 2 < p.len() && p[index + 1] == '-' && p[index + 2] != ']' {
+            let (low, high) = (p[index], p[index + 2]);
+            if low <= ch && ch <= high {
+                matched = true;
+            }
+            index += 3;
+        } else {
+            if p[index] == ch {
+                matched = true;
+            }
+            index += 1;
+        }
+    }
+    let close = close?;
+    Some((matched != negate, close + 1))
 }
 
 /// A server-supplied artifact name becomes a plain file name in the target
@@ -974,7 +1759,7 @@ async fn delete_artifact(
     ci.delete_artifact_raw(artifact.id)
         .await
         .map_err(|error| map_ci_not_found(error, "`ifg ci artifact delete`", "artifact"))?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(
             cli,
             &serde_json::json!({
@@ -1004,8 +1789,26 @@ fn short_date(iso: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        advance_lines, drain_frames, increment, job_log_chunk, job_log_ws_url, reconnect_delay,
+        advance_lines, drain_frames, glob_match, increment, job_log_chunk, job_log_ws_url,
+        reconnect_delay,
     };
+
+    #[test]
+    fn globs_match_names_with_wildcards_and_classes() {
+        assert!(glob_match("*.txt", "report.txt"));
+        assert!(!glob_match("*.txt", "report.log"));
+        assert!(glob_match("report-?.txt", "report-1.txt"));
+        assert!(!glob_match("report-?.txt", "report-12.txt"));
+        assert!(glob_match("report-[0-9].txt", "report-4.txt"));
+        assert!(!glob_match("report-[!0-9].txt", "report-4.txt"));
+        assert!(glob_match("report-[!0-9].txt", "report-a.txt"));
+        assert!(glob_match("*", ""));
+        assert!(glob_match("a**b", "ab"));
+        assert!(glob_match("literal[", "literal["));
+        // `*` also covers `/`; path traversal is blocked by filename
+        // validation before any destination is built, never by the pattern.
+        assert!(glob_match("*.txt", "../report.txt"));
+    }
 
     /// The stream cursor and the polling cursor are characters, so a chunk of
     /// CJK text must not be treated as one "line" of progress.

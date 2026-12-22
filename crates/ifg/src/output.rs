@@ -6,6 +6,9 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, OnceLock};
 
 use comfy_table::{presets::ASCII_FULL_CONDENSED, Cell, Color, Table as ComfyTable};
+use serde_json::Value;
+
+use crate::error::AppError;
 
 /// Terminal capabilities, decided once per process.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +23,192 @@ pub struct Capabilities {
 
 static CAPS: OnceLock<Capabilities> = OnceLock::new();
 static OUTPUT_ERROR: Mutex<Option<io::Error>> = Mutex::new(None);
+static STRUCTURED_MODE: Mutex<StructuredMode> = Mutex::new(StructuredMode {
+    fields: None,
+    jq: None,
+    jsonl: false,
+});
+static TOOL_ERROR: Mutex<Option<AppError>> = Mutex::new(None);
+
+#[derive(Debug, Clone, Default)]
+struct StructuredMode {
+    fields: Option<Vec<String>>,
+    jq: Option<String>,
+    jsonl: bool,
+}
+
+/// Parse and validate the comma-separated `--fields` projection list.
+/// Empty names and names containing whitespace
+/// or control characters are rejected. Duplicates are removed in input order.
+pub fn parse_fields(raw: &str) -> Result<Vec<String>, String> {
+    let mut fields: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let name = part.trim();
+        if name.is_empty() {
+            return Err("--fields must be a comma-separated list of non-empty field names".into());
+        }
+        if name.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+            return Err(format!(
+                "--fields entry '{name}' contains whitespace or control characters"
+            ));
+        }
+        if !fields.iter().any(|existing| existing == name) {
+            fields.push(name.to_string());
+        }
+    }
+    if fields.is_empty() {
+        return Err("--fields must name at least one field".into());
+    }
+    Ok(fields)
+}
+
+/// Install the process-wide structured output mode from the parsed CLI.
+pub fn configure(cli: &crate::cli::Cli) {
+    let fields = match &cli.output_fields {
+        Some(raw) => parse_fields(raw).ok(),
+        None => None,
+    };
+    let mode = StructuredMode {
+        fields,
+        jq: cli.jq.clone(),
+        jsonl: cli.jsonl,
+    };
+    *STRUCTURED_MODE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = mode;
+}
+
+fn structured_mode() -> StructuredMode {
+    STRUCTURED_MODE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+fn record_tool_error(error: AppError) {
+    let mut slot = TOOL_ERROR.lock().unwrap_or_else(|error| error.into_inner());
+    if slot.is_none() {
+        *slot = Some(error);
+    }
+}
+
+/// Take the first deferred tool error (for example a failed jq process).
+pub fn take_tool_error() -> Option<AppError> {
+    TOOL_ERROR
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()
+}
+
+/// Project an object (or each object item of an array) onto `fields`.
+/// Missing fields become `null`; non-object items pass through unchanged.
+pub fn project_fields(value: &Value, fields: &[String]) -> Value {
+    fn project_object(map: &serde_json::Map<String, Value>, fields: &[String]) -> Value {
+        let mut out = serde_json::Map::new();
+        for name in fields {
+            out.insert(name.clone(), map.get(name).cloned().unwrap_or(Value::Null));
+        }
+        Value::Object(out)
+    }
+    match value {
+        Value::Object(map) => project_object(map, fields),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Object(map) => project_object(map, fields),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Compile the filter with empty input, before performing a mutation.
+/// A filter can still fail at runtime on a particular API response.
+pub fn check_jq(expression: &str) -> Result<(), AppError> {
+    use std::process::{Command, Stdio};
+    let status = Command::new("jq")
+        .args(["-M", "--", expression])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|error| {
+            AppError::Other(format!(
+                "could not start jq (install jq and add it to PATH): {error}"
+            ))
+        })?;
+    if !status.success() {
+        return Err(AppError::Usage(format!(
+            "could not compile --jq filter ({status})"
+        )));
+    }
+    Ok(())
+}
+
+/// Run the system jq executable over one JSON document, inheriting stdout
+/// and stderr. Never builds a shell command: the expression is passed as one
+/// argument after `--`.
+pub fn run_jq(expression: &str, raw: bool, input: &[u8]) -> Result<(), AppError> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    serde_json::from_slice::<Value>(input)
+        .map_err(|_| AppError::Other("--jq requires a JSON response".into()))?;
+    let mut command = Command::new("jq");
+    command.arg("-M");
+    if raw {
+        command.arg("-r");
+    }
+    let mut child = command
+        .arg("--")
+        .arg(expression)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            AppError::Other(format!(
+                "could not start jq (install jq and add it to PATH): {error}"
+            ))
+        })?;
+    let write_result = child.stdin.take().expect("piped stdin").write_all(input);
+    let status = child
+        .wait()
+        .map_err(|error| AppError::Other(format!("could not wait for jq: {error}")))?;
+    if !status.success() {
+        return Err(AppError::Other(format!("jq failed ({status})")));
+    }
+    match write_result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(AppError::Other(format!(
+            "could not send JSON to jq: {error}"
+        ))),
+    }
+}
+
+/// Write text to stdout once and flush, treating BrokenPipe as a normal stop.
+/// Returns `Ok(false)` when the consumer closed the pipe.
+pub fn write_stream_text(text: &str) -> Result<bool, AppError> {
+    match with_stdout(|writer| {
+        writer.write_all(text.as_bytes())?;
+        writer.flush()
+    }) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(AppError::Io(format!("could not write stdout: {error}"))),
+    }
+}
+
+/// Emit one JSON value as a JSONL line (after field projection), flushing it.
+pub fn write_stream_jsonl(value: &Value, fields: Option<&[String]>) -> Result<bool, AppError> {
+    let projected = match fields {
+        Some(fields) => project_fields(value, fields),
+        None => value.clone(),
+    };
+    let text = serde_json::to_string(&projected)
+        .map_err(|error| AppError::Other(format!("could not encode JSON: {error}")))?;
+    write_stream_text(&format!("{text}\n"))
+}
 
 // Renderers share one process-wide output result. This also covers scalar
 // command messages, without letting an ignored write make the process succeed.
@@ -282,9 +471,63 @@ pub fn print_template(items: &[serde_json::Value], template: &str) {
     emit(out.as_bytes());
 }
 
-/// Print a JSON value with two-space indent (EPIPE-tolerant).
+/// Print structured output according to the configured mode: field
+/// projection, jq filtering, JSON Lines, or the default pretty JSON.
+/// All commands funnel through here (directly or via `cmd::show`), so the
+/// conversion rules live in one place.
 pub fn print_json(value: &serde_json::Value) {
-    let text = match serde_json::to_string_pretty(value) {
+    let mode = structured_mode();
+    let projected = match &mode.fields {
+        Some(fields) => project_fields(value, fields),
+        None => value.clone(),
+    };
+    if let Some(expression) = &mode.jq {
+        let bytes = match serde_json::to_vec(&projected) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                record_tool_error(AppError::Other(format!("could not encode JSON: {error}")));
+                return;
+            }
+        };
+        if let Err(error) = run_jq(expression, false, &bytes) {
+            record_tool_error(error);
+        }
+        return;
+    }
+    if mode.jsonl {
+        let mut out = String::new();
+        match &projected {
+            Value::Array(items) => {
+                for item in items {
+                    match serde_json::to_string(item) {
+                        Ok(line) => {
+                            out.push_str(&line);
+                            out.push('\n');
+                        }
+                        Err(error) => {
+                            record_tool_error(AppError::Other(format!(
+                                "could not encode JSON: {error}"
+                            )));
+                            return;
+                        }
+                    }
+                }
+            }
+            other => match serde_json::to_string(other) {
+                Ok(line) => {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+                Err(error) => {
+                    record_tool_error(AppError::Other(format!("could not encode JSON: {error}")));
+                    return;
+                }
+            },
+        }
+        emit(out.as_bytes());
+        return;
+    }
+    let text = match serde_json::to_string_pretty(&projected) {
         Ok(text) => text,
         // A `Value` cannot hold NaN/Infinity, so this is unreachable today;
         // print `null` and a diagnostic rather than an empty document that a

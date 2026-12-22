@@ -108,14 +108,23 @@ ifg repo collaborators add alice --permission read -R yourname/demo
 ifg repo collaborators set alice --permission write -R yourname/demo
 ifg repo collaborators remove alice -R yourname/demo   # 交互确认；脚本可加 --yes
 ifg issue list -R yourname/demo
-ifg pr checkout 12                                     # 同仓或 fork PR 都可用，重复执行会快进更新；分支已删时走 refs/pull
+ifg pr checkout 12 --worktree ../wt-12 --branch review-12  # 在独立工作树检出同仓或 fork PR；分支已删时走 refs/pull
+ifg pr checkout https://forge.example.com/alice/demo/pull/12 --detach
 ifg pr view 12 --comments                              # 含行内评审评论
 ifg pr create -t "标题"                                 # head 默认当前分支，未推送会拦截
+ifg pr create -t "标题" --body-file body.md --reviewer alice --milestone v1 --dry-run
 ifg pr edit 12 --title '新标题' --ready               # 修改标题并标记为可评审
 ifg pr close 12 && ifg pr reopen 12                    # 关闭、重新打开
 ifg pr comment 12 -b '请检查测试结果'                   # 提交普通评审评论
+ifg pr comment 12 -b '这里要改' --path src/a.rs --line 10 --suggestion 'let x = 1;'  # 行评论或代码建议
+ifg pr resolve 12 7 --reopen                           # 解决或重开行内线程
+ifg pr suggestion preview 12 9                         # 在服务端预览建议应用计划；pr suggestion apply 应用
+ifg pr diff 12 --patch | git apply                     # 可供 git apply 使用的统一补丁（二进制/截断会失败）
+ifg pr diff 12 --name-only                             # 仅列出改动文件路径
 ifg pr reviews 12                                      # 查看评审及普通评论
 ifg pr reviewers add 12 alice                          # 请求评审；也可 list / remove
+ifg pr queue list                                      # 合并队列；也支持 add / remove
+ifg pr merge 12 --disable-auto                         # 关闭自动合并
 ifg pr checks 12                                       # 成功返回 0，失败返回 1，待定返回 8
 ifg pr merge 12 --squash --expected-head <SHA>         # 仅当头提交仍是已审查的完整 SHA 时合并；被推进时返回 409 REF_ADVANCED，不自动重试
 ifg pr readiness 12                                    # 合并前预检：冲突文件、保护规则、缺哪些检查；--json 里的 ready 为 true/false/null，退出码恒为 0
@@ -125,10 +134,17 @@ git diff | ifg commit apply-patch --branch fix --expected-sha <SHA> --patch-file
 ifg commit cherry-pick <SHA> --branch release --expected-sha <TIP> --dry-run          # 只预演；revert 同理
 ifg branch delete feature/old --expected-sha <SHA> --yes                              # 删分支（默认分支、受保护分支、有开放 PR 的分支会被服务端拒绝）
 ifg ci logs 7 --follow                                 # WebSocket 流式日志（断线自动续传；无 WS 时退回轮询）
+ifg ci logs 7 --failed                                 # 分段输出每个失败 job 的完整日志（保留 ID、名称、原因）
+ifg ci view 7 --log-failed                             # 每个失败 job 的有界失败摘要
+ifg ci runs --commit <完整SHA> --event push --workflow <id>  # 分页前服务端筛选；精确 SHA；工作流稳定标识或唯一名称
 ifg ci run --ref refs/heads/main --wait --timeout 600  # 触发并等待；也可传提交 SHA
 ifg ci wait 7 --timeout 600                            # 等待已有流水线
+ifg ci watch 7 --compact --timeout 600                 # stderr 纯文本进度；stdout 与 ci wait 相同输出终态 JSON；compact 省略成功 job
+ifg ci retry 7 --failed                                # 逐个仅重跑失败 job；--job <ID|唯一名称> 重跑单个；不退化为整条重跑
+ifg ci play 7 deploy                                   # 启动人工 job（环境审批仍用 ci approve）
 ifg ci artifacts 7 -R yourname/demo                    # 列出流水线制品（ID、名称、大小、作业）
 ifg ci download 7 report.txt --dir ./out -R yourname/demo  # 按 ID 或精确名称流式下载到目录；不加 --clobber 不覆盖已有文件
+ifg ci download 7 --pattern '*.txt' --dir ./out -R yourname/demo  # glob 批量下载；同名制品拒绝、不穿越不覆盖
 ifg ci artifact delete 7 report.txt --yes -R yourname/demo  # 删除该流水线的单个制品（按 ID 或精确名称）
 ifg secret set DEPLOY_TOKEN --file ./token.txt -R yourname/demo  # 值仅来自文件/stdin/隐藏输入，任何输出都不回显
 ifg secret list -R yourname/demo                       # 仅显示 Secret 名称与时间
@@ -143,6 +159,7 @@ ifg workflow run release --input target=staging        # 手动运行一个工�
 ifg workflow disable release --yes                     # 停用其触发器（默认需确认）；状态按仓库持久化，跨推送保留
 ifg workflow enable release                            # 重新启用触发器
 ifg events list -R yourname/demo --since 40            # 仓库事件：读一次 --since 之后的事件，next cursor 在 stderr
+ifg events watch -R yourname/demo --jsonl              # 跟随事件日志：每行一条事件 JSON，断线重连、去重、Ctrl-C 正常退出
 ifg label create bug -c ff0000 -d "坏了"                # 标签
 ifg milestone create v1 --due 2026-12-31               # 里程碑
 ifg issue edit 3 --label bug --milestone v1 --assignee alice
@@ -152,9 +169,13 @@ ifg schema pr merge                                    # 命令树的 JSON 描�
 ifg mcp config --client claude-code                    # 打印 MCP 客户端配置（不含令牌，需自行导出 IRONFORGE_PAT）
 ifg mcp doctor                                         # 自检 MCP 服务能否在本机使用（服务端声明、二进制、IRONFORGE_PAT）；不运行服务
 ifg status                                             # 当前分支的 PR + 最近流水线
+ifg status --all --json                                # 跨仓汇总：分派 Issue、待评审、我的开放 PR、失败/待处理 CI、未读通知（无需 Git 工作区）
+ifg issue status --org acme                            # 某组织内分派给我的 Issue
 ifg search "登录 超时" --type issue                      # 全局搜索（repo / issue / wiki），旧形式不变
 ifg search issues "超时" --state open --label bug       # 按类型搜索，只带该类型支持的筛选；另有 repos / prs / wiki
 ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
+ifg search prs --review-requested @me --checks pending # 待我评审且头提交 CI 待定的 PR；--checks 取 pending/success/failure
+ifg search issues --no-assignee --no-label             # 无负责人且无标签的 Issue
 ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
 ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
 ifg search code "needle" --language rust               # 默认分支索引（需 -R 或在仓库内）
@@ -198,6 +219,8 @@ ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 校验后落�
 ifg issue list --author alice --milestone v1 --search 超时  # 作者、里程碑与文本筛选
 ifg issue pin 3 && ifg issue lock 3                     # 置顶；锁定评论
 ifg issue develop 3 --base main                         # 创建并关联开发分支（默认 issue-3-<slug>）
+ifg issue develop 3 --checkout                          # 同时获取并在当前工作区检出该分支
+ifg issue develop 3 --worktree ../issue-3               # 或检出到独立工作树
 ifg issue develop 3 --list                              # 列出已关联的开发分支
 ifg issue transfer 3 teammate/target --yes              # 转移到其他仓库（未加 --yes 会确认）
 ifg board list -R yourname/demo                         # 仓库看板
@@ -212,11 +235,11 @@ ifg auth setup-git --host https://your-forge.example.com   # git clone/push 免�
 
 Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` 时，ifg 在提交前读取最新版本，仅保护这次读取之后的并发修改；若正文基于更早的读取，请从 `ifg wiki view --json` 保存版本并显式传入。`repo edit` 同样支持 `--expected-version`。旧版服务端不提供版本时，ifg 会拒绝无保护的更新。
 
-`pr comment` 提交的是带正文的普通评审（`action=comment`），不是文件行内评论；可通过 `pr reviews` 查看。行内评论仍由 `pr view --comments` 查看。
+`pr comment` 不带 `--path` 时提交带正文的普通评审（`action=comment`），可通过 `pr reviews` 查看；带 `--path` 与 `--line`（可选 `--start-line`、`--side`/`--start-side`、`--suggestion`）时提交文件行内评论，`--reply-to` 回复已有行内评论。`pr resolve <PR> <评论ID> [--reopen]` 解决或重开线程，`pr suggestion preview|apply <PR> <评论ID>...` 在服务端预览（不写入）或应用建议；预览需要服务端提供预览路由，旧服务端返回 404 且不会应用任何内容。行内评论仍由 `pr view --comments` 查看。
 
 `--editor` 支持带参数的 `VISUAL` 或 `EDITOR`，例如 `EDITOR='code --wait'`；含空格的程序路径需加引号，例如 `EDITOR='"/path with spaces/editor" --wait'`。命令直接启动程序而不经过 shell，不会展开变量、管道或重定向；可执行文件路径本身含空格时也可单独指定完整路径。
 
-`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。该选项当前仅属于 `api` 子命令且仅支持 GET；其他子命令可继续使用 `--json | jq ...`。
+`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。支持 `--json` 的命令也可使用全局 `--fields A,B`（字段投影，缺失为 `null`，隐含 JSON）、`--jq '<表达式>'`（对同一 JSON 运行 jq）与 `--jsonl`（每条一行紧凑 JSON，空数组无输出）；四者与 `-q/--template` 按 `docs/json-compatibility.md` 互斥。`events watch --jsonl` 仅支持流式 JSONL。
 
 `ifg api` 默认输出服务端原始字节，不追加换行，**不做**终端控制字符清洗（它的用途是管道给 jq 或重定向到文件）。显式使用 `--json` 或 `--template` 时会解析 JSON，非 JSON 响应返回非零，合法空响应按 `null` 处理；模板对数组逐项渲染。其余子命令会剥离 `ESC` 等控制序列，避免仓库里的正文劫持终端；直接查看不受信任的原始响应时请走 `--jq` 或 `| cat -v`。
 
@@ -271,7 +294,9 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
 
-**Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
+**Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`--checkout` 会获取创建的远程分支并在当前工作区检出，`--worktree PATH` 则检出到独立工作树；两者都会拒绝已有非工作树目录、被占用分支、脏工作区或分叉更新，若远程已创建但本地检出失败，错误会说明服务端已创建的分支和恢复命令。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
+
+**Issue 协作与附件。** `issue create` 支持重复 `--assignee`（`@me` 为当前账号）和 `--milestone`（标题或本仓库数字 ID）；重名/未知负责人和跨仓里程碑 ID 会在创建前报错。`issue edit` 支持一个或多个编号，并区分未指定、显式清空与替换：`--label` 仍为整体替换，新增 `--add-label`/`--remove-label`/`--clear-labels`、`--add-assignee`/`--remove-assignee`/`--clear-assignees` 与 `--remove-milestone` 提交原子增量修改。冲突参数在发出请求前以退出码 2 拒绝；每次修改带版本保护，并发改动返回 409 而不会静默覆盖。多个编号或 `--dry-run` 输出逐项结果，部分失败返回非零且不隐藏已成功项。`issue comment` 支持 `--body-file -`（标准输入）、`--edit-last` 与 `--delete-last`（确认或 `--yes`），编辑/删除只定位当前账号自己的最新评论。`issue attachment` 与 `pr attachment` 提供 `list`、`upload`、`view`、`download`，校验大小、类型、文件名，目标已存在时需 `--clobber`。`label clone <源仓库>` 克隆到 `-R` 目标仓库，默认跳过同名标签，`--overwrite` 才更新，`--dry-run` 仅预览。多编号 `issue edit` 与 `label clone` 不接受 `--idempotency-key`；单编号附件上传在体积满足服务端幂等缓冲时会发送该键。
 
 **仓库看板。** `ifg board`（以及兼容别名 `ifg project`）管理现有看板模型中仓库级看板：`list`、`view`、`create`、`edit`、`delete`、`column list/create/edit/delete` 和 `card list/add/edit/move/reorder/delete`。暂不支持组织级 Projects、自定义字段与跨仓库看板。看板、列、卡片选择器接受数字 ID 或精确名称（卡片为备注文本）；同名歧义时以退出码 2 失败并列出候选 ID，写操作不会猜测目标。位置从 0 开始并与网页一致：省略 `--position` 时追加到目标列末尾，`reorder` 需要恰好列出该列全部卡片一次并按期望顺序提交。`--issue NUMBER` 通过现有 Issue 查询在目标仓库内把编号解析为数据库 ID 后再发送（不发送仓库内编号）；`card edit` 未传 Issue 选项时不发送该字段，`--clear-issue` 发送 JSON `null`，`--issue` 重新关联。删除看板或列会在 stderr 列出受影响的卡片并要求确认（`--yes` 可跳过；`--no-input` 且无 `--yes` 会在任何写入前以退出码 2 拒绝）。读取与写入的结构化输出保留服务端字段，删除返回小对象（`deleted`、`id`，以及适用的 `columns_deleted`/`cards_deleted`；交互取消时输出 `deleted: false`）。看板路由不支持 `--idempotency-key`，该参数会在发请求前被拒绝。
 
@@ -279,7 +304,7 @@ CI 的取消、重试和审批、CI 制品列表/下载/删除、Secret、Variab
 
 以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`extension install/exec/remove/create/upgrade`（`extension list` 支持）、`version` 和 `completions`，以及使用 `--web` 的命令。
 
-`pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端。当前基线支持通过镜像恢复 Fork PR。
+`pr checkout` 接受编号、同主机 URL 或分支名。`--branch NAME` 指定本地分支（默认 `pr-<编号>`），`--detach` 检出 detached HEAD，`--worktree PATH` 创建或重入独立工作树，不影响其他工作树或脏改动。已存在但不是工作树的目录、已被其他工作树占用的分支、已有但无本 PR 标记的分支都会被拒绝；重入只做快进，分叉时报告而不 reset、stash 或覆盖。检出标记记录精确的主机/仓库/PR（detached 工作树使用每工作树 Git 配置）。`pr checkout` 优先获取当前源分支；分支或 fork 已删除时，会从 PR **目标仓库**获取 `refs/pull/<编号>/head`。旧服务端若未发布 fork PR 镜像，命令会明确报错，需要保留源分支或升级服务端。当前基线支持通过镜像恢复 Fork PR。
 
 Wiki 的 `edit` 替换整个页面，并使用服务端版本进行并发保护；正文基于较早读取时应显式传入当时的 `--expected-version`。固定基线已修复单条历史版本接口的跨仓库授权问题；`history` 列出当前授权仓库中该页面的历史。旧服务端可能仍受影响，应先更新部署。
 
@@ -291,7 +316,9 @@ Variable 是普通、可见的配置。`--environment NAME` 把值限定到指�
 
 `cache list` 与 `cache delete` 都需要仓库管理员权限，Runner 令牌或 CI 作业令牌不能代替用户令牌。`cache list` 返回缓存 ID、key 的 SHA-256、实际大小与时间戳，会清理已过期或归档文件缺失的元数据，并按文件实际大小修正记录；`cache delete` 先确认条目属于目标仓库且存储路径就是受管理的归档路径，再在 Runner 读写共用的每 key 锁下同时删除文件与元数据。原始缓存 key 不会存储，只保存其哈希。每小时清理任务和 `actions/retention/expired` 会一并清理过期缓存文件与记录。
 
-`ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。人工门禁可先用 `ci view` 查看作业并按服务端流程处理。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
+`ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`--status`、`--event`（触发类型）、`--commit` 和 `--workflow` 作为服务端查询参数在分页前过滤：`--commit` 只接受完整 40 位 SHA，仅匹配该精确提交（绝不命中同分支的更新提交）；`--workflow` 接受工作流稳定标识（或唯一显示名，重名拒绝猜测）。旧服务端流水线条目缺少 `workflow_id` 时 `--workflow` 会明确报错；忽略 `--commit` 的旧服务端会在本地过滤并提示，绝不返回未过滤结果。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。`ci watch` 共用这些退出码，并在 stdout 像 `ci wait` 一样只输出最终流水线原始 JSON；纯文本进度快照写 stderr（非 TTY 不输出 ANSI/控制动画），`--compact` 省略成功与跳过 job，并为阻塞 job 提示 play/approve 命令。人工门禁可用 `ci view` 查看，或用 `ci play <流水线> <作业>` 放行人工作业；环境审批仍使用 `ci approve`。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
+
+`ci view --log-failed` 优先使用服务端的 `failure_summary`（旧服务端缺失时从日志本地生成同规则摘要），为每个失败 job 输出有界分段，保留 job ID、名称、状态、退出码与错误行；`ci logs --failed` 输出所有失败 job 的完整日志，并用相同头部（ID、名称、状态、退出码）分段，失败但无日志会明确说明。作业选择器（`--job`、`ci play`、`ci approve`）接受 job ID 或精确唯一名称，重名或来自其他流水线的 ID 会在任何写入前拒绝。不带参数的 `ci retry <流水线>` 仍重跑整条流水线；`--job` 只调用一次单作业 rerun 接口；`--failed` 依次对每个失败 job 调用单作业 rerun 接口，并明确报告依赖拒绝、并发状态变化和部分成功结果，绝不退化成整条重试。`ci download --pattern GLOB` 使用 shell 风格通配符（`*`、`?`、`[...]`）选择制品，写入前预检全部目标，选中多个同名制品时拒绝，不加 `--clobber` 不覆盖，拒绝路径穿越名，报告部分失败，并在 `--json` 下输出与单个下载结果对象同形状的数组。
 
 仓库协作者权限为 `read`、`write` 或 `admin`；列表仅包含直接协作者，用户 ID 和协作者记录 ID 是不同的值。权限调整后会重新读取确认是否生效；旧版服务端可能存在更新未持久化的问题，CLI 会报错而不声称成功。
 
@@ -345,7 +372,7 @@ ifg pr merge --squash --delete-branch
 
 **本地配置。** `auth setup-git` 默认在全局 Git 配置中仅为所选实例的 Git URL 前缀注册凭据助手，加 `--local` 可仅作用于当前仓库。`config get/set` 支持 `default_host`、`git_protocol`（影响克隆）和 `token_store`（影响后续登录）。别名展开为内置命令和按空白分隔的参数，保留附加参数，不能执行 Shell。使用纯环境变量凭据时跳过别名展开。`repo set-default` 只修改当前工作区的本地 Git 配置，可用 `--view` 查看或 `--unset` 清除，显式 `-R` 优先。`repo sync` 仅在干净的工作区将当前分支快进至远端同名分支，可用 `--source OWNER/NAME` 选择来源。`repo sync --fork` 不同：它请求服务端把 `-R` 指定的 Fork 分支从上游快进（`-b` 指定分支），不依赖本地检出，也不是镜像刷新。
 
-**PR 工作流。** 省略编号时，使用 `pr checkout` 保存的仓库和 PR 关联，或查找同仓库、同名来源分支唯一的开放 PR。歧义时必须指定编号。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label` 及标题与正文子串 `--search`，匹配后再应用 `--limit`。`pr status` 按仓库分页查询待审 PR。缺少该接口的服务端（包括 v0.6.0）仅提供工作台摘要。判断没有待审项之前，请先确认 `requested_reviews_complete` 为 `true`。`--fill` 使用本地提交补全未指定的标题和正文。
+**PR 工作流。** PR 选择器支持编号、同主机的完整 PR URL 或分支名；跨主机 URL 与 `-R` 目标矛盾会被拒绝，同名分支歧义报错，名为 `pr-N` 的分支没有检出标记时不会据此推断 PR。省略选择器时，使用 `pr checkout` 保存的仓库和 PR 关联（分支级，或 detached 检出的每工作树标记），或查找同仓库、同名来源分支唯一的开放 PR。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label` 及标题与正文子串 `--search`，匹配后再应用 `--limit`。`pr status` 按仓库分页查询待审 PR。缺少该接口的服务端（包括 v0.6.0）仅提供工作台摘要。判断没有待审项之前，请先确认 `requested_reviews_complete` 为 `true`。`--fill` 使用本地提交补全未指定的标题和正文。`pr create` 支持 `--body-file FILE`（`-` 读标准输入）、可重复 `--reviewer`、`--milestone`（写入前按标题解析）和 `--dry-run`（服务端预览，不推送/发布分支也不创建 PR）；PR 创建成功但后续评审请求失败时，命令返回非零，并明确给出已创建 PR 编号、失败操作和恢复命令。`pr diff --name-only` 列出路径；`pr diff --patch` 输出可供 `git apply` 使用的统一补丁，二进制文件或截断/缺失补丁时报错且不输出半截补丁。`pr merge --disable-auto` 关闭自动合并且不执行合并；`pr queue list|add|remove` 操作合并队列。detached PR 检出时 `status` 报告 `(detached)`，`pr status` 的 `branch` 为 null。
 
 **脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
 
@@ -370,6 +397,12 @@ ifg org team set-repos your-team 3 --repo-id 17 --yes
 导入支持 `--source-token-file FILE`，Webhook 写入支持 `--secret-file FILE`，两者都可以用 `-` 从标准输入读取。导入等待遇到 `partial`、`failed` 或超时时返回非零。`org team set-repos` 会替换整份团队仓库授权，使用 `--all-repos` 可授予组织内全部仓库的访问权限。
 
 完整迁移：`--full`（别名 `--all`）打开全部元数据族（issue、PR、release、label、milestone、wiki、webhook、发布资源）；`--git-only` 关闭全部元数据族。单项开关（`--issues/--no-issues`、`--pull-requests/--no-pull-requests`、`--releases/--no-releases`、`--labels/--no-labels`、`--milestones/--no-milestones`、`--wiki/--no-wiki`、`--webhooks/--no-webhooks`、`--release-assets/--no-release-assets`）优先于预设；未使用预设且未指定的族不会出现在请求体中，由服务端默认值决定（webhook 默认关闭，发布资源默认开启）。`repo import status`、`wait`、`list` 的文本输出会打印 `stats` 中的已导入/跳过/失败计数；`--json` 仍返回服务端原始字段。`repo import retry` 支持任意平台的 `partial` 任务，只补导缺失项。
+
+### 组合使用 P1 命令
+
+用 `ifg pr list --fields number,title --jsonl` 逐行输出 PR。用 `ifg status --all --jq '.sections.requested_reviews.total'` 查询跨仓待审总数。组合使用 `--fields` 和 `--jq` 时，先投影再过滤。过滤器可能在写入成功后因返回数据而失败，重试前请先核对服务端状态。
+
+分离 HEAD 的 PR 工作树会记录检出时的提交。手动切换到其他提交后，请明确传入 PR 编号。新增搜索条件需要服务端在 `applied_filters` 中确认生效。P1 服务端新增可空的工作流标识，历史流水线可能没有对应记录。
 
 ## 配置与凭据
 
@@ -423,7 +456,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 写命令超时后，调用方不知道服务端是否已经执行。给命令加上 `--idempotency-key <KEY>`（或设置 `IRONFORGE_IDEMPOTENCY_KEY`，命令行参数优先），ifg 会把它作为 `Idempotency-Key` 请求头发送。同一个键重跑同一请求时，服务端返回第一次的结果，不会重复创建。
 
 - 键由调用方自己选择，ifg 从不生成。取值为 1 到 255 个字符，只能是 `A-Z`、`a-z`、`0-9`、`.`、`_`、`:`、`-`；格式错误直接以退出码 2 失败，且不发送任何请求。
-- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen/edit/pin/unpin/lock/unlock/develop`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete/delete-asset` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
+- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen`、`issue edit`（仅单个编号）、`issue attachment upload`、`pr attachment upload`、`issue pin/unpin/lock/unlock/develop`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete/delete-asset` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
 - 其他命令（包括所有读命令、`release create`、`release upload`、`issue transfer`、`repo edit`、`ci`、`collab` 等）收到该参数时以退出码 2 拒绝，不发送任何请求。`release create` 会对每个附件各发一次请求，共用同一个键会被服务端以 `IDEMPOTENCY_KEY_REUSED` 拒绝。
 - 带键的写请求在连接中断、HTTP 5xx 和 429 时会用同一个键自动重试（沿用退出前的退避与重试次数设置，并遵守 `Retry-After`）。不带键的写请求从不自动重试。
 - 服务端拒绝时，错误对象的 `reason` 原样输出（例如 `IDEMPOTENCY_NOT_SUPPORTED`、`IDEMPOTENCY_KEY_REUSED`，后者为 409）。

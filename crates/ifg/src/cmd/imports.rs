@@ -109,7 +109,7 @@ pub(crate) async fn run(
             for task in &mut tasks {
                 redact_task(task);
             }
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 show(cli, &Value::Array(tasks));
             } else if tasks.is_empty() {
                 output::line!("No import tasks.");
@@ -326,7 +326,7 @@ fn failure_count(stats: &Value) -> usize {
 }
 
 fn show_task(cli: &Cli, task: &Value) {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         show(cli, task);
         return;
     }

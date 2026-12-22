@@ -21,7 +21,7 @@ pub async fn run(command: &ContextCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let ai = ctx.client.ai();
-    let structured = cli.json || cli.template.is_some();
+    let structured = cli.structured();
 
     match command {
         ContextCommand::Repo => {

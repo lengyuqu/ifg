@@ -36,7 +36,7 @@ pub async fn run(command: &WikiCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
         WikiCommand::List => {
             let value = wiki.list().await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 structured(cli, &value);
             } else {
                 let items = value
@@ -60,7 +60,7 @@ pub async fn run(command: &WikiCommand, cli: &Cli) -> Result<(), AppError> {
         }
         WikiCommand::View { title } => {
             let value = wiki.view(title).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 structured(cli, &value);
             } else {
                 let text = value["content"]
@@ -84,7 +84,7 @@ pub async fn run(command: &WikiCommand, cli: &Cli) -> Result<(), AppError> {
             let value = wiki
                 .create(title, &content(body, file)?, message.as_deref())
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 structured(cli, &value);
             } else {
                 output::line!("Created Wiki page {title} in {repo}.");
@@ -117,7 +117,7 @@ pub async fn run(command: &WikiCommand, cli: &Cli) -> Result<(), AppError> {
                     message.as_deref(),
                 )
                 .await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 structured(cli, &value);
             } else {
                 output::line!("Updated Wiki page {title} in {repo}.");
@@ -129,7 +129,7 @@ pub async fn run(command: &WikiCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             wiki.delete(title).await?;
-            if cli.json || cli.template.is_some() {
+            if cli.structured() {
                 structured(cli, &serde_json::json!({"title":title,"deleted":true}));
             } else {
                 output::line!("Deleted Wiki page {title} from {repo}.");

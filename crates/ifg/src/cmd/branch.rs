@@ -39,7 +39,7 @@ pub async fn run(command: &BranchCommand, cli: &Cli) -> Result<(), AppError> {
         .branches(&repo.owner, &repo.name)
         .delete_raw(name, expected_sha.as_deref(), *dry_run)
         .await?;
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &value);
         return Ok(());
     }
@@ -71,7 +71,7 @@ pub async fn run_tag(command: &TagCommand, cli: &Cli) -> Result<(), AppError> {
 }
 
 fn show_names(cli: &Cli, names: Vec<String>, empty: &str) -> Result<(), AppError> {
-    if cli.json || cli.template.is_some() {
+    if cli.structured() {
         super::show(cli, &serde_json::json!(names));
     } else if names.is_empty() {
         output::line!("{empty}");

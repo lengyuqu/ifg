@@ -68,6 +68,8 @@ const WRITE: &[&str] = &[
     "issue unlock",
     "issue transfer",
     "issue develop",
+    "issue attachment upload",
+    "issue attachment download",
     "pr create",
     "pr edit",
     "pr close",
@@ -79,6 +81,12 @@ const WRITE: &[&str] = &[
     "pr checkout",
     "pr reviewers add",
     "pr reviewers remove",
+    "pr resolve",
+    "pr queue add",
+    "pr queue remove",
+    "pr suggestion apply",
+    "pr attachment upload",
+    "pr attachment download",
     "commit create",
     "commit apply-patch",
     "commit cherry-pick",
@@ -86,6 +94,7 @@ const WRITE: &[&str] = &[
     "ci run",
     "ci cancel",
     "ci retry",
+    "ci play",
     "ci approve",
     "ci download",
     "secret set",
@@ -99,6 +108,7 @@ const WRITE: &[&str] = &[
     "release download",
     "label create",
     "label edit",
+    "label clone",
     "milestone create",
     "milestone edit",
     "board create",
@@ -225,7 +235,12 @@ fn document(root: &ClapCommand, command_path: &[String]) -> Result<Value, AppErr
 fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value {
     let children: Vec<&'a ClapCommand> = visible_subcommands(cmd).collect();
     let leaf = children.is_empty();
-    let json_supported = leaf.then(|| structured_output_supported(&path));
+    let structured = structured_output_supported(&path);
+    let watch = path.as_slice() == ["events", "watch"];
+    let json_supported = leaf.then_some(structured && !watch);
+    let fields_supported = leaf.then_some(structured);
+    let jq_supported = leaf.then_some(structured && !watch);
+    let jsonl_supported = leaf.then_some(structured);
     let effect = leaf.then(|| effect_of(&path));
     let accepts_key = leaf.then(|| accepts_idempotency_key(&path));
     let subcommands: Vec<Value> = children
@@ -251,6 +266,9 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
         "args": args,
         "subcommands": subcommands,
         "json_supported": json_supported,
+        "fields_supported": fields_supported,
+        "jq_supported": jq_supported,
+        "jsonl_supported": jsonl_supported,
         "effect": effect,
         "accepts_idempotency_key": accepts_key,
     })
@@ -313,7 +331,7 @@ fn exit_codes() -> Value {
     )
 }
 
-fn effect_of(path: &[&str]) -> &'static str {
+pub(super) fn effect_of(path: &[&str]) -> &'static str {
     let name = path.join(" ");
     if DESTRUCTIVE.contains(&name.as_str()) {
         "destructive"
@@ -407,6 +425,9 @@ mod tests {
                 .map(|segment| segment.as_str().expect("segment"))
                 .collect();
             assert!(node["json_supported"].is_boolean(), "{path:?}");
+            assert!(node["fields_supported"].is_boolean(), "{path:?}");
+            assert!(node["jq_supported"].is_boolean(), "{path:?}");
+            assert!(node["jsonl_supported"].is_boolean(), "{path:?}");
             assert!(node["accepts_idempotency_key"].is_boolean(), "{path:?}");
             assert!(
                 matches!(
@@ -418,6 +439,9 @@ mod tests {
             out.insert(path.join(" "));
         } else {
             assert!(node["json_supported"].is_null(), "{node}");
+            assert!(node["fields_supported"].is_null(), "{node}");
+            assert!(node["jq_supported"].is_null(), "{node}");
+            assert!(node["jsonl_supported"].is_null(), "{node}");
             assert!(node["effect"].is_null(), "{node}");
             assert!(node["accepts_idempotency_key"].is_null(), "{node}");
         }
@@ -545,7 +569,7 @@ mod tests {
             "about": "Merge a pull request",
             "args": [
                 {
-                    "name": "number",
+                    "name": "target",
                     "long": null,
                     "short": null,
                     "positional": true,
@@ -553,17 +577,21 @@ mod tests {
                     "takes_value": true,
                     "multiple": false,
                     "possible_values": null,
-                    "help": null,
+                    "help": "PR number, URL or branch",
                 },
                 flag("--merge", "merge", None),
                 flag("--squash", "squash", None),
                 flag("--rebase", "rebase", None),
                 flag("--auto", "auto", Some("Enable auto-merge instead of merging now. The auto-merge endpoint does not take an expected head, so this cannot be combined with --expected-head")),
+                flag("--disable-auto", "disable_auto", Some("Turn auto-merge off instead of merging")),
                 delete_branch,
                 expected_head,
             ],
             "subcommands": [],
             "json_supported": true,
+            "fields_supported": true,
+            "jq_supported": true,
+            "jsonl_supported": true,
             "effect": "write",
             "accepts_idempotency_key": true,
         }])
