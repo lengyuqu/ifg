@@ -403,6 +403,24 @@ async fn mount_version(
 ) {
     let base = skill.base_path();
     Mock::given(method("GET"))
+        .and(path(&base))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": skill.name,
+            "description": skill.description,
+            "latest_version": skill.version,
+            "versions": [{
+                "version": skill.version,
+                "content_digest": skill.content_digest,
+                "archive_digest": skill.archive_digest,
+                "commit": skill.commit,
+                "yanked": false,
+                "created_at": "2026-12-01T00:00:00Z",
+            }],
+            "origin": "user_content",
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
         .and(path(format!("{base}/resolve")))
         .respond_with(ResponseTemplate::new(200).set_body_json(resolved.clone()))
         .mount(server)
@@ -988,6 +1006,7 @@ async fn skill_preview_shows_versions_manifest_source_and_skill_md_as_data() {
     assert_eq!(value["skill"], "pdf-tools");
     assert_eq!(value["version"], "1.2.0");
     assert_eq!(value["installed"], Value::Null);
+    assert_eq!(value["detail"]["versions"][0]["version"], "1.2.0");
     assert_eq!(value["manifest"]["source"]["commit"], skill.commit);
     assert_eq!(value["manifest"]["source"]["path"], "skills/pdf");
     assert_eq!(value["manifest"]["source_verified"], true);
@@ -1007,6 +1026,7 @@ async fn skill_preview_shows_versions_manifest_source_and_skill_md_as_data() {
         .success();
     let text = stdout_of(&human);
     assert!(text.contains("Source repository: alice/skills"), "{text}");
+    assert!(text.contains("Versions: 1.2.0"), "{text}");
     assert!(text.contains("Files (2): SKILL.md, reference.md"), "{text}");
     assert!(
         text.contains("--- SKILL.md (publisher content, shown as data) ---"),

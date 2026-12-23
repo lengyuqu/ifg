@@ -421,6 +421,20 @@ async fn skill_registry_publish_search_install_update_remove_and_permissions() {
         .code(1);
     let conflict_err = String::from_utf8_lossy(&conflict.get_output().stderr).into_owned();
     assert!(conflict_err.contains("VERSION_IMMUTABLE"), "{conflict_err}");
+    // 1.1.0 changes the declared version in SKILL.md too: the server
+    // refuses a request version that disagrees with metadata.version.
+    let skill_md_v2 = skill_md_v1.replace("\"1.0.0\"", "\"1.1.0\"");
+    let skill_md_blob = file_sha(&alice.pat, &org, repo, "skills/pdf/SKILL.md").await;
+    commit_file(
+        &alice.pat,
+        &org,
+        repo,
+        "update",
+        "skills/pdf/SKILL.md",
+        &skill_md_v2,
+        Some(&skill_md_blob),
+    )
+    .await;
     let v11 = h.json(
         &alice.pat,
         &[

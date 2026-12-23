@@ -1584,6 +1584,26 @@ async fn preview(
     // Validate the manifest's digests/source even though preview installs
     // nothing; a mismatched manifest is reported instead of shown as trusted.
     let _ = parse_manifest(&manifest, &skill, &resolved)?;
+    let detail = ctx
+        .client
+        .skills()
+        .get(&repo.owner, &repo.name, &skill)
+        .await
+        .map_err(|error| unavailable(error, "skill versions"))?;
+    if detail["name"].as_str() != Some(skill.as_str()) {
+        return Err(AppError::Other(format!(
+            "skill detail names {:?}, expected {skill:?}",
+            detail["name"].as_str().unwrap_or_default()
+        )));
+    }
+    let versions: Vec<String> = detail["versions"]
+        .as_array()
+        .ok_or_else(|| {
+            AppError::Other("invalid skill detail response: versions must be an array".into())
+        })?
+        .iter()
+        .filter_map(|item| item["version"].as_str().map(str::to_string))
+        .collect();
     let content = ctx
         .client
         .skills()
@@ -1619,6 +1639,7 @@ async fn preview(
                 "skill": skill,
                 "version": resolved.version,
                 "installed": installed,
+                "detail": detail,
                 "manifest": manifest,
                 "skill_md": content,
             }),
@@ -1639,6 +1660,7 @@ async fn preview(
     let source = &manifest["source"];
     output::line!("Skill: {}", output::sanitize(&skill));
     output::line!("Version: {}", output::sanitize(&resolved.version));
+    output::line!("Versions: {}", versions.join(", "));
     if !description.is_empty() {
         output::line!("Description: {}", output::sanitize(description));
     }
