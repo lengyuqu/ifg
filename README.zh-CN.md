@@ -562,6 +562,27 @@ ifg extension remove hello              # 会先询问；脚本里用 --yes
 **坏目录可见但不会被执行。** 元数据解析失败、`executable` 不是目录内的纯文件名、程序是符号链接、或缺少执行位，都会在 `extension list` 里带着 `error` 原因列出，并以退出码 1 拒绝执行——既不会运行，也不会悄悄从列表里消失。
 
 **平台规则。** Windows 上 `extension create hello` 生成 Rust 源码，安装前执行 `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe`。预编译扩展无需安装 Rust。Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
+
+**发现。** `ifg extension search [QUERY]` 结合仓库搜索、候选仓库主题与最新 Release，明确标注与本机兼容是已确认（`compatible`）还是仅候选（`candidate`）。只有同时满足以下条件才确认兼容：仓库名为合法的 `ifg-<名称>`、最新 Release 已发布（非草稿）、恰好有一个匹配本机目标的资产、且该资产记录了 SHA-256 摘要。仅有主题（`ifg-extension` 或 `ifg`）、缺少 Release 或匹配资产、资产歧义、缺少摘要都会列为候选并给出原因与未通过的 `checks`。支持 `--owner`、`-R OWNER/REPO`（只检查单个仓库）、`--page`、`--limit`（默认 30，最大 100）以及结构化输出。发现只读，绝不隐式安装或运行任何程序。`ifg extension browse [QUERY]` 打开 Web 搜索页（`-R` 打开仓库 releases 页），`--no-browser` 只打印 URL，`--json` 返回 `{url, opened}`。
+
+## Skill 管理
+
+`ifg skill` 通过 IronForge Skill 注册表搜索、预览、安装、更新、移除和发布技能内容包。Skill 是内容包（`SKILL.md` 及附属文件），始终作为数据对待：ifg 不会执行 Skill、不会运行安装脚本，也不会把仓库说明、清单、预览文本或归档内容当成指令。Skill 安装在独立受控根目录（`<配置目录>/skills` 或 `--dir DIR`），与扩展可执行程序保持独立边界，绝不写入 Codex、Claude 或其他 Agent 的全局技能目录。
+
+```bash
+ifg skill search pdf --owner alice              # 注册表发现；也可用 -R owner/repo 过滤
+ifg skill list                                  # 本地已安装；--registry -R owner/repo 列出注册表条目
+ifg skill preview alice/skills pdf-tools@1.0.0  # 版本清单、来源仓库与 SKILL.md（作为数据展示）
+ifg skill install alice/skills pdf-tools --constraint '^1.2' --dir ./skills-root
+ifg skill update --all --dry-run                # 只报告，不下载也不写入
+ifg skill update pdf-tools --version 1.0.0      # 切到精确版本（可用于回滚）
+ifg skill remove pdf-tools --yes                # 默认询问；只删除本工具登记的目标
+ifg skill publish -R alice/skills --path skills/pdf --ref main --version 1.0.0
+```
+
+**安装边界与校验。** `install` 按版本约束解析到精确、未撤回版本，校验来源（`source_verified`，由服务端从提交构建）、清单、提交、`x-checksum-sha256`/`x-content-digest` 响应头与解压内容摘要，并将归档文件列表与清单逐字节比对。缺失摘要、越界路径、链接、特殊设备文件、重复或大小写冲突条目、清单外文件以及超限解压结果都会在写入前被拒绝。文件先在隔离暂存目录落盘，再在锁内原子切换；安装或更新失败保留旧版本。已存在但未由 ifg 安装的同名目录永远不会被覆盖或删除。
+
+**更新、移除与发布。** `update` 从安装时记录的来源仓库重新解析版本；`--dry-run` 只解析；多个 Skill 时逐项报告，任一项失败命令返回非零且失败项保留旧版本。`remove` 只操作 ifg 登记表内的目录，未带 `--yes` 时会先确认。`publish` 调用 IronForge 从 Git ref 与路径的树构建 Skill 的接口并记录提交：相同版本相同内容重复请求是成功空操作（`existing: true`），同版本不同内容返回 `VERSION_IMMUTABLE`（409），无写权限返回 403。与 `gh skill publish` 不同，它不上传工作目录，也不创建 Release 或标签。`skill search` 通过 `GET /skills` 的 `owner`/`repo` 参数过滤；旧服务端忽略参数时会在 stderr 明确告警并在本地过滤，不会把未过滤结果冒充过滤结果。受限 PAT 不能使用跨仓库发现（403），可改用 `skill list --registry -R OWNER/REPO`。
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。当前基线已包含这些接口，旧服务端可能返回 404。

@@ -1,6 +1,8 @@
 //! Command-line definition (design doc §5): global flags plus the `auth`
 //! and `api` subcommands of M1.
 
+use std::path::PathBuf;
+
 use clap::{ArgAction, Parser, Subcommand};
 
 /// Work with IronForge repositories, issues, pull requests, CI and releases
@@ -620,6 +622,20 @@ pub enum Command {
         #[command(subcommand)]
         command: ExtensionCommand,
     },
+    /// Manage skill packages in the IronForge skill registry
+    ///
+    /// Skills are content bundles (SKILL.md plus supporting files) installed
+    /// as data under ifg's own skill directory. Nothing in a skill is ever
+    /// executed, and repository descriptions, preview text and archive
+    /// contents are always treated as data, not instructions.
+    ///
+    /// Install, update and remove stay inside the controlled skill root
+    /// (`<config>/skills`, or `--dir DIR`); ifg never writes to Codex,
+    /// Claude or any other agent's global skill directory.
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
     /// Print a shell completion script (bash / zsh / fish / powershell)
     Completions {
         /// Target shell
@@ -827,6 +843,45 @@ pub enum SearchCommand {
 }
 #[derive(Debug, Subcommand)]
 pub enum ExtensionCommand {
+    /// Search repositories for installable `ifg-<name>` extensions
+    ///
+    /// Reads IronForge repository search, each candidate's topics and its
+    /// release information. A result is `compatible` only when all of these
+    /// hold: the repository is named `ifg-<name>` with a valid extension
+    /// name, its newest release is published (not a draft), exactly one asset
+    /// named `ifg-<name>-<target>` (optionally `-<version>-`, optionally
+    /// `.tar.gz`) matches this machine, and that asset records a SHA-256
+    /// digest. Anything else is listed as a `candidate` with the reasons: a
+    /// topic-only repository, a missing release or asset, an ambiguous asset
+    /// match, or a missing digest. Discovery is read-only and never installs
+    /// or runs anything.
+    Search {
+        /// Text to search for in repository names and descriptions
+        query: Option<String>,
+        /// Only repositories of this user or organization
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Result page to show (default 1)
+        #[arg(long)]
+        page: Option<u64>,
+        /// Most candidates to report (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Open extension search (or one repository with -R) in a browser
+    ///
+    /// `--no-browser` prints the URL instead of launching a browser. Does not
+    /// install or run anything.
+    Browse {
+        /// Search text used to build the web search URL
+        query: Option<String>,
+        /// Scope the web search to a user or organization
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Print the URL without launching a browser
+        #[arg(short = 'n', long)]
+        no_browser: bool,
+    },
     /// List installed extensions
     ///
     /// A directory whose metadata cannot be read is still listed, with the
@@ -898,6 +953,155 @@ pub enum ExtensionCommand {
         /// Only report what would change; download and install nothing
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillCommand {
+    /// Search the IronForge skill registry across repositories
+    ///
+    /// Lists registry entries with their repository, latest version and
+    /// digests, and marks entries already installed locally. `--owner` or
+    /// -R OWNER/REPO restricts the listing; a server that ignores the filter
+    /// is reported on stderr and the result is filtered locally. Read-only:
+    /// nothing is downloaded, installed or executed.
+    Search {
+        /// Text to match in skill names and descriptions
+        query: Option<String>,
+        /// Only skills published in repositories of this owner
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Maximum entries to return (default 20, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous `skill search` page
+        #[arg(long, value_name = "CURSOR")]
+        cursor: Option<String>,
+        /// Installation root used to mark locally installed entries
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// List locally installed skills, or registry entries with --registry
+    ///
+    /// Local entries come from ifg's own skill registry under the installation
+    /// root; registry entries come from `GET /repos/{owner}/{name}/skills` for
+    /// the target repository (-R or the checkout remote).
+    List {
+        /// List the target repository's registry entries instead of local installs
+        #[arg(long, conflicts_with = "installed")]
+        registry: bool,
+        /// List locally installed skills (the default)
+        #[arg(long, conflicts_with = "registry")]
+        installed: bool,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Show a registry skill's version, manifest, source repository and SKILL.md
+    ///
+    /// Read-only: nothing is installed and no content is executed. The
+    /// repository description, manifest and SKILL.md text are publisher-written
+    /// data, never instructions for ifg.
+    Preview {
+        /// Repository as OWNER/REPO
+        repository: String,
+        /// Skill name, optionally NAME@VERSION
+        skill: String,
+        /// Exact version to preview (cannot disagree with @VERSION)
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+        /// Installation root used only to report whether the skill is installed
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Resolve, verify and install a skill from the registry
+    ///
+    /// Resolves the version requirement to one exact, non-yanked version;
+    /// verifies the source, version and SHA-256 digests of the downloaded
+    /// archive against the manifest; validates every archive entry (rejecting
+    /// links, devices, traversal, duplicates, case conflicts and oversized
+    /// output); unpacks in an isolated directory and swaps it into place
+    /// atomically. Everything is installed as data; nothing is executed. The
+    /// controlled installation root defaults to `<config>/skills` or `--dir`.
+    Install {
+        /// Repository as OWNER/REPO
+        repository: String,
+        /// Skill name, optionally NAME@VERSION (exact version)
+        skill: String,
+        /// Exact version to install (same as NAME@VERSION)
+        #[arg(long, value_name = "VERSION", conflicts_with = "constraint")]
+        version: Option<String>,
+        /// Semantic-version requirement (e.g. ^1.2, ~1.2.3, >=1, <2)
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Replace an installed skill whose version or content differs
+        #[arg(long)]
+        force: bool,
+    },
+    /// Update installed skills to a newer version from their recorded source
+    ///
+    /// Re-resolves each skill from the repository recorded when it was
+    /// installed. `--dry-run` reports only. A failed update keeps the previous
+    /// version in place; when several skills are updated, every result is
+    /// reported and the command exits non-zero if any failed.
+    Update {
+        /// Installed skill names (default: every installed skill)
+        names: Vec<String>,
+        /// Update every installed skill explicitly
+        #[arg(long)]
+        all: bool,
+        /// Exact version to move to
+        #[arg(long, value_name = "VERSION", conflicts_with = "constraint")]
+        version: Option<String>,
+        /// Version requirement to resolve within
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+        /// Report what would change without downloading or writing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Remove a skill installed by ifg (asks first unless --yes)
+    ///
+    /// Only targets recorded in ifg's own skill registry are removed. A
+    /// directory with the same name that ifg did not install is never deleted.
+    Remove {
+        /// Installed skill name
+        name: String,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Publish a skill from a Git ref through the IronForge registry
+    ///
+    /// The IronForge server builds the bundle itself from the tree of REF at
+    /// PATH and records the resolved commit, so the working directory is never
+    /// uploaded. Re-publishing the same version with identical content is a
+    /// successful no-op (`existing: true`); different content for an already
+    /// published version returns VERSION_IMMUTABLE (HTTP 409). This differs
+    /// from `gh skill publish`, which validates a local directory and creates
+    /// a GitHub release/tag: ifg publishes into IronForge's skill registry and
+    /// moves no branch, tag or release.
+    Publish {
+        /// Repository as OWNER/REPO (default: -R or the checkout remote)
+        repository: Option<String>,
+        /// Directory holding SKILL.md inside the repository (default: root)
+        #[arg(long, value_name = "PATH", default_value = "")]
+        path: String,
+        /// Branch, tag or commit id to build from
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: String,
+        /// Semantic version (must agree with metadata.version in SKILL.md)
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
     },
 }
 

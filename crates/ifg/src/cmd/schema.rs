@@ -37,6 +37,9 @@ const WRITE: &[&str] = &[
     // `exec` runs a third-party program the user installed, so it is not a
     // read: what it does to local or remote state is up to that program.
     "extension exec",
+    "skill install",
+    "skill update",
+    "skill publish",
     "repo set-default",
     "repo sync",
     "auth logout",
@@ -179,6 +182,7 @@ const DESTRUCTIVE: &[&str] = &[
     "repo deploy-key delete",
     "ruleset delete",
     "extension remove",
+    "skill remove",
     "branch delete",
     "ssh-key delete",
     "webhook delete",
