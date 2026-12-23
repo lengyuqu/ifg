@@ -4,7 +4,7 @@ GitHub 的 `e2e` job 使用 `bash scripts/e2e-docker.sh` 启动**隔离的临时
 
 ## 1. Runner 前置条件
 
-需要 macOS/Linux 自托管 runner、Git、Rust、Docker、`curl` 和 `openssl`。启动 runner 的用户必须能够访问 Docker 引擎，并预先拥有固定镜像：
+日常 CI 只使用 Linux。E2E 默认跳过，启用前需要 Linux 自托管 runner、Git、Rust、Docker、`curl` 和 `openssl`。本地仍可在 macOS 或 Linux 手动运行。启动 runner 的用户必须能够访问 Docker 引擎，并预先拥有固定镜像：
 
 ```bash
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -28,11 +28,11 @@ git archive "$sha" | docker build \
 
 ## 2. 注册与开关
 
-通过 GitHub 仓库 Settings → Actions → Runners 注册机器，添加 `ifg-e2e` 标签。检查在线状态：
+通过 GitHub 仓库 Settings → Actions → Runners 注册机器，添加 `ifg-e2e` 标签。先确认同一台在线机器具有 `self-hosted`、`linux` 和 `ifg-e2e` 三个标签并通过基线测试，再启用开关，避免任务排队。原有的 `IFG_E2E_ENABLED` 开关不再生效。
 
 ```bash
 gh api /repos/OWNER/REPO/actions/runners
-gh variable set IFG_E2E_ENABLED --body true
+gh variable set IFG_LINUX_E2E_ENABLED --body true
 ```
 
 当前工作流不需要 `IFG_E2E_URL` / `IFG_E2E_PAT` Secrets；已有 Secrets 不会被删除，但此 job 不再引用它们。默认套件现有 14 项，覆盖仓库生命周期、模板、Fork 同步、Issue 转移、CI 写入边界，以及 REST、搜索与看板对同一 Issue 的一致性。以下专项独立运行。
@@ -67,9 +67,9 @@ bash scripts/e2e-docker.sh --extension-skill
 
 ## 4. 安全边界
 
-`e2e` job 只接受所有者仓库 `main` 的 push，并要求 `IFG_E2E_ENABLED=true`；fork PR 不运行自托管任务。保留工作流中的事件、分支与仓库所有者检查。
+`e2e` job 只接受所有者仓库 `main` 的 push，并要求 `IFG_LINUX_E2E_ENABLED=true`；fork PR 不运行自托管任务。保留工作流中的事件、分支与仓库所有者检查。
 
-自托管 E2E 优先用 `$HOME/.cargo/bin/rustup which --toolchain stable rustc` 定位已安装的 stable 工具链。确认同一目录下的 rustc 和 cargo 均可执行后，仅将该目录加入当前任务的 PATH，避免 mise 在临时 CARGO_HOME 中重复下载 rustup。找不到可用工具链时仍通过 `dtolnay/rust-toolchain@stable` 安装。Runner 维护者可定期更新本机 stable，GitHub 托管的 Linux 和 Windows 检查仍安装当前 stable。
+自托管 E2E 优先用 `$HOME/.cargo/bin/rustup which --toolchain stable rustc` 定位已安装的 stable 工具链。确认同一目录下的 rustc 和 cargo 均可执行后，仅将该目录加入当前任务的 PATH，避免 mise 在临时 CARGO_HOME 中重复下载 rustup。找不到可用工具链时仍通过 `dtolnay/rust-toolchain@stable` 安装。Runner 维护者可定期更新本机 stable，GitHub 托管的 Linux 检查仍安装当前 stable。
 
 仅设置 `CARGO_HOME` 不能隔离 Cargo 从工作目录祖先读取的 `.cargo/config.toml`。自托管任务在文件系统根目录使用显式 `--manifest-path`，先按 `Cargo.lock` 为本机目标获取依赖，再以 `IFG_E2E_ISOLATE_CARGO=1` 和 `CARGO_NET_OFFLINE=true` 构建并运行测试。这样即使检出目录位于用户主目录下，构建和测试也不会继承用户配置的镜像源。本地直接运行脚本仍沿用原有 Cargo 配置。
 
@@ -82,7 +82,7 @@ CI 不执行 `docker compose up`，不替换已有部署，不复用个人 PAT�
 ## 5. 关闭
 
 ```bash
-gh variable set IFG_E2E_ENABLED --body false
+gh variable set IFG_LINUX_E2E_ENABLED --body false
 ```
 
 GitHub Actions 执行日常开发检查和发布验证。候选提交的 CI、固定基线 E2E 和新版服务端兼容性结果记录在 [发布验收清单](release-checklist.md)。

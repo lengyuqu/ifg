@@ -1,10 +1,5 @@
-# CNB is the development upstream (see AGENTS.md), so the Linux check runs here
-# as well as on GitHub. `scripts/check.sh` is invoked unchanged: it is the same
-# script .github/workflows/ci.yml runs.
-#
-# Boundary: this file only covers the Linux check. The Windows job and the
-# four-architecture release stay on GitHub (.github/workflows/), untouched:
-# `ring` needs each platform's own C toolchain, so they cannot move here.
+# CNB is a backup. Its Linux check runs the same scripts/check.sh as GitHub CI.
+# Cross-platform packaging stays in .github/workflows/release.yml.
 #
 # Toolchain: unified on the `stable` channel — the image tag, RUST_TOOLCHAIN
 # and rust-toolchain.toml all say `stable`. Because a channel name cannot be

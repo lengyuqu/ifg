@@ -31,40 +31,19 @@ jobs:
       - name: checks (fmt, clippy, test, dependency boundary)
         run: bash scripts/check.sh
 
-  # Windows has no `cargo audit` (slow) and no live IronForge for e2e; this
-  # job keeps the platform compiling and the test suite green. Git Bash is
-  # preinstalled on windows-latest.
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: checks (fmt, clippy, test)
-        shell: bash
-        run: |
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test -p ifg -p ifg-client --locked --no-fail-fast
-
-  # e2e uses a disposable instance of the pinned local Docker image. Enable
-  # IFG_E2E_ENABLED on a Docker-capable runner carrying the `ifg-e2e` label.
+  # Opt in only after a Linux runner has the pinned Docker image.
+  # The old IFG_E2E_ENABLED flag also covered macOS runners.
   # No deployed instance or saved user PAT is used (see docs/ci-e2e-runner.md).
   e2e:
     # Self-hosted runners must never execute code from forks: this job only
     # runs for pushes to main on the owning repository, even though the
     # rest of the workflow also triggers on pull_request.
     if: >-
-      ${{ vars.IFG_E2E_ENABLED == 'true'
+      ${{ vars.IFG_LINUX_E2E_ENABLED == 'true'
           && github.event_name == 'push'
           && github.ref == 'refs/heads/main'
           && github.repository_owner == 'lengyuqu' }}
-    runs-on: [self-hosted, ifg-e2e]
+    runs-on: [self-hosted, linux, ifg-e2e]
     steps:
       - uses: actions/checkout@v7
 

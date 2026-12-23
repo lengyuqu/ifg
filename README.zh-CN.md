@@ -661,9 +661,11 @@ ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 
 | 平台 | 状态 |
 |---|---|
-| macOS（arm64 / x86_64） | 已发布，CI + 本地 e2e 覆盖 |
+| macOS（arm64 / x86_64） | 已发布 |
 | Linux（musl，arm64 / x86_64） | 已发布 |
-| Windows（x86_64-msvc） | 已支持：构建 / 测试 / zip 产物，CI `windows-latest` 覆盖（e2e 仍只在 macOS） |
+| Windows（x86_64-msvc） | 已发布 ZIP 包 |
+
+主分支推送和 PR 的日常 CI 暂时只跑 Linux。独立的发布流程仍为三个平台打包。
 
 平台实现和历史发布状态不代表每个新候选提交都已在所有平台验收；本轮 Unreleased 的具体提交、CI、原生凭据及产物证据见 [发布验收记录](docs/release-checklist.md)。
 
@@ -686,7 +688,7 @@ bash scripts/e2e-docker.sh  # 用固定的本地镜像启动隔离实例，运�
 # 使用明确支持 fork PR 镜像的较新镜像，单独验证源分支和 fork 删除后的恢复：
 IFG_E2E_IMAGE=<本地兼容镜像> bash scripts/e2e-docker.sh --fork-mirror
 scripts/e2e.sh      # 端到端：需要可达的 IronForge 实例（默认 localhost:8080）
-                    # CI 里跑在自托管 runner 上，配置见 docs/ci-e2e-runner.md
+                    # 可选 CI 使用 Linux 自托管 runner，配置见 docs/ci-e2e-runner.md
 scripts/release.sh  # 发布产物：四架构 tar.gz + Windows zip + SHA256SUMS（Windows 部分需在 Windows 上运行 `--windows`）
 scripts/bump-tap.sh <version> <formula>  # 发版后同步 Homebrew formula（读 SHA256SUMS）
 scripts/bump-scoop.sh <version> <manifest>  # 发版后同步 Scoop manifest（读 SHA256SUMS）

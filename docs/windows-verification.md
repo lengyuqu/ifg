@@ -5,7 +5,7 @@
 > 本轮选择仅完成自动验证。具体 CI、原生凭据与安装包结果见 [Unreleased 验收记录](release-checklist.md)。V3 浏览器、V6 终端外观、V7 GUI 编辑器与 SmartScreen 提示仍需实机交互验收；自动测试通过不能勾选这些项目。
 
 > 覆盖范围：构建与门禁、凭据后端（Credential Manager）、`--web` 的打开方式与命令注入防护、路径段编码、配置并发写、终端行为、编辑器、发布产物。
-> 不在范围内：真实服务端 e2e（`scripts/e2e.sh` 只在 macOS runner 上跑），如需覆盖请在 Windows 上自建实例后执行 `cargo test -p ifg-e2e -- --ignored`。
+> 不在范围内：真实服务端 e2e（日常 CI 的可选 E2E 只在 Linux runner 上跑），如需覆盖请在 Windows 上自建实例后执行 `cargo test -p ifg-e2e -- --ignored`。
 
 ## 0. 前置
 

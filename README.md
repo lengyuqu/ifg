@@ -661,9 +661,11 @@ A session file contains a secret shown only once, bound to the server URL and re
 
 | Platform | Status |
 |---|---|
-| macOS (arm64 / x86_64) | Released; covered by CI + local e2e |
+| macOS (arm64 / x86_64) | Released |
 | Linux (musl, arm64 / x86_64) | Released |
-| Windows (x86_64-msvc) | Supported: build / test / zip artifact, covered by CI `windows-latest` (e2e still macOS-only) |
+| Windows (x86_64-msvc) | Released as a zip archive |
+
+Push and pull request CI currently runs on Linux only. The separate release workflow still builds packages for all three platforms.
 
 Platform implementations and past release status do not mean every new candidate commit has been accepted on every platform; for this Unreleased round's specific commit, CI, native credentials and artifact evidence, see the [release acceptance record](docs/release-checklist.md).
 
@@ -686,7 +688,7 @@ bash scripts/e2e-docker.sh  # start an isolated instance from the pinned local i
 # Use a newer image that explicitly supports the fork-PR mirror to verify source-branch and fork-deletion recovery separately:
 IFG_E2E_IMAGE=<local compatible image> bash scripts/e2e-docker.sh --fork-mirror
 scripts/e2e.sh      # end-to-end: needs a reachable IronForge instance (default localhost:8080)
-                    # CI runs it on a self-hosted runner; see docs/ci-e2e-runner.md
+                    # Optional CI uses a self-hosted Linux runner; see docs/ci-e2e-runner.md
 scripts/release.sh  # release artifacts: four-target tar.gz + Windows zip + SHA256SUMS (run with `--windows` on Windows for the Windows part)
 scripts/bump-tap.sh <version> <formula>  # sync the Homebrew formula after a release (reads SHA256SUMS)
 scripts/bump-scoop.sh <version> <manifest>  # sync the Scoop manifest after a release (reads SHA256SUMS)
