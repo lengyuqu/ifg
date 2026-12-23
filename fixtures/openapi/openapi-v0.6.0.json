@@ -19626,6 +19626,94 @@
         }
       }
     },
+    "/repos/{owner}/{name}/packages/{pkg_type}/{pkg_name}/{version}/yank": {
+      "patch": {
+        "tags": [
+          "Packages"
+        ],
+        "summary": "PATCH /api/v1/repos/:owner/:name/packages/:type/:pkg/:ver/yank",
+        "operationId": "yank_version",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "repository",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pkg_type",
+            "in": "path",
+            "description": "package type supporting yank",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pkg_name",
+            "in": "path",
+            "description": "package name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "description": "package version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YankRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Yank state updated",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Package type does not support yanking"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Write access required"
+          },
+          "500": {
+            "description": "Update failed"
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/pipelines": {
       "get": {
         "tags": [
@@ -28048,6 +28136,26 @@
         }
       }
     },
+    "/users/logout": {
+      "post": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "POST /api/v1/users/logout — clears the HttpOnly auth cookie (M-4).",
+        "description": "The frontend calls this on logout to invalidate the cookie.\nThe JWT itself remains valid until expiry (stateless JWT), but the\nbrowser will no longer send it.",
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "description": "Clear the browser session cookie",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/me": {
       "get": {
         "tags": [
@@ -35580,6 +35688,17 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "YankRequest": {
+        "type": "object",
+        "required": [
+          "yank"
+        ],
+        "properties": {
+          "yank": {
+            "type": "boolean"
           }
         }
       }
