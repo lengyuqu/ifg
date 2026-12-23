@@ -4,7 +4,7 @@
 
 The command-line client for [IronForge](https://github.com/lengyuqu/ironforge): work with repositories, issues, PRs, CI and releases from the terminal over the REST API, the way GitHub's `gh` and Gitea's `tea` do for those services.
 
-> v0.11.0 adds browser sign-in, account switching, workflow dispatch, boards, repository and commit search, and extensions. Use IronForge 0.6.0 for the full feature set.
+> v0.12.0 adds cross-repository dashboards, issue relationships, PR worktrees, CI triage, protection checks, release verification and Skill management. Use IronForge 0.7.0 for the full feature set.
 
 ## What is IronForge, and where does `ifg` fit?
 
@@ -60,7 +60,7 @@ Manual installation:
 
 ```bash
 # Download the tar.gz for your architecture and the SHA256SUMS from the same Release
-archive='ifg-0.11.0-<target>.tar.gz'  # replace with the actual file name
+archive='ifg-0.12.0-<target>.tar.gz'  # replace with the actual file name
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ifg-0.11.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.12.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw 'no unique checksum entry found; not installing' }
 $expected = ($entries[0] -split '\s+')[0]
