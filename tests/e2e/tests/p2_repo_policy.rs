@@ -224,12 +224,14 @@ fn push_commit(clone: &Path, pat: &str, branch: &str, file: &str) -> Output {
         pat,
         &["commit", "-q", "-m", &format!("commit on {branch}")],
     );
-    git_http(clone, pat, &["push", "-q", "origin", branch])
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    git_http(clone, pat, &["push", "-q", "origin", &refspec])
 }
 
 fn push_tag(clone: &Path, pat: &str, tag: &str) -> Output {
     git_http_ok(clone, pat, &["tag", "-f", tag]);
-    git_http(clone, pat, &["push", "-q", "origin", tag])
+    let refspec = format!("refs/tags/{tag}:refs/tags/{tag}");
+    git_http(clone, pat, &["push", "-q", "origin", &refspec])
 }
 
 async fn add_collaborator(
