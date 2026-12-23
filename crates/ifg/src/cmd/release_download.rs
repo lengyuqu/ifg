@@ -247,7 +247,8 @@ async fn download_assets(
     } else if options.output.is_some() {
         None
     } else {
-        Some(PathBuf::from("."))
+        // Preserve the original bare filename in default download messages.
+        Some(PathBuf::new())
     };
 
     struct Planned<'a> {
@@ -415,6 +416,14 @@ fn validate_output_target(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+// Stage beside the destination so finalization stays on the same filesystem.
+// Path::parent returns an empty path for a bare filename.
+fn destination_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 async fn download_asset_to_path(
     client: &ifg_client::Client,
     repo: &RepoContext,
@@ -429,10 +438,7 @@ async fn download_asset_to_path(
     )
     .await?;
     let expected = expected_checksum(&response, asset)?;
-    let parent = target
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent = destination_parent(target);
     let temp = tempfile::Builder::new()
         .prefix(".ifg-download-")
         .suffix(".part")
@@ -752,10 +758,8 @@ async fn download_archive(
     }
 
     let temp_dir = target
-        .as_ref()
-        .and_then(|path| path.parent())
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(Path::to_path_buf)
+        .as_deref()
+        .map(|path| destination_parent(path).to_owned())
         .unwrap_or_else(std::env::temp_dir);
     let temp = tempfile::Builder::new()
         .prefix(".ifg-download-")

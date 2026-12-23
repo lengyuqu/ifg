@@ -684,7 +684,7 @@ async fn archive_download_uses_resolved_commit_header_and_rejects_missing_header
                     "attachment; filename=\"demo-0123456.zip\"",
                 ),
         )
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     ifg(&server, &home)
@@ -694,6 +694,30 @@ async fn archive_download_uses_resolved_commit_header_and_rejects_missing_header
         .success();
     assert_eq!(
         std::fs::read(work.path().join("demo-0123456.zip")).unwrap(),
+        archive
+    );
+
+    // A bare --output must stage in the destination directory even when
+    // the system temporary directory is unavailable or on another volume.
+    let missing = work.path().join("missing-temp");
+    ifg(&server, &home)
+        .current_dir(work.path())
+        .env("TMPDIR", &missing)
+        .env("TMP", &missing)
+        .env("TEMP", &missing)
+        .args([
+            "release",
+            "download",
+            "v1",
+            "--archive",
+            "zip",
+            "--output",
+            "source.zip",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read(work.path().join("source.zip")).unwrap(),
         archive
     );
 
