@@ -1,11 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-GET /repos/templates/gitignores/{key}
-GET /repos/templates/licenses/{key}
-
-# Read-only protection preflight added on the P2 repo-policy branch; remove
-# this entry once the shared server baseline snapshot is rebuilt from a merged
-# IronForge commit that includes GET /repos/{owner}/{name}/protection/check.
-GET /repos/{owner}/{name}/protection/check
-GET /repos/{owner}/{name}/git/tags/{tag}
-GET /repos/{owner}/{name}/releases/{id}/archive/{archive}
