@@ -189,8 +189,17 @@ pub fn run_jq(expression: &str, raw: bool, input: &[u8]) -> Result<(), AppError>
 /// Write text to stdout once and flush, treating BrokenPipe as a normal stop.
 /// Returns `Ok(false)` when the consumer closed the pipe.
 pub fn write_stream_text(text: &str) -> Result<bool, AppError> {
+    write_stream(|writer| writer.write_all(text.as_bytes()))
+}
+
+/// Copy a staged download in bounded memory, after all checks have passed.
+pub fn write_stream_file(mut file: &std::fs::File) -> Result<bool, AppError> {
+    write_stream(|writer| io::copy(&mut file, writer).map(|_| ()))
+}
+
+fn write_stream(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<bool, AppError> {
     match with_stdout(|writer| {
-        writer.write_all(text.as_bytes())?;
+        write(writer)?;
         writer.flush()
     }) {
         Ok(()) => Ok(true),
