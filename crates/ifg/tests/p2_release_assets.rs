@@ -817,6 +817,7 @@ async fn verify_reports_manifest_tag_source_attestation_and_failures() {
     let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(value["status"], "ok");
     assert_eq!(value["manifest"]["status"], "ok");
+    assert_eq!(value["remote_content"]["status"], "not_checked");
     assert_eq!(value["tag_source"]["status"], "verified");
     assert_eq!(value["attestation"]["status"], "unsupported");
     assert_eq!(value["publisher_trust"], "unverified");
@@ -1300,4 +1301,228 @@ async fn stdout_streams_large_downloads_only_after_validating_the_manifest() {
             assert_eq!(server.received_requests().await.unwrap().len(), 2);
         }
     }
+}
+
+#[tokio::test]
+async fn upload_preflight_checks_all_files_before_posting_and_reports_partial_failures() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    std::fs::create_dir(work.path().join("other")).unwrap();
+    for f in ["one", "two", "three", "other/one"] {
+        std::fs::write(work.path().join(f), f).unwrap();
+    }
+    for cmd in ["create", "upload"] {
+        for bad in ["missing", "other/one"] {
+            ifg(&server, &home)
+                .current_dir(work.path())
+                .args(["release", cmd, "v1", "one", bad])
+                .assert()
+                .failure();
+        }
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    mount_tag_release(&server, verify_release()).await;
+    mount_assets(&server, 7, json!([])).await;
+    let path_assets = "/api/v1/repos/alice/demo/releases/7/assets";
+    Mock::given(method("POST"))
+        .and(path(path_assets))
+        .and(wiremock::matchers::header("x-asset-filename", "one"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(asset(
+            1,
+            7,
+            "one",
+            b"one",
+            Some(sha256_hex(b"one")),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(path_assets))
+        .and(wiremock::matchers::header("x-asset-filename", "two"))
+        .respond_with(ResponseTemplate::new(409))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let out = ifg(&server, &home)
+        .current_dir(work.path())
+        .args(["release", "upload", "v1", "one", "two", "three"])
+        .assert()
+        .failure();
+    let msg = String::from_utf8_lossy(&out.get_output().stderr);
+    for word in ["one", "two", "three", "not attempted"] {
+        assert!(msg.contains(word), "{msg}");
+    }
+    assert_eq!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|req| req.method.as_str() == "POST")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn duplicate_recovery_selects_only_ids_belonging_to_the_release() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    mount_tag_release(&server, verify_release()).await;
+    mount_assets(
+        &server,
+        7,
+        json!([
+            asset(1, 7, "same", b"x", Some(sha256_hex(b"x"))),
+            asset(2, 7, "same", b"y", Some(sha256_hex(b"y"))),
+            asset(3, 8, "foreign", b"z", Some(sha256_hex(b"z")))
+        ]),
+    )
+    .await;
+    mount_asset_download(&server, 2, b"y", None).await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/repos/alice/demo/releases/assets/2"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let invoke = |args: &[&str]| {
+        let mut cmd = ifg(&server, &home);
+        cmd.current_dir(work.path()).arg("release").args(args);
+        cmd
+    };
+    invoke(&["download", "v1", "--asset-id", "2", "--output", "copy"])
+        .assert()
+        .success();
+    assert_eq!(std::fs::read(work.path().join("copy")).unwrap(), b"y");
+    invoke(&["verify-asset", "--tag", "v1", "--asset-id", "2", "copy"])
+        .assert()
+        .success();
+    invoke(&["verify-asset", "--tag", "v1", "--asset-id", "1", "copy"])
+        .assert()
+        .failure();
+    invoke(&["delete-asset", "v1", "--asset-id", "2", "--yes"])
+        .assert()
+        .success();
+    invoke(&["delete-asset", "v1", "--asset-id", "2", "same", "--yes"])
+        .assert()
+        .code(2);
+    invoke(&["download", "v1", "--asset-id", "2", "--pattern", "same"])
+        .assert()
+        .code(2);
+    for id in ["3", "42"] {
+        invoke(&["download", "v1", "--asset-id", id])
+            .assert()
+            .code(8);
+        invoke(&["delete-asset", "v1", "--asset-id", id, "--yes"])
+            .assert()
+            .code(8);
+        invoke(&["verify-asset", "--tag", "v1", "--asset-id", id, "copy"])
+            .assert()
+            .code(8);
+    }
+    assert!(!server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.url.path().contains("assets/3")));
+}
+
+#[tokio::test]
+async fn remote_verification_requires_evidence_and_never_falls_back_to_downloads() {
+    let home = TempDir::new().unwrap();
+    let sha = sha256_hex(b"y");
+    for (status, body, ok) in [
+        (
+            200,
+            json!({"content_sha256":sha,"content_size":1,"id":2,"release_id":7,"filename":"same"}),
+            true,
+        ),
+        (
+            200,
+            json!({"content_sha256":sha,"content_size":2,"id":2,"release_id":7,"filename":"same"}),
+            false,
+        ),
+        (
+            200,
+            json!({"content_sha256":sha256_hex(b"z"),"content_size":1,"id":2,"release_id":7,"filename":"same"}),
+            false,
+        ),
+        (200, asset(2, 7, "same", b"y", Some(sha.clone())), false),
+        (404, json!({"message":"missing"}), false),
+    ] {
+        let server = MockServer::start().await;
+        mount_tag_release(&server, verify_release()).await;
+        mount_assets(
+            &server,
+            7,
+            json!([asset(2, 7, "same", b"y", Some(sha.clone()))]),
+        )
+        .await;
+        mount_tag_source(&server, "0123456789abcdef0123456789abcdef01234567").await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/alice/demo/releases/assets/2"))
+            .and(query_param("verify", "true"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = ifg(&server, &home)
+            .args(["--json", "release", "verify", "v1", "--remote"])
+            .assert();
+        let out = if ok { out.success() } else { out.failure() };
+        let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(
+            v["remote_content"]["status"],
+            if ok { "verified" } else { "failed" }
+        );
+        assert_eq!(v["manifest"]["status"], "ok");
+        assert_eq!(v["publisher_trust"], "unverified");
+        assert!(!server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.url.path().ends_with("/download")));
+    }
+}
+
+#[tokio::test]
+async fn clobber_uses_conditional_put_without_delete_or_post_fallback() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    std::fs::write(work.path().join("same"), b"new").unwrap();
+    mount_tag_release(&server, verify_release()).await;
+    mount_assets(
+        &server,
+        7,
+        json!([asset(2, 7, "same", b"old", Some(sha256_hex(b"old")))]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/repos/alice/demo/releases/7/assets"))
+        .and(wiremock::matchers::header("x-expected-asset-id", "2"))
+        .respond_with(ResponseTemplate::new(405))
+        .expect(1)
+        .mount(&server)
+        .await;
+    for flags in [vec![], vec!["--clobber"]] {
+        ifg(&server, &home)
+            .current_dir(work.path())
+            .args(["release", "upload", "v1", "same"])
+            .args(flags)
+            .assert()
+            .failure();
+    }
+    assert!(!server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| matches!(r.method.as_str(), "DELETE" | "POST")));
 }

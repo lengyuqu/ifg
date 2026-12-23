@@ -625,3 +625,92 @@ async fn release_assets_latest_stable_download_verify_and_idempotent_retry() {
     assert!(denied.is_err(), "outsider listing must fail");
     let _ = outsider;
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable IronForge with conditional release asset PUT and content verification"]
+async fn release_asset_retries_replacement_and_rename_preserve_the_right_bytes() {
+    let h = harness().await;
+    let name = format!("{}-assets", run_id());
+    let repo = format!("{}/{}", h.user, name);
+    h.run_ok(&["repo", "create", &name, "--init"]);
+    let work = TempDir::new().unwrap();
+    let file = work.path().join("data.bin");
+    let path = file.to_str().unwrap();
+    write_file(&file, b"old");
+    let client = pat_client(&h.pat);
+    client
+        .raw(
+            Method::POST,
+            &format!("repos/{repo}/refs/tags"),
+            Some(&json!({"name":"v1","source":"refs/heads/main"})),
+        )
+        .await
+        .unwrap();
+    let before = h.json(&[
+        "--json",
+        "-R",
+        &repo,
+        "release",
+        "create",
+        "v1",
+        "--verify-tag",
+        path,
+    ]);
+    let old = before["assets"][0]["id"].as_i64().unwrap();
+    h.run_ok(&["-R", &repo, "release", "upload", "v1", path]);
+    let listed = h.json(&["--json", "-R", &repo, "release", "view", "v1"]);
+    assert_eq!(listed["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["assets"][0]["id"], old);
+    write_file(&file, b"new");
+    h.ifg()
+        .args(["-R", &repo, "release", "upload", "v1", path])
+        .assert()
+        .failure();
+    h.run_ok(&["-R", &repo, "release", "upload", "v1", path, "--clobber"]);
+    let renamed = format!("{name}-renamed");
+    h.run_ok(&["-R", &repo, "repo", "rename", &renamed, "--yes"]);
+    let repo = format!("{}/{}", h.user, renamed);
+    let verified = h.json(&["--json", "-R", &repo, "release", "verify", "v1", "--remote"]);
+    assert_eq!(verified["remote_content"]["status"], "verified");
+    let listed = h.json(&["--json", "-R", &repo, "release", "view", "v1"]);
+    let asset = &listed["assets"][0];
+    assert_eq!(asset["download_count"], 0);
+    assert_ne!(asset["id"], old);
+    let id = asset["id"].as_i64().unwrap().to_string();
+    let out = work.path().join("copy.bin");
+    h.run_ok(&[
+        "-R",
+        &repo,
+        "release",
+        "download",
+        "v1",
+        "--asset-id",
+        &id,
+        "-O",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(&out).unwrap(), b"new");
+    h.run_ok(&[
+        "-R",
+        &repo,
+        "release",
+        "verify-asset",
+        "--tag",
+        "v1",
+        "--asset-id",
+        &id,
+        out.to_str().unwrap(),
+    ]);
+    h.run_ok(&[
+        "-R",
+        &repo,
+        "release",
+        "delete-asset",
+        "v1",
+        "--asset-id",
+        &id,
+        "--yes",
+    ]);
+    let empty = h.json(&["--json", "-R", &repo, "release", "view", "v1"]);
+    assert!(empty["assets"].as_array().unwrap().is_empty());
+}
