@@ -1,0 +1,44 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-ruleset 1  "ifg-ruleset 0.11.0"
+.SH NAME
+ifg\-ruleset \- Inspect, preflight and manage IronForge branch and tag protection rules
+.SH SYNOPSIS
+\fBifg ruleset\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Inspect, preflight and manage IronForge branch and tag protection rules
+.PP
+IronForge does not implement GitHub\-style rulesets. It stores branch protection rules and tag protection rules separately, and IDs are only unique within a kind (`branch` or `tag`), so `view`/`edit`/`delete` take `\-\-kind`. JSON output marks every rule with `kind`, `model` and `github_ruleset_equivalent: false`; it is not the `gh ruleset` model.
+.PP
+`list`/`view` need repository read access (rules are visible to read\-only members and, on public repositories, anonymous readers); `create`/`edit`/`delete` need repository admin. `check` is a read\-only preflight that reuses the server\*(Aqs actual push and direct\-commit decision functions and also evaluates repository permission, archived state and the calling token\*(Aqs scope and branch limit. It returns `decision: denied`, `unknown` or `allowed`; an unknown condition is never reported as allowed. It does not evaluate PR merge readiness — PR\-specific gates belong to `ifg pr readiness <number>`.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-ruleset\-list(1)
+List branch and tag protection rules (not GitHub rulesets)
+.TP
+ifg\-ruleset\-view(1)
+Show one branch or tag protection rule by ID and kind
+.TP
+ifg\-ruleset\-check(1)
+Preflight whether a branch or tag write is allowed by IronForge
+.TP
+ifg\-ruleset\-create(1)
+Create a branch or tag protection rule (repository admin)
+.TP
+ifg\-ruleset\-edit(1)
+Edit a protection rule (asks for confirmation unless \-\-yes)
+.TP
+ifg\-ruleset\-delete(1)
+Delete a protection rule (asks for confirmation unless \-\-yes)
+.TP
+ifg\-ruleset\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.11.0

@@ -156,6 +156,10 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             set_archived(&ctx, cli, &repo, false, *yes).await
         }
         RepoCommand::Template { command } => template(&ctx, cli, command).await,
+        RepoCommand::DeployKey { command } => {
+            let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+            super::deploy_key::run(&ctx, cli, &repo, command).await
+        }
     }
 }
 

@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-policy) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-policy]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -32,11 +32,16 @@ if [[ "$scenario" == --workflows || "$scenario" == --ci-triage ]]; then
     set -- "$image" ironforge serve --repo-root /data/repos --db-url 'sqlite:///data/ironforge.db?mode=rwc' \
         --http-addr 0.0.0.0:8080 --ssh-addr 0.0.0.0:2222 --allow-host-execution
 fi
-container=$(docker run -d -p 127.0.0.1::8080 --env-file "$tmp/env" \
+container=$(docker run -d -p 127.0.0.1::8080 -p 127.0.0.1::2222 --env-file "$tmp/env" \
     --tmpfs /data:rw,exec,mode=1777 "$@")
 port=$(docker port "$container" 8080/tcp | sed -n 's/^127\.0\.0\.1://p')
 if [[ ! "$port" =~ ^[0-9]+$ ]]; then
     echo 'Failed to resolve the container HTTP port' >&2
+    exit 1
+fi
+ssh_port=$(docker port "$container" 2222/tcp | sed -n 's/^127\.0\.0\.1://p')
+if [[ ! "$ssh_port" =~ ^[0-9]+$ ]]; then
+    echo 'Failed to resolve the container SSH port' >&2
     exit 1
 fi
 url="http://127.0.0.1:$port"
@@ -55,4 +60,4 @@ if [[ -z "${health:-}" ]]; then
 fi
 echo "IronForge health: $health"
 # Never reuse a PAT intended for an existing installation.
-env -u IFG_E2E_PAT IFG_E2E_URL="$url" bash scripts/e2e.sh "$scenario"
+env -u IFG_E2E_PAT IFG_E2E_URL="$url" IFG_E2E_SSH_PORT="$ssh_port" bash scripts/e2e.sh "$scenario"

@@ -360,6 +360,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Commit { command } => cmd::commit::run(command, &cli).await,
         Command::Branch { command } => cmd::branch::run(command, &cli).await,
         Command::Tag { command } => cmd::branch::run_tag(command, &cli).await,
+        Command::Ruleset { command } => cmd::ruleset::run(command, &cli).await,
         Command::Webhook { command } => cmd::webhook::run(command, &cli).await,
         Command::Ci { command } => cmd::ci::run(command, &cli).await,
         Command::Secret { command } => cmd::secret::run(command, &cli).await,

@@ -284,6 +284,27 @@ pub enum Command {
         #[command(subcommand)]
         command: TagCommand,
     },
+    /// Inspect, preflight and manage IronForge branch and tag protection rules
+    ///
+    /// IronForge does not implement GitHub-style rulesets. It stores branch
+    /// protection rules and tag protection rules separately, and IDs are only
+    /// unique within a kind (`branch` or `tag`), so `view`/`edit`/`delete` take
+    /// `--kind`. JSON output marks every rule with `kind`, `model` and
+    /// `github_ruleset_equivalent: false`; it is not the `gh ruleset` model.
+    ///
+    /// `list`/`view` need repository read access (rules are visible to
+    /// read-only members and, on public repositories, anonymous readers);
+    /// `create`/`edit`/`delete` need repository admin. `check` is a read-only
+    /// preflight that reuses the server's actual push and direct-commit
+    /// decision functions and also evaluates repository permission, archived
+    /// state and the calling token's scope and branch limit. It returns
+    /// `decision: denied`, `unknown` or `allowed`; an unknown condition is
+    /// never reported as allowed. It does not evaluate PR merge readiness —
+    /// PR-specific gates belong to `ifg pr readiness <number>`.
+    Ruleset {
+        #[command(subcommand)]
+        command: RulesetCommand,
+    },
     /// Manage repository webhooks
     Webhook {
         #[command(subcommand)]
@@ -1959,6 +1980,51 @@ pub enum RepoCommand {
         #[command(subcommand)]
         command: RepoTemplateCommand,
     },
+    /// Manage repository deploy keys (repository admin; not account SSH keys)
+    ///
+    /// Deploy keys are SSH keys scoped to one repository and are managed by
+    /// repository administrators. They are separate from the account SSH keys
+    /// under `ifg ssh-key`: the server rejects a key that is already registered
+    /// as either kind. New keys are read-only unless `--allow-write` is given.
+    /// Key input must be exactly one OpenSSH public key; private key material,
+    /// empty input and multiple/mixed keys are refused without echoing the
+    /// material.
+    DeployKey {
+        #[command(subcommand)]
+        command: RepoDeployKeyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoDeployKeyCommand {
+    /// List the repository's deploy keys with fingerprint, permission and last use
+    List,
+    /// Show one deploy key by its ID in this repository
+    View {
+        /// Deploy key ID in the current repository
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Add a repository deploy key (read-only unless --allow-write)
+    Add {
+        /// OpenSSH public key file, or - for standard input
+        #[arg(value_name = "FILE|-")]
+        file: String,
+        /// Key title (1-100 characters)
+        #[arg(long)]
+        title: String,
+        /// Allow the key to push (default: read-only)
+        #[arg(long)]
+        allow_write: bool,
+    },
+    /// Delete a deploy key from this repository (asks for confirmation unless --yes)
+    Delete {
+        /// Deploy key ID in the current repository
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2081,6 +2147,162 @@ pub enum RepoImportCommand {
         #[command(flatten)]
         wait: ImportWaitOptions,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RulesetCommand {
+    /// List branch and tag protection rules (not GitHub rulesets)
+    ///
+    /// By default both kinds are listed (branch rules first, then tag rules).
+    /// Use --kind to list only one kind.
+    List {
+        /// List only one kind of protection rule
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: Option<String>,
+    },
+    /// Show one branch or tag protection rule by ID and kind
+    ///
+    /// The kind is required because branch rule IDs and tag rule IDs are
+    /// separate sequences and can collide.
+    View {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+    },
+    /// Preflight whether a branch or tag write is allowed by IronForge
+    ///
+    /// Runs the server's read-only protection preflight, which reuses the same
+    /// decision code as Git receive-pack and direct server-side commits and
+    /// also checks repository permission, archived state and the calling
+    /// token's scope/branch limit. The result is `allowed`, `denied` or
+    /// `unknown`; unknown conditions are never treated as allowed. The command
+    /// exits 0 when the check itself completes; read `decision` in JSON or the
+    /// printed output. PR merge gates are not evaluated here: use
+    /// `ifg pr readiness <number>` for a pull request.
+    Check {
+        /// Branch or tag name without refs/heads/ or refs/tags/
+        ref_name: String,
+        /// Target kind (default: branch)
+        #[arg(long, value_parser = ["branch", "tag"], default_value = "branch")]
+        kind: String,
+        /// Write operation to preflight (direct-commit applies to branches only)
+        #[arg(long, value_parser = ["push", "direct-commit"], default_value = "push")]
+        action: String,
+    },
+    /// Create a branch or tag protection rule (repository admin)
+    ///
+    /// Branch rules protect `branch_name` (exact or `*` wildcard) and control
+    /// direct pushes, direct server-side commits and PR merge gates. Tag rules
+    /// protect `pattern` (exact or `*` wildcard) and only allow tag creation or
+    /// update by allowlisted user IDs. The server has no ruleset inheritance,
+    /// bypass actors or GitHub rule vocabulary; see `ifg ruleset --help`.
+    Create {
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        /// Branch name/pattern (no refs/heads/ prefix) or tag pattern (no refs/tags/ prefix)
+        #[arg(long)]
+        pattern: String,
+        #[command(flatten)]
+        fields: RulesetRuleFields,
+    },
+    /// Edit a protection rule (asks for confirmation unless --yes)
+    ///
+    /// Only the fields you pass are sent, so unspecified fields are preserved
+    /// (tag edits replace the whole allowed_user_ids list, which is the only
+    /// field the server's tag PATCH accepts; tag patterns and branch names
+    /// cannot be renamed). The server has no version or ETag precondition for
+    /// protection PATCH requests: ifg cannot detect a concurrent edit and the
+    /// last write wins. Re-read with `ifg ruleset view` after editing.
+    Edit {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        #[command(flatten)]
+        fields: RulesetRuleFields,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete a protection rule (asks for confirmation unless --yes)
+    Delete {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+/// Fields shared by `ruleset create` and `ruleset edit`.
+///
+/// Boolean pairs let edit turn a setting on or off explicitly; unspecified
+/// booleans are omitted from the PATCH body. The clear/list options replace a
+/// list as a whole. On `create`, the `--no-*` and `--clear-*` options simply
+/// express the default false/empty values and are otherwise unnecessary.
+#[derive(Debug, clap::Args)]
+pub struct RulesetRuleFields {
+    /// Branch rule: require a pull request for changes (push restrictions)
+    #[arg(long, conflicts_with = "no_require_pr")]
+    pub require_pr: bool,
+    /// Branch rule: turn off require_pr (edit)
+    #[arg(long, conflicts_with = "require_pr")]
+    pub no_require_pr: bool,
+    /// Branch rule: require status checks before merge
+    #[arg(long, conflicts_with = "no_require_status_check")]
+    pub require_status_check: bool,
+    /// Branch rule: turn off require_status_check (edit)
+    #[arg(long, conflicts_with = "require_status_check")]
+    pub no_require_status_check: bool,
+    /// Branch rule: require approvals before merge
+    #[arg(long, conflicts_with = "no_require_approval")]
+    pub require_approval: bool,
+    /// Branch rule: turn off require_approval (edit)
+    #[arg(long, conflicts_with = "require_approval")]
+    pub no_require_approval: bool,
+    /// Branch rule: allow force pushes / direct updates not blocked by require_pr
+    #[arg(long, conflicts_with = "no_allow_force_push")]
+    pub allow_force_push: bool,
+    /// Branch rule: disallow direct pushes (the server's default)
+    #[arg(long, conflicts_with = "allow_force_push")]
+    pub no_allow_force_push: bool,
+    /// Branch rule: require cryptographically signed commits (never waived by allowlist)
+    #[arg(long, conflicts_with = "no_require_signed_commits")]
+    pub require_signed_commits: bool,
+    /// Branch rule: turn off require_signed_commits (edit)
+    #[arg(long, conflicts_with = "require_signed_commits")]
+    pub no_require_signed_commits: bool,
+    /// Branch rule: required status check name (repeatable; replaces the list)
+    #[arg(long = "required-status-check", value_name = "NAME", action = ArgAction::Append)]
+    pub required_status_checks: Vec<String>,
+    /// Branch rule: clear required_status_checks (edit; sends an empty list)
+    #[arg(long, conflicts_with = "required_status_checks")]
+    pub clear_required_status_checks: bool,
+    /// Branch rule: number of required approvals (0 or more)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(0..))]
+    pub required_approvals: Option<i64>,
+    /// Branch rule: user ID allowed to bypass push restrictions (repeatable; replaces the list)
+    #[arg(long = "allowed-push-user", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..), action = ArgAction::Append)]
+    pub allowed_push_users: Vec<i64>,
+    /// Branch rule: clear allowed_push_user_ids (edit; sends an empty list)
+    #[arg(long, conflicts_with = "allowed_push_users")]
+    pub clear_allowed_push_users: bool,
+    /// Tag rule: user ID allowed to create/update matching tags (repeatable; replaces the list)
+    #[arg(long = "allowed-user", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..), action = ArgAction::Append)]
+    pub allowed_users: Vec<i64>,
+    /// Tag rule: clear allowed_user_ids (edit; sends an empty list)
+    #[arg(long, conflicts_with = "allowed_users")]
+    pub clear_allowed_users: bool,
 }
 
 #[derive(Debug, clap::Args)]

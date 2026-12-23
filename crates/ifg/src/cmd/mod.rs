@@ -17,6 +17,7 @@ pub mod ci;
 pub mod collab;
 pub mod commit;
 pub mod dashboard;
+pub mod deploy_key;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -37,6 +38,7 @@ pub mod pr;
 pub mod preferences;
 pub mod release;
 pub mod repo;
+pub mod ruleset;
 pub mod schema;
 pub mod search;
 pub mod secret;
@@ -128,6 +130,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo sync",
     "repo template",
     "repo import",
+    "repo deploy-key",
+    "ruleset",
     "issue list",
     "issue status",
     "issue relation",
