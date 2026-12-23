@@ -1096,3 +1096,47 @@ async fn verify_supports_old_server_and_rejects_explicit_missing_tag() {
     assert!(Path::new(".").exists());
     let _ = out;
 }
+
+#[tokio::test]
+async fn archive_rejects_a_different_commit_before_touching_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    mount_tag_release(
+        &server,
+        release(7, "v1", "2026-12-01T00:00:00Z", false, false),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/api/v1/repos/alice/demo/releases/7/archive/source.zip",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-commit-sha", "a".repeat(40))
+                .set_body_bytes(b"wrong source".to_vec()),
+        )
+        .mount(&server)
+        .await;
+    let dest = work.path().join("source.zip");
+    std::fs::write(&dest, b"keep me").unwrap();
+    for output in ["source.zip", "-"] {
+        let out = ifg(&server, &home)
+            .current_dir(work.path())
+            .args([
+                "release",
+                "download",
+                "v1",
+                "--archive",
+                "zip",
+                "--output",
+                output,
+                "--clobber",
+            ])
+            .assert()
+            .failure()
+            .stdout("");
+        assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("commit mismatch"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"keep me");
+    }
+}

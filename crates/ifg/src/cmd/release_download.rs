@@ -30,6 +30,7 @@ pub(super) struct DownloadOptions {
 struct ReleaseInfo {
     id: i64,
     tag_name: String,
+    target_commitish: String,
 }
 
 struct AssetInfo {
@@ -115,12 +116,18 @@ async fn resolve_release(
             return Ok(ReleaseInfo {
                 id: release.id,
                 tag_name: release.tag_name,
+                target_commitish: release.target_commitish,
             });
         }
         None => super::release::resolve_stable_release_raw(ctx, repo).await?,
     };
     Ok(ReleaseInfo {
         id: release_id(&value)?,
+        target_commitish: value
+            .get("target_commitish")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         tag_name: value
             .get("tag_name")
             .and_then(Value::as_str)
@@ -667,10 +674,21 @@ async fn download_archive(
             ))
         })?
         .to_string();
-    if !commit_sha.bytes().all(|b| b.is_ascii_hexdigit()) || !matches!(commit_sha.len(), 40 | 64) {
+    if !super::release_verify::is_commit_sha(&commit_sha) {
         return Err(AppError::Other(format!(
             "release archive returned an invalid x-commit-sha value for {}",
             release.tag_name
+        )));
+    }
+
+    // Compare immutable targets before opening a file or streaming to stdout.
+    // Older releases may still store a branch name instead of a commit.
+    if super::release_verify::is_commit_sha(&release.target_commitish)
+        && !release.target_commitish.eq_ignore_ascii_case(&commit_sha)
+    {
+        return Err(AppError::Other(format!(
+            "release archive commit mismatch for {}: expected {}, got {commit_sha}",
+            release.tag_name, release.target_commitish
         )));
     }
 
