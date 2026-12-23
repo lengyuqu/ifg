@@ -113,6 +113,11 @@ ifg repo collaborators list -R yourname/demo            # 直接协作者及用�
 ifg repo collaborators add alice --permission read -R yourname/demo
 ifg repo collaborators set alice --permission write -R yourname/demo
 ifg repo collaborators remove alice -R yourname/demo   # 交互确认；脚本可加 --yes
+ifg repo deploy-key list -R yourname/demo               # 仓库部署密钥（管理员）
+ifg repo deploy-key add ~/.ssh/deploy.pub --title ci -R yourname/demo   # 默认只读，--allow-write 才允许推送
+ifg ruleset list -R yourname/demo                       # 分支/标签保护规则（不是 GitHub ruleset）
+ifg ruleset check main -R yourname/demo                 # 只读推送预检：allowed / denied / unknown
+ifg ruleset view 1 --kind branch -R yourname/demo       # ID 按类型区分；标签规则用 --kind tag
 ifg issue list -R yourname/demo
 ifg pr checkout 12 --worktree ../wt-12 --branch review-12  # 在独立工作树检出同仓或 fork PR；分支已删时走 refs/pull
 ifg pr checkout https://forge.example.com/alice/demo/pull/12 --detach
@@ -389,6 +394,8 @@ ifg pr merge --squash --delete-branch
 
 **脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
 
+**部署密钥与保护规则。** `repo deploy-key list|view|add|delete` 管理仓库级 SSH 部署公钥（仅仓库管理员；与账户 `ssh-key` 不同）。`add` 从 `FILE` 或 `-`（标准输入）读取恰好一个 OpenSSH 公钥，默认只读，只有显式 `--allow-write` 才允许推送；私钥、空输入、多条或混合公钥会被拒绝且错误不回显材料，重复公钥（包括已注册为账户 SSH Key 的公钥）由服务端返回 409。`delete` 按当前仓库内 ID 定位，需交互确认或 `--yes`。`ruleset list|view|check|create|edit|delete` 管理 IronForge 分支与标签保护规则，它不是 GitHub ruleset 模型：ID 仅在类型内唯一（`view`/`edit`/`delete` 必须带 `--kind branch|tag`），JSON 用 `kind`、`model` 和 `github_ruleset_equivalent: false` 明确区分。`ruleset check NAME [--kind branch|tag] [--action push|direct-commit]` 调用服务端只读预检，复用真实的推送/直接提交决策函数，并检查仓库写权限、归档状态与当前令牌的 scope/分支限制；输出 `allowed`、`denied` 或 `unknown`（未知绝不视为允许），并列出匹配规则、实际生效要求、适用对象、被拒原因和未知项。它不评估 PR 合并门槛，PR 请使用 `pr readiness`；分支检查的 `merge` 段只列出首个匹配规则的要求且保持 `unknown`。`create`/`edit`/`delete` 需要仓库管理员；`edit` 只发送显式指定的字段，未指定字段由服务端保留（标签规则编辑替换 `allowed_user_ids`，这是服务端标签 PATCH 唯一接受的字段；标签模式与分支名不可改名），`edit`/`delete` 需交互确认或 `--yes`；服务端没有版本前置条件，并发编辑为后写覆盖（JSON 中标记为 `concurrency`）。
+
 **仓库生命周期与模板。** `repo create --template OWNER/NAME` 复制服务端标记为模板的仓库（私有模板要求可读权限）；未用 `--default-branch` 覆盖时沿用模板的默认分支。`--readme KEY`、`--license KEY` 与可重复或逗号分隔的 `--gitignore KEY` 会自动启用 `--init` 并生成对应文件。在 `repo create` 上，含 `{{` 的 `--template` 值仍表示全局输出模板；也可使用 `--template-repo`。`repo template list` 列出可用模板，`repo template options [--kind gitignores|licenses|readmes|labels]` 列出键名，`repo template set --enable|--disable` 更新仅管理员可改的模板标记。`repo rename NEW` 读取 `settings_version`（或用 `--expected-version`）并在成功后打印旧克隆的 `git remote set-url origin` 提示；重名、版本过期或目标路径被占用返回 409 且不修改任何内容。`repo archive` / `repo unarchive` 仅管理员可执行，并需确认（非交互时加 `--yes`）。归档仓库仍可读（克隆/拉取、REST 读取、归档下载），但 Git HTTP/SSH 推送、REST 写入以及镜像同步、Fork 同步等后台写入在管理员解除归档前都会被拒绝。`repo sync --fork` 明确区分源（上游）和目标（Fork），只做快进；分叉历史、分支保护冲突与已归档 Fork 都会被拒绝且不覆盖 ref，也不会退化为镜像刷新。缺少这些路由的旧服务端会给出明确的不支持提示。
 
 **仓库文件、模板与本地发布。** `repo read-dir [PATH] --ref REF` 返回路径、类型、大小与对象 SHA；`repo read-file PATH --ref REF` 默认输出解码后的原始字节（仅终端显示时清理终端控制字符；终端不直接输出二进制，需 `--output FILE`），在输出前校验声明大小、编码与截断标记；`--output` 目标已存在且未传 `--clobber` 时在发请求前失败，写失败不会破坏原文件或留下临时文件。`--ref` 支持带斜杠分支、标签、`refs/heads/...`/`refs/tags/...` 或完整提交 SHA；同名分支与标签并存且指向不同提交时未限定会明确报歧义。`repo gitignore|license list|view` 列出键名并查看模板内容。`repo list` 的 `--visibility public|private`、`--archived[=BOOL]`、`--fork[=BOOL]` 由服务端在分页前过滤并在 `applied_filters` 中确认，忽略未知参数的旧服务端会明确失败。`repo create --source PATH --push --remote NAME --clone` 发布已有本地检出：创建远端前先检查本地/远端冲突（空仓库或无提交、detached HEAD、已有同名 remote、已有目标目录、与 init/模板选项冲突）；只推送当前检出的单个分支，不暂存、不提交、不强推、不推送其他 refs；新 remote URL 不含令牌，未指定 `--remote` 时工作树、索引和原有 remote 均保持不变。创建后任一步骤失败都会保留已创建仓库，并输出已完成步骤、远端地址与不含凭据的恢复命令。`browse` 按 IronForge 实际网页路由与编码定位文件、目录（`--dir`）、提交（`--commit`）、ref（`--ref`）与行号范围（`--lines START[-END]`），`--no-browser` 仅打印 URL。
@@ -458,7 +465,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`、`board delete`、`board column delete`、`board card delete`、`project delete`、`project column delete`、`project card delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
+- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`repo deploy-key delete`、`ruleset edit`、`ruleset delete`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`、`board delete`、`board column delete`、`board card delete`、`project delete`、`project column delete`、`project card delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。

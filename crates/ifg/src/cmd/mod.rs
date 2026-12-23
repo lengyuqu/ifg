@@ -17,6 +17,7 @@ pub mod ci;
 pub mod collab;
 pub mod commit;
 pub mod dashboard;
+pub mod deploy_key;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -39,6 +40,7 @@ pub mod release;
 pub mod repo;
 pub mod repo_content;
 pub mod repo_publish;
+pub mod ruleset;
 pub mod schema;
 pub mod search;
 pub mod secret;
@@ -134,6 +136,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo gitignore",
     "repo license",
     "repo import",
+    "repo deploy-key",
+    "ruleset",
     "issue list",
     "issue status",
     "issue relation",

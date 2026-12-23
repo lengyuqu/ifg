@@ -14,9 +14,9 @@ cd "$(dirname "$0")/.."
 # Fork-mirror recovery needs a newer server than the canonical baseline.
 # Select it explicitly so a baseline pass never claims this extra coverage.
 case "${1:-}" in
-    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files) unset IFG_E2E_FORK_MIRROR ;;
+    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--repo-policy) unset IFG_E2E_FORK_MIRROR ;;
     --fork-mirror) export IFG_E2E_FORK_MIRROR=1 ;;
-    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--repo-policy]' >&2; exit 2 ;;
 esac
 
 # The self-hosted checkout can be inside a user's home directory. Cargo
@@ -61,6 +61,9 @@ if [[ "${1:-}" == --issue-collab ]]; then
 fi
 if [[ "${1:-}" == --repo-files ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p2_repo_files --locked -- --ignored --nocapture
+fi
+if [[ "${1:-}" == --repo-policy ]]; then
+    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p2_repo_policy --locked -- --ignored --nocapture
 fi
 if [[ "${IFG_E2E_FORK_MIRROR:-}" == 1 ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test e2e --locked fork_pull_request_checkout_and_update -- --ignored --nocapture
