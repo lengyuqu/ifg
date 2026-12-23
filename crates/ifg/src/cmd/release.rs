@@ -115,13 +115,21 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         ReleaseCommand::Delete { tag, yes } => delete(&ctx, &repo, tag, *yes).await,
-        ReleaseCommand::DeleteAsset { tag, filename, yes } => {
-            delete_asset(&ctx, cli, &repo, tag, filename, *yes).await
-        }
-        ReleaseCommand::Upload { tag, files } => upload(&ctx, &repo, tag, files).await,
+        ReleaseCommand::DeleteAsset {
+            tag,
+            filename,
+            asset_id,
+            yes,
+        } => delete_asset(&ctx, cli, &repo, tag, filename.as_deref(), *asset_id, *yes).await,
+        ReleaseCommand::Upload {
+            tag,
+            files,
+            clobber,
+        } => upload(&ctx, &repo, tag, files, *clobber).await,
         ReleaseCommand::Download {
             tag,
             pattern,
+            asset_id,
             dir,
             output,
             skip_existing,
@@ -131,6 +139,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
         } => {
             let options = super::release_download::DownloadOptions {
                 patterns: pattern.clone(),
+                asset_id: *asset_id,
                 dir: dir.clone(),
                 output: output.clone(),
                 skip_existing: *skip_existing,
@@ -140,11 +149,23 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             };
             super::release_download::run(&ctx, &repo, tag.as_deref(), &options).await
         }
-        ReleaseCommand::Verify { tag } => {
-            super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref()).await
+        ReleaseCommand::Verify { tag, remote } => {
+            super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref(), *remote).await
         }
-        ReleaseCommand::VerifyAsset { tag, args } => {
-            super::release_verify::run_verify_asset(&ctx, cli, &repo, tag.as_deref(), args).await
+        ReleaseCommand::VerifyAsset {
+            tag,
+            args,
+            asset_id,
+        } => {
+            super::release_verify::run_verify_asset(
+                &ctx,
+                cli,
+                &repo,
+                tag.as_deref(),
+                args,
+                *asset_id,
+            )
+            .await
         }
     }
 }
@@ -318,6 +339,7 @@ async fn view(
                     .iter()
                     .map(|asset| {
                         vec![
+                            asset.id.to_string(),
                             asset.filename.clone(),
                             asset.size.to_string(),
                             asset.content_type.clone(),
@@ -332,7 +354,7 @@ async fn view(
                         ]
                     })
                     .collect();
-                output::print_table(&["ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
+                output::print_table(&["ID", "ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
             }
             Ok(())
         }
@@ -373,6 +395,7 @@ async fn view(
                     .iter()
                     .map(|asset| {
                         vec![
+                            asset["id"].to_string(),
                             value_str(asset, "filename"),
                             asset
                                 .get("size")
@@ -388,7 +411,7 @@ async fn view(
                         ]
                     })
                     .collect();
-                output::print_table(&["ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
+                output::print_table(&["ID", "ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
             }
             Ok(())
         }
@@ -588,11 +611,7 @@ async fn create(
     };
     // Open every attachment before publishing the release. Upload directly
     // from these handles so a later path lookup cannot invalidate the check.
-    let mut attachments = Vec::with_capacity(files.len());
-    for file in files {
-        let path = Path::new(file);
-        attachments.push((path, open_attachment(path).await?));
-    }
+    let attachments = prepare_uploads(files).await?;
     if cli.structured() {
         let mut value = releases.create_raw(&options).await?;
         if !attachments.is_empty() {
@@ -605,16 +624,7 @@ async fn create(
                 "Created release {} ({id}); uploading assets",
                 output::sanitize(tag)
             );
-            let mut assets = Vec::with_capacity(attachments.len());
-            for (path, file) in attachments {
-                let content_type = guess_content_type(path);
-                assets.push(
-                    releases
-                        .upload_open_file_raw(id, path, &content_type, file)
-                        .await?,
-                );
-            }
-            value["assets"] = Value::Array(assets);
+            value["assets"] = Value::Array(send_uploads(&releases, id, attachments, false).await?);
         }
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
@@ -625,9 +635,7 @@ async fn create(
     let release = releases.create(&options).await?;
     output::line!("Created release {} ({})", release.tag_name, release.id);
 
-    for (path, file) in attachments {
-        upload_file(&releases, release.id, path, file).await?;
-    }
+    send_uploads(&releases, release.id, attachments, true).await?;
     Ok(())
 }
 
@@ -673,48 +681,184 @@ async fn request_generated_notes(
         })
 }
 
+struct Upload<'a> {
+    path: &'a Path,
+    name: &'a str,
+    file: tokio::fs::File,
+    expected: Option<i64>,
+}
+
+async fn prepare_uploads(files: &[String]) -> Result<Vec<Upload<'_>>, AppError> {
+    let mut names = std::collections::HashSet::new();
+    let mut uploads = Vec::with_capacity(files.len());
+    for raw in files {
+        let path = Path::new(raw);
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| AppError::Usage("missing asset filename".into()))?;
+        if name.len() > 255 || local_filename(name).is_err() {
+            return Err(AppError::Usage(format!("invalid asset filename {name:?}")));
+        }
+        if !names.insert(name) {
+            return Err(AppError::Usage(format!(
+                "duplicate asset filename {name:?} in upload batch"
+            )));
+        }
+        let file = open_attachment(path).await?;
+        let meta = file.metadata().await.map_err(|e| read_error(raw, &e))?;
+        if !meta.is_file() || meta.len() > 512 * 1024 * 1024 {
+            return Err(AppError::Usage(format!(
+                "{name:?} must be a regular file of at most 512 MiB"
+            )));
+        }
+        uploads.push(Upload {
+            path,
+            name,
+            file,
+            expected: None,
+        });
+    }
+    Ok(uploads)
+}
+
 async fn upload(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     tag: &str,
     files: &[String],
+    clobber: bool,
 ) -> Result<(), AppError> {
     if files.is_empty() {
         return Err(AppError::Usage(
             "no files given; usage: ifg release upload <tag> <files…>".into(),
         ));
     }
+    let mut uploads = prepare_uploads(files).await?;
     let releases = ctx.client.releases(&repo.owner, &repo.name);
     let release = releases
         .find_by_tag(tag)
         .await?
         .ok_or_else(|| not_found(tag))?;
-    for file in files {
-        let path = Path::new(file);
-        upload_file(&releases, release.id, path, open_attachment(path).await?).await?;
+    let assets = releases.assets(release.id).await?;
+    let mut skipped = std::collections::HashSet::new();
+    for item in &mut uploads {
+        let mut entries = assets.iter().filter(|a| a.filename == item.name);
+        let existing = entries.next();
+        if entries.next().is_some() {
+            return Err(AppError::Other(format!(
+                "ambiguous asset {:?}; use release view and delete-asset --asset-id to resolve duplicates",
+                item.name
+            )));
+        }
+        if let Some(asset) = existing {
+            if asset.release_id != release.id || asset.id <= 0 {
+                return Err(AppError::Other(
+                    "asset does not belong to the selected release".into(),
+                ));
+            }
+            if !clobber {
+                // Even older servers accept duplicate POSTs. Never send a
+                // second one when the manifest already contains this name.
+                use sha2::{Digest, Sha256};
+                use tokio::io::AsyncReadExt;
+                let mut hasher = Sha256::new();
+                let mut buffer = vec![0; 65536];
+                loop {
+                    let n = item
+                        .file
+                        .read(&mut buffer)
+                        .await
+                        .map_err(|e| read_error(item.name, &e))?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buffer[..n]);
+                }
+                let sha = format!("{:x}", hasher.finalize());
+                if !asset
+                    .sha256
+                    .as_deref()
+                    .is_some_and(|d| d.eq_ignore_ascii_case(&sha))
+                {
+                    return Err(AppError::Other(format!(
+                        "asset {:?} already exists with different or unknown content; pass --clobber to replace",
+                        item.name
+                    )));
+                }
+                let remote = releases.verify_remote_raw(asset.id).await?;
+                if remote["content_sha256"] != sha
+                    || remote["filename"] != item.name
+                    || remote["id"] != asset.id
+                    || remote["release_id"] != release.id
+                    || remote["content_size"] != asset.size
+                {
+                    return Err(AppError::Other(format!(
+                        "cannot confirm existing asset {:?} on this server; no duplicate uploaded",
+                        item.name
+                    )));
+                }
+                skipped.insert(item.name);
+            }
+        }
+        if clobber {
+            item.expected = Some(existing.map_or(0, |a| a.id));
+        }
     }
+    uploads.retain(|item| {
+        if skipped.contains(item.name) {
+            output::line!("Unchanged {} (verified)", item.name);
+            false
+        } else {
+            true
+        }
+    });
+    send_uploads(&releases, release.id, uploads, true).await?;
     Ok(())
 }
 
-async fn upload_file(
+async fn send_uploads(
     releases: &ifg_client::Releases<'_>,
-    release_id: i64,
-    path: &Path,
-    file: tokio::fs::File,
-) -> Result<(), AppError> {
-    let content_type = guess_content_type(path);
-    let value = releases
-        .upload_open_file_raw(release_id, path, &content_type, file)
-        .await?;
-    let asset: ifg_client::Asset = serde_json::from_value(value)
-        .map_err(|e| AppError::Other(format!("could not decode uploaded asset: {e}")))?;
-    output::line!(
-        "Uploaded {} ({} bytes, {})",
-        asset.filename,
-        asset.size,
-        content_type
-    );
-    Ok(())
+    id: i64,
+    uploads: Vec<Upload<'_>>,
+    progress: bool,
+) -> Result<Vec<Value>, AppError> {
+    let mut results = Vec::with_capacity(uploads.len());
+    let mut completed = Vec::new();
+    let mut iter = uploads.into_iter();
+    while let Some(item) = iter.next() {
+        let content_type = guess_content_type(item.path);
+        let value = match releases
+            .store_open_file_raw(id, item.path, &content_type, item.file, item.expected)
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                let pending = iter.map(|u| u.name).collect::<Vec<_>>();
+                eprintln!(
+                    "Release {id}: completed {completed:?}; failed or unconfirmed {:?}; not attempted {pending:?}. Check release view before retrying unfinished files.",
+                    item.name
+                );
+                if item.expected.is_some() {
+                    eprintln!("--clobber requires server-side atomic replacement. No delete or POST fallback was attempted.");
+                }
+                return Err(error.into());
+            }
+        };
+        if progress {
+            let asset: ifg_client::Asset = serde_json::from_value(value.clone())
+                .map_err(|e| AppError::Other(format!("could not decode uploaded asset: {e}")))?;
+            output::line!(
+                "Uploaded {} ({} bytes, {})",
+                output::sanitize(&asset.filename),
+                asset.size,
+                content_type
+            );
+        }
+        completed.push(item.name);
+        results.push(value);
+    }
+    Ok(results)
 }
 
 async fn open_attachment(path: &Path) -> Result<tokio::fs::File, AppError> {
@@ -945,10 +1089,12 @@ async fn delete_asset(
     cli: &Cli,
     repo: &RepoContext,
     tag: &str,
-    filename: &str,
+    filename: Option<&str>,
+    asset_id: Option<i64>,
     yes: bool,
 ) -> Result<(), AppError> {
-    if filename.trim().is_empty() {
+    let filename = filename.unwrap_or_default();
+    if asset_id.is_none() && filename.trim().is_empty() {
         return Err(AppError::Usage("asset filename cannot be empty".into()));
     }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
@@ -959,12 +1105,16 @@ async fn delete_asset(
     let assets = releases.assets(release.id).await?;
     let matching: Vec<&ifg_client::Asset> = assets
         .iter()
-        .filter(|asset| asset.filename == filename)
+        .filter(|asset| {
+            asset.release_id == release.id
+                && asset_id.map_or_else(|| asset.filename == filename, |id| asset.id == id)
+        })
         .collect();
     let asset = match matching.as_slice() {
         [] => {
             return Err(AppError::NotFound(format!(
-                "asset '{filename}' not found in release '{}' in {repo}",
+                "asset '{}' not found in release '{}' in {repo}",
+                asset_id.map_or_else(|| filename.to_owned(), |id| id.to_string()),
                 release.tag_name
             )))
         }

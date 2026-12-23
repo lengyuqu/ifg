@@ -332,6 +332,7 @@ pub(super) async fn run_verify(
     cli: &Cli,
     repo: &RepoContext,
     tag: Option<&str>,
+    remote: bool,
 ) -> Result<(), AppError> {
     let release = resolve_release_raw(ctx, repo, tag).await?;
     let id = release_id(&release)?;
@@ -350,9 +351,74 @@ pub(super) async fn run_verify(
     let mut failures = manifest.failures.clone();
     failures.extend(tag_failures);
 
+    let mut remote_rows = Vec::new();
+    let mut remote_ok = true;
+    if remote {
+        let client = ctx.client.releases(&repo.owner, &repo.name);
+        for item in assets_value.as_array().expect("validated manifest") {
+            let mut row = json!({"id":item["id"],"filename":item["filename"]});
+            let reason = if let Some(asset_id) = item["id"]
+                .as_i64()
+                .filter(|n| *n > 0 && item["release_id"] == id)
+            {
+                match client.verify_remote_raw(asset_id).await {
+                    Ok(actual) => {
+                        row["content_size"] = actual["content_size"].clone();
+                        row["content_sha256"] = actual["content_sha256"].clone();
+                        if actual["content_sha256"].is_null() || actual["content_size"].is_null() {
+                            Some(
+                                "server did not verify stored bytes; upgrade IronForge".to_string(),
+                            )
+                        } else if actual["id"] != asset_id
+                            || actual["release_id"] != id
+                            || actual["filename"] != item["filename"]
+                            || actual["content_size"].as_u64().is_none()
+                            || actual["content_size"] != item["size"]
+                            || !actual["content_sha256"].as_str().is_some_and(|sha| {
+                                is_sha256(sha)
+                                    && sha.eq_ignore_ascii_case(
+                                        item["sha256"].as_str().unwrap_or_default().trim(),
+                                    )
+                            })
+                        {
+                            Some("stored content does not match the release manifest".to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    Err(error) => Some(error.to_string()),
+                }
+            } else {
+                Some("invalid asset or release id".to_string())
+            };
+            if let Some(message) = reason {
+                remote_ok = false;
+                row["status"] = json!("failed");
+                row["message"] = json!(message);
+                failures.push(failure(
+                    "remote_content",
+                    format!("asset {}: {message}", item["id"]),
+                ));
+            } else {
+                row["status"] = json!("verified");
+            }
+            remote_rows.push(row);
+        }
+    }
+    let remote_status = if !remote {
+        "not_checked"
+    } else if !remote_ok {
+        "failed"
+    } else if remote_rows.is_empty() {
+        "no_assets"
+    } else {
+        "verified"
+    };
     let ok = failures.is_empty();
     let report = json!({
         "mode": "release",
+        "integrity_scope": if remote { "manifest_tag_and_remote_content" } else { "manifest_and_tag" },
+        "remote_content": {"status": remote_status, "assets": remote_rows},
         "tag": tag_name,
         "release_id": id,
         "release_target": release.get("target_commitish").cloned().unwrap_or(Value::Null),
@@ -406,6 +472,12 @@ fn print_verify_human(report: &Value) {
             .as_array()
             .map(Vec::len)
             .unwrap_or(0)
+    );
+    output::line!(
+        "Remote content: {}",
+        report["remote_content"]["status"]
+            .as_str()
+            .unwrap_or("not_checked")
     );
     let tag_source = &report["tag_source"];
     output::line!(
@@ -477,6 +549,7 @@ pub(super) async fn run_verify_asset(
     repo: &RepoContext,
     tag_opt: Option<&str>,
     args: &[String],
+    selected_id: Option<i64>,
 ) -> Result<(), AppError> {
     // Without --tag, a positional first argument is a tag only when it is not
     // an existing path and there is at least one file after it.
@@ -487,6 +560,11 @@ pub(super) async fn run_verify_asset(
         }
         None => (None, args.to_vec()),
     };
+    if selected_id.is_some() && files.len() != 1 {
+        return Err(AppError::Usage(
+            "--asset-id requires exactly one local file".into(),
+        ));
+    }
     if files.is_empty() {
         return Err(AppError::Usage(
             "release verify-asset needs at least one FILE".into(),
@@ -507,6 +585,18 @@ pub(super) async fn run_verify_asset(
     let items = assets_value
         .as_array()
         .ok_or_else(|| AppError::Other("release assets response is not an array".into()))?;
+    let selected = if let Some(asset_id) = selected_id {
+        Some(
+            items
+                .iter()
+                .find(|item| item["id"] == asset_id && item["release_id"] == id)
+                .ok_or_else(|| {
+                    AppError::NotFound(format!("asset {asset_id} not found in release {tag_name}"))
+                })?,
+        )
+    } else {
+        None
+    };
     let mut by_name: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for item in items {
         if let Some(name) = item.get("filename").and_then(Value::as_str) {
@@ -565,7 +655,12 @@ pub(super) async fn run_verify_asset(
             }
         };
         entry["size_actual"] = json!(metadata.len());
-        let matches = by_name.get(&filename).map(Vec::as_slice).unwrap_or(&[]);
+        let matches = if let Some(ref single) = selected {
+            entry["filename"] = single["filename"].clone();
+            std::slice::from_ref(single)
+        } else {
+            by_name.get(&filename).map(Vec::as_slice).unwrap_or(&[])
+        };
         let asset = match matches {
             [] => {
                 let message = format!("no asset named '{filename}' exists in release '{tag_name}'");

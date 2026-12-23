@@ -3838,7 +3838,13 @@ pub enum ReleaseCommand {
         files: Vec<String>,
     },
     /// Upload files as assets of a release
-    Upload { tag: String, files: Vec<String> },
+    Upload {
+        tag: String,
+        files: Vec<String>,
+        /// Atomically replace a same-name asset using its current ID (requires server support)
+        #[arg(long)]
+        clobber: bool,
+    },
     /// Edit a release's title, notes or flags
     Edit {
         tag: String,
@@ -3863,11 +3869,15 @@ pub enum ReleaseCommand {
     },
     /// Delete one asset of a release by filename (asks for confirmation unless --yes)
     ///
-    /// The filename must match exactly one asset of the release named by TAG.
+    /// Select exactly one asset of TAG by filename or --asset-id.
     /// Other assets of the same release are left untouched.
     DeleteAsset {
         tag: String,
-        filename: String,
+        #[arg(required_unless_present = "asset_id", conflicts_with = "asset_id")]
+        filename: Option<String>,
+        /// Select a specific asset of this release, even if names collide
+        #[arg(long,value_parser=clap::value_parser!(i64).range(1..))]
+        asset_id: Option<i64>,
         #[arg(short = 'y', long)]
         yes: bool,
     },
@@ -3875,6 +3885,9 @@ pub enum ReleaseCommand {
     Download {
         /// Release tag; omit to select the latest published stable release
         tag: Option<String>,
+        /// Download only this asset of the selected release
+        #[arg(long,conflicts_with_all=["pattern","archive"],value_parser=clap::value_parser!(i64).range(1..))]
+        asset_id: Option<i64>,
         /// Asset filename filter; `*` wildcards allowed; may be repeated
         #[arg(short = 'p', long, value_name = "PATTERN")]
         pattern: Vec<String>,
@@ -3899,6 +3912,9 @@ pub enum ReleaseCommand {
     },
     /// Verify a release manifest and tag source (integrity only; no publisher signature)
     Verify {
+        /// Ask the server to read and hash every asset without counting downloads
+        #[arg(long)]
+        remote: bool,
         /// Release tag; omit to select the latest published stable release
         tag: Option<String>,
     },
@@ -3908,6 +3924,9 @@ pub enum ReleaseCommand {
     /// existing path and more than one argument is given; pass --tag to make it
     /// explicit. Reports integrity only, never publisher trust.
     VerifyAsset {
+        /// Compare one local file with this release asset ID, ignoring its local basename
+        #[arg(long,value_parser=clap::value_parser!(i64).range(1..))]
+        asset_id: Option<i64>,
         /// Release tag; omit to select the latest published stable release
         #[arg(long, value_name = "TAG")]
         tag: Option<String>,

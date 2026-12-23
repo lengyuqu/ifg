@@ -18,6 +18,7 @@ use crate::error::AppError;
 use crate::output;
 
 pub(super) struct DownloadOptions {
+    pub asset_id: Option<i64>,
     pub patterns: Vec<String>,
     pub dir: Option<String>,
     pub output: Option<String>,
@@ -36,6 +37,7 @@ struct ReleaseInfo {
 struct AssetInfo {
     id: i64,
     filename: String,
+    release_id: Option<i64>,
     size: u64,
     sha256: Option<String>,
 }
@@ -161,6 +163,7 @@ fn parse_assets(value: &Value) -> Result<Vec<AssetInfo>, AppError> {
         assets.push(AssetInfo {
             id,
             filename: filename.to_string(),
+            release_id: item["release_id"].as_i64(),
             size,
             sha256,
         });
@@ -189,8 +192,24 @@ async fn download_assets(
     options: &DownloadOptions,
 ) -> Result<(), AppError> {
     let assets = fetch_assets(ctx, repo, release).await?;
+    if let Some(id) = options.asset_id {
+        if !assets
+            .iter()
+            .any(|a| a.id == id && a.release_id == Some(release.id))
+        {
+            return Err(AppError::NotFound(format!(
+                "asset {id} not found in release {}",
+                release.tag_name
+            )));
+        }
+    }
     let mut selected: Vec<&AssetInfo> = assets
         .iter()
+        .filter(|asset| {
+            options
+                .asset_id
+                .is_none_or(|id| asset.id == id && asset.release_id == Some(release.id))
+        })
         .filter(|asset| {
             options.patterns.is_empty()
                 || options

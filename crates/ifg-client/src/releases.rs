@@ -1,6 +1,5 @@
-//! Releases resource group (design doc §4.6). There is no server-side
-//! by-tag route (§7.3): [`Releases::find_by_tag`] paginates and matches
-//! `tag_name`. Uploads stream the file body; downloads expose the raw
+//! Release lookups use exact tags with a paginated fallback for older servers.
+//! Uploads stream the file body. Downloads expose the raw
 //! `reqwest::Response` so the caller can hash and write incrementally.
 
 use serde::{Deserialize, Serialize};
@@ -321,6 +320,28 @@ impl Releases<'_> {
         content_type: &str,
         file: tokio::fs::File,
     ) -> Result<Value, Error> {
+        self.store_open_file_raw(release_id, path, content_type, file, None)
+            .await
+    }
+
+    /// Read actual stored bytes on the server, without increasing download counts.
+    /// Old servers may ignore the query and return metadata only. Callers must
+    /// check for content_sha256 and content_size, never substitute manifest data.
+    pub async fn verify_remote_raw(&self, asset_id: i64) -> Result<Value, Error> {
+        let path = format!("{}?verify=true", self.asset_path(asset_id));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// POST for normal uploads. PUT compares the expected id (zero for a
+    /// missing name), so an unsupported server cannot silently append a file.
+    pub async fn store_open_file_raw(
+        &self,
+        release_id: i64,
+        path: &std::path::Path,
+        content_type: &str,
+        file: tokio::fs::File,
+        expected_id: Option<i64>,
+    ) -> Result<Value, Error> {
         use tokio_util::io::ReaderStream;
 
         // Default 8 KiB chunks make large assets do thousands of syscalls.
@@ -329,15 +350,34 @@ impl Releases<'_> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| Error::Config(format!("no usable filename in {}", path.display())))?;
-        let headers = [(
-            reqwest::header::HeaderName::from_static("x-asset-filename"),
-            reqwest::header::HeaderValue::from_str(filename)
-                .map_err(|e| Error::Config(format!("invalid filename {filename}: {e}")))?,
+        let mut headers = vec![(
+            reqwest::header::CONTENT_DISPOSITION,
+            reqwest::header::HeaderValue::from_str(&format!(
+                "attachment; filename*=UTF-8''{}",
+                crate::path_segment(filename)
+            ))
+            .map_err(|_| Error::Config("invalid release asset filename".into()))?,
         )];
+        if filename.is_ascii() {
+            headers.push((
+                reqwest::header::HeaderName::from_static("x-asset-filename"),
+                reqwest::header::HeaderValue::from_str(filename)
+                    .map_err(|_| Error::Config("invalid release asset filename".into()))?,
+            ));
+        }
+        let method = if let Some(id) = expected_id {
+            headers.push((
+                reqwest::header::HeaderName::from_static("x-expected-asset-id"),
+                id.into(),
+            ));
+            crate::Method::PUT
+        } else {
+            crate::Method::POST
+        };
         let response = self
             .client
             .raw_with_stream_body(
-                crate::Method::POST,
+                method,
                 &self.assets_path(release_id),
                 body,
                 content_type,
