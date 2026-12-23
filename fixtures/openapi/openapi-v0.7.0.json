@@ -23499,6 +23499,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "verify",
+            "in": "query",
+            "description": "Read and hash stored bytes without counting a download",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -24143,6 +24152,69 @@
           }
         }
       },
+      "put": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "Create or atomically replace an asset. Using PUT instead of a POST option\nprevents old servers from silently appending a duplicate.",
+        "operationId": "replace_asset",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "x-expected-asset-id",
+            "in": "header",
+            "description": "Existing asset id, or zero to require absence",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stored asset",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset or missing expected id"
+          },
+          "403": {
+            "description": "Write access required"
+          },
+          "409": {
+            "description": "Stale or ambiguous asset"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Releases"
@@ -24204,6 +24276,9 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Name already used for different content or ambiguous"
           }
         }
       }

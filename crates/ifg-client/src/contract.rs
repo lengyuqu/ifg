@@ -338,6 +338,8 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/releases/{id}"),
     ("GET", "/repos/{owner}/{name}/releases/{release_id}/assets"),
     ("POST", "/repos/{owner}/{name}/releases/{release_id}/assets"),
+    ("PUT", "/repos/{owner}/{name}/releases/{release_id}/assets"),
+    ("GET", "/repos/{owner}/{name}/releases/assets/{asset_id}"),
     ("DELETE", "/repos/{owner}/{name}/releases/assets/{asset_id}"),
     (
         "GET",
