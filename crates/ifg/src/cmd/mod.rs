@@ -37,6 +37,8 @@ pub mod pr;
 pub mod preferences;
 pub mod release;
 pub mod repo;
+pub mod repo_content;
+pub mod repo_publish;
 pub mod schema;
 pub mod search;
 pub mod secret;
@@ -127,6 +129,10 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo unarchive",
     "repo sync",
     "repo template",
+    "repo read-dir",
+    "repo read-file",
+    "repo gitignore",
+    "repo license",
     "repo import",
     "issue list",
     "issue status",

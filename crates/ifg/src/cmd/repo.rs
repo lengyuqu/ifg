@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::{bootstrap, CommandContext};
+use super::{bootstrap, repo_content, repo_publish, CommandContext};
 use crate::cli::{Cli, RepoCollaboratorsCommand, RepoCommand, RepoTemplateCommand};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
@@ -44,7 +44,49 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
             collaborators(&ctx, cli, &repo, command).await
         }
-        RepoCommand::List { owner, limit } => list(&ctx, cli, owner.clone(), *limit).await,
+        RepoCommand::List {
+            owner,
+            limit,
+            visibility,
+            archived,
+            fork,
+        } => {
+            list(
+                &ctx,
+                cli,
+                owner.clone(),
+                *limit,
+                visibility.as_deref(),
+                *archived,
+                *fork,
+            )
+            .await
+        }
+        RepoCommand::ReadDir { path, git_ref } => {
+            repo_content::read_dir(&ctx, cli, path.as_deref(), git_ref.as_deref()).await
+        }
+        RepoCommand::ReadFile {
+            path,
+            git_ref,
+            output: out_file,
+            clobber,
+        } => {
+            repo_content::read_file(
+                &ctx,
+                cli,
+                path,
+                git_ref.as_deref(),
+                out_file.as_deref(),
+                *clobber,
+            )
+            .await
+        }
+        RepoCommand::Gitignore { command } => {
+            repo_content::template_view(&ctx, cli, "gitignores", command).await
+        }
+        RepoCommand::License { command } => {
+            repo_content::template_view(&ctx, cli, "licenses", command).await
+        }
         RepoCommand::View { target, web } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
             if *web {
@@ -117,6 +159,10 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             readme,
             license,
             gitignore,
+            source,
+            push,
+            remote,
+            clone,
         } => {
             let args = CreateArgs {
                 name: name.clone(),
@@ -129,6 +175,10 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 readme: readme.clone(),
                 license: license.clone(),
                 gitignore: gitignore.clone(),
+                source: source.clone(),
+                push: *push,
+                remote: remote.clone(),
+                clone: *clone,
             };
             create(&ctx, cli, &args).await
         }
@@ -287,6 +337,10 @@ struct CreateArgs {
     readme: Option<String>,
     license: Option<String>,
     gitignore: Vec<String>,
+    source: Option<String>,
+    push: bool,
+    remote: Option<String>,
+    clone: bool,
 }
 
 fn resolve_target(
@@ -321,6 +375,9 @@ async fn list(
     cli: &Cli,
     owner: Option<String>,
     limit: Option<u64>,
+    visibility_filter: Option<&str>,
+    archived: Option<bool>,
+    fork: Option<bool>,
 ) -> Result<(), AppError> {
     let owner = match owner {
         Some(owner) => owner,
@@ -330,28 +387,49 @@ async fn list(
     };
 
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if cli.structured() {
-        let items: Vec<Value> = ctx
-            .client
+    let filter = ifg_client::RepoListFilter {
+        visibility: visibility_filter.map(str::to_string),
+        archived,
+        fork,
+    };
+    let repos: Vec<ifg_client::Repo> = if filter.is_empty() {
+        if cli.structured() {
+            let items: Vec<Value> = ctx
+                .client
+                .repos()
+                .list_raw(&owner)
+                .limit(limit)
+                .collect()
+                .await?;
+            match &cli.template {
+                Some(template) => output::print_template(&items, template),
+                None => output::print_json(&Value::Array(items)),
+            }
+            return Ok(());
+        }
+        ctx.client
             .repos()
-            .list_raw(&owner)
+            .list(&owner)
             .limit(limit)
             .collect()
+            .await?
+    } else if cli.structured() {
+        let items = ctx
+            .client
+            .repos()
+            .list_filtered_raw(&owner, &filter, limit)
             .await?;
         match &cli.template {
             Some(template) => output::print_template(&items, template),
             None => output::print_json(&Value::Array(items)),
         }
         return Ok(());
-    }
-
-    let repos = ctx
-        .client
-        .repos()
-        .list(&owner)
-        .limit(limit)
-        .collect()
-        .await?;
+    } else {
+        ctx.client
+            .repos()
+            .list_filtered(&owner, &filter, limit)
+            .await?
+    };
     let rows: Vec<Vec<String>> = repos
         .iter()
         .map(|repo| {
@@ -434,7 +512,42 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         readme,
         license,
         gitignore,
+        source,
+        push,
+        remote,
+        clone,
     } = args.clone();
+    let publish = repo_publish::PublishRequest {
+        source: source.clone(),
+        push,
+        remote: remote.clone(),
+        clone,
+    };
+    let publish_plan = if publish.active() {
+        let seeds_files = init || readme.is_some() || license.is_some() || !gitignore.is_empty();
+        if seeds_files || template.is_some() {
+            return Err(AppError::Usage(
+                "--source cannot be combined with --init, template file options or --template-repo; the new repository must start empty for publishing"
+                    .into(),
+            ));
+        }
+        Some(publish.prepare(&name)?)
+    } else {
+        None
+    };
+    let publish_owner = if publish_plan.is_some() {
+        match display_owner(ctx, org.as_deref()).await {
+            Owner::Known(owner) => Some(owner),
+            Owner::Unknown => {
+                return Err(AppError::Other(
+                    "cannot determine the repository owner for the remote URL (GET /users/me failed); pass --org or use a token with the user scope"
+                        .into(),
+                ))
+            }
+        }
+    } else {
+        None
+    };
     // A template is named OWNER/NAME; resolve its numeric id for the create
     // body. The server enforces that it is marked as a template and readable.
     let template_repo_id = match &template {
@@ -460,19 +573,42 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
     // A personal repository belongs to the account, not to the host: the old
     // fallback printed `Created forge.example.com/demo` and a remote URL under
     // `/git/forge.example.com/`, which does not exist.
+    let publish_branch = publish_plan
+        .as_ref()
+        .and_then(|plan| plan.source_branch.clone());
     let options = ifg_client::CreateRepoOptions {
         name: name.to_string(),
         description,
         is_private: Some(private),
         org: org.clone(),
         auto_init: Some(auto_init),
-        default_branch,
+        default_branch: default_branch.or(publish_branch),
         gitignores,
         license,
         readme,
         template_repo_id,
         ..Default::default()
     };
+    if let Some(plan) = publish_plan {
+        let value = ctx.client.repos().create_raw(&options).await?;
+        let owner = publish_owner.ok_or_else(|| {
+            AppError::Other("repository owner could not be determined for publishing".into())
+        })?;
+        let outcome = repo_publish::execute(ctx, &plan, value, &owner, &name);
+        if cli.structured() {
+            super::show(cli, &outcome.report);
+        } else {
+            for line in &outcome.human {
+                output::line!("{}", line);
+            }
+        }
+        if let Some(failed) = outcome.failed_step {
+            return Err(AppError::Other(outcome.failure_message.unwrap_or_else(
+                || format!("repository was created, but {failed} failed"),
+            )));
+        }
+        return Ok(());
+    }
     if cli.structured() {
         let value = ctx.client.repos().create_raw(&options).await?;
         match &cli.template {
