@@ -36,7 +36,7 @@ struct ReleaseInfo {
 struct AssetInfo {
     id: i64,
     filename: String,
-    size: i64,
+    size: u64,
     sha256: Option<String>,
 }
 
@@ -150,7 +150,10 @@ fn parse_assets(value: &Value) -> Result<Vec<AssetInfo>, AppError> {
             .get("filename")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Other(format!("asset {id} lacks a filename")))?;
-        let size = item.get("size").and_then(Value::as_i64).unwrap_or(-1);
+        let size = item
+            .get("size")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| AppError::Other(format!("asset {id} lacks a valid byte size")))?;
         let sha256 = item
             .get("sha256")
             .and_then(Value::as_str)
@@ -450,7 +453,7 @@ async fn download_asset_to_path(
             ))
         })?;
     let written = stream_to_temp(response, &temp, asset, expected.as_deref(), timeout).await?;
-    if written != asset.size.max(0) as u64 {
+    if written != asset.size {
         return Err(AppError::Other(format!(
             "size mismatch for {}: expected {} bytes, got {written}; the partial file was deleted",
             asset.filename, asset.size
@@ -511,15 +514,15 @@ async fn download_asset_to_stdout(
         .tempfile()
         .map_err(|e| AppError::Io(format!("could not create a temporary file: {e}")))?;
     let written = stream_to_temp(response, &temp, asset, expected.as_deref(), timeout).await?;
-    if written != asset.size.max(0) as u64 {
+    if written != asset.size {
         return Err(AppError::Other(format!(
             "size mismatch for {}: expected {} bytes, got {written}; the partial file was deleted",
             asset.filename, asset.size
         )));
     }
-    let bytes = std::fs::read(temp.path())
-        .map_err(|e| AppError::Io(format!("could not read verified download: {e}")))?;
-    output::print_bytes(&bytes);
+    if !output::write_stream_file(temp.as_file())? {
+        return Ok(());
+    }
     eprintln!(
         "Downloaded {} ({} bytes) to stdout",
         asset.filename, written
@@ -853,9 +856,9 @@ async fn download_archive(
             target.display()
         );
     } else {
-        let bytes = std::fs::read(temp.path())
-            .map_err(|e| AppError::Io(format!("could not read verified archive: {e}")))?;
-        output::print_bytes(&bytes);
+        if !output::write_stream_file(temp.as_file())? {
+            return Ok(());
+        }
         eprintln!("Downloaded source archive ({written} bytes, commit {commit_sha}) to stdout");
     }
     let _ = ctx;

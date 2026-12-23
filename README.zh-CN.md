@@ -226,7 +226,7 @@ ifg release create v1.1.0 --generate-notes --verify-tag # 按上一个已发布 
 ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "前言" --draft --prerelease
 ifg release edit v1.0.0 -n "修订说明" --prerelease       # 改发布说明/标记
 ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # 按精确文件名删除单个附件（未加 --yes 会确认）
-ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 校验后落盘
+ifg release download v1.0.0 -p 'pkg*'                   # 检查大小及可用的 SHA-256，缺少摘要时警告
 ifg release download -p 'pkg*' -D dist                   # 省略 TAG：选择最新已发布正式版（跳过草稿与预发布）
 ifg release view                                           # 最新已发布正式版
 ifg release download v1.0.0 --archive zip --dir src       # 发布目标提交对应的源码归档

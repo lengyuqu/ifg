@@ -226,7 +226,7 @@ ifg release create v1.1.0 --generate-notes --verify-tag # notes from commits sin
 ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "Intro" --draft --prerelease
 ifg release edit v1.0.0 -n "Revised notes" --prerelease       # edit notes/mark prerelease
 ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # delete one asset by exact filename (asks unless --yes)
-ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 verified before writing to disk
+ifg release download v1.0.0 -p 'pkg*'                   # checks size and any recorded SHA-256 before saving
 ifg release download -p 'pkg*' -D dist                   # omit TAG: latest published stable release (drafts/pre-releases skipped)
 ifg release view                                           # latest published stable release
 ifg release download v1.0.0 --archive zip --dir src       # source archive of the release target commit

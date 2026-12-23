@@ -1273,3 +1273,31 @@ async fn invalid_tag_source_and_missing_notes_range_fail_before_publication() {
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn stdout_streams_large_downloads_only_after_validating_the_manifest() {
+    let home = TempDir::new().unwrap();
+    let data: Vec<u8> = (0..=255).cycle().take(2 * 1024 * 1024 + 37).collect();
+    for size in [json!(data.len()), json!(-1), Value::Null] {
+        let server = MockServer::start().await;
+        mount_tag_release(
+            &server,
+            release(7, "v1", "2026-12-01T00:00:00Z", false, false),
+        )
+        .await;
+        let mut record = asset(9, 7, "app.bin", &data, Some(sha256_hex(&data)));
+        record["size"] = size.clone();
+        mount_assets(&server, 7, json!([record])).await;
+        mount_asset_download(&server, 9, &data, None).await;
+        let out = ifg(&server, &home)
+            .args(["release", "download", "v1", "--output", "-"])
+            .assert();
+        if size.is_u64() {
+            let out = out.success();
+            assert_eq!(sha256_hex(&out.get_output().stdout), sha256_hex(&data));
+        } else {
+            out.failure().stdout("");
+            assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        }
+    }
+}

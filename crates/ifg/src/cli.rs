@@ -421,8 +421,9 @@ pub enum Command {
     },
     /// Work with releases and their assets
     ///
-    /// `release download` verifies every asset against the server-provided
-    /// SHA-256 and deletes it on mismatch. `release create` uploads files
+    /// `release download` checks asset sizes and available SHA-256 digests
+    /// before writing output. It warns if no digest is available and keeps
+    /// existing files on mismatch. `release create` uploads files
     /// with a streaming request, so large artifacts do not sit in memory.
     Release {
         #[command(subcommand)]
@@ -3870,7 +3871,7 @@ pub enum ReleaseCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// Download release assets (SHA-256 verified) or the source archive
+    /// Download release assets (SHA-256 checked when available) or the source archive
     Download {
         /// Release tag; omit to select the latest published stable release
         tag: Option<String>,
@@ -3880,7 +3881,7 @@ pub enum ReleaseCommand {
         /// Directory to download files into (default: current directory)
         #[arg(short = 'D', long, value_name = "DIR")]
         dir: Option<String>,
-        /// Write one selected asset to FILE (`-` writes verified bytes to stdout)
+        /// Write one download to FILE (`-` streams bytes to stdout after checks)
         #[arg(short = 'O', long, value_name = "FILE")]
         output: Option<String>,
         /// Skip assets whose target file already exists

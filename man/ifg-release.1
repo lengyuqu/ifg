@@ -8,7 +8,7 @@ ifg\-release \- Work with releases and their assets
 .SH DESCRIPTION
 Work with releases and their assets
 .PP
-`release download` verifies every asset against the server\-provided SHA\-256 and deletes it on mismatch. `release create` uploads files with a streaming request, so large artifacts do not sit in memory.
+`release download` checks asset sizes and available SHA\-256 digests before writing output. It warns if no digest is available and keeps existing files on mismatch. `release create` uploads files with a streaming request, so large artifacts do not sit in memory.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -40,7 +40,7 @@ ifg\-release\-delete\-asset(1)
 Delete one asset of a release by filename (asks for confirmation unless \-\-yes)
 .TP
 ifg\-release\-download(1)
-Download release assets (SHA\-256 verified) or the source archive
+Download release assets (SHA\-256 checked when available) or the source archive
 .TP
 ifg\-release\-verify(1)
 Verify a release manifest and tag source (integrity only; no publisher signature)
