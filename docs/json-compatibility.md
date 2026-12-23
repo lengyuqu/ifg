@@ -21,8 +21,11 @@
 | `label clone` | 数组，每项含 `name`、`action`（`created`/`updated`/`unchanged`/`skipped`/`failed`）、`dry_run`、可选的 `id`；失败项含 `error`（与失败错误对象相同字段）。部分失败仍输出完整数组并返回非零。 |
 | `issue relation NUMBER`、`issue relation view` 和四个关系写命令 | 同一仓库内的直接关系对象。含 `parent`（无父项时为 null）、`children`、`blocks`（本项阻塞的 Issue）、`blocked_by`（阻塞本项的 Issue）和本项 `updated_at`。修改返回操作后的关系，重复设置、重复解除不产生新事件。未知字段保留。 |
 | `issue view --comments`、`pr view --comments` | 对应资源对象的 `comments` 被评论接口的数组覆盖，包含空数组；评论请求失败时命令失败。 |
-| `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。 |
-| `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。 |
+| `release list` | 服务端 Release 原始对象数组；客户端在 `--limit` 截断前完成 `--exclude-drafts`/`--exclude-pre-releases` 过滤与按 `created_at`（同值按 `id`）的升/降序排序。 |
+| `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。省略 TAG 时选择最新已发布正式版（非草稿、非预发布，跨分页比较 `created_at` 并以 `id` 打破同时间平局）；显式 TAG 精确匹配。 |
+| `release create` | 输出服务端创建响应；指定附件时，`assets` 被本次成功上传的原始附件对象数组覆盖。上传失败返回非零，不输出不完整的成功结果，已创建资源不会自动回滚。`--target` 传入服务端解析为精确提交 SHA；`--notes-from-tag`/`--fail-on-no-commits` 在写入前完成读取与校验。 |
+| `release download` | 不输出结构化对象（仍拒绝 `--json`/`--template`）。成功时仅向 stdout 写人类可读行；`--output -` 时 stdout 只有校验通过的原始字节、提示写入 stderr。失败时保留已成功文件且不留下本次临时文件。 |
+| `release verify`、`release verify-asset` | 校验报告对象，校验失败时仍将包含 `status:"failed"`、`failures` 的完整报告写到 stdout 并返回非零（与 `doctor` 类似）；字段含 `manifest`、`digest_source`（`source:"release_asset_record"`、`trust:"server_metadata_only"`）、`tag_source`、`attestation`（`status:"unsupported"`、`provided:false`）与 `publisher_trust:"unverified"`；`verify-asset` 另含 `files`、`verified`、`failed`。不会仅凭同源摘要声称发布者可信。 |
 | `status` | 对象含 `repository`、`branch` 字符串，`pull`（对象或 `null`）、`runs` 数组、`scanned_runs` 非负整数；嵌套资源为服务端原始对象。对于已关联的 `pr checkout` 分支，`pull` 按本仓库记录的 PR 编号识别，`runs` 按该开放 PR 当前头提交匹配，没有可用头提交时为空。detached PR 检出（工作树标记匹配）时 `branch` 为 `"(detached)"`，仍按标记识别 `pull` 和 `runs`；未关联的 detached HEAD 不扫描 runs。 |
 | `status --all`、`status --org` | 跨仓对象含 `scope`（`all`/`org`）、`org`（字符串或 `null`）、`complete` 布尔、`sections` 对象（键为 `assigned_issues`、`requested_reviews`、`authored_pulls`、`failed_ci`、`pending_ci`、`unread_notifications`），每个区块含 `status`（`ok`/`forbidden`/`unavailable`/`incomplete`/`error`）、`empty`、`items`、`total`（有计数时）和 `error`；另含按仓库与组织的汇总数组 `repositories`、`organizations` 及 `errors`。`status` 区块为 `ok` 且 `items` 为空才表示空列表；`forbidden` 表示无权限，`incomplete` 表示旧服务端回退到摘要预览（stdout 不伪装完整，stderr 有提示），`unavailable` 表示能力缺失。部分结果 `complete` 为 `false`，退出码仍为 0；全部失败或全部无权限时返回非零。每个可读区块由 `GET /users/me/work-items` 在分页前完成授权、筛选与稳定排序，结果不含不可见仓库的行或计数。`--org` 隐含 `--all`，无需 Git 工作区。 |
 | `issue status` | 与 `status --all` 相同的跨仓结构，只含 `assigned_issues` 区块，并在顶层额外给出该区块的 `section`、`status`、`items`、`total`、`empty`、`error`。旧服务端回退到摘要时区块状态为 `incomplete`。 |

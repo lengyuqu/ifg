@@ -7,3 +7,5 @@ GET /repos/templates/licenses/{key}
 # this entry once the shared server baseline snapshot is rebuilt from a merged
 # IronForge commit that includes GET /repos/{owner}/{name}/protection/check.
 GET /repos/{owner}/{name}/protection/check
+GET /repos/{owner}/{name}/git/tags/{tag}
+GET /repos/{owner}/{name}/releases/{id}/archive/{archive}

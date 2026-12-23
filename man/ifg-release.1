@@ -22,7 +22,7 @@ ifg\-release\-list(1)
 List releases
 .TP
 ifg\-release\-view(1)
-Show one release (by tag) with its assets
+Show one release (by tag, default: latest published stable release) with its assets
 .TP
 ifg\-release\-create(1)
 Create a release and optionally upload files
@@ -40,7 +40,13 @@ ifg\-release\-delete\-asset(1)
 Delete one asset of a release by filename (asks for confirmation unless \-\-yes)
 .TP
 ifg\-release\-download(1)
-Download release assets (SHA\-256 verified) into the current directory
+Download release assets (SHA\-256 verified) or the source archive
+.TP
+ifg\-release\-verify(1)
+Verify a release manifest and tag source (integrity only; no publisher signature)
+.TP
+ifg\-release\-verify\-asset(1)
+Verify local asset file(s) against a release manifest
 .TP
 ifg\-release\-help(1)
 Print this message or the help of the given subcommand(s)

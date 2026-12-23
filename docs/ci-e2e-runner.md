@@ -49,6 +49,7 @@ bash scripts/e2e-docker.sh --issue-collab
 bash scripts/e2e-docker.sh --dashboard-output
 bash scripts/e2e-docker.sh --repo-files
 bash scripts/e2e-docker.sh --repo-policy
+bash scripts/e2e-docker.sh --release-assets
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -58,6 +59,7 @@ bash scripts/e2e-docker.sh --repo-policy
 - `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
 - `--repo-files` 验证私有仓库的目录/文件读取（中文、空格、特殊字符、二进制、空文件、同名分支/标签与精确 SHA）、模板内容、筛选列表与本地仓库发布（保留工作树/原有 remote/凭据，单分支推送与失败恢复）。
 - `--repo-policy` 在隔离仓库和临时 SSH 公钥下验证仓库部署密钥、分支/标签保护规则 CRUD、只读预检与真实 Git 推送/PR 结果对比；脚本同时发布容器 SSH 端口并通过 `IFG_E2E_SSH_PORT` 驱动真实部署密钥传输。
+- `--release-assets` 在隔离实例创建稳定版与更新的预发布、私有仓库草稿、含斜杠的标签和附件，验证最新正式版选择、精确标签、过滤排序、源码归档对应目标提交、下载校验/幂等重试，以及 verify/verify-asset 的完整性报告与篡改检测。
 
 只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
