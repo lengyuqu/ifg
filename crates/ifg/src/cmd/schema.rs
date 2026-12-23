@@ -44,6 +44,7 @@ const WRITE: &[&str] = &[
     "repo create",
     "repo edit",
     "repo clone",
+    "repo read-file",
     "repo fork",
     "repo rename",
     "repo archive",

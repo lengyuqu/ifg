@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH ifg-browse 1  "ifg-browse 0.11.0"
 .SH NAME
-ifg\-browse \- Open the repository, issue, PR or release list in a browser
+ifg\-browse \- Open the repository, issue, PR, commit, file/directory or release list in a browser
 .SH SYNOPSIS
-\fBifg browse\fR [\fB\-\-issue\fR] [\fB\-\-pr\fR] [\fB\-\-releases\fR] [\fB\-n\fR|\fB\-\-no\-browser\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
+\fBifg browse\fR [\fB\-\-issue\fR] [\fB\-\-pr\fR] [\fB\-\-releases\fR] [\fB\-\-commit\fR] [\fB\-\-file\fR] [\fB\-\-dir\fR] [\fB\-\-ref\fR] [\fB\-\-lines\fR] [\fB\-n\fR|\fB\-\-no\-browser\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
 .SH DESCRIPTION
-Open the repository, issue, PR or release list in a browser
+Open the repository, issue, PR, commit, file/directory or release list in a browser
 .SH OPTIONS
 .TP
 \fB\-\-issue\fR \fI<ISSUE>\fR
@@ -17,6 +17,21 @@ Open the repository, issue, PR or release list in a browser
 .TP
 \fB\-\-releases\fR
 
+.TP
+\fB\-\-commit\fR \fI<SHA>\fR
+Open a commit page by SHA
+.TP
+\fB\-\-file\fR \fI<PATH>\fR
+Open a file in the blob viewer
+.TP
+\fB\-\-dir\fR \fI<PATH>\fR
+Open a directory in the tree browser
+.TP
+\fB\-\-ref\fR \fI<REF>\fR
+Position the page at a ref (branch, tag, or commit SHA)
+.TP
+\fB\-\-lines\fR \fI<START[\-END]>\fR
+Highlight a 1\-based line or range in a file (START or START\-END)
 .TP
 \fB\-n\fR, \fB\-\-no\-browser\fR
 Print the URL without launching a browser

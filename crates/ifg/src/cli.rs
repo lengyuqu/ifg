@@ -194,7 +194,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Open the repository, issue, PR or release list in a browser
+    /// Open the repository, issue, PR, commit, file/directory or release list in a browser
     Browse {
         #[arg(long, group = "page")]
         issue: Option<i64>,
@@ -202,6 +202,21 @@ pub enum Command {
         pr: Option<i64>,
         #[arg(long, group = "page")]
         releases: bool,
+        /// Open a commit page by SHA
+        #[arg(long, group = "page", value_name = "SHA")]
+        commit: Option<String>,
+        /// Open a file in the blob viewer
+        #[arg(long, group = "page", value_name = "PATH", visible_alias = "blob")]
+        file: Option<String>,
+        /// Open a directory in the tree browser
+        #[arg(long, group = "page", value_name = "PATH", visible_alias = "path")]
+        dir: Option<String>,
+        /// Position the page at a ref (branch, tag, or commit SHA)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Highlight a 1-based line or range in a file (START or START-END)
+        #[arg(long, value_name = "START[-END]", requires = "file")]
+        lines: Option<String>,
         /// Print the URL without launching a browser
         #[arg(short = 'n', long)]
         no_browser: bool,
@@ -1828,6 +1843,63 @@ pub enum RepoCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Only repositories with this visibility
+        #[arg(long, value_parser = ["public", "private"])]
+        visibility: Option<String>,
+        /// Filter by archived state (`--archived` for only archived, `--archived=false` for active)
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        archived: Option<bool>,
+        /// Filter forks (`--fork` for only forks, `--fork=false` for non-forks)
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        fork: Option<bool>,
+    },
+    /// Read a directory from a repository ref (default branch when --ref is omitted)
+    ReadDir {
+        /// Directory path inside the repository (default: root)
+        #[arg(value_name = "PATH")]
+        path: Option<String>,
+        /// Git ref: branch, tag, or full commit SHA
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+    },
+    /// Read a file from a repository ref (raw bytes stdout unless --output/--json)
+    ReadFile {
+        /// File path inside the repository
+        #[arg(value_name = "PATH")]
+        path: String,
+        /// Git ref: branch, tag, or full commit SHA
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Write the exact file bytes to FILE instead of stdout
+        #[arg(long, value_name = "FILE")]
+        output: Option<String>,
+        /// Overwrite FILE when it already exists (requires --output)
+        #[arg(long, requires = "output")]
+        clobber: bool,
+    },
+    /// List or show .gitignore templates
+    Gitignore {
+        #[command(subcommand)]
+        command: RepoTemplateViewCommand,
+    },
+    /// List or show LICENSE templates
+    License {
+        #[command(subcommand)]
+        command: RepoTemplateViewCommand,
     },
     /// Show one repository
     View {
@@ -1889,6 +1961,18 @@ pub enum RepoCommand {
             action = ArgAction::Append
         )]
         gitignore: Vec<String>,
+        /// Publish an existing local Git repository from PATH
+        #[arg(long, value_name = "PATH")]
+        source: Option<String>,
+        /// Push the source repository's checked-out branch after creating the repository
+        #[arg(long, requires = "source")]
+        push: bool,
+        /// Add a new remote NAME for the created repository in the source checkout
+        #[arg(long, value_name = "NAME", requires = "source")]
+        remote: Option<String>,
+        /// Clone the created repository into ./NAME after creation
+        #[arg(long)]
+        clone: bool,
     },
     /// Fork a repository into the authenticated account
     Fork {
@@ -1958,6 +2042,18 @@ pub enum RepoCommand {
     Template {
         #[command(subcommand)]
         command: RepoTemplateCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoTemplateViewCommand {
+    /// List available template keys
+    List,
+    /// Show one template including its content
+    View {
+        /// Template key (see `list`)
+        #[arg(value_name = "KEY")]
+        key: String,
     },
 }
 

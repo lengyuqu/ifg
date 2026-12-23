@@ -91,7 +91,10 @@ pub use releases::{
     Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
     UpdateReleaseOptions,
 };
-pub use repos::{Collaborator, CreateRepoOptions, Repo, Repos};
+pub use repos::{
+    decode_base64, decode_repo_blob, Collaborator, CreateRepoOptions, DecodedBlob, Repo,
+    RepoListFilter, RepoTreeEntry, Repos,
+};
 pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
 pub use reqwest::Version;
