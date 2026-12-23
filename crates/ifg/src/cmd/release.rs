@@ -1,12 +1,9 @@
-//! `ifg release …` (design doc §4.6): list/view/create/upload/download.
-//! Downloads stream to a `.part` file, hash SHA-256 while writing, and only
-//! rename on a matching checksum.
+//! `ifg release …` (design doc §4.6): list/view/create/edit/upload/delete,
+//! plus downloads and verification in sibling modules.
 
 use std::path::Path;
 
-use futures_util::StreamExt;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::bootstrap;
 use crate::cli::{Cli, ReleaseCommand};
@@ -20,22 +17,57 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
-        ReleaseCommand::List { limit } => list(&ctx, cli, &repo, *limit).await,
+        ReleaseCommand::List {
+            limit,
+            exclude_drafts,
+            exclude_pre_releases,
+            order,
+        } => {
+            list(
+                &ctx,
+                cli,
+                &repo,
+                *limit,
+                *exclude_drafts,
+                *exclude_pre_releases,
+                order.as_deref().unwrap_or("desc"),
+            )
+            .await
+        }
         ReleaseCommand::View { tag, web } => {
             if *web {
-                return crate::web::open(&crate::web::release_url(&ctx.host.url, &repo, tag));
+                match tag.as_deref() {
+                    Some(tag) => {
+                        crate::web::open(&crate::web::release_url(&ctx.host.url, &repo, tag))
+                    }
+                    None => {
+                        let release = resolve_stable_release_raw(&ctx, &repo).await?;
+                        let tag =
+                            release
+                                .get("tag_name")
+                                .and_then(Value::as_str)
+                                .ok_or_else(|| {
+                                    AppError::Other("release response lacks tag_name".into())
+                                })?;
+                        crate::web::open(&crate::web::release_url(&ctx.host.url, &repo, tag))
+                    }
+                }
+            } else {
+                view(&ctx, cli, &repo, tag.as_deref()).await
             }
-            view(&ctx, cli, &repo, tag).await
         }
         ReleaseCommand::Create {
             tag,
             title,
             notes,
             notes_file,
+            target,
             draft,
             prerelease,
             generate_notes,
             notes_start_tag,
+            notes_from_tag,
+            fail_on_no_commits,
             verify_tag,
             files,
         } => {
@@ -43,16 +75,21 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                 &ctx,
                 cli,
                 &repo,
-                tag,
-                title.clone(),
-                notes.clone(),
-                notes_file.clone(),
-                *draft,
-                *prerelease,
-                *generate_notes,
-                notes_start_tag.clone(),
-                *verify_tag,
-                files,
+                CreateRequest {
+                    tag,
+                    title: title.clone(),
+                    notes: notes.clone(),
+                    notes_file: notes_file.clone(),
+                    target: target.clone(),
+                    draft: *draft,
+                    prerelease: *prerelease,
+                    generate_notes: *generate_notes,
+                    notes_start_tag: notes_start_tag.clone(),
+                    notes_from_tag: *notes_from_tag,
+                    fail_on_no_commits: *fail_on_no_commits,
+                    verify_tag: *verify_tag,
+                    files,
+                },
             )
             .await
         }
@@ -85,9 +122,89 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
         ReleaseCommand::Download {
             tag,
             pattern,
+            dir,
+            output,
+            skip_existing,
+            archive,
             clobber,
-        } => download(&ctx, &repo, tag, pattern, *clobber).await,
+            timeout,
+        } => {
+            let options = super::release_download::DownloadOptions {
+                patterns: pattern.clone(),
+                dir: dir.clone(),
+                output: output.clone(),
+                skip_existing: *skip_existing,
+                archive: archive.clone(),
+                clobber: *clobber,
+                timeout_secs: *timeout,
+            };
+            super::release_download::run(&ctx, &repo, tag.as_deref(), &options).await
+        }
+        ReleaseCommand::Verify { tag } => {
+            super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref()).await
+        }
+        ReleaseCommand::VerifyAsset { tag, args } => {
+            super::release_verify::run_verify_asset(&ctx, cli, &repo, tag.as_deref(), args).await
+        }
     }
+}
+
+/// Stable releases exclude drafts and pre-releases.
+pub(super) fn is_stable_release(value: &Value) -> bool {
+    !value
+        .get("is_draft")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && !value
+            .get("is_prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
+/// Deterministic ordering key: creation time (RFC 3339 sorts chronologically
+/// when the server writes UTC), then the numeric id as a tie-breaker so two
+/// releases with the same second/millisecond never depend on page order.
+pub(super) fn release_sort_key(value: &Value) -> (String, i64) {
+    let created = value
+        .get("created_at")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("updated_at").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let id = value.get("id").and_then(Value::as_i64).unwrap_or(0);
+    (created, id)
+}
+
+/// Fetch every page of releases as raw JSON so selection, filtering and
+/// sorting see the complete listing.
+pub(super) async fn all_releases_raw(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+) -> Result<Vec<Value>, AppError> {
+    ctx.client
+        .releases(&repo.owner, &repo.name)
+        .list_raw()
+        .collect()
+        .await
+        .map_err(AppError::from)
+}
+
+/// Latest published stable release (not draft, not pre-release), scanning all
+/// pages and applying the deterministic tie-break.
+pub(super) async fn resolve_stable_release_raw(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+) -> Result<Value, AppError> {
+    let mut items = all_releases_raw(ctx, repo).await?;
+    items.retain(is_stable_release);
+    items
+        .into_iter()
+        .max_by(|left, right| release_sort_key(left).cmp(&release_sort_key(right)))
+        .ok_or_else(|| {
+            AppError::NotFound(format!(
+                "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
+            ))
+        })
 }
 
 async fn list(
@@ -95,38 +212,49 @@ async fn list(
     cli: &Cli,
     repo: &RepoContext,
     limit: Option<u64>,
+    exclude_drafts: bool,
+    exclude_pre_releases: bool,
+    order: &str,
 ) -> Result<(), AppError> {
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    let limit = limit.unwrap_or(DEFAULT_LIMIT) as usize;
+    let mut items = all_releases_raw(ctx, repo).await?;
+    if exclude_drafts {
+        items.retain(|item| {
+            !item
+                .get("is_draft")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
+    }
+    if exclude_pre_releases {
+        items.retain(|item| {
+            !item
+                .get("is_prerelease")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
+    }
+    items.sort_by_key(release_sort_key);
+    if order != "asc" {
+        items.reverse();
+    }
+    items.truncate(limit);
     if cli.structured() {
-        let items: Vec<Value> = ctx
-            .client
-            .releases(&repo.owner, &repo.name)
-            .list_raw()
-            .limit(limit)
-            .collect()
-            .await?;
         match &cli.template {
             Some(template) => output::print_template(&items, template),
             None => output::print_json(&Value::Array(items)),
         }
         return Ok(());
     }
-    let releases = ctx
-        .client
-        .releases(&repo.owner, &repo.name)
-        .list()
-        .limit(limit)
-        .collect()
-        .await?;
-    let rows: Vec<Vec<String>> = releases
+    let rows: Vec<Vec<String>> = items
         .iter()
         .map(|release| {
             vec![
-                release.tag_name.clone(),
-                release.title.clone(),
-                yes_no(release.is_draft),
-                yes_no(release.is_prerelease),
-                short_date(release.created_at.as_deref()),
+                value_str(release, "tag_name"),
+                value_str(release, "title"),
+                yes_no(value_bool(release, "is_draft")),
+                yes_no(value_bool(release, "is_prerelease")),
+                short_date(release.get("created_at").and_then(Value::as_str)),
             ]
         })
         .collect();
@@ -138,85 +266,198 @@ async fn list(
     Ok(())
 }
 
+fn value_str(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn value_bool(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
 async fn view(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    tag: &str,
+    tag: Option<&str>,
 ) -> Result<(), AppError> {
     let releases = ctx.client.releases(&repo.owner, &repo.name);
-    let release = releases
-        .find_by_tag(tag)
-        .await?
-        .ok_or_else(|| not_found(tag))?;
-    if cli.structured() {
-        let mut value = releases.get_raw(release.id).await?;
-        value["assets"] = releases.assets_raw(release.id).await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+    match tag {
+        Some(tag) => {
+            let release = releases
+                .find_by_tag(tag)
+                .await?
+                .ok_or_else(|| not_found(tag))?;
+            if cli.structured() {
+                let mut value = releases.get_raw(release.id).await?;
+                value["assets"] = releases.assets_raw(release.id).await?;
+                match &cli.template {
+                    Some(template) => {
+                        output::print_template(std::slice::from_ref(&value), template)
+                    }
+                    None => output::print_json(&value),
+                }
+                return Ok(());
+            }
+            let assets = releases.assets(release.id).await?;
+            let rows = vec![
+                vec!["tag".into(), release.tag_name.clone()],
+                vec!["title".into(), release.title.clone()],
+                vec!["target".into(), release.target_commitish.clone()],
+                vec!["draft".into(), release.is_draft.to_string()],
+                vec!["prerelease".into(), release.is_prerelease.to_string()],
+                vec!["created".into(), short_date(release.created_at.as_deref())],
+                vec!["notes".into(), release.body.clone().unwrap_or_default()],
+            ];
+            output::print_table(&["FIELD", "VALUE"], &rows);
+            if !assets.is_empty() {
+                output::line!();
+                let rows: Vec<Vec<String>> = assets
+                    .iter()
+                    .map(|asset| {
+                        vec![
+                            asset.filename.clone(),
+                            asset.size.to_string(),
+                            asset.content_type.clone(),
+                            asset
+                                .sha256
+                                .clone()
+                                .map(|mut s| {
+                                    s.truncate(12);
+                                    s
+                                })
+                                .unwrap_or_else(|| "—".into()),
+                        ]
+                    })
+                    .collect();
+                output::print_table(&["ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
+            }
+            Ok(())
         }
-        return Ok(());
-    }
-    let assets = releases.assets(release.id).await?;
-    let rows = vec![
-        vec!["tag".into(), release.tag_name.clone()],
-        vec!["title".into(), release.title.clone()],
-        vec!["target".into(), release.target_commitish.clone()],
-        vec!["draft".into(), release.is_draft.to_string()],
-        vec!["prerelease".into(), release.is_prerelease.to_string()],
-        vec!["created".into(), short_date(release.created_at.as_deref())],
-        vec!["notes".into(), release.body.clone().unwrap_or_default()],
-    ];
-    output::print_table(&["FIELD", "VALUE"], &rows);
-
-    if !assets.is_empty() {
-        output::line!();
-        let rows: Vec<Vec<String>> = assets
-            .iter()
-            .map(|asset| {
+        None => {
+            let release = resolve_stable_release_raw(ctx, repo).await?;
+            let id = release_id(&release)?;
+            if cli.structured() {
+                let mut value = release;
+                value["assets"] = releases.assets_raw(id).await?;
+                match &cli.template {
+                    Some(template) => {
+                        output::print_template(std::slice::from_ref(&value), template)
+                    }
+                    None => output::print_json(&value),
+                }
+                return Ok(());
+            }
+            let assets = releases.assets_raw(id).await?;
+            let rows = vec![
+                vec!["tag".into(), value_str(&release, "tag_name")],
+                vec!["title".into(), value_str(&release, "title")],
+                vec!["target".into(), value_str(&release, "target_commitish")],
+                vec!["draft".into(), value_bool(&release, "is_draft").to_string()],
                 vec![
-                    asset.filename.clone(),
-                    asset.size.to_string(),
-                    asset.content_type.clone(),
-                    asset
-                        .sha256
-                        .clone()
-                        .map(|mut s| {
-                            s.truncate(12);
-                            s
-                        })
-                        .unwrap_or_else(|| "—".into()),
-                ]
-            })
-            .collect();
-        output::print_table(&["ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
+                    "prerelease".into(),
+                    value_bool(&release, "is_prerelease").to_string(),
+                ],
+                vec![
+                    "created".into(),
+                    short_date(release.get("created_at").and_then(Value::as_str)),
+                ],
+                vec!["notes".into(), value_str(&release, "body")],
+            ];
+            output::print_table(&["FIELD", "VALUE"], &rows);
+            if let Some(assets) = assets.as_array().filter(|items| !items.is_empty()) {
+                output::line!();
+                let rows: Vec<Vec<String>> = assets
+                    .iter()
+                    .map(|asset| {
+                        vec![
+                            value_str(asset, "filename"),
+                            asset
+                                .get("size")
+                                .and_then(Value::as_i64)
+                                .map(|size| size.to_string())
+                                .unwrap_or_default(),
+                            value_str(asset, "content_type"),
+                            asset
+                                .get("sha256")
+                                .and_then(Value::as_str)
+                                .map(|sha| sha.chars().take(12).collect())
+                                .unwrap_or_else(|| "—".into()),
+                        ]
+                    })
+                    .collect();
+                output::print_table(&["ASSET", "SIZE", "TYPE", "SHA-256"], &rows);
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn create(
-    ctx: &super::CommandContext,
-    cli: &Cli,
-    repo: &RepoContext,
-    tag: &str,
+pub(super) fn release_id(value: &Value) -> Result<i64, AppError> {
+    value
+        .get("id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| AppError::Other("release response lacks a numeric id".into()))
+}
+
+struct CreateRequest<'a> {
+    tag: &'a str,
     title: Option<String>,
     notes: Option<String>,
     notes_file: Option<String>,
+    target: Option<String>,
     draft: bool,
     prerelease: bool,
     generate_notes: bool,
     notes_start_tag: Option<String>,
+    notes_from_tag: bool,
+    fail_on_no_commits: bool,
     verify_tag: bool,
-    files: &[String],
+    files: &'a [String],
+}
+
+async fn create(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    request: CreateRequest<'_>,
 ) -> Result<(), AppError> {
+    let CreateRequest {
+        tag,
+        title,
+        notes,
+        notes_file,
+        target,
+        draft,
+        prerelease,
+        generate_notes,
+        notes_start_tag,
+        notes_from_tag,
+        fail_on_no_commits,
+        verify_tag,
+        files,
+    } = request;
     if notes_start_tag.is_some() && !generate_notes {
         return Err(AppError::Usage(
             "--notes-start-tag requires --generate-notes".into(),
         ));
     }
-    let manual = match (notes, notes_file) {
+    if notes_from_tag {
+        if notes.is_some() || notes_file.is_some() {
+            return Err(AppError::Usage(
+                "-n/--notes-file and --notes-from-tag are mutually exclusive".into(),
+            ));
+        }
+        if generate_notes {
+            return Err(AppError::Usage(
+                "--notes-from-tag and --generate-notes are mutually exclusive".into(),
+            ));
+        }
+    }
+    let mut manual = match (notes, notes_file) {
         (Some(_), Some(_)) => {
             return Err(AppError::Usage(
                 "-n and --notes-file are mutually exclusive".into(),
@@ -229,8 +470,10 @@ async fn create(
         (None, None) => None,
     };
 
+    let releases = ctx.client.releases(&repo.owner, &repo.name);
     // Every validation and read-only lookup happens before the first write:
-    // tag existence (--verify-tag), then generated notes, then attachments.
+    // tag existence (--verify-tag), notes source, generated notes, commit
+    // count check, then attachments.
     if verify_tag {
         let tags = ctx
             .client
@@ -244,37 +487,41 @@ async fn create(
         }
     }
 
+    if notes_from_tag {
+        let value = releases.tag_source_raw(tag).await.map_err(|error| {
+            if error.is_not_found() {
+                AppError::NotFound(format!(
+                    "tag '{tag}' has no readable source for --notes-from-tag: the tag does not exist, \
+                     or this server does not support GET /repos/{}/{}/git/tags/{{tag}} (upgrade IronForge): {error}",
+                    repo.owner, repo.name
+                ))
+            } else {
+                AppError::Client(error)
+            }
+        })?;
+        let message = value
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim_end()
+            .to_string();
+        if message.trim().is_empty() {
+            return Err(AppError::Other(format!(
+                "tag '{tag}' has no annotation or commit message for --notes-from-tag"
+            )));
+        }
+        manual = Some(message);
+    }
+
+    let mut generated_count: Option<usize> = None;
     let body = if generate_notes {
         let options = ifg_client::GenerateNotesOptions {
             tag_name: tag.to_string(),
-            target_commitish: None,
+            target_commitish: target.clone(),
             previous_tag_name: notes_start_tag.clone(),
         };
-        let generated = ctx
-            .client
-            .releases(&repo.owner, &repo.name)
-            .generate_notes(&options)
-            .await
-            .map_err(|error| {
-                if error.is_not_found() {
-                    let detail = error.to_string();
-                    if let Some(start) = &notes_start_tag {
-                        if detail.contains("tag '") || detail.contains("not found in repository") {
-                            return AppError::NotFound(format!(
-                                "--notes-start-tag: tag '{start}' does not exist in {repo}: {detail}"
-                            ));
-                        }
-                    }
-                    AppError::NotFound(format!(
-                        "this server does not support generated release notes \
-                         (POST /repos/{}/{}/releases/generate-notes returned 404); \
-                         upgrade IronForge or pass -n/--notes: {detail}",
-                        repo.owner, repo.name
-                    ))
-                } else {
-                    AppError::Client(error)
-                }
-            })?;
+        let generated = request_generated_notes(ctx, repo, &options).await?;
+        generated_count = Some(generated.commit_count);
         let generated_body = generated.body;
         match manual {
             Some(manual) if !manual.trim().is_empty() => {
@@ -287,11 +534,38 @@ async fn create(
         manual
     };
 
+    if fail_on_no_commits {
+        let existing = all_releases_raw(ctx, repo).await?;
+        let has_previous = existing.iter().any(|release| {
+            !value_bool(release, "is_draft")
+                && release.get("tag_name").and_then(Value::as_str) != Some(tag)
+        });
+        if has_previous {
+            let count = match generated_count {
+                Some(count) => count,
+                None => {
+                    let options = ifg_client::GenerateNotesOptions {
+                        tag_name: tag.to_string(),
+                        target_commitish: target.clone(),
+                        previous_tag_name: None,
+                    };
+                    let generated = request_generated_notes(ctx, repo, &options).await?;
+                    generated.commit_count
+                }
+            };
+            if count == 0 {
+                return Err(AppError::Other(format!(
+                    "no new commits since the previous release for {tag}; refusing to create (--fail-on-no-commits)"
+                )));
+            }
+        }
+    }
+
     let options = ifg_client::CreateReleaseOptions {
         tag_name: tag.to_string(),
         title: title.unwrap_or_else(|| tag.to_string()),
         body,
-        target_commitish: None,
+        target_commitish: target,
         is_draft: Some(draft),
         is_prerelease: Some(prerelease),
     };
@@ -302,7 +576,6 @@ async fn create(
         let path = Path::new(file);
         attachments.push((path, open_attachment(path).await?));
     }
-    let releases = ctx.client.releases(&repo.owner, &repo.name);
     if cli.structured() {
         let mut value = releases.create_raw(&options).await?;
         if !attachments.is_empty() {
@@ -339,6 +612,37 @@ async fn create(
         upload_file(&releases, release.id, path, file).await?;
     }
     Ok(())
+}
+
+async fn request_generated_notes(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    options: &ifg_client::GenerateNotesOptions,
+) -> Result<ifg_client::GeneratedNotes, AppError> {
+    ctx.client
+        .releases(&repo.owner, &repo.name)
+        .generate_notes(options)
+        .await
+        .map_err(|error| {
+            if error.is_not_found() {
+                let detail = error.to_string();
+                if let Some(start) = &options.previous_tag_name {
+                    if detail.contains("tag '") || detail.contains("not found in repository") {
+                        return AppError::NotFound(format!(
+                            "--notes-start-tag: tag '{start}' does not exist in {repo}: {detail}"
+                        ));
+                    }
+                }
+                AppError::NotFound(format!(
+                    "this server does not support generated release notes \
+                     (POST /repos/{}/{}/releases/generate-notes returned 404); \
+                     upgrade IronForge or pass -n/--notes: {detail}",
+                    repo.owner, repo.name
+                ))
+            } else {
+                AppError::Client(error)
+            }
+        })
 }
 
 async fn upload(
@@ -394,183 +698,35 @@ async fn open_attachment(path: &Path) -> Result<tokio::fs::File, AppError> {
         .map_err(|error| read_error(&path.display().to_string(), &error))
 }
 
-async fn download(
-    ctx: &super::CommandContext,
-    repo: &RepoContext,
-    tag: &str,
-    pattern: &Option<String>,
-    clobber: bool,
-) -> Result<(), AppError> {
-    let releases = ctx.client.releases(&repo.owner, &repo.name);
-    let release = releases
-        .find_by_tag(tag)
-        .await?
-        .ok_or_else(|| not_found(tag))?;
-    let assets = releases.assets(release.id).await?;
-    let selected: Vec<&ifg_client::Asset> = assets
-        .iter()
-        .filter(|asset| {
-            pattern
-                .as_deref()
-                .is_none_or(|p| glob_match(p, &asset.filename))
-        })
-        .collect();
-    if selected.is_empty() {
-        return Err(AppError::Other(format!(
-            "no assets matching {} in release {tag}",
-            pattern.clone().unwrap_or_else(|| "*".into())
-        )));
-    }
-    // Validate every target before downloading anything, so a bad name or
-    // an existing file fails fast instead of half-way through.
-    let mut targets = Vec::with_capacity(selected.len());
-    for asset in selected {
-        let target = local_filename(&asset.filename)?;
-        if !clobber && std::path::Path::new(&target).exists() {
-            return Err(AppError::Other(format!(
-                "{target} already exists; pass --clobber to overwrite"
-            )));
-        }
-        targets.push((asset, target));
-    }
-    for (asset, target) in targets {
-        download_asset(ctx, repo, asset, &target, clobber).await?;
-    }
-    Ok(())
-}
-
-/// Stream the asset to an exclusive temporary file, hash while writing, verify
-/// against `x-checksum-sha256` (or the recorded asset digest), then rename
-/// (§4.5).
-///
-/// The temporary name is random and created with `O_CREAT|O_EXCL`, so a
-/// planted `<name>.part` symlink cannot redirect the write, and two concurrent
-/// downloads of the same asset cannot collide.
-async fn download_asset(
-    ctx: &super::CommandContext,
-    repo: &RepoContext,
-    asset: &ifg_client::Asset,
-    target: &str,
-    clobber: bool,
-) -> Result<(), AppError> {
-    use tokio::io::AsyncWriteExt;
-
-    let response = ctx
-        .client
-        .releases(&repo.owner, &repo.name)
-        .download(asset.id)
-        .await?;
-    let expected = response
-        .headers()
-        .get("x-checksum-sha256")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string)
-        .or_else(|| asset.sha256.clone());
-
-    let final_path = std::path::PathBuf::from(target);
-    let dir = final_path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-    let temp = tempfile::Builder::new()
-        .prefix(".ifg-download-")
-        .suffix(".part")
-        .tempfile_in(&dir)
-        .map_err(|e| {
-            AppError::Io(format!(
-                "could not create a temporary file in {}: {e}",
-                dir.display()
-            ))
-        })?;
-    let mut file = tokio::fs::File::from_std(
-        temp.reopen()
-            .map_err(|e| AppError::Io(format!("could not reopen the temporary file: {e}")))?,
-    );
-    let mut hasher = Sha256::new();
-    let mut stream = response.bytes_stream();
-    let mut size: u64 = 0;
-    // Every failure below returns early; dropping `temp` removes the partial
-    // file, so a retry never sees a stale `.part`.
-    let mut write_error: Option<AppError> = None;
-    while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(chunk) => {
-                hasher.update(&chunk);
-                size += chunk.len() as u64;
-                if let Err(e) = file.write_all(&chunk).await {
-                    write_error = Some(AppError::Io(format!("write failed: {e}")));
-                    break;
-                }
-            }
-            Err(e) => {
-                write_error = Some(AppError::Other(format!("download interrupted: {e}")));
-                break;
-            }
-        }
-    }
-    let flush_error = file.flush().await.err();
-    drop(file);
-    if let Some(error) = write_error {
-        return Err(error);
-    }
-    if let Some(error) = flush_error {
-        return Err(AppError::Io(format!("write failed: {error}")));
-    }
-
-    let actual = format!("{:x}", hasher.finalize());
-    match expected {
-        Some(expected) if expected.eq_ignore_ascii_case(&actual) => {}
-        Some(expected) => {
-            return Err(AppError::Other(format!(
-                "SHA-256 mismatch for {}: expected {expected}, got {actual}; the partial file was deleted",
-                asset.filename
-            )));
-        }
-        None => {
-            eprintln!(
-                "ifg: warning: no checksum recorded for {}; skipping verification",
-                asset.filename
-            );
-        }
-    }
-
-    // `--clobber` was checked before the download started; `persist_noclobber`
-    // also closes the window where the file appears in between.
-    let persisted = if clobber {
-        temp.persist(&final_path)
-    } else {
-        temp.persist_noclobber(&final_path)
-    };
-    persisted.map_err(|error| {
-        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-            AppError::Other(format!(
-                "{} already exists; pass --clobber to overwrite",
-                final_path.display()
-            ))
-        } else {
-            AppError::Io(format!(
-                "could not finalize {}: {}",
-                final_path.display(),
-                error.error
-            ))
-        }
-    })?;
-    output::line!("Downloaded {target} ({size} bytes)");
-    Ok(())
-}
-
 /// The local name for a server-supplied asset filename. The server stores
 /// filenames verbatim, so a name like `../../.zshrc` or `/etc/x` must never
 /// reach the filesystem as a path: only a plain file name in the current
 /// directory is accepted.
-fn local_filename(server_name: &str) -> Result<String, AppError> {
+pub(super) fn local_filename(server_name: &str) -> Result<String, AppError> {
     let reject = || {
         AppError::Other(format!(
             "refusing to download asset with unsafe filename {server_name:?}"
         ))
     };
-    if server_name.contains(['/', '\\', '\0']) {
+    if server_name.is_empty()
+        || server_name.contains(['/', '\\', '\0'])
+        || server_name.chars().any(char::is_control)
+        || server_name
+            .chars()
+            .any(|ch| matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        || server_name.ends_with('.')
+        || server_name.ends_with(' ')
+    {
+        return Err(reject());
+    }
+    let upper = server_name.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or("");
+    let reserved = matches!(stem, "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    if reserved {
         return Err(reject());
     }
     let mut components = std::path::Path::new(server_name).components();
@@ -587,7 +743,7 @@ fn read_error(path: &str, error: &std::io::Error) -> AppError {
     AppError::Io(format!("could not read {path}: {error}"))
 }
 
-fn not_found(tag: &str) -> AppError {
+pub(super) fn not_found(tag: &str) -> AppError {
     AppError::NotFound(format!(
         "release '{tag}' not found (releases are matched by tag, newest first)"
     ))
@@ -608,7 +764,7 @@ fn short_date(iso: Option<&str>) -> String {
 /// Tiny glob: `*` matches any run of characters; everything else literal.
 /// Greedy two-pointer match: O(pattern × text) worst case, no exponential
 /// backtracking on patterns like `*a*a*a*b`.
-fn glob_match(pattern: &str, text: &str) -> bool {
+pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);
@@ -875,9 +1031,22 @@ mod tests {
             ".",
             "",
             "a\0b",
+            "CON",
+            "con.txt",
+            "AUX.log",
+            "NUL",
+            "COM1",
+            "com9.tar.gz",
+            "LPT1",
+            "trailing.",
+            "trailing ",
+            "bad:name",
+            "bad*name",
         ] {
             assert!(local_filename(name).is_err(), "{name:?} must be rejected");
         }
+        assert_eq!(local_filename("console.txt").unwrap(), "console.txt");
+        assert_eq!(local_filename("COM10").unwrap(), "COM10");
     }
 
     #[test]

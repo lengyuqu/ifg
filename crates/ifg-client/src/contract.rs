@@ -311,6 +311,11 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("POST", "/repos/{owner}/{name}/releases"),
     ("GET", "/repos/{owner}/{name}/releases/tags/{tag}"),
     ("POST", "/repos/{owner}/{name}/releases/generate-notes"),
+    ("GET", "/repos/{owner}/{name}/git/tags/{tag}"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/releases/{id}/archive/{archive}",
+    ),
     ("PATCH", "/repos/{owner}/{name}/releases/{id}"),
     ("DELETE", "/repos/{owner}/{name}/releases/{id}"),
     ("GET", "/repos/{owner}/{name}/releases/{id}"),

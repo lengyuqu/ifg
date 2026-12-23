@@ -36,6 +36,8 @@ pub mod org;
 pub mod pr;
 pub mod preferences;
 pub mod release;
+pub mod release_download;
+pub mod release_verify;
 pub mod repo;
 pub mod schema;
 pub mod search;
@@ -197,6 +199,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release create",
     "release edit",
     "release delete-asset",
+    "release verify",
+    "release verify-asset",
     "label list",
     "label create",
     "label edit",

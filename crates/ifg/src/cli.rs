@@ -3258,10 +3258,20 @@ pub enum ReleaseCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Omit draft releases
+        #[arg(long)]
+        exclude_drafts: bool,
+        /// Omit pre-releases
+        #[arg(long)]
+        exclude_pre_releases: bool,
+        /// Sort order by creation time: asc or desc (default desc)
+        #[arg(short = 'O', long, value_parser = ["asc", "desc"])]
+        order: Option<String>,
     },
-    /// Show one release (by tag) with its assets
+    /// Show one release (by tag, default: latest published stable release) with its assets
     View {
-        tag: String,
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
         /// Open this release tag in the browser
         #[arg(long)]
         web: bool,
@@ -3278,6 +3288,9 @@ pub enum ReleaseCommand {
         /// Read release notes from a file
         #[arg(long, value_name = "FILE")]
         notes_file: Option<String>,
+        /// Target branch, tag, or commit SHA (default: repository default branch)
+        #[arg(long, value_name = "REF_OR_SHA")]
+        target: Option<String>,
         #[arg(long)]
         draft: bool,
         #[arg(long)]
@@ -3288,6 +3301,12 @@ pub enum ReleaseCommand {
         /// Tag to start generated notes from (requires --generate-notes)
         #[arg(long, value_name = "TAG")]
         notes_start_tag: Option<String>,
+        /// Use the tag annotation (or tagged commit message) as release notes
+        #[arg(long)]
+        notes_from_tag: bool,
+        /// Fail before creating when no new commits exist since the previous release
+        #[arg(long)]
+        fail_on_no_commits: bool,
         /// Fail before creating anything unless the tag already exists
         #[arg(long)]
         verify_tag: bool,
@@ -3328,15 +3347,49 @@ pub enum ReleaseCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// Download release assets (SHA-256 verified) into the current directory
+    /// Download release assets (SHA-256 verified) or the source archive
     Download {
-        tag: String,
-        /// Asset filename filter; `*` wildcards allowed (default: all)
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+        /// Asset filename filter; `*` wildcards allowed; may be repeated
         #[arg(short = 'p', long, value_name = "PATTERN")]
-        pattern: Option<String>,
-        /// Overwrite files that already exist in the current directory
+        pattern: Vec<String>,
+        /// Directory to download files into (default: current directory)
+        #[arg(short = 'D', long, value_name = "DIR")]
+        dir: Option<String>,
+        /// Write one selected asset to FILE (`-` writes verified bytes to stdout)
+        #[arg(short = 'O', long, value_name = "FILE")]
+        output: Option<String>,
+        /// Skip assets whose target file already exists
+        #[arg(long)]
+        skip_existing: bool,
+        /// Download the source archive for the release target commit (zip or tar.gz)
+        #[arg(short = 'A', long, value_name = "FORMAT", value_parser = ["zip", "tar.gz", "tgz"])]
+        archive: Option<String>,
+        /// Overwrite existing files
         #[arg(long)]
         clobber: bool,
+        /// Seconds to wait for a stalled response or body read (default: 30)
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<u64>,
+    },
+    /// Verify a release manifest and tag source (integrity only; no publisher signature)
+    Verify {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+    },
+    /// Verify local asset file(s) against a release manifest
+    ///
+    /// The first positional argument is treated as a tag only when it is not an
+    /// existing path and more than one argument is given; pass --tag to make it
+    /// explicit. Reports integrity only, never publisher trust.
+    VerifyAsset {
+        /// Release tag; omit to select the latest published stable release
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Optional TAG followed by local asset files
+        #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
+        args: Vec<String>,
     },
 }
 
