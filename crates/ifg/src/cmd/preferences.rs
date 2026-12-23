@@ -185,29 +185,272 @@ pub fn extension_invocation() -> Option<(String, Vec<OsString>)> {
     Some((name, args[i + 1..].to_vec()))
 }
 
-pub fn browse(
-    cli: &Cli,
-    issue: Option<i64>,
-    pr: Option<i64>,
-    releases: bool,
-    no_browser: bool,
-) -> Result<(), AppError> {
+pub struct BrowseOptions<'a> {
+    pub issue: Option<i64>,
+    pub pr: Option<i64>,
+    pub releases: bool,
+    pub commit: Option<&'a str>,
+    pub file: Option<&'a str>,
+    pub dir: Option<&'a str>,
+    pub git_ref: Option<&'a str>,
+    pub lines: Option<&'a str>,
+    pub no_browser: bool,
+}
+
+/// `encodeURIComponent` semantics used by the IronForge web routes.
+fn encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        let ch = *byte as char;
+        if ch.is_ascii_alphanumeric()
+            || matches!(ch, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')')
+        {
+            out.push(ch);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn encode_repo_path(path: &str) -> String {
+    path.split('/')
+        .map(encode_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn repo_query(git_ref: Option<&str>, path: Option<&str>) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(git_ref) = git_ref {
+        serializer.append_pair("ref", git_ref);
+    }
+    if let Some(path) = path.filter(|value| !value.is_empty()) {
+        serializer.append_pair("path", path);
+    }
+    let query = serializer.finish();
+    if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    }
+}
+
+fn parse_lines(raw: &str) -> Result<String, AppError> {
+    let raw = raw.trim();
+    let (start, end) = match raw.split_once('-') {
+        Some((start, end)) => (start, end),
+        None => (raw, raw),
+    };
+    let parse = |value: &str| -> Result<u64, AppError> {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(AppError::Usage(format!(
+                "invalid --lines range '{raw}': use START or START-END (1-based line numbers)"
+            )));
+        }
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| {
+                AppError::Usage(format!(
+                    "invalid --lines range '{raw}': line numbers start at 1"
+                ))
+            })
+    };
+    let start = parse(start)?;
+    let end = parse(end)?;
+    if end < start {
+        return Err(AppError::Usage(format!(
+            "invalid --lines range '{raw}': end line is before the start line"
+        )));
+    }
+    Ok(if start == end {
+        format!("#L{start}")
+    } else {
+        format!("#L{start}-L{end}")
+    })
+}
+
+fn validate_selector_value(value: &str, flag: &str) -> Result<(), AppError> {
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return Err(AppError::Usage(format!(
+            "{flag} must not be empty or contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Build the SPA URL for a browse request using IronForge's actual web
+/// routes: tree at `/{owner}/{repo}?ref=&path=`, blob at
+/// `/{owner}/{repo}/blob/{path}?ref=#L..`, commits at
+/// `/{owner}/{repo}/commits/{sha}?ref=`, and line anchors `#Lstart[-Lend]`.
+fn build_browse_url(
+    base: &str,
+    repo: &context::RepoContext,
+    options: &BrowseOptions<'_>,
+) -> Result<String, AppError> {
+    if let Some(git_ref) = options.git_ref {
+        validate_selector_value(git_ref, "--ref")?;
+    }
+    let repo_root = web::repo_url(base, repo);
+    if let Some(issue) = options.issue {
+        if options.git_ref.is_some() {
+            return Err(AppError::Usage(
+                "--ref applies to repository, file, directory and commit pages, not issues".into(),
+            ));
+        }
+        return Ok(web::issue_url(base, repo, issue));
+    }
+    if let Some(pr) = options.pr {
+        if options.git_ref.is_some() {
+            return Err(AppError::Usage(
+                "--ref applies to repository, file, directory and commit pages, not pull requests"
+                    .into(),
+            ));
+        }
+        return Ok(web::pr_url(base, repo, pr));
+    }
+    if options.releases {
+        if options.git_ref.is_some() {
+            return Err(AppError::Usage(
+                "--ref applies to repository, file, directory and commit pages, not release lists"
+                    .into(),
+            ));
+        }
+        return Ok(web::releases_url(base, repo));
+    }
+    if let Some(commit) = options.commit {
+        validate_selector_value(commit, "--commit")?;
+        return Ok(format!(
+            "{repo_root}/commits/{}{}",
+            encode_component(commit),
+            repo_query(options.git_ref, None)
+        ));
+    }
+    if let Some(file) = options.file {
+        validate_selector_value(file, "--file")?;
+        let mut url = format!(
+            "{repo_root}/blob/{}{}",
+            encode_repo_path(file),
+            repo_query(options.git_ref, None)
+        );
+        if let Some(lines) = options.lines {
+            url.push_str(&parse_lines(lines)?);
+        }
+        return Ok(url);
+    }
+    if options.lines.is_some() {
+        return Err(AppError::Usage("--lines requires --file".into()));
+    }
+    if let Some(dir) = options.dir {
+        if dir.chars().any(char::is_control) {
+            return Err(AppError::Usage(
+                "--dir must not contain control characters".into(),
+            ));
+        }
+        let path = dir.trim_start_matches('/');
+        let path = if path == "." { "" } else { path };
+        return Ok(format!(
+            "{repo_root}{}",
+            repo_query(options.git_ref, Some(path))
+        ));
+    }
+    Ok(format!("{repo_root}{}", repo_query(options.git_ref, None)))
+}
+
+pub fn browse(cli: &Cli, options: BrowseOptions<'_>) -> Result<(), AppError> {
     let ctx = super::bootstrap(cli)?;
     let repo = context::resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let base = &ctx.host.url;
-    let url = if let Some(n) = issue {
-        web::issue_url(base, &repo, n)
-    } else if let Some(n) = pr {
-        web::pr_url(base, &repo, n)
-    } else if releases {
-        web::releases_url(base, &repo)
-    } else {
-        web::repo_url(base, &repo)
-    };
-    if no_browser {
+    let url = build_browse_url(&ctx.host.url, &repo, &options)?;
+    if options.no_browser {
         output::line!("{url}");
         Ok(())
     } else {
         web::open(&url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> context::RepoContext {
+        context::RepoContext {
+            owner: "alice".into(),
+            name: "demo".into(),
+        }
+    }
+
+    fn options<'a>() -> BrowseOptions<'a> {
+        BrowseOptions {
+            issue: None,
+            pr: None,
+            releases: false,
+            commit: None,
+            file: None,
+            dir: None,
+            git_ref: None,
+            lines: None,
+            no_browser: true,
+        }
+    }
+
+    #[test]
+    fn browse_builds_tree_blob_commit_and_line_urls_with_route_encoding() {
+        let base = "https://forge.test/forge";
+        let mut opts = options();
+        opts.git_ref = Some("feature/中文 ref");
+        assert_eq!(
+            build_browse_url(base, &repo(), &opts).unwrap(),
+            "https://forge.test/forge/alice/demo?ref=feature%2F%E4%B8%AD%E6%96%87+ref"
+        );
+        opts.dir = Some("docs/a b");
+        assert_eq!(
+            build_browse_url(base, &repo(), &opts).unwrap(),
+            "https://forge.test/forge/alice/demo?ref=feature%2F%E4%B8%AD%E6%96%87+ref&path=docs%2Fa+b"
+        );
+        opts.dir = None;
+        opts.file = Some("docs/a b#c?.md");
+        opts.lines = Some("3-7");
+        assert_eq!(
+            build_browse_url(base, &repo(), &opts).unwrap(),
+            "https://forge.test/forge/alice/demo/blob/docs/a%20b%23c%3F.md?ref=feature%2F%E4%B8%AD%E6%96%87+ref#L3-L7"
+        );
+        opts.lines = Some("9");
+        assert!(build_browse_url(base, &repo(), &opts)
+            .unwrap()
+            .ends_with("#L9"));
+        opts.file = None;
+        opts.lines = None;
+        opts.git_ref = None;
+        opts.commit = Some("abc123");
+        assert_eq!(
+            build_browse_url(base, &repo(), &opts).unwrap(),
+            "https://forge.test/forge/alice/demo/commits/abc123"
+        );
+    }
+
+    #[test]
+    fn browse_rejects_bad_ranges_and_ref_on_other_pages() {
+        let mut opts = options();
+        opts.file = Some("a.txt");
+        for bad in ["0", "3-2", "a-b", "1-", "-2", "1-2-3"] {
+            opts.lines = Some(bad);
+            assert!(
+                build_browse_url("http://h", &repo(), &opts).is_err(),
+                "{bad}"
+            );
+        }
+        let mut opts = options();
+        opts.issue = Some(1);
+        opts.git_ref = Some("main");
+        assert!(build_browse_url("http://h", &repo(), &opts).is_err());
+        let opts = options();
+        assert_eq!(
+            build_browse_url("http://h", &repo(), &opts).unwrap(),
+            "http://h/alice/demo"
+        );
     }
 }

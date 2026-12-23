@@ -2999,6 +2999,30 @@
             }
           },
           {
+            "name": "owner",
+            "in": "path",
+            "description": "Only entries published in repositories owned by this user or\norganization (case-insensitive). Echoed in `applied_filters` when set.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "description": "Only entries published in a repository with this name\n(case-insensitive). Echoed in `applied_filters` when set.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "limit",
             "in": "path",
             "description": "Entries per page: 1 to 100, default 20. Over 100 is an error, not a cut.",
@@ -3034,7 +3058,7 @@
             }
           },
           "400": {
-            "description": "INVALID_LIMIT, INVALID_QUERY or INVALID_CURSOR",
+            "description": "INVALID_LIMIT, INVALID_QUERY, INVALID_FILTER or INVALID_CURSOR",
             "content": {
               "application/json": {
                 "schema": {}
@@ -4543,6 +4567,46 @@
         }
       }
     },
+    "/repos/templates/gitignores/{key}": {
+      "get": {
+        "tags": [
+          "Repositories"
+        ],
+        "summary": "GET /api/v1/repos/templates/gitignores/{key}\nShow one .gitignore template including its content.",
+        "operationId": "get_gitignore_template",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Template key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Template metadata and content",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Template not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/templates/labels": {
       "get": {
         "tags": [
@@ -4575,6 +4639,46 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/templates/licenses/{key}": {
+      "get": {
+        "tags": [
+          "Repositories"
+        ],
+        "summary": "GET /api/v1/repos/templates/licenses/{key}\nShow one license template including its content.",
+        "operationId": "get_license_template",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Template key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Template metadata and content",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Template not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           }
@@ -4636,6 +4740,33 @@
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "description": "Visibility filter: public, private or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "true for archived repositories only, false for active only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "fork",
+            "in": "query",
+            "description": "true for forks only, false for non-forks only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14077,6 +14208,87 @@
         }
       }
     },
+    "/repos/{owner}/{name}/git/tags/{tag}": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "GET /api/v1/repos/:owner/:name/git/tags/:tag",
+        "description": "Tag source facts used by release verification and `--notes-from-tag`:\nthe peeled commit, whether the tag is annotated, and its note text.",
+        "operationId": "get_tag_source",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "tag name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tag source",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Tag not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/hooks": {
       "get": {
         "tags": [
@@ -20339,6 +20551,104 @@
         }
       }
     },
+    "/repos/{owner}/{name}/protection/check": {
+      "get": {
+        "tags": [
+          "Branch Protection"
+        ],
+        "summary": "`GET /api/v1/repos/:owner/:name/protection/check`",
+        "operationId": "check_protection",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "branch (default) or tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref_name",
+            "in": "query",
+            "description": "branch or tag name without refs/heads/ or refs/tags/",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "push (default) or direct_commit (branches only)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preflight verdict, matched rules, effective requirements, reasons and unknowns",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid kind, ref_name or action",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Repository not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/pull_request_template": {
       "get": {
         "tags": [
@@ -23559,6 +23869,75 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/releases/{id}/archive/{archive}": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "GET /api/v1/repos/{owner}/{name}/releases/{id}/archive/{archive}",
+        "description": "Source archive for a release's resolved target commit. The response\ncarries `x-commit-sha` with the exact commit the archive was built from.",
+        "operationId": "download_release_archive",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Release id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "path",
+            "description": "Archive filename (source.zip or source.tar.gz)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archive binary stream",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "400": {
+            "description": "Unsupported archive format"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Release or target not found"
           }
         }
       }
@@ -27268,6 +27647,30 @@
             }
           },
           {
+            "name": "owner",
+            "in": "path",
+            "description": "Only entries published in repositories owned by this user or\norganization (case-insensitive). Echoed in `applied_filters` when set.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "description": "Only entries published in a repository with this name\n(case-insensitive). Echoed in `applied_filters` when set.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "limit",
             "in": "path",
             "description": "Entries per page: 1 to 100, default 20. Over 100 is an error, not a cut.",
@@ -27303,7 +27706,7 @@
             }
           },
           "400": {
-            "description": "INVALID_LIMIT, INVALID_QUERY or INVALID_CURSOR",
+            "description": "INVALID_LIMIT, INVALID_QUERY, INVALID_FILTER or INVALID_CURSOR",
             "content": {
               "application/json": {
                 "schema": {}

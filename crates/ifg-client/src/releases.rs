@@ -185,6 +185,26 @@ impl Releases<'_> {
         self.get_by_tag(tag).await
     }
 
+    /// Raw JSON twin of [`Releases::get_by_tag`], including the paginated
+    /// fallback for servers that do not implement the by-tag route.
+    pub async fn get_by_tag_raw(&self, tag: &str) -> Result<Option<Value>, Error> {
+        let path = format!("{}/tags/{}", self.releases_path(), crate::path_segment(tag));
+        match self
+            .client
+            .send::<Value>(crate::Method::GET, &path, None)
+            .await
+        {
+            Ok(release) => Ok(Some(release)),
+            Err(Error::Api { status: 404, .. }) => {
+                let releases = self.list_raw().collect().await?;
+                Ok(releases
+                    .into_iter()
+                    .find(|release| release.get("tag_name").and_then(Value::as_str) == Some(tag)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// `PATCH …/releases/{id}`.
     pub async fn update(&self, id: i64, options: &UpdateReleaseOptions) -> Result<Release, Error> {
         self.client
@@ -371,5 +391,57 @@ impl Releases<'_> {
                 Some(&to_body(options)?),
             )
             .await
+    }
+}
+
+/// Tag source facts returned by `GET …/git/tags/{tag}`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TagSource {
+    pub tag: String,
+    pub object_sha: String,
+    pub commit_sha: String,
+    #[serde(default)]
+    pub annotated: bool,
+    #[serde(default)]
+    pub message: String,
+}
+
+impl Releases<'_> {
+    fn tag_source_path(&self, tag: &str) -> String {
+        format!(
+            "{}/git/tags/{}",
+            repo_path(&self.owner, &self.repo),
+            crate::path_segment(tag)
+        )
+    }
+
+    /// `GET …/git/tags/{tag}`: peeled commit, annotation status and message.
+    pub async fn tag_source(&self, tag: &str) -> Result<TagSource, Error> {
+        self.client
+            .send(crate::Method::GET, &self.tag_source_path(tag), None)
+            .await
+    }
+
+    /// Raw JSON twin of [`Releases::tag_source`].
+    pub async fn tag_source_raw(&self, tag: &str) -> Result<Value, Error> {
+        self.client
+            .send(crate::Method::GET, &self.tag_source_path(tag), None)
+            .await
+    }
+
+    /// `GET …/releases/{id}/archive/{archive}` — source archive of the
+    /// release's resolved target commit. The caller streams and checks the
+    /// `x-commit-sha` header before writing anything.
+    pub async fn download_release_archive(
+        &self,
+        release_id: i64,
+        archive: &str,
+    ) -> Result<reqwest::Response, Error> {
+        let path = format!(
+            "{}/archive/{}",
+            self.release_path(release_id),
+            crate::path_segment(archive)
+        );
+        self.client.download_response(&path).await
     }
 }

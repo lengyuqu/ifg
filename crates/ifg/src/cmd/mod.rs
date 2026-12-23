@@ -17,6 +17,7 @@ pub mod ci;
 pub mod collab;
 pub mod commit;
 pub mod dashboard;
+pub mod deploy_key;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -36,10 +37,16 @@ pub mod org;
 pub mod pr;
 pub mod preferences;
 pub mod release;
+pub mod release_download;
+pub mod release_verify;
 pub mod repo;
+pub mod repo_content;
+pub mod repo_publish;
+pub mod ruleset;
 pub mod schema;
 pub mod search;
 pub mod secret;
+pub mod skill;
 pub mod ssh_key;
 pub mod status;
 pub mod team;
@@ -127,7 +134,13 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo unarchive",
     "repo sync",
     "repo template",
+    "repo read-dir",
+    "repo read-file",
+    "repo gitignore",
+    "repo license",
     "repo import",
+    "repo deploy-key",
+    "ruleset",
     "issue list",
     "issue status",
     "issue relation",
@@ -150,6 +163,15 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "config get",
     "alias list",
     "extension list",
+    "extension search",
+    "extension browse",
+    "skill search",
+    "skill list",
+    "skill preview",
+    "skill install",
+    "skill update",
+    "skill remove",
+    "skill publish",
     "pr view",
     "pr create",
     "pr merge",
@@ -197,6 +219,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release create",
     "release edit",
     "release delete-asset",
+    "release verify",
+    "release verify-asset",
     "label list",
     "label create",
     "label edit",
@@ -520,6 +544,28 @@ pub(crate) fn validate_variable_value(value: &str) -> Result<(), AppError> {
         ));
     }
     Ok(())
+}
+
+/// Map a failure from a route a command depends on into a clear message when
+/// the server may be older than the command: 404/405 names the missing route,
+/// and an HTML page where JSON was expected is reported instead of a decode
+/// error. Everything else stays a normal client error.
+pub(crate) fn map_unavailable(error: ifg_client::Error, feature: &str, what: &str) -> AppError {
+    if error.is_not_found() || error.status() == Some(405) {
+        return AppError::NotFound(format!(
+            "{what} was not found: the server may predate {feature} (the API answered {}); {error}",
+            error.status().unwrap_or(404)
+        ));
+    }
+    if let ifg_client::Error::Decode { body_snippet, .. } = &error {
+        let lower = body_snippet.to_ascii_lowercase();
+        if lower.contains("<!doctype html") || lower.contains("<html") {
+            return AppError::Other(format!(
+                "{what}: the server returned an HTML page instead of JSON; the instance may be older than {feature} or a proxy intercepted the request"
+            ));
+        }
+    }
+    AppError::Client(error)
 }
 
 /// Map a 404 (or 405) from a recently added CI resource route to a message

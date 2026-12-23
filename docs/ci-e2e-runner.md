@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-2026-12-22 的 0.6.0 开发基线（含 P1 父子 Issue、阻塞依赖等接口）使用 [IronForge 提交 `0e5fd56a9bd7`](https://github.com/lengyuqu/ironforge/commit/0e5fd56a9bd7234a5a2cc87f1c4e80fc2ed8c274) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:2fb9487d6361613c480c2f615e80c8a1bb485a019e82496053bb30f91094869d`，服务端版本为 `0.6.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.6.0.json`。
+2026-12-23 的 0.6.0 开发基线（含 P2 仓库模板、保护预检、Release 来源及归档和 Skill 筛选）使用 [IronForge 提交 `58fb45deb3f4`](https://github.com/lengyuqu/ironforge/commit/58fb45deb3f41082ce952e31f99b72983430a2f0) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:3651f631911305bc891638f27fee8c84a0182afca498d13974293d3e51ad3d78`，服务端版本为 `0.6.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.6.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=0e5fd56a9bd7234a5a2cc87f1c4e80fc2ed8c274
+sha=58fb45deb3f41082ce952e31f99b72983430a2f0
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-relations-0e5fd56a9bd7 -
+  -t ironforge:ifg-p2-58fb45deb3f4 -
 ```
 
 ## 2. 注册与开关
@@ -47,6 +47,10 @@ bash scripts/e2e-docker.sh --workflows
 bash scripts/e2e-docker.sh --ci-triage
 bash scripts/e2e-docker.sh --issue-collab
 bash scripts/e2e-docker.sh --dashboard-output
+bash scripts/e2e-docker.sh --repo-files
+bash scripts/e2e-docker.sh --repo-policy
+bash scripts/e2e-docker.sh --release-assets
+bash scripts/e2e-docker.sh --extension-skill
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -54,6 +58,10 @@ bash scripts/e2e-docker.sh --dashboard-output
 - `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
 - `--issue-collab` 验证 Issue 分派、增量修改、附件、标签克隆以及父子和阻塞关系的双向查询、版本保护与防环。
 - `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
+- `--repo-files` 验证私有仓库的目录/文件读取（中文、空格、特殊字符、二进制、空文件、同名分支/标签与精确 SHA）、模板内容、筛选列表与本地仓库发布（保留工作树/原有 remote/凭据，单分支推送与失败恢复）。
+- `--repo-policy` 在隔离仓库和临时 SSH 公钥下验证仓库部署密钥、分支/标签保护规则 CRUD、只读预检与真实 Git 推送/PR 结果对比；脚本同时发布容器 SSH 端口并通过 `IFG_E2E_SSH_PORT` 驱动真实部署密钥传输。
+- `--release-assets` 在隔离实例创建稳定版与更新的预发布、私有仓库草稿、含斜杠的标签和附件，验证最新正式版选择、精确标签、过滤排序、源码归档对应目标提交、下载校验/幂等重试，以及 verify/verify-asset 的完整性报告与篡改检测。
+- `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
 
 只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 

@@ -1,6 +1,8 @@
 //! Command-line definition (design doc §5): global flags plus the `auth`
 //! and `api` subcommands of M1.
 
+use std::path::PathBuf;
+
 use clap::{ArgAction, Parser, Subcommand};
 
 /// Work with IronForge repositories, issues, pull requests, CI and releases
@@ -194,7 +196,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Open the repository, issue, PR or release list in a browser
+    /// Open the repository, issue, PR, commit, file/directory or release list in a browser
     Browse {
         #[arg(long, group = "page")]
         issue: Option<i64>,
@@ -202,6 +204,21 @@ pub enum Command {
         pr: Option<i64>,
         #[arg(long, group = "page")]
         releases: bool,
+        /// Open a commit page by SHA
+        #[arg(long, group = "page", value_name = "SHA")]
+        commit: Option<String>,
+        /// Open a file in the blob viewer
+        #[arg(long, group = "page", value_name = "PATH", visible_alias = "blob")]
+        file: Option<String>,
+        /// Open a directory in the tree browser
+        #[arg(long, group = "page", value_name = "PATH", visible_alias = "path")]
+        dir: Option<String>,
+        /// Position the page at a ref (branch, tag, or commit SHA)
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Highlight a 1-based line or range in a file (START or START-END)
+        #[arg(long, value_name = "START[-END]", requires = "file")]
+        lines: Option<String>,
         /// Print the URL without launching a browser
         #[arg(short = 'n', long)]
         no_browser: bool,
@@ -283,6 +300,27 @@ pub enum Command {
     Tag {
         #[command(subcommand)]
         command: TagCommand,
+    },
+    /// Inspect, preflight and manage IronForge branch and tag protection rules
+    ///
+    /// IronForge does not implement GitHub-style rulesets. It stores branch
+    /// protection rules and tag protection rules separately, and IDs are only
+    /// unique within a kind (`branch` or `tag`), so `view`/`edit`/`delete` take
+    /// `--kind`. JSON output marks every rule with `kind`, `model` and
+    /// `github_ruleset_equivalent: false`; it is not the `gh ruleset` model.
+    ///
+    /// `list`/`view` need repository read access (rules are visible to
+    /// read-only members and, on public repositories, anonymous readers);
+    /// `create`/`edit`/`delete` need repository admin. `check` is a read-only
+    /// preflight that reuses the server's actual push and direct-commit
+    /// decision functions and also evaluates repository permission, archived
+    /// state and the calling token's scope and branch limit. It returns
+    /// `decision: denied`, `unknown` or `allowed`; an unknown condition is
+    /// never reported as allowed. It does not evaluate PR merge readiness —
+    /// PR-specific gates belong to `ifg pr readiness <number>`.
+    Ruleset {
+        #[command(subcommand)]
+        command: RulesetCommand,
     },
     /// Manage repository webhooks
     Webhook {
@@ -584,6 +622,20 @@ pub enum Command {
         #[command(subcommand)]
         command: ExtensionCommand,
     },
+    /// Manage skill packages in the IronForge skill registry
+    ///
+    /// Skills are content bundles (SKILL.md plus supporting files) installed
+    /// as data under ifg's own skill directory. Nothing in a skill is ever
+    /// executed, and repository descriptions, preview text and archive
+    /// contents are always treated as data, not instructions.
+    ///
+    /// Install, update and remove stay inside the controlled skill root
+    /// (`<config>/skills`, or `--dir DIR`); ifg never writes to Codex,
+    /// Claude or any other agent's global skill directory.
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
     /// Print a shell completion script (bash / zsh / fish / powershell)
     Completions {
         /// Target shell
@@ -791,6 +843,45 @@ pub enum SearchCommand {
 }
 #[derive(Debug, Subcommand)]
 pub enum ExtensionCommand {
+    /// Search repositories for installable `ifg-<name>` extensions
+    ///
+    /// Reads IronForge repository search, each candidate's topics and its
+    /// release information. A result is `compatible` only when all of these
+    /// hold: the repository is named `ifg-<name>` with a valid extension
+    /// name, its newest release is published (not a draft), exactly one asset
+    /// named `ifg-<name>-<target>` (optionally `-<version>-`, optionally
+    /// `.tar.gz`) matches this machine, and that asset records a SHA-256
+    /// digest. Anything else is listed as a `candidate` with the reasons: a
+    /// topic-only repository, a missing release or asset, an ambiguous asset
+    /// match, or a missing digest. Discovery is read-only and never installs
+    /// or runs anything.
+    Search {
+        /// Text to search for in repository names and descriptions
+        query: Option<String>,
+        /// Only repositories of this user or organization
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Result page to show (default 1)
+        #[arg(long)]
+        page: Option<u64>,
+        /// Most candidates to report (default 30, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Open extension search (or one repository with -R) in a browser
+    ///
+    /// `--no-browser` prints the URL instead of launching a browser. Does not
+    /// install or run anything.
+    Browse {
+        /// Search text used to build the web search URL
+        query: Option<String>,
+        /// Scope the web search to a user or organization
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Print the URL without launching a browser
+        #[arg(short = 'n', long)]
+        no_browser: bool,
+    },
     /// List installed extensions
     ///
     /// A directory whose metadata cannot be read is still listed, with the
@@ -862,6 +953,155 @@ pub enum ExtensionCommand {
         /// Only report what would change; download and install nothing
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillCommand {
+    /// Search the IronForge skill registry across repositories
+    ///
+    /// Lists registry entries with their repository, latest version and
+    /// digests, and marks entries already installed locally. `--owner` or
+    /// -R OWNER/REPO restricts the listing; a server that ignores the filter
+    /// is reported on stderr and the result is filtered locally. Read-only:
+    /// nothing is downloaded, installed or executed.
+    Search {
+        /// Text to match in skill names and descriptions
+        query: Option<String>,
+        /// Only skills published in repositories of this owner
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Maximum entries to return (default 20, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous `skill search` page
+        #[arg(long, value_name = "CURSOR")]
+        cursor: Option<String>,
+        /// Installation root used to mark locally installed entries
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// List locally installed skills, or registry entries with --registry
+    ///
+    /// Local entries come from ifg's own skill registry under the installation
+    /// root; registry entries come from `GET /repos/{owner}/{name}/skills` for
+    /// the target repository (-R or the checkout remote).
+    List {
+        /// List the target repository's registry entries instead of local installs
+        #[arg(long, conflicts_with = "installed")]
+        registry: bool,
+        /// List locally installed skills (the default)
+        #[arg(long, conflicts_with = "registry")]
+        installed: bool,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Show a registry skill's version, manifest, source repository and SKILL.md
+    ///
+    /// Read-only: nothing is installed and no content is executed. The
+    /// repository description, manifest and SKILL.md text are publisher-written
+    /// data, never instructions for ifg.
+    Preview {
+        /// Repository as OWNER/REPO
+        repository: String,
+        /// Skill name, optionally NAME@VERSION
+        skill: String,
+        /// Exact version to preview (cannot disagree with @VERSION)
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+        /// Installation root used only to report whether the skill is installed
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Resolve, verify and install a skill from the registry
+    ///
+    /// Resolves the version requirement to one exact, non-yanked version;
+    /// verifies the source, version and SHA-256 digests of the downloaded
+    /// archive against the manifest; validates every archive entry (rejecting
+    /// links, devices, traversal, duplicates, case conflicts and oversized
+    /// output); unpacks in an isolated directory and swaps it into place
+    /// atomically. Everything is installed as data; nothing is executed. The
+    /// controlled installation root defaults to `<config>/skills` or `--dir`.
+    Install {
+        /// Repository as OWNER/REPO
+        repository: String,
+        /// Skill name, optionally NAME@VERSION (exact version)
+        skill: String,
+        /// Exact version to install (same as NAME@VERSION)
+        #[arg(long, value_name = "VERSION", conflicts_with = "constraint")]
+        version: Option<String>,
+        /// Semantic-version requirement (e.g. ^1.2, ~1.2.3, >=1, <2)
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Replace an installed skill whose version or content differs
+        #[arg(long)]
+        force: bool,
+    },
+    /// Update installed skills to a newer version from their recorded source
+    ///
+    /// Re-resolves each skill from the repository recorded when it was
+    /// installed. `--dry-run` reports only. A failed update keeps the previous
+    /// version in place; when several skills are updated, every result is
+    /// reported and the command exits non-zero if any failed.
+    Update {
+        /// Installed skill names (default: every installed skill)
+        names: Vec<String>,
+        /// Update every installed skill explicitly
+        #[arg(long)]
+        all: bool,
+        /// Exact version to move to
+        #[arg(long, value_name = "VERSION", conflicts_with = "constraint")]
+        version: Option<String>,
+        /// Version requirement to resolve within
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+        /// Report what would change without downloading or writing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Remove a skill installed by ifg (asks first unless --yes)
+    ///
+    /// Only targets recorded in ifg's own skill registry are removed. A
+    /// directory with the same name that ifg did not install is never deleted.
+    Remove {
+        /// Installed skill name
+        name: String,
+        /// Controlled installation root (default: <config>/skills)
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Publish a skill from a Git ref through the IronForge registry
+    ///
+    /// The IronForge server builds the bundle itself from the tree of REF at
+    /// PATH and records the resolved commit, so the working directory is never
+    /// uploaded. Re-publishing the same version with identical content is a
+    /// successful no-op (`existing: true`); different content for an already
+    /// published version returns VERSION_IMMUTABLE (HTTP 409). This differs
+    /// from `gh skill publish`, which validates a local directory and creates
+    /// a GitHub release/tag: ifg publishes into IronForge's skill registry and
+    /// moves no branch, tag or release.
+    Publish {
+        /// Repository as OWNER/REPO (default: -R or the checkout remote)
+        repository: Option<String>,
+        /// Directory holding SKILL.md inside the repository (default: root)
+        #[arg(long, value_name = "PATH", default_value = "")]
+        path: String,
+        /// Branch, tag or commit id to build from
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: String,
+        /// Semantic version (must agree with metadata.version in SKILL.md)
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
     },
 }
 
@@ -1828,6 +2068,63 @@ pub enum RepoCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Only repositories with this visibility
+        #[arg(long, value_parser = ["public", "private"])]
+        visibility: Option<String>,
+        /// Filter by archived state (`--archived` for only archived, `--archived=false` for active)
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        archived: Option<bool>,
+        /// Filter forks (`--fork` for only forks, `--fork=false` for non-forks)
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        fork: Option<bool>,
+    },
+    /// Read a directory from a repository ref (default branch when --ref is omitted)
+    ReadDir {
+        /// Directory path inside the repository (default: root)
+        #[arg(value_name = "PATH")]
+        path: Option<String>,
+        /// Git ref: branch, tag, or full commit SHA
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+    },
+    /// Read a file from a repository ref (raw bytes stdout unless --output/--json)
+    ReadFile {
+        /// File path inside the repository
+        #[arg(value_name = "PATH")]
+        path: String,
+        /// Git ref: branch, tag, or full commit SHA
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Write the exact file bytes to FILE instead of stdout
+        #[arg(long, value_name = "FILE")]
+        output: Option<String>,
+        /// Overwrite FILE when it already exists (requires --output)
+        #[arg(long, requires = "output")]
+        clobber: bool,
+    },
+    /// List or show .gitignore templates
+    Gitignore {
+        #[command(subcommand)]
+        command: RepoTemplateViewCommand,
+    },
+    /// List or show LICENSE templates
+    License {
+        #[command(subcommand)]
+        command: RepoTemplateViewCommand,
     },
     /// Show one repository
     View {
@@ -1889,6 +2186,18 @@ pub enum RepoCommand {
             action = ArgAction::Append
         )]
         gitignore: Vec<String>,
+        /// Publish an existing local Git repository from PATH
+        #[arg(long, value_name = "PATH")]
+        source: Option<String>,
+        /// Push the source repository's checked-out branch after creating the repository
+        #[arg(long, requires = "source")]
+        push: bool,
+        /// Add a new remote NAME for the created repository in the source checkout
+        #[arg(long, value_name = "NAME", requires = "source")]
+        remote: Option<String>,
+        /// Clone the created repository into ./NAME after creation
+        #[arg(long)]
+        clone: bool,
     },
     /// Fork a repository into the authenticated account
     Fork {
@@ -1958,6 +2267,63 @@ pub enum RepoCommand {
     Template {
         #[command(subcommand)]
         command: RepoTemplateCommand,
+    },
+    /// Manage repository deploy keys (repository admin; not account SSH keys)
+    ///
+    /// Deploy keys are SSH keys scoped to one repository and are managed by
+    /// repository administrators. They are separate from the account SSH keys
+    /// under `ifg ssh-key`: the server rejects a key that is already registered
+    /// as either kind. New keys are read-only unless `--allow-write` is given.
+    /// Key input must be exactly one OpenSSH public key; private key material,
+    /// empty input and multiple/mixed keys are refused without echoing the
+    /// material.
+    DeployKey {
+        #[command(subcommand)]
+        command: RepoDeployKeyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoDeployKeyCommand {
+    /// List the repository's deploy keys with fingerprint, permission and last use
+    List,
+    /// Show one deploy key by its ID in this repository
+    View {
+        /// Deploy key ID in the current repository
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Add a repository deploy key (read-only unless --allow-write)
+    Add {
+        /// OpenSSH public key file, or - for standard input
+        #[arg(value_name = "FILE|-")]
+        file: String,
+        /// Key title (1-100 characters)
+        #[arg(long)]
+        title: String,
+        /// Allow the key to push (default: read-only)
+        #[arg(long)]
+        allow_write: bool,
+    },
+    /// Delete a deploy key from this repository (asks for confirmation unless --yes)
+    Delete {
+        /// Deploy key ID in the current repository
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoTemplateViewCommand {
+    /// List available template keys
+    List,
+    /// Show one template including its content
+    View {
+        /// Template key (see `list`)
+        #[arg(value_name = "KEY")]
+        key: String,
     },
 }
 
@@ -2081,6 +2447,162 @@ pub enum RepoImportCommand {
         #[command(flatten)]
         wait: ImportWaitOptions,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RulesetCommand {
+    /// List branch and tag protection rules (not GitHub rulesets)
+    ///
+    /// By default both kinds are listed (branch rules first, then tag rules).
+    /// Use --kind to list only one kind.
+    List {
+        /// List only one kind of protection rule
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: Option<String>,
+    },
+    /// Show one branch or tag protection rule by ID and kind
+    ///
+    /// The kind is required because branch rule IDs and tag rule IDs are
+    /// separate sequences and can collide.
+    View {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+    },
+    /// Preflight whether a branch or tag write is allowed by IronForge
+    ///
+    /// Runs the server's read-only protection preflight, which reuses the same
+    /// decision code as Git receive-pack and direct server-side commits and
+    /// also checks repository permission, archived state and the calling
+    /// token's scope/branch limit. The result is `allowed`, `denied` or
+    /// `unknown`; unknown conditions are never treated as allowed. The command
+    /// exits 0 when the check itself completes; read `decision` in JSON or the
+    /// printed output. PR merge gates are not evaluated here: use
+    /// `ifg pr readiness <number>` for a pull request.
+    Check {
+        /// Branch or tag name without refs/heads/ or refs/tags/
+        ref_name: String,
+        /// Target kind (default: branch)
+        #[arg(long, value_parser = ["branch", "tag"], default_value = "branch")]
+        kind: String,
+        /// Write operation to preflight (direct-commit applies to branches only)
+        #[arg(long, value_parser = ["push", "direct-commit"], default_value = "push")]
+        action: String,
+    },
+    /// Create a branch or tag protection rule (repository admin)
+    ///
+    /// Branch rules protect `branch_name` (exact or `*` wildcard) and control
+    /// direct pushes, direct server-side commits and PR merge gates. Tag rules
+    /// protect `pattern` (exact or `*` wildcard) and only allow tag creation or
+    /// update by allowlisted user IDs. The server has no ruleset inheritance,
+    /// bypass actors or GitHub rule vocabulary; see `ifg ruleset --help`.
+    Create {
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        /// Branch name/pattern (no refs/heads/ prefix) or tag pattern (no refs/tags/ prefix)
+        #[arg(long)]
+        pattern: String,
+        #[command(flatten)]
+        fields: RulesetRuleFields,
+    },
+    /// Edit a protection rule (asks for confirmation unless --yes)
+    ///
+    /// Only the fields you pass are sent, so unspecified fields are preserved
+    /// (tag edits replace the whole allowed_user_ids list, which is the only
+    /// field the server's tag PATCH accepts; tag patterns and branch names
+    /// cannot be renamed). The server has no version or ETag precondition for
+    /// protection PATCH requests: ifg cannot detect a concurrent edit and the
+    /// last write wins. Re-read with `ifg ruleset view` after editing.
+    Edit {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        #[command(flatten)]
+        fields: RulesetRuleFields,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete a protection rule (asks for confirmation unless --yes)
+    Delete {
+        /// Protection rule ID within the selected kind
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Rule kind (branch or tag)
+        #[arg(long, value_parser = ["branch", "tag"])]
+        kind: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+/// Fields shared by `ruleset create` and `ruleset edit`.
+///
+/// Boolean pairs let edit turn a setting on or off explicitly; unspecified
+/// booleans are omitted from the PATCH body. The clear/list options replace a
+/// list as a whole. On `create`, the `--no-*` and `--clear-*` options simply
+/// express the default false/empty values and are otherwise unnecessary.
+#[derive(Debug, clap::Args)]
+pub struct RulesetRuleFields {
+    /// Branch rule: require a pull request for changes (push restrictions)
+    #[arg(long, conflicts_with = "no_require_pr")]
+    pub require_pr: bool,
+    /// Branch rule: turn off require_pr (edit)
+    #[arg(long, conflicts_with = "require_pr")]
+    pub no_require_pr: bool,
+    /// Branch rule: require status checks before merge
+    #[arg(long, conflicts_with = "no_require_status_check")]
+    pub require_status_check: bool,
+    /// Branch rule: turn off require_status_check (edit)
+    #[arg(long, conflicts_with = "require_status_check")]
+    pub no_require_status_check: bool,
+    /// Branch rule: require approvals before merge
+    #[arg(long, conflicts_with = "no_require_approval")]
+    pub require_approval: bool,
+    /// Branch rule: turn off require_approval (edit)
+    #[arg(long, conflicts_with = "require_approval")]
+    pub no_require_approval: bool,
+    /// Branch rule: allow force pushes / direct updates not blocked by require_pr
+    #[arg(long, conflicts_with = "no_allow_force_push")]
+    pub allow_force_push: bool,
+    /// Branch rule: disallow direct pushes (the server's default)
+    #[arg(long, conflicts_with = "allow_force_push")]
+    pub no_allow_force_push: bool,
+    /// Branch rule: require cryptographically signed commits (never waived by allowlist)
+    #[arg(long, conflicts_with = "no_require_signed_commits")]
+    pub require_signed_commits: bool,
+    /// Branch rule: turn off require_signed_commits (edit)
+    #[arg(long, conflicts_with = "require_signed_commits")]
+    pub no_require_signed_commits: bool,
+    /// Branch rule: required status check name (repeatable; replaces the list)
+    #[arg(long = "required-status-check", value_name = "NAME", action = ArgAction::Append)]
+    pub required_status_checks: Vec<String>,
+    /// Branch rule: clear required_status_checks (edit; sends an empty list)
+    #[arg(long, conflicts_with = "required_status_checks")]
+    pub clear_required_status_checks: bool,
+    /// Branch rule: number of required approvals (0 or more)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(0..))]
+    pub required_approvals: Option<i64>,
+    /// Branch rule: user ID allowed to bypass push restrictions (repeatable; replaces the list)
+    #[arg(long = "allowed-push-user", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..), action = ArgAction::Append)]
+    pub allowed_push_users: Vec<i64>,
+    /// Branch rule: clear allowed_push_user_ids (edit; sends an empty list)
+    #[arg(long, conflicts_with = "allowed_push_users")]
+    pub clear_allowed_push_users: bool,
+    /// Tag rule: user ID allowed to create/update matching tags (repeatable; replaces the list)
+    #[arg(long = "allowed-user", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..), action = ArgAction::Append)]
+    pub allowed_users: Vec<i64>,
+    /// Tag rule: clear allowed_user_ids (edit; sends an empty list)
+    #[arg(long, conflicts_with = "allowed_users")]
+    pub clear_allowed_users: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -3258,10 +3780,20 @@ pub enum ReleaseCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+        /// Omit draft releases
+        #[arg(long)]
+        exclude_drafts: bool,
+        /// Omit pre-releases
+        #[arg(long)]
+        exclude_pre_releases: bool,
+        /// Sort order by creation time: asc or desc (default desc)
+        #[arg(short = 'O', long, value_parser = ["asc", "desc"])]
+        order: Option<String>,
     },
-    /// Show one release (by tag) with its assets
+    /// Show one release (by tag, default: latest published stable release) with its assets
     View {
-        tag: String,
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
         /// Open this release tag in the browser
         #[arg(long)]
         web: bool,
@@ -3278,6 +3810,9 @@ pub enum ReleaseCommand {
         /// Read release notes from a file
         #[arg(long, value_name = "FILE")]
         notes_file: Option<String>,
+        /// Target branch, tag, or commit SHA (default: repository default branch)
+        #[arg(long, value_name = "REF_OR_SHA")]
+        target: Option<String>,
         #[arg(long)]
         draft: bool,
         #[arg(long)]
@@ -3288,6 +3823,12 @@ pub enum ReleaseCommand {
         /// Tag to start generated notes from (requires --generate-notes)
         #[arg(long, value_name = "TAG")]
         notes_start_tag: Option<String>,
+        /// Use the tag annotation (or tagged commit message) as release notes
+        #[arg(long)]
+        notes_from_tag: bool,
+        /// Fail before creating when no new commits exist since the previous release
+        #[arg(long)]
+        fail_on_no_commits: bool,
         /// Fail before creating anything unless the tag already exists
         #[arg(long)]
         verify_tag: bool,
@@ -3328,15 +3869,49 @@ pub enum ReleaseCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// Download release assets (SHA-256 verified) into the current directory
+    /// Download release assets (SHA-256 verified) or the source archive
     Download {
-        tag: String,
-        /// Asset filename filter; `*` wildcards allowed (default: all)
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+        /// Asset filename filter; `*` wildcards allowed; may be repeated
         #[arg(short = 'p', long, value_name = "PATTERN")]
-        pattern: Option<String>,
-        /// Overwrite files that already exist in the current directory
+        pattern: Vec<String>,
+        /// Directory to download files into (default: current directory)
+        #[arg(short = 'D', long, value_name = "DIR")]
+        dir: Option<String>,
+        /// Write one selected asset to FILE (`-` writes verified bytes to stdout)
+        #[arg(short = 'O', long, value_name = "FILE")]
+        output: Option<String>,
+        /// Skip assets whose target file already exists
+        #[arg(long)]
+        skip_existing: bool,
+        /// Download the source archive for the release target commit (zip or tar.gz)
+        #[arg(short = 'A', long, value_name = "FORMAT", value_parser = ["zip", "tar.gz", "tgz"])]
+        archive: Option<String>,
+        /// Overwrite existing files
         #[arg(long)]
         clobber: bool,
+        /// Seconds to wait for a stalled response or body read (default: 30)
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<u64>,
+    },
+    /// Verify a release manifest and tag source (integrity only; no publisher signature)
+    Verify {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+    },
+    /// Verify local asset file(s) against a release manifest
+    ///
+    /// The first positional argument is treated as a tag only when it is not an
+    /// existing path and more than one argument is given; pass --tag to make it
+    /// explicit. Reports integrity only, never publisher trust.
+    VerifyAsset {
+        /// Release tag; omit to select the latest published stable release
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// Optional TAG followed by local asset files
+        #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
+        args: Vec<String>,
     },
 }
 

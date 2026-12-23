@@ -29,12 +29,16 @@ pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
 
     // Timezone suffix: optional fractional seconds, then Z or ±HH:MM.
     let mut idx = 19;
-    let bytes = text.as_bytes();
+    let mut nanos = 0;
     if bytes.get(idx) == Some(&b'.') {
         idx += 1;
+        let start = idx;
         while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
             idx += 1;
         }
+        let digits = (idx - start).min(9);
+        nanos =
+            text.get(start..start + digits)?.parse::<u32>().ok()? * 10_u32.pow(9 - digits as u32);
     }
     let tz = text.get(idx..).unwrap_or("");
     let offset = match tz {
@@ -42,7 +46,12 @@ pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
         _ if tz.starts_with('+') || tz.starts_with('-') => {
             let sign = if tz.starts_with('-') { -1 } else { 1 };
             let (hours, minutes) = tz.get(1..)?.split_once(':')?;
-            sign * (hours.parse::<i64>().ok()? * 3_600 + minutes.parse::<i64>().ok()? * 60)
+            let hours = hours.parse::<u8>().ok()?;
+            let minutes = minutes.parse::<u8>().ok()?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            sign * (i64::from(hours) * 3_600 + i64::from(minutes) * 60)
         }
         _ => return None,
     };
@@ -51,7 +60,7 @@ pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
     if seconds < 0 {
         return None;
     }
-    Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
+    UNIX_EPOCH.checked_add(Duration::new(seconds as u64, nanos))
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
@@ -97,7 +106,15 @@ mod tests {
 
         let fractional = parse_rfc3339("2026-11-03T10:00:00.123456Z").unwrap();
         let whole = parse_rfc3339("2026-11-03T10:00:00Z").unwrap();
-        assert!(fractional.duration_since(whole).unwrap().as_secs() < 1);
+        assert_eq!(
+            fractional.duration_since(whole).unwrap(),
+            Duration::from_micros(123456)
+        );
+        assert_eq!(
+            parse_rfc3339("2026-11-03T18:00:00.1234560+08:00"),
+            Some(fractional)
+        );
+        assert!(parse_rfc3339("2026-11-03T18:00:00+25:00").is_none());
 
         assert!(parse_rfc3339("not a date").is_none());
         assert!(parse_rfc3339("2026-13-40T99:00:00Z").is_none());

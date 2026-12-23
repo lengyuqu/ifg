@@ -43,20 +43,32 @@ pub fn releases_url(base: &str, repo: &RepoContext) -> String {
 /// owner/name segments, and a Windows `cmd /c start` cannot be made safe for
 /// arbitrary text.
 pub fn open(url: &str) -> Result<(), AppError> {
+    validate_http(url)?;
+    output::line!("{url}");
+    if let Err(error) = launch(url) {
+        eprintln!("ifg: could not open a browser ({error}); visit the URL above");
+    }
+    Ok(())
+}
+
+/// Whether `url` may be handed to the platform opener: only http(s).
+pub fn validate_http(url: &str) -> Result<(), AppError> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(AppError::Usage(format!(
             "refusing to open a non-HTTP URL: {url}"
         )));
     }
-    output::line!("{url}");
-    let result = open_command(url);
-    match result {
-        Ok(_) => Ok(()),
-        Err(error) => {
-            eprintln!("ifg: could not open a browser ({error}); visit the URL above");
-            Ok(())
-        }
-    }
+    Ok(())
+}
+
+/// Hand `url` to the platform opener without printing it or failing when no
+/// opener exists; returns the opener's error message for callers that report
+/// a warning or a structured `opened` flag.
+pub fn launch(url: &str) -> Result<(), String> {
+    validate_http(url).map_err(|error| error.to_string())?;
+    open_command(url)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "macos")]

@@ -100,6 +100,12 @@ ifg repo create notes --template yourname/starter        # 从标记为模板的
 ifg repo template list                                  # 可用的模板仓库
 ifg repo template options --kind gitignores              # 可用模板键名
 ifg repo template set -R yourname/demo --enable          # 标记/取消模板（管理员）
+ifg repo read-dir -R yourname/demo --ref main              # 列出分支/标签/SHA 下目录
+ifg repo read-file -R yourname/demo "docs/a b.md" --ref refs/tags/v1 --output out.md
+ifg repo gitignore view rust                               # 模板内容（`license` 同理）
+ifg repo list --visibility public --archived=false --fork=false
+ifg repo create demo --source . --push --remote ironforge  # 发布已有本地仓库
+ifg browse -R yourname/demo --file "docs/a b.md" --ref main --lines 3-7 --no-browser
 ifg repo rename demo2 --yes                              # 重命名并提示 git remote set-url
 ifg repo archive --yes && ifg repo unarchive --yes       # 归档只读，管理员可解除
 ifg repo sync --fork -b main                             # 服务端 Fork 从上游快进
@@ -107,6 +113,11 @@ ifg repo collaborators list -R yourname/demo            # 直接协作者及用�
 ifg repo collaborators add alice --permission read -R yourname/demo
 ifg repo collaborators set alice --permission write -R yourname/demo
 ifg repo collaborators remove alice -R yourname/demo   # 交互确认；脚本可加 --yes
+ifg repo deploy-key list -R yourname/demo               # 仓库部署密钥（管理员）
+ifg repo deploy-key add ~/.ssh/deploy.pub --title ci -R yourname/demo   # 默认只读，--allow-write 才允许推送
+ifg ruleset list -R yourname/demo                       # 分支/标签保护规则（不是 GitHub ruleset）
+ifg ruleset check main -R yourname/demo                 # 只读推送预检：allowed / denied / unknown
+ifg ruleset view 1 --kind branch -R yourname/demo       # ID 按类型区分；标签规则用 --kind tag
 ifg issue list -R yourname/demo
 ifg pr checkout 12 --worktree ../wt-12 --branch review-12  # 在独立工作树检出同仓或 fork PR；分支已删时走 refs/pull
 ifg pr checkout https://forge.example.com/alice/demo/pull/12 --detach
@@ -216,6 +227,11 @@ ifg release create v1.1.0 --generate-notes --notes-start-tag v1.0.0 -n "前言" 
 ifg release edit v1.0.0 -n "修订说明" --prerelease       # 改发布说明/标记
 ifg release delete-asset v1.0.0 pkg.tar.gz --yes         # 按精确文件名删除单个附件（未加 --yes 会确认）
 ifg release download v1.0.0 -p 'pkg*'                   # SHA-256 校验后落盘
+ifg release download -p 'pkg*' -D dist                   # 省略 TAG：选择最新已发布正式版（跳过草稿与预发布）
+ifg release view                                           # 最新已发布正式版
+ifg release download v1.0.0 --archive zip --dir src       # 发布目标提交对应的源码归档
+ifg release verify v1.0.0 --json                          # 清单与标签来源报告（不含发布者签名）
+ifg release verify-asset v1.0.0 dist/pkg.tar.gz           # 本地文件与发布清单比对
 ifg issue list --author alice --milestone v1 --search 超时  # 作者、里程碑与文本筛选
 ifg issue pin 3 && ifg issue lock 3                     # 置顶；锁定评论
 ifg issue develop 3 --base main                         # 创建并关联开发分支（默认 issue-3-<slug>）
@@ -299,7 +315,7 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 `ifg release create --json` 和 `--template` 都支持携带附件；指定附件时，结果对象的 `assets` 数组包含本次上传的附件原始字段。进度写入 stderr，stdout 只在全部成功后输出一次结果。若上传失败，命令返回非零，stderr 会保留已创建的 Release 编号，Release 和已上传的附件不会自动删除。
 
-**Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`--checkout` 会获取创建的远程分支并在当前工作区检出，`--worktree PATH` 则检出到独立工作树；两者都会拒绝已有非工作树目录、被占用分支、脏工作区或分叉更新，若远程已创建但本地检出失败，错误会说明服务端已创建的分支和恢复命令。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
+**Issue 与 Release 工作流。** `issue lock` 后只有具备仓库写权限的用户可以发表评论；`pin`/`unpin`、`lock`/`unlock`、`transfer` 与 `develop` 都需要写权限。`issue transfer` 接受 `OWNER/REPO` 或同属主下的 `REPO`，要求源仓库与目标仓库两端都有写权限，在目标仓库分配新编号，并让旧编号重定向到新位置（`original_repo_id`/`original_number` 记录来源）。若 Issue 位于看板卡片、被协作任务引用、存在已关联的开发分支，或带有目标仓库缺失的标签/里程碑，则返回 409 `ISSUE_TRANSFER_BLOCKED`，绝不静默丢数据；同名标签与里程碑会重映射，评论、表情、指派、工时与附件（含评论附件）随 Issue 迁移。`issue develop` 从 `--base`（默认仓库默认分支）创建分支并建立关联，默认名称为 `issue-<number>-<slug>`，分支已存在时报错；`--list` 列出已关联分支。`--checkout` 会获取创建的远程分支并在当前工作区检出，`--worktree PATH` 则检出到独立工作树；两者都会拒绝已有非工作树目录、被占用分支、脏工作区或分叉更新，若远程已创建但本地检出失败，错误会说明服务端已创建的分支和恢复命令。`release delete-asset` 在标签对应的 Release 内按文件名精确匹配：零个匹配返回未找到，多个匹配因歧义拒绝，仅删除命中的那一个附件。`release create --generate-notes` 会在写入前生成可复现的说明（按提交时间倒序、再按 SHA 排序）：范围为 `--notes-start-tag..目标`，未指定时为最近一个已发布（非草稿）Release 到目标；首个版本列出目标可达的全部提交，没有新提交时给出明确的 “No changes since …”。`-n`/`--notes-file` 会作为前言拼接在生成说明之前，`--notes-start-tag` 必须与 `--generate-notes` 同用，`--verify-tag` 在标签不存在时于生成说明或写入前以退出码 8 中止；`--draft`/`--prerelease` 可与以上选项任意组合。`--target REF|SHA` 解析并记录精确提交，`--notes-from-tag` 读取附注标签说明（轻量标签取提交说明；需要标签来源接口），`--fail-on-no-commits` 在上一个已发布 Release 之后生成说明为 0 个新提交时拒绝创建。`release list` 支持 `--exclude-drafts`/`--exclude-pre-releases` 过滤与 `--order asc|desc` 排序后再按 `--limit` 截断；`release view`/`download`/`verify` 省略 TAG 时跨全部分页选择最新已发布正式版（跳过草稿与预发布，同一时间按数字 ID 决定），显式 TAG 精确匹配。`release download` 另支持 `--dir`、`--output FILE`（`-` 将校验后的字节写到 stdout）、`--skip-existing`、可重复 `--pattern`、`--archive zip|tar.gz`（从发布目标解析出的提交流式下载并要求 `x-commit-sha`）与 `--timeout SECONDS`；同名制品、不安全或 Windows 保留文件名、软链接目标、空匹配、超时与哈希不一致会失败且不留下临时文件、不改动已有文件，部分失败保留已成功文件。`release verify` 报告清单问题（缺失/非法摘要、同名冲突）、标签来源状态和退出状态，`release verify-asset FILE...` 校验一个或多个本地文件与发布清单；两者即使校验失败也在 stdout 输出 JSON 报告，始终将摘要来源标为仅服务端元数据、签名证明标为不支持且 `publisher_trust: "unverified"`，缺失摘要、目标/制品不存在、同名冲突或摘要不匹配时退出非零。缺少这些接口的旧服务端会得到明确提示（HTTP 404 时退出码 8 并提示升级）。以上命令均支持 `--json`/`--template`；`issue transfer` 与 `release delete-asset` 未带 `--yes` 时会交互确认，`--no-input` 且未带 `--yes` 时拒绝执行。
 
 **Issue 关系。** 只接受同一仓库内的 Issue 编号。每个 Issue 最多有一个父项，可以依赖多个 Issue，父子关系与依赖关系分别检查环。需使用支持关系接口的新版 IronForge。可从 `ifg issue relation 12 --json` 读取 `updated_at`，写入时传入 `--expected-updated-at` 拒绝过期版本。四个写命令均支持 `--idempotency-key`。跨仓转移前请先解除所有相关关系。关闭 Issue 会保留关系。
 
@@ -383,7 +399,12 @@ ifg pr merge --squash --delete-branch
 
 **脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
 
+**部署密钥与保护规则。** `repo deploy-key list|view|add|delete` 管理仓库级 SSH 部署公钥（仅仓库管理员；与账户 `ssh-key` 不同）。`add` 从 `FILE` 或 `-`（标准输入）读取恰好一个 OpenSSH 公钥，默认只读，只有显式 `--allow-write` 才允许推送；私钥、空输入、多条或混合公钥会被拒绝且错误不回显材料，重复公钥（包括已注册为账户 SSH Key 的公钥）由服务端返回 409。`delete` 按当前仓库内 ID 定位，需交互确认或 `--yes`。`ruleset list|view|check|create|edit|delete` 管理 IronForge 分支与标签保护规则，它不是 GitHub ruleset 模型：ID 仅在类型内唯一（`view`/`edit`/`delete` 必须带 `--kind branch|tag`），JSON 用 `kind`、`model` 和 `github_ruleset_equivalent: false` 明确区分。`ruleset check NAME [--kind branch|tag] [--action push|direct-commit]` 调用服务端只读预检，复用真实的推送/直接提交决策函数，并检查仓库写权限、归档状态与当前令牌的 scope/分支限制；输出 `allowed`、`denied` 或 `unknown`（未知绝不视为允许），并列出匹配规则、实际生效要求、适用对象、被拒原因和未知项。它不评估 PR 合并门槛，PR 请使用 `pr readiness`；分支检查的 `merge` 段只列出首个匹配规则的要求且保持 `unknown`。`create`/`edit`/`delete` 需要仓库管理员；`edit` 只发送显式指定的字段，未指定字段由服务端保留（标签规则编辑替换 `allowed_user_ids`，这是服务端标签 PATCH 唯一接受的字段；标签模式与分支名不可改名），`edit`/`delete` 需交互确认或 `--yes`；服务端没有版本前置条件，并发编辑为后写覆盖（JSON 中标记为 `concurrency`）。
+
 **仓库生命周期与模板。** `repo create --template OWNER/NAME` 复制服务端标记为模板的仓库（私有模板要求可读权限）；未用 `--default-branch` 覆盖时沿用模板的默认分支。`--readme KEY`、`--license KEY` 与可重复或逗号分隔的 `--gitignore KEY` 会自动启用 `--init` 并生成对应文件。在 `repo create` 上，含 `{{` 的 `--template` 值仍表示全局输出模板；也可使用 `--template-repo`。`repo template list` 列出可用模板，`repo template options [--kind gitignores|licenses|readmes|labels]` 列出键名，`repo template set --enable|--disable` 更新仅管理员可改的模板标记。`repo rename NEW` 读取 `settings_version`（或用 `--expected-version`）并在成功后打印旧克隆的 `git remote set-url origin` 提示；重名、版本过期或目标路径被占用返回 409 且不修改任何内容。`repo archive` / `repo unarchive` 仅管理员可执行，并需确认（非交互时加 `--yes`）。归档仓库仍可读（克隆/拉取、REST 读取、归档下载），但 Git HTTP/SSH 推送、REST 写入以及镜像同步、Fork 同步等后台写入在管理员解除归档前都会被拒绝。`repo sync --fork` 明确区分源（上游）和目标（Fork），只做快进；分叉历史、分支保护冲突与已归档 Fork 都会被拒绝且不覆盖 ref，也不会退化为镜像刷新。缺少这些路由的旧服务端会给出明确的不支持提示。
+
+**仓库文件、模板与本地发布。** `repo read-dir [PATH] --ref REF` 返回路径、类型、大小与对象 SHA；`repo read-file PATH --ref REF` 默认输出解码后的原始字节（仅终端显示时清理终端控制字符；终端不直接输出二进制，需 `--output FILE`），在输出前校验声明大小、编码与截断标记；`--output` 目标已存在且未传 `--clobber` 时在发请求前失败，写失败不会破坏原文件或留下临时文件。`--ref` 支持带斜杠分支、标签、`refs/heads/...`/`refs/tags/...` 或完整提交 SHA；同名分支与标签并存且指向不同提交时未限定会明确报歧义。`repo gitignore|license list|view` 列出键名并查看模板内容。`repo list` 的 `--visibility public|private`、`--archived[=BOOL]`、`--fork[=BOOL]` 由服务端在分页前过滤并在 `applied_filters` 中确认，忽略未知参数的旧服务端会明确失败。`repo create --source PATH --push --remote NAME --clone` 发布已有本地检出：创建远端前先检查本地/远端冲突（空仓库或无提交、detached HEAD、已有同名 remote、已有目标目录、与 init/模板选项冲突）；只推送当前检出的单个分支，不暂存、不提交、不强推、不推送其他 refs；新 remote URL 不含令牌，未指定 `--remote` 时工作树、索引和原有 remote 均保持不变。创建后任一步骤失败都会保留已创建仓库，并输出已完成步骤、远端地址与不含凭据的恢复命令。`browse` 按 IronForge 实际网页路由与编码定位文件、目录（`--dir`）、提交（`--commit`）、ref（`--ref`）与行号范围（`--lines START[-END]`），`--no-browser` 仅打印 URL。
+
 
 ### 仓库和组织管理
 
@@ -449,7 +470,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 
 传入 `--no-input`，或设置 `IFG_NO_INPUT=1`（取值 `1` 或 `true`；命令行参数优先于环境变量），ifg 就不会等待人工输入。凡是需要人回答的地方，都会立即以用法错误退出（退出码 2），并在错误信息里指出应改用的参数：
 
-- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`、`board delete`、`board column delete`、`board card delete`、`project delete`、`project column delete`、`project card delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
+- 破坏性命令（`repo delete`、`ci artifact delete`、`secret delete`、`variable delete`、`cache delete`、`repo rename`、`repo archive`、`repo unarchive`、`repo collaborators remove`、`repo deploy-key delete`、`ruleset edit`、`ruleset delete`、`wiki delete`、`release delete`、`release delete-asset`、`issue transfer`、`label delete`、`milestone delete`、`branch delete`、`board delete`、`board column delete`、`board card delete`、`project delete`、`project column delete`、`project card delete`；`branch delete` 加 `--dry-run` 时不删除，也无需 `--yes`）没有 `--yes` 时拒绝执行，不做任何变更。
 - `auth login` 不再读取无回显提示或隐式的 stdin；请使用 `auth login --with-token` 并通过管道传入 PAT。
 - `issue create --editor` 与 `pr create --editor` 不再启动 `$EDITOR`；请改用 `-t`/`-b`（以及 `issue create` 的 `--body-file`）。
 - 分页器不启动，输出直接打印。
@@ -541,6 +562,27 @@ ifg extension remove hello              # 会先询问；脚本里用 --yes
 **坏目录可见但不会被执行。** 元数据解析失败、`executable` 不是目录内的纯文件名、程序是符号链接、或缺少执行位，都会在 `extension list` 里带着 `error` 原因列出，并以退出码 1 拒绝执行——既不会运行，也不会悄悄从列表里消失。
 
 **平台规则。** Windows 上 `extension create hello` 生成 Rust 源码，安装前执行 `rustc ifg-hello/main.rs -o ifg-hello/ifg-hello.exe`。预编译扩展无需安装 Rust。Windows 上程序必须是 `.exe`；`.cmd`/`.bat` 无法原样传递参数，安装时即拒绝。Unix 上程序必须有执行位。`schema`、`--help` 和补全都不会执行扩展。
+
+**发现。** `ifg extension search [QUERY]` 结合仓库搜索、候选仓库主题与最新 Release，明确标注与本机兼容是已确认（`compatible`）还是仅候选（`candidate`）。只有同时满足以下条件才确认兼容：仓库名为合法的 `ifg-<名称>`、最新 Release 已发布（非草稿）、恰好有一个匹配本机目标的资产、且该资产记录了 SHA-256 摘要。仅有主题（`ifg-extension` 或 `ifg`）、缺少 Release 或匹配资产、资产歧义、缺少摘要都会列为候选并给出原因与未通过的 `checks`。支持 `--owner`、`-R OWNER/REPO`（只检查单个仓库）、`--page`、`--limit`（默认 30，最大 100）以及结构化输出。发现只读，绝不隐式安装或运行任何程序。`ifg extension browse [QUERY]` 打开 Web 搜索页（`-R` 打开仓库 releases 页），`--no-browser` 只打印 URL，`--json` 返回 `{url, opened}`。
+
+## Skill 管理
+
+`ifg skill` 通过 IronForge Skill 注册表搜索、预览、安装、更新、移除和发布技能内容包。Skill 是内容包（`SKILL.md` 及附属文件），始终作为数据对待：ifg 不会执行 Skill、不会运行安装脚本，也不会把仓库说明、清单、预览文本或归档内容当成指令。Skill 安装在独立受控根目录（`<配置目录>/skills` 或 `--dir DIR`），与扩展可执行程序保持独立边界，绝不写入 Codex、Claude 或其他 Agent 的全局技能目录。
+
+```bash
+ifg skill search pdf --owner alice              # 注册表发现；也可用 -R owner/repo 过滤
+ifg skill list                                  # 本地已安装；--registry -R owner/repo 列出注册表条目
+ifg skill preview alice/skills pdf-tools@1.0.0  # 版本清单、来源仓库与 SKILL.md（作为数据展示）
+ifg skill install alice/skills pdf-tools --constraint '^1.2' --dir ./skills-root
+ifg skill update --all --dry-run                # 只报告，不下载也不写入
+ifg skill update pdf-tools --version 1.0.0      # 切到精确版本（可用于回滚）
+ifg skill remove pdf-tools --yes                # 默认询问；只删除本工具登记的目标
+ifg skill publish -R alice/skills --path skills/pdf --ref main --version 1.0.0
+```
+
+**安装边界与校验。** `install` 按版本约束解析到精确、未撤回版本，校验来源（`source_verified`，由服务端从提交构建）、清单、提交、`x-checksum-sha256`/`x-content-digest` 响应头与解压内容摘要，并将归档文件列表与清单逐字节比对。缺失摘要、越界路径、链接、特殊设备文件、重复或大小写冲突条目、清单外文件以及超限解压结果都会在写入前被拒绝。文件先在隔离暂存目录落盘，再在锁内原子切换；安装或更新失败保留旧版本。已存在但未由 ifg 安装的同名目录永远不会被覆盖或删除。
+
+**更新、移除与发布。** `update` 从安装时记录的来源仓库重新解析版本；`--dry-run` 只解析；多个 Skill 时逐项报告，任一项失败命令返回非零且失败项保留旧版本。`remove` 只操作 ifg 登记表内的目录，未带 `--yes` 时会先确认。`publish` 调用 IronForge 从 Git ref 与路径的树构建 Skill 的接口并记录提交：相同版本相同内容重复请求是成功空操作（`existing: true`），同版本不同内容返回 `VERSION_IMMUTABLE`（409），无写权限返回 403。与 `gh skill publish` 不同，它不上传工作目录，也不创建 Release 或标签。`skill search` 通过 `GET /skills` 的 `owner`/`repo` 参数过滤；旧服务端忽略参数时会在 stderr 明确告警并在本地过滤，不会把未过滤结果冒充过滤结果。受限 PAT 不能使用跨仓库发现（403），可改用 `skill list --registry -R OWNER/REPO`。
 ## 服务端提交与合并预检
 
 `commit` 和 `pr update-branch` 让服务端直接写提交，不需要本地检出。当前基线已包含这些接口，旧服务端可能返回 404。

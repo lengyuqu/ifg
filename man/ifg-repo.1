@@ -28,6 +28,18 @@ List or manage direct repository collaborators
 ifg\-repo\-list(1)
 List an owner\*(Aqs repositories (default: the logged\-in user)
 .TP
+ifg\-repo\-read\-dir(1)
+Read a directory from a repository ref (default branch when \-\-ref is omitted)
+.TP
+ifg\-repo\-read\-file(1)
+Read a file from a repository ref (raw bytes stdout unless \-\-output/\-\-json)
+.TP
+ifg\-repo\-gitignore(1)
+List or show .gitignore templates
+.TP
+ifg\-repo\-license(1)
+List or show LICENSE templates
+.TP
 ifg\-repo\-view(1)
 Show one repository
 .TP
@@ -60,6 +72,9 @@ Unarchive a repository (repository administrator; confirms unless \-\-yes)
 .TP
 ifg\-repo\-template(1)
 List templates, inspect template keys and mark a repository as a template
+.TP
+ifg\-repo\-deploy\-key(1)
+Manage repository deploy keys (repository admin; not account SSH keys)
 .TP
 ifg\-repo\-help(1)
 Print this message or the help of the given subcommand(s)

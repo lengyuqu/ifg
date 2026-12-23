@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::http::Client;
-use crate::pagination::Paginator;
+use crate::pagination::{Paginator, PER_PAGE};
 
 /// Repository view (`GET /repos/{owner}/{name}`, list item, create result).
 #[derive(Debug, Clone, Deserialize)]
@@ -391,6 +391,367 @@ impl Repos<'_> {
             .await?;
         crate::error::json_or_null(&bytes)?;
         Ok(())
+    }
+}
+
+/// Filter for repository listings. Every set field is sent to the server as
+/// a query parameter and applied before counting and pagination.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoListFilter {
+    /// `public` or `private` (validated by the caller).
+    pub visibility: Option<String>,
+    pub archived: Option<bool>,
+    pub fork: Option<bool>,
+}
+
+impl RepoListFilter {
+    pub fn is_empty(&self) -> bool {
+        self.visibility.is_none() && self.archived.is_none() && self.fork.is_none()
+    }
+
+    fn requested_keys(&self) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.visibility.is_some() {
+            keys.push("visibility");
+        }
+        if self.archived.is_some() {
+            keys.push("archived");
+        }
+        if self.fork.is_some() {
+            keys.push("fork");
+        }
+        keys
+    }
+
+    fn query(&self) -> String {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(visibility) = &self.visibility {
+            serializer.append_pair("visibility", visibility);
+        }
+        if let Some(archived) = self.archived {
+            serializer.append_pair("archived", if archived { "true" } else { "false" });
+        }
+        if let Some(fork) = self.fork {
+            serializer.append_pair("fork", if fork { "true" } else { "false" });
+        }
+        serializer.finish()
+    }
+}
+
+/// One entry from `GET /repos/{owner}/{name}/tree`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RepoTreeEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default)]
+    pub sha: Option<String>,
+}
+
+/// Decoded blob content, already checked for completeness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedBlob {
+    pub path: String,
+    pub sha: String,
+    pub commit_sha: Option<String>,
+    pub size: i64,
+    pub is_binary: bool,
+    pub bytes: Vec<u8>,
+}
+
+/// Strict base64 decoder (standard alphabet, required padding, no whitespace).
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !bytes.len().is_multiple_of(4) {
+        return Err("base64 payload length is not a multiple of four".into());
+    }
+    let value = |byte: u8| -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for (index, chunk) in bytes.chunks(4).enumerate() {
+        let last = index + 1 == bytes.len() / 4;
+        let pad = if chunk[2] == b'=' && chunk[3] == b'=' {
+            2
+        } else if chunk[3] == b'=' {
+            1
+        } else {
+            0
+        };
+        if pad > 0 && !last {
+            return Err("base64 padding before the final quartet".into());
+        }
+        let a = value(chunk[0]).ok_or_else(|| "invalid base64 character".to_string())?;
+        let b = value(chunk[1]).ok_or_else(|| "invalid base64 character".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if pad < 2 {
+            let c = value(chunk[2]).ok_or_else(|| "invalid base64 character".to_string())?;
+            out.push(((b & 0x0F) << 4) | (c >> 2));
+            if pad == 0 {
+                let d = value(chunk[3]).ok_or_else(|| "invalid base64 character".to_string())?;
+                out.push(((c & 0x03) << 6) | d);
+            } else if (c & 0x03) != 0 {
+                return Err("non-canonical base64 trailing bits".into());
+            }
+        } else if (b & 0x0F) != 0 {
+            return Err("non-canonical base64 trailing bits".into());
+        }
+    }
+    Ok(out)
+}
+
+/// Validate and decode a blob response object. Rejects unsupported encodings,
+/// server-side truncation markers, malformed base64, and any length mismatch
+/// with the declared blob `size`, so a partial payload is never accepted as a
+/// complete file.
+pub fn decode_repo_blob(blob: &Value) -> Result<DecodedBlob, String> {
+    for key in ["truncated", "is_truncated"] {
+        if blob.get(key).and_then(Value::as_bool) == Some(true) {
+            return Err(
+                "server response is truncated; refusing to treat it as the complete file".into(),
+            );
+        }
+    }
+    for key in ["complete", "content_complete"] {
+        if blob.get(key).and_then(Value::as_bool) == Some(false) {
+            return Err(
+                "server response is incomplete; refusing to treat it as the complete file".into(),
+            );
+        }
+    }
+    let path = blob
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let sha = blob
+        .get("sha")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "blob response lacks sha".to_string())?
+        .to_string();
+    let size = blob
+        .get("size")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "blob response lacks size; cannot verify completeness".to_string())?;
+    if size < 0 {
+        return Err("blob response has a negative size".into());
+    }
+    let encoding = blob
+        .get("encoding")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "blob response lacks encoding".to_string())?;
+    let content = blob
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "blob response lacks content".to_string())?;
+    let bytes = match encoding {
+        "utf-8" => content.as_bytes().to_vec(),
+        "base64" => {
+            decode_base64(content).map_err(|error| format!("invalid base64 content: {error}"))?
+        }
+        other => {
+            return Err(format!(
+                "unsupported blob encoding '{other}'; expected utf-8 or base64"
+            ))
+        }
+    };
+    if bytes.len() as i64 != size {
+        return Err(format!(
+            "blob content is {} bytes but the server declared {}; response may be truncated",
+            bytes.len(),
+            size
+        ));
+    }
+    let is_binary = blob
+        .get("is_binary")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || bytes.contains(&0)
+        || std::str::from_utf8(&bytes).is_err();
+    let commit_sha = blob
+        .get("commit_sha")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Ok(DecodedBlob {
+        path,
+        sha,
+        commit_sha,
+        size,
+        is_binary,
+        bytes,
+    })
+}
+
+impl Repos<'_> {
+    /// `GET /repos/{owner}/{name}/tree` with optional ref and sub-path. The
+    /// response is the server's JSON object (`{entries: [...]}`) unchanged.
+    pub async fn tree_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        git_ref: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(git_ref) = git_ref {
+            query.append_pair("ref", git_ref);
+        }
+        if let Some(sub_path) = path.filter(|value| !value.is_empty()) {
+            query.append_pair("path", sub_path);
+        }
+        let query = query.finish();
+        let mut route = format!("{}/tree", repo_path(owner, name));
+        if !query.is_empty() {
+            route.push('?');
+            route.push_str(&query);
+        }
+        self.client.send(crate::Method::GET, &route, None).await
+    }
+
+    /// `GET /repos/{owner}/{name}/blob/{path}` for one file at an optional ref.
+    pub async fn blob_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        path: &str,
+        git_ref: Option<&str>,
+    ) -> Result<Value, Error> {
+        if path.is_empty() {
+            return Err(Error::Config("file path must not be empty".into()));
+        }
+        let encoded_path = path
+            .split('/')
+            .map(crate::path_segment)
+            .collect::<Vec<_>>()
+            .join("/");
+        let mut route = format!("{}/blob/{}", repo_path(owner, name), encoded_path);
+        if let Some(git_ref) = git_ref {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("ref", git_ref)
+                .finish();
+            route.push('?');
+            route.push_str(&query);
+        }
+        self.client.send(crate::Method::GET, &route, None).await
+    }
+
+    /// `GET /repos/templates/{kind}/{key}` — one template with its content.
+    pub async fn template_content_raw(&self, kind: &str, key: &str) -> Result<Value, Error> {
+        if key.is_empty() {
+            return Err(Error::Config("template key must not be empty".into()));
+        }
+        let route = format!(
+            "repos/templates/{}/{}",
+            crate::path_segment(kind),
+            crate::path_segment(key)
+        );
+        self.client.send(crate::Method::GET, &route, None).await
+    }
+
+    /// Filtered repository listing. Each page is checked for server
+    /// confirmation (`applied_filters`) of every requested filter; a server
+    /// that ignores unknown query parameters is reported as an error rather
+    /// than returning unfiltered rows as if they matched.
+    pub async fn list_filtered_raw(
+        &self,
+        owner: &str,
+        filter: &RepoListFilter,
+        limit: u64,
+    ) -> Result<Vec<Value>, Error> {
+        let requested = filter.requested_keys();
+        if limit == 0 && requested.is_empty() {
+            return Ok(Vec::new());
+        }
+        let base = format!("repos/{}", crate::path_segment(owner));
+        let filter_query = filter.query();
+        let per_page = if limit > 0 {
+            limit.min(PER_PAGE)
+        } else {
+            PER_PAGE
+        };
+        let mut items: Vec<Value> = Vec::new();
+        let mut page = 1u64;
+        let mut confirmed = requested.is_empty();
+        loop {
+            let mut query = String::new();
+            if !filter_query.is_empty() {
+                query.push_str(&filter_query);
+                query.push('&');
+            }
+            query.push_str(&format!("page={page}&per_page={per_page}"));
+            let route = format!("{base}?{query}");
+            let bytes = self.client.raw(crate::Method::GET, &route, None).await?;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
+                body_snippet: crate::error::snippet(&bytes),
+                source,
+            })?;
+            if !confirmed {
+                let applied = value
+                    .get("applied_filters")
+                    .and_then(Value::as_array)
+                    .map(|keys| {
+                        keys.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<std::collections::HashSet<_>>()
+                    });
+                for key in &requested {
+                    if !applied.as_ref().is_some_and(|set| set.contains(key)) {
+                        return Err(Error::Config(format!(
+                            "server did not confirm the {key} filter; upgrade IronForge before filtering repository lists with it"
+                        )));
+                    }
+                }
+                confirmed = true;
+            }
+            let data = value.get("data").and_then(Value::as_array).ok_or_else(|| {
+                Error::Config("invalid repository list response: data must be an array".into())
+            })?;
+            items.extend(data.iter().cloned());
+            let has_next = value
+                .pointer("/pagination/has_next")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if data.is_empty() || !has_next || limit == 0 {
+                break;
+            }
+            if limit > 0 && items.len() as u64 >= limit {
+                break;
+            }
+            page += 1;
+        }
+        items.truncate(limit as usize);
+        Ok(items)
+    }
+
+    /// Typed twin of [`Repos::list_filtered_raw`].
+    pub async fn list_filtered(
+        &self,
+        owner: &str,
+        filter: &RepoListFilter,
+        limit: u64,
+    ) -> Result<Vec<Repo>, Error> {
+        let values = self.list_filtered_raw(owner, filter, limit).await?;
+        values
+            .into_iter()
+            .map(|value| {
+                serde_json::from_value(value).map_err(|source| Error::Decode {
+                    body_snippet: "repository list item".into(),
+                    source,
+                })
+            })
+            .collect()
     }
 }
 

@@ -69,7 +69,8 @@ async fn downloads_with_checksum_and_leaves_no_temporary_file() {
     command(&server, &home, &work)
         .args(["download", "v1"])
         .assert()
-        .success();
+        .success()
+        .stdout("Downloaded pkg.tar.gz (11 bytes)\n");
 
     assert_eq!(
         std::fs::read(work.path().join("pkg.tar.gz")).unwrap(),

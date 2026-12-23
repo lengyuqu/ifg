@@ -13,18 +13,33 @@
 //! `IRONFORGE_*` variable and no session key. A program that wants to call
 //! IronForge runs `ifg` itself, which applies the usual credential rules.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use ifg_client::SearchQuery;
+use serde_json::{json, Value};
 
 use super::extension_asset;
 use crate::cli::{Cli, ExtensionCommand};
+use crate::context;
 use crate::error::AppError;
 use crate::extensions::{self, Metadata, Source, Staging};
 use crate::output;
+use crate::web;
 
 pub async fn run(command: &ExtensionCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
+        ExtensionCommand::Search {
+            query,
+            owner,
+            page,
+            limit,
+        } => search(cli, query.as_deref(), owner.as_deref(), *page, *limit).await,
+        ExtensionCommand::Browse {
+            query,
+            owner,
+            no_browser,
+        } => browse(cli, query.as_deref(), owner.as_deref(), *no_browser).await,
         ExtensionCommand::List => list(cli),
         ExtensionCommand::Install {
             source,
@@ -792,4 +807,475 @@ async fn resolve_release(
     let filenames: Vec<String> = assets.iter().map(|asset| asset.filename.clone()).collect();
     let chosen = extension_asset::select(name, &filenames)?;
     Ok((release.tag_name, chosen.filename))
+}
+// --- discovery: search and browse -------------------------------------------
+
+/// Default and maximum number of candidates `extension search` reports.
+const SEARCH_DEFAULT_LIMIT: u64 = 30;
+const SEARCH_MAX_LIMIT: u64 = 100;
+/// Repository topics that mark an extension candidate.
+const EXTENSION_TOPICS: &[&str] = &["ifg-extension", "ifg"];
+
+/// The extension name a repository name suggests, when it is `ifg-<name>`
+/// with a valid extension name after the prefix.
+fn extension_name_from_repo(repo: &str) -> Option<String> {
+    let name = repo.strip_prefix("ifg-")?;
+    extensions::validate_name(name)
+        .ok()
+        .map(|()| name.to_string())
+}
+
+/// One repository's detail fields that matter for discovery, or the reason
+/// they could not be read.
+struct RepoDetail {
+    description: String,
+    topics: Vec<String>,
+    archived: bool,
+    error: Option<String>,
+}
+
+async fn fetch_repo_detail(ctx: &super::CommandContext, owner: &str, repo: &str) -> RepoDetail {
+    match ctx.client.repos().get_raw(owner, repo).await {
+        Ok(value) => RepoDetail {
+            description: value["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            topics: value["topics"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            archived: value["archived"].as_bool().unwrap_or(false),
+            error: None,
+        },
+        Err(error) => RepoDetail {
+            description: String::new(),
+            topics: Vec::new(),
+            archived: false,
+            error: Some(error.to_string()),
+        },
+    }
+}
+
+/// A valid repository owner/name pair from one search hit.
+fn repo_from_hit(hit: &Value) -> Option<(String, String)> {
+    let owner = hit["repo_owner"].as_str()?.trim();
+    let repo = hit["repo_name"]
+        .as_str()
+        .or_else(|| hit["title"].as_str())?
+        .trim();
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 255
+            && !part
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\' | '?' | '#') || c.is_whitespace())
+    };
+    (valid(owner) && valid(repo)).then(|| (owner.to_string(), repo.to_string()))
+}
+
+fn matched_topic(topics: &[String]) -> Option<String> {
+    topics
+        .iter()
+        .find(|topic| {
+            EXTENSION_TOPICS
+                .iter()
+                .any(|known| topic.eq_ignore_ascii_case(known))
+        })
+        .cloned()
+}
+
+/// Build one discovery row: combine the name convention, topics and release
+/// information, and say whether compatibility is confirmed or the repository
+/// is only a candidate.
+async fn evaluate_candidate(
+    ctx: &super::CommandContext,
+    owner: &str,
+    repo: &str,
+    detail: &RepoDetail,
+) -> Value {
+    let triple = extension_asset::target_triple();
+    let name = extension_name_from_repo(repo);
+    let ifg_prefix = name.is_some();
+    let starts_ifg = repo.starts_with("ifg-");
+    let topic = matched_topic(&detail.topics);
+    let extension_topic = topic.is_some();
+
+    let mut reasons: Vec<String> = Vec::new();
+    if ifg_prefix {
+        reasons.push("name starts with ifg-".to_string());
+    } else if starts_ifg {
+        reasons.push(
+            "name after ifg- is not a valid extension name (1-64 of a-z, 0-9, '.', '_' or '-')"
+                .to_string(),
+        );
+    } else {
+        reasons.push("name does not start with ifg-".to_string());
+    }
+    if let Some(topic) = &topic {
+        reasons.push(format!("topic {topic}"));
+    }
+    if detail.archived {
+        reasons.push("repository is archived".to_string());
+    }
+    if let Some(error) = &detail.error {
+        reasons.push(format!("repository details unavailable: {error}"));
+    }
+
+    let mut release_found = false;
+    let mut release_published = false;
+    let mut asset_match = false;
+    let mut digest_recorded = false;
+    let mut release_tag: Option<String> = None;
+    let mut release_prerelease = false;
+    let mut release_draft = false;
+    let mut asset_name: Option<String> = None;
+    let mut asset_sha256: Option<String> = None;
+
+    match ctx
+        .client
+        .releases(owner, repo)
+        .list()
+        .limit(1)
+        .collect()
+        .await
+    {
+        Ok(releases) => match releases.into_iter().next() {
+            Some(release) => {
+                release_found = true;
+                release_tag = Some(release.tag_name.clone());
+                release_prerelease = release.is_prerelease;
+                release_draft = release.is_draft;
+                if release.is_draft {
+                    reasons.push(format!("newest release {} is a draft", release.tag_name));
+                } else {
+                    release_published = true;
+                    match ctx.client.releases(owner, repo).assets(release.id).await {
+                        Ok(assets) => {
+                            if let Some(extension_name) = &name {
+                                let filenames: Vec<String> =
+                                    assets.iter().map(|asset| asset.filename.clone()).collect();
+                                match extension_asset::select(extension_name, &filenames) {
+                                    Ok(chosen) => {
+                                        asset_match = true;
+                                        let asset = assets
+                                            .iter()
+                                            .find(|asset| asset.filename == chosen.filename)
+                                            .expect("select returns a name from the list");
+                                        let sha =
+                                            asset.sha256.clone().filter(|value| !value.is_empty());
+                                        if let Some(sha) = &sha {
+                                            digest_recorded = true;
+                                            reasons.push(format!(
+                                                "release asset {} matches {triple}",
+                                                chosen.filename
+                                            ));
+                                            reasons.push("SHA-256 recorded".to_string());
+                                            asset_sha256 = Some(sha.clone());
+                                        } else {
+                                            reasons.push(format!(
+                                                "release asset {} has no recorded SHA-256",
+                                                chosen.filename
+                                            ));
+                                        }
+                                        asset_name = Some(chosen.filename);
+                                    }
+                                    Err(error) => reasons.push(error.to_string()),
+                                }
+                            } else {
+                                reasons.push(
+                                    "cannot match release assets without a valid ifg-<name> repository name"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            reasons.push(format!("release assets unavailable: {error}"));
+                        }
+                    }
+                }
+            }
+            None => reasons.push("no published release".to_string()),
+        },
+        Err(error) => reasons.push(format!("release information unavailable: {error}")),
+    }
+
+    let compatible =
+        ifg_prefix && release_found && release_published && asset_match && digest_recorded;
+    let release = if release_found {
+        json!({
+            "tag_name": release_tag,
+            "is_draft": release_draft,
+            "is_prerelease": release_prerelease,
+            "asset": asset_name,
+            "asset_sha256": asset_sha256,
+        })
+    } else {
+        Value::Null
+    };
+    json!({
+        "owner": owner,
+        "repo": repo,
+        "repository": format!("{owner}/{repo}"),
+        "name": name,
+        "description": detail.description,
+        "topics": detail.topics,
+        "status": if compatible { "compatible" } else { "candidate" },
+        "compatible": compatible,
+        "checks": {
+            "ifg_prefix": ifg_prefix,
+            "extension_topic": extension_topic,
+            "release_found": release_found,
+            "release_published": release_published,
+            "asset_match": asset_match,
+            "digest_recorded": digest_recorded,
+            "archived": detail.archived,
+        },
+        "release": release,
+        "target": triple,
+        "reasons": reasons,
+    })
+}
+
+fn search_limit(limit: Option<u64>) -> Result<u64, AppError> {
+    let limit = limit.unwrap_or(SEARCH_DEFAULT_LIMIT);
+    if limit == 0 || limit > SEARCH_MAX_LIMIT {
+        return Err(AppError::Usage(format!(
+            "--limit must be between 1 and {SEARCH_MAX_LIMIT}"
+        )));
+    }
+    Ok(limit)
+}
+
+/// `ifg extension search`: read-only discovery. It reads repository search,
+/// each candidate's detail and its releases; it never installs or runs a
+/// program.
+async fn search(
+    cli: &Cli,
+    query: Option<&str>,
+    owner: Option<&str>,
+    page: Option<u64>,
+    limit: Option<u64>,
+) -> Result<(), AppError> {
+    let page = page.unwrap_or(1);
+    if page == 0 {
+        return Err(AppError::Usage("--page must be 1 or greater".into()));
+    }
+    let limit = search_limit(limit)?;
+    let ctx = super::bootstrap(cli)?;
+    let repo_filter = match cli.repo.as_deref() {
+        Some(raw) => Some(context::resolve_repo(Some(raw), &ctx.host)?),
+        None => None,
+    };
+    if let (Some(repo), Some(owner)) = (&repo_filter, owner) {
+        if !repo.owner.eq_ignore_ascii_case(owner) {
+            return Err(AppError::Usage(format!(
+                "-R targets {}/{}, which is not under --owner {owner}",
+                repo.owner, repo.name
+            )));
+        }
+    }
+
+    let mut rows: Vec<Value> = Vec::new();
+    if let Some(repo) = repo_filter {
+        if query.is_some_and(|text| !text.trim().is_empty()) {
+            return Err(AppError::Usage(
+                "a search query cannot be combined with -R; -R inspects one repository".into(),
+            ));
+        }
+        if page == 1 {
+            let detail = fetch_repo_detail(&ctx, &repo.owner, &repo.name).await;
+            rows.push(evaluate_candidate(&ctx, &repo.owner, &repo.name, &detail).await);
+        }
+    } else {
+        let skip = (page - 1).saturating_mul(limit);
+        let need = skip.saturating_add(limit) as usize;
+        let per_page = limit.min(SEARCH_MAX_LIMIT);
+        let owner_filter = owner.map(|value| value.to_ascii_lowercase());
+        let text = query
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("ifg");
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut page_no = 1u64;
+        let mut fetched_pages = 0u32;
+        'pages: loop {
+            if fetched_pages >= 100 {
+                break;
+            }
+            fetched_pages += 1;
+            let filters = SearchQuery {
+                q: text.to_string(),
+                kind: Some("repos".to_string()),
+                author: owner.map(str::to_string),
+                ..Default::default()
+            };
+            let envelope = ctx
+                .client
+                .search()
+                .page(&filters, page_no, per_page)
+                .await
+                .map_err(|error| {
+                    super::map_unavailable(error, "repository search", "extension search")
+                })?;
+            let results = envelope["results"].as_array().cloned().unwrap_or_default();
+            let received = results.len();
+            for hit in &results {
+                let Some((hit_owner, hit_repo)) = repo_from_hit(hit) else {
+                    continue;
+                };
+                if let Some(wanted) = &owner_filter {
+                    if !hit_owner.eq_ignore_ascii_case(wanted) {
+                        continue;
+                    }
+                }
+                let key = format!(
+                    "{}/{}",
+                    hit_owner.to_ascii_lowercase(),
+                    hit_repo.to_ascii_lowercase()
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let detail = fetch_repo_detail(&ctx, &hit_owner, &hit_repo).await;
+                let is_candidate = extension_name_from_repo(&hit_repo).is_some()
+                    || matched_topic(&detail.topics).is_some();
+                if !is_candidate {
+                    continue;
+                }
+                let row = evaluate_candidate(&ctx, &hit_owner, &hit_repo, &detail).await;
+                rows.push(row);
+                if rows.len() >= need {
+                    break 'pages;
+                }
+            }
+            if received == 0 || received < per_page as usize {
+                break;
+            }
+            page_no += 1;
+        }
+        rows = rows
+            .into_iter()
+            .skip(skip as usize)
+            .take(limit as usize)
+            .collect();
+    }
+
+    if cli.structured() {
+        super::show(cli, &Value::Array(rows));
+        return Ok(());
+    }
+    if rows.is_empty() {
+        output::line!("No extension candidates found.");
+        return Ok(());
+    }
+    let table: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            let status = row["status"].as_str().unwrap_or("candidate");
+            let name = row["name"].as_str().unwrap_or("-");
+            let repository = row["repository"].as_str().unwrap_or("-");
+            let release = row["release"]["tag_name"].as_str().unwrap_or("-");
+            let reasons: Vec<String> = row["reasons"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            vec![
+                status.to_string(),
+                name.to_string(),
+                repository.to_string(),
+                release.to_string(),
+                reasons.join("; "),
+            ]
+        })
+        .collect();
+    output::print_table(
+        &["STATUS", "EXTENSION", "REPOSITORY", "RELEASE", "DETAILS"],
+        &table,
+    );
+    Ok(())
+}
+
+fn url_segment(value: &str) -> String {
+    ifg_client::path_segment(value)
+}
+
+/// `ifg extension browse`: open the web search page, or one repository's
+/// releases page with `-R`. With `--no-browser` only the URL is printed.
+async fn browse(
+    cli: &Cli,
+    query: Option<&str>,
+    owner: Option<&str>,
+    no_browser: bool,
+) -> Result<(), AppError> {
+    let ctx = super::bootstrap(cli)?;
+    let base = ctx.host.url.trim_end_matches('/').to_string();
+    let url = if cli.repo.is_some() {
+        if query.is_some_and(|text| !text.trim().is_empty()) {
+            return Err(AppError::Usage(
+                "a search query cannot be combined with -R; -R opens one repository".into(),
+            ));
+        }
+        let repo = context::resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+        if let Some(owner) = owner {
+            if !repo.owner.eq_ignore_ascii_case(owner) {
+                return Err(AppError::Usage(format!(
+                    "-R targets {}/{}, which is not under --owner {owner}",
+                    repo.owner, repo.name
+                )));
+            }
+        }
+        format!(
+            "{base}/{}/{}/releases",
+            url_segment(&repo.owner),
+            url_segment(&repo.name)
+        )
+    } else {
+        let text = query
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("ifg-");
+        let combined = match owner {
+            Some(owner) => format!("{text} author:{owner}"),
+            None => text.to_string(),
+        };
+        let mut url = url::Url::parse(&format!("{base}/search"))
+            .map_err(|error| AppError::Other(format!("could not build the search URL: {error}")))?;
+        url.query_pairs_mut()
+            .append_pair("q", &combined)
+            .append_pair("type", "repos");
+        url.to_string()
+    };
+
+    if cli.structured() {
+        let opened = if no_browser {
+            false
+        } else {
+            match web::launch(&url) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("ifg: could not open a browser ({error}); visit the URL above");
+                    false
+                }
+            }
+        };
+        super::show(cli, &json!({"url": url, "opened": opened}));
+        return Ok(());
+    }
+    if no_browser {
+        output::line!("{url}");
+        Ok(())
+    } else {
+        web::open(&url)
+    }
 }
