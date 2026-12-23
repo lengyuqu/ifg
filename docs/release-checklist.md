@@ -27,6 +27,13 @@
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.12.0 发布验收（2026-12-24）
+
+- [ifg v0.12.0](https://github.com/lengyuqu/ifg/releases/tag/v0.12.0) 指向 `9abad8a10a104ba904c1529482175bcf179e970c`。[主线 CI](https://github.com/lengyuqu/ifg/actions/runs/51361302462) 的 Linux、Windows 与固定基线 E2E 全部通过。服务端为 [IronForge v0.7.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.7.0)，提交 `ad91bb170565f2a53b905451f2d4d9fd25b43db4`。
+- [候选](https://github.com/lengyuqu/ifg/actions/runs/51361329861)和[正式版](https://github.com/lengyuqu/ifg/actions/runs/51378105906)各五个包，分别核对对应的 SHA256SUMS 和 43 份手册。macOS ARM64 实装复验 384 个帮助入口及浏览器授权，Linux 两种架构在容器验证版本及命令 schema，macOS Intel 和 Windows 由 GitHub 原生 runner 验证解包和运行。
+- 两轮分别使用候选镜像和 GHCR 正式镜像，默认及九个专项各通过 28 项。正式镜像 OpenAPI 与 367 条路径的基线快照一致。SQLite 从 v0.6.0 的 119 条迁移升级至 121 条，重启后令牌、Git 内容、Issue、附件及新增关系可用。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/96da8c565c0f52c705d0afdd01ceef82530caadb) 在隔离的 Apple Silicon 前缀安装并通过 `brew test`，二进制与正式归档一致。[Scoop](https://github.com/lengyuqu/scoop-ifg/commit/01c9adc9432d859908da0fc1824cbd432a01f20d) 清单已核对正式 ZIP 地址和 SHA-256。未实测 Windows Scoop 安装、GUI 或 SmartScreen。
+
 ## v0.11.0 发布验收（2026-12-22）
 
 - [v0.11.0](https://github.com/lengyuqu/ifg/releases/tag/v0.11.0) 指向 `6eb3b83ebc7e2a90a26e05b0867451a98fb57ab1`。[主线 CI](https://github.com/lengyuqu/ifg/actions/runs/50864213901) 的 Linux、Windows、固定基线 E2E 均成功。基线为 [IronForge v0.6.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.6.0) 的干净源码构建，提交 `ca635739e68565a418a36d6d968ad737de1a5712`，重建说明见[自托管 runner](ci-e2e-runner.md)。
