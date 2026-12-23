@@ -419,6 +419,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Notifications { command } => cmd::notifications::run(command, &cli).await,
         Command::Org { command } => cmd::org::run(command, &cli).await,
         Command::Extension { command } => cmd::extension::run(command, &cli).await,
+        Command::Skill { command } => cmd::skill::run(command, &cli).await,
         Command::Version => cmd::version::run(&cli).await,
         Command::Capabilities { has } => cmd::capabilities::run(has.as_deref(), &cli).await,
         Command::Mcp { command } => cmd::mcp::run(command, &cli).await,

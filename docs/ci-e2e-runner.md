@@ -47,6 +47,7 @@ bash scripts/e2e-docker.sh --workflows
 bash scripts/e2e-docker.sh --ci-triage
 bash scripts/e2e-docker.sh --issue-collab
 bash scripts/e2e-docker.sh --dashboard-output
+bash scripts/e2e-docker.sh --extension-skill
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -54,6 +55,7 @@ bash scripts/e2e-docker.sh --dashboard-output
 - `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
 - `--issue-collab` 验证 Issue 分派、增量修改、附件、标签克隆以及父子和阻塞关系的双向查询、版本保护与防环。
 - `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
+- `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
 
 只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 

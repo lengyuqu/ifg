@@ -1,0 +1,47 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-skill 1  "ifg-skill 0.11.0"
+.SH NAME
+ifg\-skill \- Manage skill packages in the IronForge skill registry
+.SH SYNOPSIS
+\fBifg skill\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Manage skill packages in the IronForge skill registry
+.PP
+Skills are content bundles (SKILL.md plus supporting files) installed as data under ifg\*(Aqs own skill directory. Nothing in a skill is ever executed, and repository descriptions, preview text and archive contents are always treated as data, not instructions.
+.PP
+Install, update and remove stay inside the controlled skill root (`<config>/skills`, or `\-\-dir DIR`); ifg never writes to Codex, Claude or any other agent\*(Aqs global skill directory.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-skill\-search(1)
+Search the IronForge skill registry across repositories
+.TP
+ifg\-skill\-list(1)
+List locally installed skills, or registry entries with \-\-registry
+.TP
+ifg\-skill\-preview(1)
+Show a registry skill\*(Aqs version, manifest, source repository and SKILL.md
+.TP
+ifg\-skill\-install(1)
+Resolve, verify and install a skill from the registry
+.TP
+ifg\-skill\-update(1)
+Update installed skills to a newer version from their recorded source
+.TP
+ifg\-skill\-remove(1)
+Remove a skill installed by ifg (asks first unless \-\-yes)
+.TP
+ifg\-skill\-publish(1)
+Publish a skill from a Git ref through the IronForge registry
+.TP
+ifg\-skill\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.11.0

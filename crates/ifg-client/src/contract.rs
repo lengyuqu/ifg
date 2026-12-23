@@ -373,6 +373,29 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/orgs/{name}/members"),
     ("POST", "/orgs/{name}/members"),
     ("DELETE", "/orgs/{name}/members/{user_id}"),
+    // Skill registry: discovery, per-repository reads, resolution, manifests,
+    // text files, archives and publish-from-ref.
+    ("GET", "/skills"),
+    ("GET", "/repos/{owner}/{name}/skills"),
+    ("POST", "/repos/{owner}/{name}/skills/publish"),
+    ("GET", "/repos/{owner}/{name}/skills/{skill}"),
+    ("GET", "/repos/{owner}/{name}/skills/{skill}/resolve"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/skills/{skill}/versions/{version}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/skills/{skill}/versions/{version}/content",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/skills/{skill}/versions/{version}/files/{path}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/skills/{skill}/versions/{version}/archive",
+    ),
     // search
     ("GET", "/search"),
     // Repository-scoped commit search.
