@@ -360,8 +360,11 @@ async fn release_assets_latest_stable_download_verify_and_idempotent_retry() {
         std::fs::read(latest_dir.join("app.txt")).unwrap(),
         b"stable content\n"
     );
-    let git_content = h.run_ok(&["-R", &repo, "repo", "read-file", "app.txt"]);
-    assert!(git_content.contains("stable content"), "{git_content}");
+    // Confirm the downloaded bytes equal the Git blob at the tagged commit.
+    assert_eq!(
+        h.git(&clone, &["show", &format!("{sha_a}:app.txt")]),
+        "stable content"
+    );
 
     // Explicit pre-release with slash and empty asset.
     let rc_dir = dl.path().join("rc");
@@ -612,12 +615,6 @@ async fn release_assets_latest_stable_download_verify_and_idempotent_retry() {
         .assert()
         .code(8);
     let (outsider, outsider_pat) = register_outsider().await;
-    for path in [
-        format!("repos/{}/{}", h.user, private_name),
-        format!("repos/{}/{}", h.user, private_name),
-    ] {
-        let _ = path;
-    }
     let anon = anonymous()
         .raw(Method::GET, &format!("repos/{private_repo}/releases"), None)
         .await;
