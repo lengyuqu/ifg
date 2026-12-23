@@ -1140,3 +1140,36 @@ async fn archive_rejects_a_different_commit_before_touching_output() {
         assert_eq!(std::fs::read(&dest).unwrap(), b"keep me");
     }
 }
+
+#[tokio::test]
+async fn stable_selection_compares_instants_before_ids() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_release_list(
+        &server,
+        vec![
+            release(9, "whole", "2026-12-01T10:00:00Z", false, false),
+            release(8, "earlier", "2026-12-01T18:00:00.100+08:00", false, false),
+            release(7, "tie", "2026-12-01T11:00:00.2+01:00", false, false),
+            release(10, "new", "2026-12-01T10:00:00.200Z", false, false),
+        ],
+    )
+    .await;
+    let out = ifg(&server, &home)
+        .args(["--json", "release", "list"])
+        .assert()
+        .success();
+    let list: Vec<Value> = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let tags: Vec<_> = list
+        .iter()
+        .map(|row| row["tag_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tags, ["new", "tie", "earlier", "whole"]);
+    mount_assets(&server, 10, json!([])).await;
+    let out = ifg(&server, &home)
+        .args(["--json", "release", "view"])
+        .assert()
+        .success();
+    let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(value["tag_name"], "new");
+}

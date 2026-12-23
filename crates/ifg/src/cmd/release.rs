@@ -161,16 +161,15 @@ pub(super) fn is_stable_release(value: &Value) -> bool {
             .unwrap_or(false)
 }
 
-/// Deterministic ordering key: creation time (RFC 3339 sorts chronologically
-/// when the server writes UTC), then the numeric id as a tie-breaker so two
-/// releases with the same second/millisecond never depend on page order.
-pub(super) fn release_sort_key(value: &Value) -> (String, i64) {
-    let created = value
-        .get("created_at")
-        .and_then(Value::as_str)
-        .or_else(|| value.get("updated_at").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_string();
+/// Order by instant, then by id for equal timestamps. RFC 3339 strings may
+/// use different UTC offsets or omit a zero fractional part.
+fn release_sort_key(value: &Value) -> (Option<std::time::SystemTime>, i64) {
+    let created = ["created_at", "updated_at"].into_iter().find_map(|field| {
+        value
+            .get(field)?
+            .as_str()
+            .and_then(crate::time::parse_rfc3339)
+    });
     let id = value.get("id").and_then(Value::as_i64).unwrap_or(0);
     (created, id)
 }
@@ -199,7 +198,7 @@ pub(super) async fn resolve_stable_release_raw(
     items.retain(is_stable_release);
     items
         .into_iter()
-        .max_by(|left, right| release_sort_key(left).cmp(&release_sort_key(right)))
+        .max_by_key(release_sort_key)
         .ok_or_else(|| {
             AppError::NotFound(format!(
                 "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
@@ -234,7 +233,7 @@ async fn list(
                 .unwrap_or(false)
         });
     }
-    items.sort_by_key(release_sort_key);
+    items.sort_by_cached_key(release_sort_key);
     if order != "asc" {
         items.reverse();
     }
