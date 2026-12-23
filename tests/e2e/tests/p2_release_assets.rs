@@ -257,7 +257,8 @@ async fn release_assets_latest_stable_download_verify_and_idempotent_retry() {
     let rc_asset = assets.path().join("rc.txt");
     write_file(&rc_asset, b"preview content\n");
 
-    // Stable release pinned to sha_a; newer pre-release and draft come later.
+    // main has moved to sha_b. Verify and publish the annotated tag at sha_a
+    // without an explicit --target, then check its archive and manifest below.
     let stable = h.json(&[
         "--json",
         "-R",
@@ -269,8 +270,6 @@ async fn release_assets_latest_stable_download_verify_and_idempotent_retry() {
         "Stable v1",
         "-n",
         "Stable notes",
-        "--target",
-        &sha_a,
         "--verify-tag",
         app_asset.to_str().unwrap(),
         empty_asset.to_str().unwrap(),

@@ -429,7 +429,7 @@ async fn create(
         title,
         notes,
         notes_file,
-        target,
+        mut target,
         draft,
         prerelease,
         generate_notes,
@@ -486,30 +486,48 @@ async fn create(
         }
     }
 
-    if notes_from_tag {
-        let value = releases.tag_source_raw(tag).await.map_err(|error| {
-            if error.is_not_found() {
-                AppError::NotFound(format!(
+    // Resolve once so generated notes and the release refer to the same
+    // commit even when the default branch has advanced beyond the tag.
+    if notes_from_tag || (verify_tag && target.is_none()) {
+        let source = match releases.tag_source_raw(tag).await {
+            Ok(source) => Some(source),
+            Err(error) if error.is_not_found() && !notes_from_tag => {
+                // Older servers expose the tags list but no tag-source endpoint.
+                // We already confirmed the tag above. Never substitute HEAD.
+                target = Some(format!("refs/tags/{tag}"));
+                None
+            }
+            Err(error) if error.is_not_found() => {
+                return Err(AppError::NotFound(format!(
                     "tag '{tag}' has no readable source for --notes-from-tag: the tag does not exist, \
                      or this server does not support GET /repos/{}/{}/git/tags/{{tag}} (upgrade IronForge): {error}",
                     repo.owner, repo.name
-                ))
-            } else {
-                AppError::Client(error)
+                )));
             }
-        })?;
-        let message = value
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim_end()
-            .to_string();
-        if message.trim().is_empty() {
-            return Err(AppError::Other(format!(
-                "tag '{tag}' has no annotation or commit message for --notes-from-tag"
-            )));
+            Err(error) => return Err(AppError::Client(error)),
+        };
+        if let Some(source) = source {
+            if target.is_none() {
+                let commit = source["commit_sha"].as_str().unwrap_or_default();
+                if source["tag"].as_str() != Some(tag)
+                    || !super::release_verify::is_commit_sha(commit)
+                {
+                    return Err(AppError::Other(format!(
+                        "invalid tag source for '{tag}': expected an exact tag and commit SHA"
+                    )));
+                }
+                target = Some(commit.to_owned());
+            }
+            if notes_from_tag {
+                let message = source["message"].as_str().unwrap_or_default().trim_end();
+                if message.trim().is_empty() {
+                    return Err(AppError::Other(format!(
+                        "tag '{tag}' has no annotation or commit message for --notes-from-tag"
+                    )));
+                }
+                manual = Some(message.to_owned());
+            }
         }
-        manual = Some(message);
     }
 
     let mut generated_count: Option<usize> = None;
@@ -626,11 +644,22 @@ async fn request_generated_notes(
             if error.is_not_found() {
                 let detail = error.to_string();
                 if let Some(start) = &options.previous_tag_name {
-                    if detail.contains("tag '") || detail.contains("not found in repository") {
+                    if detail.contains("tag '")
+                        || detail.contains("refs/tags/")
+                        || detail.contains("not found in repository")
+                    {
                         return AppError::NotFound(format!(
                             "--notes-start-tag: tag '{start}' does not exist in {repo}: {detail}"
                         ));
                     }
+                }
+                if detail.contains("ref '")
+                    || detail.contains("commit '")
+                    || detail.contains("tag '")
+                {
+                    return AppError::NotFound(format!(
+                        "cannot resolve the release notes range in {repo}: {detail}"
+                    ));
                 }
                 AppError::NotFound(format!(
                     "this server does not support generated release notes \

@@ -51,6 +51,7 @@ async fn generate_notes_prepends_manual_notes_and_respects_draft_prerelease() {
         .and(path("/api/v1/repos/alice/demo/releases/generate-notes"))
         .and(body_json(json!({
             "tag_name": "v2.0",
+            "target_commitish": "refs/tags/v2.0",
             "previous_tag_name": "v1.0"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -65,6 +66,7 @@ async fn generate_notes_prepends_manual_notes_and_respects_draft_prerelease() {
         .and(path("/api/v1/repos/alice/demo/releases"))
         .and(body_json(json!({
             "tag_name": "v2.0",
+            "target_commitish": "refs/tags/v2.0",
             "title": "v2.0",
             "body": "Intro line\n\n## Changes since v1.0\n\n- abc123 Fix bug (alice)",
             "is_draft": true,
@@ -109,6 +111,7 @@ async fn generate_notes_prepends_manual_notes_and_respects_draft_prerelease() {
         paths(&requests),
         vec![
             "/api/v1/repos/alice/demo/tags",
+            "/api/v1/repos/alice/demo/git/tags/v2.0",
             "/api/v1/repos/alice/demo/releases/generate-notes",
             "/api/v1/repos/alice/demo/releases",
         ]

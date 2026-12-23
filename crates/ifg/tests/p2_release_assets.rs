@@ -1197,3 +1197,79 @@ async fn stable_selection_compares_instants_before_ids() {
     let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(value["tag_name"], "new");
 }
+
+#[tokio::test]
+async fn inferred_release_target_uses_one_exact_tag_commit_for_notes_and_create() {
+    let home = TempDir::new().unwrap();
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    for generate in [true, false] {
+        let server = MockServer::start().await;
+        mount_tag_source(&server, sha).await;
+        if generate {
+            Mock::given(method("GET"))
+                .and(path("/api/v1/repos/alice/demo/tags"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!(["v1"])))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/v1/repos/alice/demo/releases/generate-notes"))
+                .and(body_json(json!({"tag_name":"v1","target_commitish":sha})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    json!({"tag_name":"v1","name":"v1","body":"notes","commit_count":1}),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST")).and(path("/api/v1/repos/alice/demo/releases"))
+            .and(body_json(json!({"tag_name":"v1","title":"v1","body":"notes","target_commitish":sha,"is_draft":false,"is_prerelease":false})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(release(7,"v1","2026-12-01T00:00:00Z",false,false)))
+            .expect(1).mount(&server).await;
+        let mut cmd = ifg(&server, &home);
+        cmd.args(["release", "create", "v1"]);
+        if generate {
+            cmd.args(["--generate-notes", "--verify-tag"]);
+        } else {
+            cmd.arg("--notes-from-tag");
+        }
+        cmd.assert().success();
+    }
+}
+
+#[tokio::test]
+async fn invalid_tag_source_and_missing_notes_range_fail_before_publication() {
+    let home = TempDir::new().unwrap();
+    let server = MockServer::start().await;
+    mount_tag_source(&server, "main").await;
+    ifg(&server, &home)
+        .args(["release", "create", "v1", "--notes-from-tag"])
+        .assert()
+        .failure();
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/releases/generate-notes"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(
+            json!({"error":{"code":"NOT_FOUND","message":"ref 'refs/tags/lost' not found"}}),
+        ))
+        .mount(&server)
+        .await;
+    for explicit in [true, false] {
+        let mut cmd = ifg(&server, &home);
+        cmd.args(["release", "create", "v1", "--generate-notes"]);
+        if explicit {
+            cmd.args(["--notes-start-tag", "lost"]);
+        }
+        let result = cmd.assert().code(8);
+        let msg = String::from_utf8_lossy(&result.get_output().stderr);
+        assert!(!msg.contains("upgrade IronForge"), "{msg}");
+        assert!(
+            msg.contains(if explicit {
+                "--notes-start-tag"
+            } else {
+                "notes range"
+            }),
+            "{msg}"
+        );
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}

@@ -3810,7 +3810,8 @@ pub enum ReleaseCommand {
         /// Read release notes from a file
         #[arg(long, value_name = "FILE")]
         notes_file: Option<String>,
-        /// Target branch, tag, or commit SHA (default: repository default branch)
+        /// Target branch, tag, or commit SHA. Defaults to the tag commit with
+        /// --verify-tag or --notes-from-tag, otherwise the repository default branch.
         #[arg(long, value_name = "REF_OR_SHA")]
         target: Option<String>,
         #[arg(long)]
