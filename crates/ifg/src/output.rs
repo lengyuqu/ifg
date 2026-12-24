@@ -27,6 +27,8 @@ static STRUCTURED_MODE: Mutex<StructuredMode> = Mutex::new(StructuredMode {
     fields: None,
     jq: None,
     jsonl: false,
+    list_fields: false,
+    strict_fields: false,
 });
 static TOOL_ERROR: Mutex<Option<AppError>> = Mutex::new(None);
 
@@ -35,6 +37,33 @@ struct StructuredMode {
     fields: Option<Vec<String>>,
     jq: Option<String>,
     jsonl: bool,
+    list_fields: bool,
+    strict_fields: bool,
+}
+
+/// Whether `--fields` asks for field discovery instead of projection.
+pub fn fields_is_discovery(raw: &str) -> bool {
+    raw.trim() == "?"
+}
+
+fn valid_path_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn parse_field_path(name: &str) -> Result<Vec<String>, String> {
+    if !valid_path_segment(name) {
+        return Err("--fields entry is empty or contains whitespace or control characters".into());
+    }
+    let segments: Vec<String> = name.split('.').map(str::to_string).collect();
+    if segments.iter().any(|segment| !valid_path_segment(segment)) {
+        return Err(format!(
+            "--fields entry '{name}' has an empty or invalid nested segment"
+        ));
+    }
+    Ok(segments)
 }
 
 /// Parse and validate the comma-separated `--fields` projection list.
@@ -47,11 +76,7 @@ pub fn parse_fields(raw: &str) -> Result<Vec<String>, String> {
         if name.is_empty() {
             return Err("--fields must be a comma-separated list of non-empty field names".into());
         }
-        if name.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
-            return Err(format!(
-                "--fields entry '{name}' contains whitespace or control characters"
-            ));
-        }
+        parse_field_path(name)?;
         if !fields.iter().any(|existing| existing == name) {
             fields.push(name.to_string());
         }
@@ -64,14 +89,25 @@ pub fn parse_fields(raw: &str) -> Result<Vec<String>, String> {
 
 /// Install the process-wide structured output mode from the parsed CLI.
 pub fn configure(cli: &crate::cli::Cli) {
-    let fields = match &cli.output_fields {
-        Some(raw) => parse_fields(raw).ok(),
-        None => None,
+    let discovery = cli.list_fields
+        || cli
+            .output_fields
+            .as_deref()
+            .is_some_and(fields_is_discovery);
+    let fields = if discovery {
+        None
+    } else {
+        match &cli.output_fields {
+            Some(raw) => parse_fields(raw).ok(),
+            None => None,
+        }
     };
     let mode = StructuredMode {
         fields,
         jq: cli.jq.clone(),
         jsonl: cli.jsonl,
+        list_fields: discovery,
+        strict_fields: cli.strict_fields,
     };
     *STRUCTURED_MODE
         .lock()
@@ -100,29 +136,190 @@ pub fn take_tool_error() -> Option<AppError> {
         .take()
 }
 
-/// Project an object (or each object item of an array) onto `fields`.
-/// Missing fields become `null`; non-object items pass through unchanged.
-pub fn project_fields(value: &Value, fields: &[String]) -> Value {
-    fn project_object(map: &serde_json::Map<String, Value>, fields: &[String]) -> Value {
-        let mut out = serde_json::Map::new();
-        for name in fields {
-            out.insert(name.clone(), map.get(name).cloned().unwrap_or(Value::Null));
-        }
-        Value::Object(out)
+fn resolve_field_path<'a>(value: &'a Value, segments: &[String]) -> Option<&'a Value> {
+    let mut current = value;
+    for segment in segments {
+        current = match current {
+            Value::Object(map) => map.get(segment)?,
+            Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
     }
-    match value {
-        Value::Object(map) => project_object(map, fields),
+    Some(current)
+}
+
+fn set_nested_field(current: &mut Value, segments: &[String], value: Value) {
+    let Some((first, rest)) = segments.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        match current {
+            Value::Object(map) => {
+                map.insert(first.clone(), value);
+            }
+            Value::Array(items) => {
+                if let Ok(index) = first.parse::<usize>() {
+                    if items.len() <= index {
+                        items.resize(index + 1, Value::Null);
+                    }
+                    items[index] = value;
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    let child_is_array = rest[0].parse::<usize>().is_ok();
+    match current {
+        Value::Object(map) => {
+            let entry = map.entry(first.clone()).or_insert_with(|| {
+                if child_is_array {
+                    Value::Array(Vec::new())
+                } else {
+                    Value::Object(serde_json::Map::new())
+                }
+            });
+            let expected = if child_is_array {
+                Value::Array(Vec::new())
+            } else {
+                Value::Object(serde_json::Map::new())
+            };
+            if std::mem::discriminant(entry) != std::mem::discriminant(&expected) {
+                *entry = expected;
+            }
+            set_nested_field(entry, rest, value);
+        }
+        Value::Array(items) => {
+            if let Ok(index) = first.parse::<usize>() {
+                if items.len() <= index {
+                    items.resize(index + 1, Value::Null);
+                }
+                if items[index].is_null() {
+                    items[index] = if child_is_array {
+                        Value::Array(Vec::new())
+                    } else {
+                        Value::Object(serde_json::Map::new())
+                    };
+                }
+                set_nested_field(&mut items[index], rest, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn project_object_checked(
+    map: &serde_json::Map<String, Value>,
+    fields: &[String],
+) -> (Value, Vec<String>) {
+    let mut out = Value::Object(serde_json::Map::new());
+    let mut missing = Vec::new();
+    let root = Value::Object(map.clone());
+    for name in fields {
+        let segments = parse_field_path(name).unwrap_or_else(|_| vec![name.clone()]);
+        match resolve_field_path(&root, &segments) {
+            Some(found) => set_nested_field(&mut out, &segments, found.clone()),
+            None => {
+                set_nested_field(&mut out, &segments, Value::Null);
+                if !missing.iter().any(|existing| existing == name) {
+                    missing.push(name.clone());
+                }
+            }
+        }
+    }
+    (out, missing)
+}
+
+/// Project with optional strict validation. In strict mode any missing path
+/// fails before anything is written to stdout.
+pub fn project_fields_result(
+    value: &Value,
+    fields: &[String],
+    strict: bool,
+) -> Result<Value, AppError> {
+    let mut missing: Vec<String> = Vec::new();
+    let projected = match value {
+        Value::Object(map) => {
+            let (item, item_missing) = project_object_checked(map, fields);
+            missing.extend(item_missing);
+            item
+        }
         Value::Array(items) => Value::Array(
             items
                 .iter()
                 .map(|item| match item {
-                    Value::Object(map) => project_object(map, fields),
+                    Value::Object(map) => {
+                        let (projected, item_missing) = project_object_checked(map, fields);
+                        for name in item_missing {
+                            if !missing.contains(&name) {
+                                missing.push(name);
+                            }
+                        }
+                        projected
+                    }
                     other => other.clone(),
                 })
                 .collect(),
         ),
         other => other.clone(),
+    };
+    if strict && !missing.is_empty() {
+        return Err(AppError::Other(format!(
+            "missing field(s) in response: {}; run with --list-fields to discover available paths",
+            missing.join(", ")
+        )));
     }
+    Ok(projected)
+}
+
+/// Discover every available dot-separated field path of a structured value.
+/// For an array response the paths are relative to each object item.
+pub fn discover_fields(value: &Value) -> Vec<String> {
+    use std::collections::BTreeSet;
+    fn collect(value: &Value, prefix: &mut Vec<String>, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if map.is_empty() {
+                    if !prefix.is_empty() {
+                        out.insert(prefix.join("."));
+                    }
+                    return;
+                }
+                for (key, child) in map {
+                    prefix.push(key.clone());
+                    collect(child, prefix, out);
+                    prefix.pop();
+                }
+            }
+            Value::Array(items) => {
+                if items.is_empty() {
+                    if !prefix.is_empty() {
+                        out.insert(prefix.join("."));
+                    }
+                    return;
+                }
+                for item in items {
+                    match item {
+                        Value::Object(_) | Value::Array(_) => collect(item, prefix, out),
+                        _ => {
+                            if !prefix.is_empty() {
+                                out.insert(prefix.join("."));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                if !prefix.is_empty() {
+                    out.insert(prefix.join("."));
+                }
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    let mut prefix = Vec::new();
+    collect(value, &mut prefix, &mut out);
+    out.into_iter().collect()
 }
 
 /// Compile the filter with empty input, before performing a mutation.
@@ -174,6 +371,15 @@ pub fn run_jq(expression: &str, raw: bool, input: &[u8]) -> Result<(), AppError>
     let status = child
         .wait()
         .map_err(|error| AppError::Other(format!("could not wait for jq: {error}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // The downstream consumer closed stdout and jq died on SIGPIPE: that
+        // is the normal end of a pipeline, not a filter failure.
+        if status.signal() == Some(13) {
+            return Ok(());
+        }
+    }
     if !status.success() {
         return Err(AppError::Other(format!("jq failed ({status})")));
     }
@@ -210,8 +416,13 @@ fn write_stream(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<
 
 /// Emit one JSON value as a JSONL line (after field projection), flushing it.
 pub fn write_stream_jsonl(value: &Value, fields: Option<&[String]>) -> Result<bool, AppError> {
+    let mode = structured_mode();
     let projected = match fields {
-        Some(fields) => project_fields(value, fields),
+        Some(fields) => project_fields_result(value, fields, mode.strict_fields)?,
+        None if mode.strict_fields => match &mode.fields {
+            Some(fields) => project_fields_result(value, fields, true)?,
+            None => value.clone(),
+        },
         None => value.clone(),
     };
     let text = serde_json::to_string(&projected)
@@ -486,9 +697,24 @@ pub fn print_template(items: &[serde_json::Value], template: &str) {
 /// conversion rules live in one place.
 pub fn print_json(value: &serde_json::Value) {
     let mode = structured_mode();
-    let projected = match &mode.fields {
-        Some(fields) => project_fields(value, fields),
-        None => value.clone(),
+    let projected = if mode.list_fields {
+        Value::Array(
+            discover_fields(value)
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        )
+    } else {
+        match &mode.fields {
+            Some(fields) => match project_fields_result(value, fields, mode.strict_fields) {
+                Ok(projected) => projected,
+                Err(error) => {
+                    record_tool_error(error);
+                    return;
+                }
+            },
+            None => value.clone(),
+        }
     };
     if let Some(expression) = &mode.jq {
         let bytes = match serde_json::to_vec(&projected) {

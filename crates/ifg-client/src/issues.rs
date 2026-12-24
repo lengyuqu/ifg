@@ -116,6 +116,18 @@ pub struct CreateIssueOptions {
     pub assignees: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestone_id: Option<i64>,
+    /// Same-repository parent issue number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<i64>,
+    /// Issues whose parent becomes the new issue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<i64>>,
+    /// Issues blocked by the new issue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<Vec<i64>>,
+    /// Issues that block the new issue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<Vec<i64>>,
 }
 
 /// `PATCH …/issues/{number}` request body — close, reopen and edit.
@@ -155,6 +167,21 @@ pub struct UpdateIssueOptions {
     /// Optimistic concurrency token from a previous issue response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_updated_at: Option<String>,
+    /// Set/replace (`Some(Some(n))`) or clear (`Some(None)`) the parent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_children: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_children: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_blocked_by: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_blocked_by: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_blocks: Option<Vec<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_blocks: Option<Vec<i64>>,
 }
 
 /// Issue comment (plain JSON array endpoint, not paginated).
@@ -230,6 +257,17 @@ pub enum RelationChange {
 }
 
 impl Issues<'_> {
+    /// `GET …/issue_templates` — raw array of discovered issue templates.
+    pub async fn templates_raw(&self) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/issue_templates", repo_path(&self.owner, &self.repo)),
+                None,
+            )
+            .await
+    }
+
     fn issues_path(&self) -> String {
         format!("{}/issues", repo_path(&self.owner, &self.repo))
     }

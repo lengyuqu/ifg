@@ -395,7 +395,8 @@ fn api_jq(cli: &Cli, expression: &str, raw: bool, bytes: &[u8]) -> Result<(), Ap
     let fields = output::parse_fields(fields).map_err(AppError::Usage)?;
     let value = serde_json::from_slice(bytes)
         .map_err(|_| AppError::Other("--jq requires a JSON response".into()))?;
-    let projected = serde_json::to_vec(&output::project_fields(&value, &fields))
+    let projected = output::project_fields_result(&value, &fields, cli.strict_fields)?;
+    let projected = serde_json::to_vec(&projected)
         .map_err(|e| AppError::Other(format!("could not encode JSON: {e}")))?;
     output::run_jq(expression, raw, &projected)
 }

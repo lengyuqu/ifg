@@ -74,6 +74,8 @@ pub struct SearchQuery {
     pub repo: Option<String>,
     /// Author filter: a username, or `@me` for the caller.
     pub author: Option<String>,
+    /// Issue assignee filter: a username, or `@me` for the caller.
+    pub assignee: Option<String>,
     /// Issue/PR state: `open`, `closed` or `merged`.
     pub state: Option<String>,
     /// Labels; a row must carry all of them.
@@ -98,6 +100,14 @@ pub struct SearchQuery {
     pub no_assignee: bool,
     /// Issues/PRs: only items with no label.
     pub no_label: bool,
+    /// Issues/PRs: milestone title, `none` or `*`.
+    pub milestone: Option<String>,
+    /// Issues/PRs: user mentioned as `@username` (resolved before sending).
+    pub mentions: Option<String>,
+    /// Issues/PRs: author, assignee/reviewer or commenter username.
+    pub participant: Option<String>,
+    /// Repository namespace scope (user or organization); repeated query keys.
+    pub owners: Vec<String>,
     /// Pull requests: reviewer username, or `@me` for the caller.
     pub review_requested: Option<String>,
     /// Pull requests: combined CI state of the head commit (`pending`,
@@ -120,6 +130,7 @@ impl SearchQuery {
             ("type", self.kind.as_deref()),
             ("repo", self.repo.as_deref()),
             ("author", self.author.as_deref()),
+            ("assignee", self.assignee.as_deref()),
             ("state", self.state.as_deref()),
             ("sort", self.sort.as_deref()),
             ("order", self.order.as_deref()),
@@ -133,6 +144,9 @@ impl SearchQuery {
             ("archived", self.archived.as_deref()),
             ("review_requested", self.review_requested.as_deref()),
             ("checks", self.checks.as_deref()),
+            ("milestone", self.milestone.as_deref()),
+            ("mentions", self.mentions.as_deref()),
+            ("participant", self.participant.as_deref()),
         ] {
             if let Some(value) = value {
                 pairs.push(format!("{key}={}", urlencode(value)));
@@ -146,6 +160,9 @@ impl SearchQuery {
         }
         for label in &self.label {
             pairs.push(format!("label={}", urlencode(label)));
+        }
+        for owner in &self.owners {
+            pairs.push(format!("owner={}", urlencode(owner)));
         }
         pairs.join("&")
     }

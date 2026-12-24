@@ -235,7 +235,16 @@ fn json_requested() -> bool {
         if text == "--" {
             break;
         }
-        if matches!(text.as_ref(), "--json" | "--jsonl" | "--fields" | "--jq") {
+        if matches!(
+            text.as_ref(),
+            "--json"
+                | "--jsonl"
+                | "--fields"
+                | "--jq"
+                | "--list-fields"
+                | "--strict-fields"
+                | "--items"
+        ) {
             return true;
         }
         if text.starts_with("--fields=") || text.starts_with("--jq=") {

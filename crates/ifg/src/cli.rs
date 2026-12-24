@@ -122,6 +122,27 @@ pub struct Cli {
     /// --jq or --template.
     #[arg(long, global = true)]
     pub jsonl: bool,
+    /// For search listings: output the `results` array itself (one record per item)
+    ///
+    /// Explicit per-item mode. Without it `--json` keeps the paginated search
+    /// envelope and `--jsonl` prints that envelope on one line. With it,
+    /// `--json`, `--jsonl`, `--fields` and `--jq` operate on the merged
+    /// `results` array: each result can be projected and printed as one JSONL
+    /// line. Rejected for commands other than search listings.
+    #[arg(long, global = true)]
+    pub items: bool,
+    /// Discover and print the field paths available in the structured output
+    ///
+    /// Prints a JSON array of dot-separated paths (for an array response, paths
+    /// are relative to each object item). Works with --jsonl (one path per line)
+    /// and --jq. Cannot be combined with --template or --fields.
+    #[arg(long = "list-fields", global = true)]
+    pub list_fields: bool,
+    /// Fail instead of printing null when a --fields path is missing
+    ///
+    /// Applies to nested paths as well; requires --fields (not "?" / --list-fields).
+    #[arg(long = "strict-fields", global = true)]
+    pub strict_fields: bool,
 
     /// Disable colored output (also honors NO_COLOR)
     #[arg(long, global = true)]
@@ -174,13 +195,22 @@ impl Cli {
             || self.output_fields.is_some()
             || self.jq.is_some()
             || self.jsonl
+            || self.items
+            || self.list_fields
+            || self.strict_fields
     }
 
     /// Whether failures should append the single-line JSON error object to
     /// stderr. `--template` keeps its historical behavior (no error object).
     #[allow(dead_code)]
     pub fn machine_error_json(&self) -> bool {
-        self.json || self.output_fields.is_some() || self.jq.is_some() || self.jsonl
+        self.json
+            || self.output_fields.is_some()
+            || self.jq.is_some()
+            || self.jsonl
+            || self.items
+            || self.list_fields
+            || self.strict_fields
     }
 }
 
@@ -697,6 +727,21 @@ pub enum SearchCommand {
         /// Only issues without any label
         #[arg(long, conflicts_with = "label")]
         no_label: bool,
+        /// Milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long, value_name = "NAME")]
+        milestone: Option<String>,
+        /// Only issues mentioning this user as @name (`@me` = yourself)
+        #[arg(long, value_name = "USER")]
+        mentions: Option<String>,
+        /// Only issues this user participated in: author, assignee or commenter (`@me` = yourself)
+        #[arg(long, alias = "involves", value_name = "USER")]
+        participant: Option<String>,
+        /// Restrict to archived (true) or active (false) repositories
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        archived: Option<String>,
+        /// Restrict to repositories under this owner or organization (repeatable)
+        #[arg(long, value_name = "OWNER")]
+        owner: Vec<String>,
         /// open / closed
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -748,6 +793,21 @@ pub enum SearchCommand {
         /// Only PRs without any label
         #[arg(long, conflicts_with = "label")]
         no_label: bool,
+        /// Milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long, value_name = "NAME")]
+        milestone: Option<String>,
+        /// Only PRs mentioning this user as @name (`@me` = yourself)
+        #[arg(long, value_name = "USER")]
+        mentions: Option<String>,
+        /// Only PRs this user participated in: author, reviewer or commenter (`@me` = yourself)
+        #[arg(long, alias = "involves", value_name = "USER")]
+        participant: Option<String>,
+        /// Restrict to archived (true) or active (false) repositories
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        archived: Option<String>,
+        /// Restrict to repositories under this owner or organization (repeatable)
+        #[arg(long, value_name = "OWNER")]
+        owner: Vec<String>,
         /// Base branch
         #[arg(long, value_name = "BRANCH")]
         base: Option<String>,
@@ -2695,6 +2755,11 @@ pub enum IssueRelationCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum IssueCommand {
+    /// Discover issue templates defined on the repository default branch
+    Template {
+        #[command(subcommand)]
+        command: IssueTemplateCommand,
+    },
     /// Show or change same-repository parent and blocking links
     #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Relation {
@@ -2765,6 +2830,24 @@ pub enum IssueCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
+        /// Use a discovered issue template by name (prefills title, body, labels, assignees)
+        #[arg(long = "issue-template", value_name = "NAME")]
+        issue_template: Option<String>,
+        /// Attach a local file to the new issue (repeatable; all validated first)
+        #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
+        attachments: Vec<String>,
+        /// Parent issue number in this repository
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        parent: Option<i64>,
+        /// Issue whose parent becomes the new issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        child: Vec<i64>,
+        /// Issue that blocks the new issue (repeatable)
+        #[arg(long = "blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        blocked_by: Vec<i64>,
+        /// Issue blocked by the new issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        blocks: Vec<i64>,
     },
     /// Comment on an issue
     ///
@@ -2784,6 +2867,12 @@ pub enum IssueCommand {
         /// Delete your latest comment on this issue
         #[arg(long)]
         delete_last: bool,
+        /// With --edit-last: create a new comment when you have none on this issue
+        #[arg(long)]
+        create_if_none: bool,
+        /// Attach a local file to the comment (repeatable; all validated first)
+        #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
+        attachments: Vec<String>,
         /// Skip the delete confirmation
         #[arg(short = 'y', long)]
         yes: bool,
@@ -2836,6 +2925,30 @@ pub enum IssueCommand {
         /// Clear the milestone
         #[arg(long)]
         remove_milestone: bool,
+        /// Set or replace the parent issue number
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        parent: Option<i64>,
+        /// Clear the parent link
+        #[arg(long)]
+        remove_parent: bool,
+        /// Add a child issue: its parent becomes this issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        add_child: Vec<i64>,
+        /// Remove a child issue whose parent is this issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        remove_child: Vec<i64>,
+        /// Add an issue that blocks this issue (repeatable)
+        #[arg(long = "add-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        add_blocked_by: Vec<i64>,
+        /// Remove a blocker of this issue (repeatable)
+        #[arg(long = "remove-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        remove_blocked_by: Vec<i64>,
+        /// Add an issue blocked by this issue (repeatable)
+        #[arg(long = "add-blocks", value_parser = clap::value_parser!(i64).range(1..))]
+        add_blocks: Vec<i64>,
+        /// Remove an issue blocked by this issue (repeatable)
+        #[arg(long = "remove-blocks", value_parser = clap::value_parser!(i64).range(1..))]
+        remove_blocks: Vec<i64>,
         /// Print the planned per-issue changes without writing
         #[arg(long)]
         dry_run: bool,
@@ -2892,11 +3005,22 @@ pub enum IssueCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum IssueTemplateCommand {
+    /// List issue templates discovered on the repository default branch
+    List,
+}
+
 /// Attachments on an issue or pull request.
 #[derive(Debug, Subcommand)]
 pub enum AttachmentCommand {
     /// List attachments
-    List { number: i64 },
+    List {
+        number: i64,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
+    },
     /// Upload a file (repeatable flags are not accepted; one file per call)
     Upload {
         number: i64,
@@ -2905,9 +3029,18 @@ pub enum AttachmentCommand {
         /// Override the attachment filename
         #[arg(long)]
         name: Option<String>,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
     },
     /// Show one attachment's metadata
-    View { number: i64, attachment_id: i64 },
+    View {
+        number: i64,
+        attachment_id: i64,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
+    },
     /// Download an attachment to a file
     Download {
         number: i64,
@@ -2918,6 +3051,9 @@ pub enum AttachmentCommand {
         /// Overwrite an existing output file
         #[arg(long)]
         clobber: bool,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
     },
 }
 

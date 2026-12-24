@@ -42,7 +42,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             updated,
             limit,
         }) => {
-            let mut filters = SearchQuery {
+            let filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("repos".to_string()),
                 sort: sort.clone(),
@@ -51,13 +51,9 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 updated: updated.clone(),
                 visibility: visibility.clone(),
                 archived: archived.clone(),
+                owners: owner.clone().into_iter().collect(),
                 ..Default::default()
             };
-            // `--owner alice` is the qualifier `owner:alice`, which the server
-            // resolves as the repository owner.
-            if let Some(owner) = owner {
-                filters.q = join_qualifier(&filters.q, &format!("owner:{owner}"));
-            }
             search_global(cli, filters, *limit).await
         }
         Some(SearchCommand::Issues {
@@ -66,6 +62,11 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             assignee,
             no_assignee,
             no_label,
+            milestone,
+            mentions,
+            participant,
+            archived,
+            owner,
             state,
             label,
             sort,
@@ -74,12 +75,18 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             updated,
             limit,
         }) => {
-            let mut filters = SearchQuery {
+            let filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("issues".to_string()),
                 author: author.clone(),
+                assignee: assignee.clone(),
                 no_assignee: *no_assignee,
                 no_label: *no_label,
+                milestone: milestone.clone(),
+                mentions: mentions.clone(),
+                participant: participant.clone(),
+                archived: archived.clone(),
+                owners: owner.clone(),
                 state: state.clone(),
                 label: label.clone(),
                 sort: sort.clone(),
@@ -88,9 +95,6 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 updated: updated.clone(),
                 ..Default::default()
             };
-            if let Some(assignee) = assignee {
-                filters.q = join_qualifier(&filters.q, &format!("assignee:{assignee}"));
-            }
             search_global(cli, filters, *limit).await
         }
         Some(SearchCommand::Prs {
@@ -102,6 +106,11 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             review_requested,
             checks,
             no_label,
+            milestone,
+            mentions,
+            participant,
+            archived,
+            owner,
             base,
             head,
             sort,
@@ -121,6 +130,11 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 review_requested: review_requested.clone(),
                 checks: checks.clone(),
                 no_label: *no_label,
+                milestone: milestone.clone(),
+                mentions: mentions.clone(),
+                participant: participant.clone(),
+                archived: archived.clone(),
+                owners: owner.clone(),
                 base: base.clone(),
                 head: head.clone(),
                 sort: sort.clone(),
@@ -225,6 +239,7 @@ pub async fn run_legacy(cli: &Cli, args: LegacySearch<'_>) -> Result<(), AppErro
 }
 
 /// Append a qualifier to the free text, keeping the text readable.
+#[cfg(test)]
 fn join_qualifier(text: &str, qualifier: &str) -> String {
     let text = text.trim();
     if text.is_empty() {
@@ -234,6 +249,35 @@ fn join_qualifier(text: &str, qualifier: &str) -> String {
     }
 }
 
+/// Expand every `@me` in one search filter set through the shared cached
+/// identity lookup. At most one `GET /users/me` is sent per command.
+async fn resolve_search_me(
+    ctx: &crate::cmd::CommandContext,
+    filters: &mut SearchQuery,
+) -> Result<(), AppError> {
+    let needs_me = filters.author.as_deref() == Some("@me")
+        || filters.assignee.as_deref() == Some("@me")
+        || filters.review_requested.as_deref() == Some("@me")
+        || filters.mentions.as_deref() == Some("@me")
+        || filters.participant.as_deref() == Some("@me");
+    if !needs_me {
+        return Ok(());
+    }
+    let username = ctx.current_user().await?.username.clone();
+    for slot in [
+        &mut filters.author,
+        &mut filters.assignee,
+        &mut filters.review_requested,
+        &mut filters.mentions,
+        &mut filters.participant,
+    ] {
+        if slot.as_deref() == Some("@me") {
+            *slot = Some(username.clone());
+        }
+    }
+    Ok(())
+}
+
 /// Page through the global search and render it.
 async fn search_global(
     cli: &Cli,
@@ -241,6 +285,29 @@ async fn search_global(
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    for (flag, slot) in [
+        ("--author", &mut filters.author),
+        ("--assignee", &mut filters.assignee),
+        ("--review-requested", &mut filters.review_requested),
+        ("--mentions", &mut filters.mentions),
+        ("--participant", &mut filters.participant),
+    ] {
+        if let Some(value) = slot.as_mut() {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(AppError::Usage(format!(
+                    "{flag} requires a non-empty username (or @me)"
+                )));
+            }
+            *value = trimmed.to_string();
+        }
+    }
+    if filters.owners.iter().any(|owner| owner.trim().is_empty()) {
+        return Err(AppError::Usage(
+            "--owner requires a non-empty user or organization name".into(),
+        ));
+    }
+    resolve_search_me(&ctx, &mut filters).await?;
     // Global search stays global unless the caller explicitly chose a repo.
     if let Some(target) = cli.repo.as_deref() {
         filters.repo = Some(resolve_repo(Some(target), &ctx.host)?.to_string());
@@ -264,11 +331,17 @@ async fn search_global(
             .await?;
         // A server predating the explicit P1 filters can silently ignore them.
         // Never print unfiltered or partially filtered results as a match.
+        let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
         for (name, requested) in [
             ("no_assignee", filters.no_assignee),
             ("no_label", filters.no_label),
             ("review_requested", filters.review_requested.is_some()),
             ("checks", filters.checks.is_some()),
+            ("milestone", filters.milestone.is_some()),
+            ("mentions", filters.mentions.is_some()),
+            ("participant", filters.participant.is_some()),
+            ("archived", item_kind && filters.archived.is_some()),
+            ("owner", !filters.owners.is_empty()),
         ] {
             if requested
                 && !page["applied_filters"]
@@ -301,6 +374,9 @@ async fn search_global(
     if cli.structured() {
         match &cli.template {
             Some(template) => output::print_template(&hits, template),
+            None if cli.items => {
+                output::print_json(&Value::Array(hits));
+            }
             None => {
                 let mut value = envelope.unwrap_or_else(|| serde_json::json!({}));
                 value["results"] = Value::Array(hits);
