@@ -159,6 +159,9 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "issue attachment",
     "pr list",
     "pr status",
+    "pr timeline",
+    "pr commits",
+    "pr revert",
     "config list",
     "config get",
     "alias list",
@@ -354,15 +357,90 @@ pub(crate) fn validate_idempotency(
         ));
     }
     if let crate::cli::Command::Pr {
-        command: crate::cli::PrCommand::Create { reviewer, .. },
+        command:
+            crate::cli::PrCommand::Create {
+                reviewer,
+                label,
+                assignee,
+                ..
+            },
     } = &cli.command
     {
-        if !reviewer.is_empty() {
+        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() {
             return Err(AppError::Usage(
-                "pr create with --reviewer performs follow-up reviewer requests; omit the idempotency key"
+                "pr create with --reviewer/--label/--assignee performs follow-up requests; omit the idempotency key"
                     .into(),
             ));
         }
+    }
+    if let crate::cli::Command::Pr {
+        command:
+            crate::cli::PrCommand::Edit {
+                add_label,
+                remove_label,
+                add_assignee,
+                remove_assignee,
+                ..
+            },
+    } = &cli.command
+    {
+        if !add_label.is_empty()
+            || !remove_label.is_empty()
+            || !add_assignee.is_empty()
+            || !remove_assignee.is_empty()
+        {
+            return Err(AppError::Usage(
+                "pr edit with label or assignee changes performs several writes; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if let crate::cli::Command::Pr {
+        command:
+            crate::cli::PrCommand::Comment {
+                edit_last,
+                delete_last,
+                create_if_none,
+                ..
+            },
+    } = &cli.command
+    {
+        if *edit_last || *delete_last || *create_if_none {
+            return Err(AppError::Usage(
+                "pr comment --edit-last/--delete-last/--create-if-none performs several requests; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if let crate::cli::Command::Pr {
+        command:
+            crate::cli::PrCommand::Queue {
+                command:
+                    crate::cli::PrQueueCommand::Add {
+                        expected_head: Some(_),
+                        ..
+                    },
+            },
+    } = &cli.command
+    {
+        return Err(AppError::Usage(
+            "pr queue add with --expected-head may need a cleanup request; omit the idempotency key"
+                .into(),
+        ));
+    }
+    if let crate::cli::Command::Pr {
+        command:
+            crate::cli::PrCommand::Merge {
+                auto: true,
+                expected_head: Some(_),
+                ..
+            },
+    } = &cli.command
+    {
+        return Err(AppError::Usage(
+            "pr merge --auto with --expected-head may need a cleanup request; omit the idempotency key"
+                .into(),
+        ));
     }
     if let crate::cli::Command::Issue {
         command: crate::cli::IssueCommand::Edit { numbers, .. },

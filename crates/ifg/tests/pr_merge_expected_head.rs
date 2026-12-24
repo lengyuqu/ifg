@@ -1,11 +1,11 @@
 //! `ifg pr merge --expected-head <SHA>`: the merge body carries the reviewed
 //! commit, a refused head surfaces as a 409 `REF_ADVANCED` with no retry, and
-//! invalid SHAs or `--auto` are refused before any request.
+//! invalid SHAs are refused before any request, and with `--auto` the head binds the auto-merge.
 
 use assert_cmd::Command;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const SHA_MIXED: &str = "0123456789ABCDEF0123456789abcdef01234567";
@@ -63,7 +63,7 @@ async fn merge_requests(server: &MockServer) -> Vec<Request> {
         .collect()
 }
 
-fn body_json(request: &Request) -> Value {
+fn request_body(request: &Request) -> Value {
     serde_json::from_slice(&request.body).expect("request body is JSON")
 }
 
@@ -98,7 +98,7 @@ async fn expected_head_is_sent_lower_cased_for_each_strategy() {
         let requests = merge_requests(&server).await;
         assert_eq!(requests.len(), 1, "{flag}");
         assert_eq!(
-            body_json(&requests[0]),
+            request_body(&requests[0]),
             json!({"strategy": strategy, "expected_head_sha": SHA_LOWER}),
             "{flag}"
         );
@@ -153,26 +153,33 @@ async fn invalid_shas_are_usage_errors_with_no_request() {
 }
 
 #[tokio::test]
-async fn expected_head_conflicts_with_auto_before_any_request() {
+async fn expected_head_with_auto_binds_the_auto_merge() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
+        .and(body_json(
+            json!({"strategy": "merge", "expected_head_sha": SHA_LOWER}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "pending",
+            "reason": null,
+            "merge": null,
+            "expected_head_sha": SHA_LOWER
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
 
     let result = run(
         &server.uri(),
         &home,
-        &["--auto", "--expected-head", SHA_LOWER],
+        &["--auto", "--expected-head", SHA_LOWER, "--json"],
     );
 
-    assert_eq!(result.code, 2, "stderr {}", result.stderr);
-    assert!(result.stderr.contains("--auto"), "stderr {}", result.stderr);
-    assert!(
-        server
-            .received_requests()
-            .await
-            .unwrap_or_default()
-            .is_empty(),
-        "no request may be sent"
-    );
+    assert_eq!(result.code, 0, "stderr {}", result.stderr);
+    let body: Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(body["expected_head_sha"], SHA_LOWER);
 }
 
 #[tokio::test]

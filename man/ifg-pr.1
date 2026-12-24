@@ -34,7 +34,16 @@ ifg\-pr\-create(1)
 Create a pull request (head defaults to the current branch)
 .TP
 ifg\-pr\-edit(1)
-Update the PR title, body or draft state
+Update a PR\*(Aqs title, body, base, milestone, labels, assignees or draft state
+.TP
+ifg\-pr\-timeline(1)
+Show a pull request\*(Aqs timeline (paginated, includes fork source)
+.TP
+ifg\-pr\-commits(1)
+List a pull request\*(Aqs commits (paginated, includes fork source)
+.TP
+ifg\-pr\-revert(1)
+Revert a merged pull request on a new branch and open a revert PR
 .TP
 ifg\-pr\-close(1)
 Close an open PR
@@ -43,7 +52,7 @@ ifg\-pr\-reopen(1)
 Reopen a closed PR
 .TP
 ifg\-pr\-comment(1)
-Add a general or line review comment, or reply to an inline comment
+Add, edit or delete a general PR comment, or post an inline review comment
 .TP
 ifg\-pr\-resolve(1)
 Resolve or reopen an inline review thread

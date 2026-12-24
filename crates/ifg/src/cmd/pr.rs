@@ -4,12 +4,14 @@ use crate::cli::{
     CheckOptions, PrCommand, PrFilters, PrQueueCommand, PrReviewersCommand, PrSuggestionCommand,
 };
 use crate::cmd::local_checkout;
-use ifg_client::{
-    CreatePrOptions, CreateReviewCommentOptions, MergeStrategy, ReviewAction, UpdatePrOptions,
-};
+use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
 use serde_json::{json, Value};
 mod checkout;
+mod comment;
+mod edit;
+mod history;
 pub(crate) mod resolve;
+mod revert;
 mod workflow;
 
 use super::bootstrap;
@@ -79,6 +81,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             editor,
             fill,
             reviewer,
+            label,
+            assignee,
             milestone,
             dry_run,
         } => {
@@ -92,6 +96,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 editor: *editor,
                 fill: *fill,
                 reviewers: reviewer.clone(),
+                labels: label.clone(),
+                assignees: assignee.clone(),
                 milestone: milestone.clone(),
                 dry_run: *dry_run,
             };
@@ -232,36 +238,61 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             title,
             body,
+            body_file,
+            base,
+            milestone,
+            remove_milestone,
+            add_label,
+            remove_label,
+            add_assignee,
+            remove_assignee,
             draft,
             ready,
         } => {
-            if title.is_none() && body.is_none() && !draft && !ready {
-                return Err(AppError::Usage(
-                    "provide --title, --body, --draft or --ready".into(),
-                ));
-            }
-            let options = UpdatePrOptions {
+            let args = edit::EditArgs {
+                target: target.clone(),
                 title: title.clone(),
                 body: body.clone(),
-                draft: if *draft {
-                    Some(true)
-                } else if *ready {
-                    Some(false)
-                } else {
-                    None
-                },
-                ..Default::default()
+                body_file: body_file.clone(),
+                base: base.clone(),
+                milestone: milestone.clone(),
+                remove_milestone: *remove_milestone,
+                add_label: add_label.clone(),
+                remove_label: remove_label.clone(),
+                add_assignee: add_assignee.clone(),
+                remove_assignee: remove_assignee.clone(),
+                draft: *draft,
+                ready: *ready,
             };
-            let value = ctx
-                .client
-                .pulls(&repo.owner, &repo.name)
-                .update_raw(
-                    resolve_target(&ctx, &repo, target.as_deref()).await?,
-                    &options,
-                )
-                .await?;
-            show_value(cli, &value);
-            Ok(())
+            edit::run(&ctx, cli, &repo, args).await
+        }
+        PrCommand::Timeline { target, limit } => {
+            history::timeline(&ctx, cli, &repo, target.as_deref(), *limit).await
+        }
+        PrCommand::Commits { target, limit } => {
+            history::commits(&ctx, cli, &repo, target.as_deref(), *limit).await
+        }
+        PrCommand::Revert {
+            target,
+            mainline,
+            commits,
+            branch,
+            title,
+            body,
+            body_file,
+            dry_run,
+        } => {
+            let args = revert::RevertArgs {
+                target: target.clone(),
+                mainline: *mainline,
+                commits: commits.clone(),
+                branch: branch.clone(),
+                title: title.clone(),
+                body: body.clone(),
+                body_file: body_file.clone(),
+                dry_run: *dry_run,
+            };
+            revert::run(&ctx, cli, &repo, args).await
         }
         PrCommand::Close { target } => {
             let node = resolve_target(&ctx, &repo, target.as_deref()).await?;
@@ -274,6 +305,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::Comment {
             target,
             body,
+            body_file,
+            edit_last,
+            delete_last,
+            create_if_none,
+            yes,
             path,
             line,
             side,
@@ -283,9 +319,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             reply_to,
         } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
-            let args = CommentArgs {
+            let request = comment::CommentRequest {
                 number,
                 body: body.clone(),
+                body_file: body_file.clone(),
+                edit_last: *edit_last,
+                delete_last: *delete_last,
+                create_if_none: *create_if_none,
+                yes: *yes,
                 path: path.clone(),
                 line: *line,
                 side: side.clone(),
@@ -294,7 +335,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 suggestion: suggestion.clone(),
                 reply_to: *reply_to,
             };
-            comment(&ctx, cli, &repo, &args).await
+            comment::run(&ctx, cli, &repo, request).await
         }
         PrCommand::Resolve {
             target,
@@ -768,6 +809,8 @@ struct CreateArgs {
     editor: bool,
     fill: bool,
     reviewers: Vec<String>,
+    labels: Vec<String>,
+    assignees: Vec<String>,
     milestone: Option<String>,
     dry_run: bool,
 }
@@ -815,12 +858,65 @@ async fn create(
             reviewers.push(name.to_string());
         }
     }
-    // Resolve the milestone before any write so an unknown title creates
-    // nothing and needs no rollback.
+    let mut labels: Vec<String> = Vec::new();
+    for raw in &args.labels {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err(AppError::Usage("label name cannot be empty".into()));
+        }
+        if !labels.iter().any(|existing| existing == name) {
+            labels.push(name.to_string());
+        }
+    }
+    let mut assignees: Vec<String> = Vec::new();
+    for raw in &args.assignees {
+        let name = raw.trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(AppError::Usage(format!(
+                "invalid assignee username {raw:?}"
+            )));
+        }
+        if !assignees.iter().any(|existing| existing == name) {
+            assignees.push(name.to_string());
+        }
+    }
+    if assignees.iter().any(|name| name == "@me") {
+        let me = ctx.client.users().me().await?;
+        for name in assignees.iter_mut() {
+            if name == "@me" {
+                *name = me.username.clone();
+            }
+        }
+    }
+    // Resolve and validate everything before any write so a bad label,
+    // assignee or milestone title creates nothing and needs no rollback.
     let milestone_id = match &args.milestone {
         Some(title) => Some(resolve_milestone(ctx, repo, title).await?),
         None => None,
     };
+    if !labels.is_empty() {
+        let known: Vec<ifg_client::Label> = ctx
+            .client
+            .labels(&repo.owner, &repo.name)
+            .list()
+            .collect()
+            .await?;
+        for label in &labels {
+            if !known.iter().any(|item| item.name == *label) {
+                return Err(AppError::Usage(format!(
+                    "label '{label}' does not exist in {repo}; run `ifg label list`"
+                )));
+            }
+        }
+    }
+    for username in &assignees {
+        if let Err(error) = ctx.client.users().get(username).await {
+            if error.status() == Some(404) {
+                return Err(AppError::Usage(format!("unknown assignee: {username}")));
+            }
+            return Err(error.into());
+        }
+    }
 
     // Only a head taken from the current checkout must be pushed; an explicit
     // `--head` names a branch the server may already know. A dry run checks
@@ -889,7 +985,14 @@ async fn create(
             show_value(cli, &value);
             return Ok(());
         }
-        print_create_preview(repo, &value, args.milestone.as_deref(), &reviewers);
+        print_create_preview(
+            repo,
+            &value,
+            args.milestone.as_deref(),
+            &reviewers,
+            &labels,
+            &assignees,
+        );
         return Ok(());
     }
 
@@ -898,7 +1001,7 @@ async fn create(
         let number = value["number"]
             .as_i64()
             .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
-        let failures = add_reviewers(&pulls, number, &reviewers).await;
+        let failures = follow_ups(&pulls, number, &reviewers, &labels, &assignees).await;
         if !failures.is_empty() {
             return Err(follow_up_error(ctx, repo, number, &failures));
         }
@@ -916,46 +1019,105 @@ async fn create(
         value["head_branch"].as_str().unwrap_or(""),
         value["base_branch"].as_str().unwrap_or("")
     );
-    let failures = add_reviewers(&pulls, number, &reviewers).await;
+    let failures = follow_ups(&pulls, number, &reviewers, &labels, &assignees).await;
     if !failures.is_empty() {
         return Err(follow_up_error(ctx, repo, number, &failures));
     }
     for reviewer in &reviewers {
         output::line!("Requested review from {reviewer}.");
     }
+    if !labels.is_empty() {
+        output::line!("Added labels: {}.", labels.join(", "));
+    }
+    if !assignees.is_empty() {
+        output::line!("Assigned: {}.", assignees.join(", "));
+    }
     Ok(())
 }
 
-/// Add each reviewer; returns `(username, error)` for the ones that failed.
-/// Every reviewer is attempted so one bad username does not hide the rest.
-async fn add_reviewers(
+/// One failed follow-up after the PR was created: description, recovery
+/// command, and the server error.
+struct FollowUpFailure {
+    description: String,
+    recovery: String,
+}
+
+/// Run every follow-up write after creation. Each reviewer is attempted on
+/// its own; labels and assignees are added in one call per kind. Nothing stops
+/// at the first failure so the report lists everything that still needs
+/// recovery.
+async fn follow_ups(
     pulls: &ifg_client::Pulls<'_>,
     number: i64,
     reviewers: &[String],
-) -> Vec<(String, ifg_client::Error)> {
+    labels: &[String],
+    assignees: &[String],
+) -> Vec<FollowUpFailure> {
     let mut failures = Vec::new();
     for reviewer in reviewers {
         if let Err(error) = pulls.request_reviewer(number, reviewer).await {
-            failures.push((reviewer.clone(), error));
+            failures.push(FollowUpFailure {
+                description: format!("request reviewer '{reviewer}' ({error})"),
+                recovery: format!("ifg -R {{repo}} pr reviewers add {number} {reviewer}"),
+            });
+        }
+    }
+    if !labels.is_empty() {
+        if let Err(error) = pulls.add_labels_raw(number, labels).await {
+            let flags = labels
+                .iter()
+                .map(|label| format!("--add-label {}", shell_quote(label)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            failures.push(FollowUpFailure {
+                description: format!("add labels {} ({error})", labels.join(", ")),
+                recovery: format!("ifg -R {{repo}} pr edit {number} {flags}"),
+            });
+        }
+    }
+    if !assignees.is_empty() {
+        if let Err(error) = pulls.add_assignees_raw(number, assignees).await {
+            let flags = assignees
+                .iter()
+                .map(|name| format!("--add-assignee {}", shell_quote(name)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            failures.push(FollowUpFailure {
+                description: format!("add assignees {} ({error})", assignees.join(", ")),
+                recovery: format!("ifg -R {{repo}} pr edit {number} {flags}"),
+            });
         }
     }
     failures
+}
+
+/// Quote a value for the recovery command lines shown to the user.
+fn shell_quote(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':'))
+    {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
 }
 
 fn follow_up_error(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     number: i64,
-    failures: &[(String, ifg_client::Error)],
+    failures: &[FollowUpFailure],
 ) -> AppError {
     let url = crate::web::pr_url(&ctx.host.url, repo, number);
     let failed: Vec<String> = failures
         .iter()
-        .map(|(reviewer, error)| format!("request reviewer '{reviewer}' ({error})"))
+        .map(|failure| failure.description.clone())
         .collect();
     let recovery: Vec<String> = failures
         .iter()
-        .map(|(reviewer, _)| format!("ifg -R {repo} pr reviewers add {number} {reviewer}"))
+        .map(|failure| failure.recovery.replace("{repo}", &repo.to_string()))
         .collect();
     AppError::Other(format!(
         "created pull request {repo}#{number} ({url}), but follow-up operations failed: {}; recover with: {}",
@@ -995,6 +1157,8 @@ fn print_create_preview(
     value: &Value,
     milestone: Option<&str>,
     reviewers: &[String],
+    labels: &[String],
+    assignees: &[String],
 ) {
     output::line!("Dry run: no pull request was created and no branch was published.");
     if let Some(would) = value["would"].as_array().and_then(|items| items.first()) {
@@ -1029,6 +1193,12 @@ fn print_create_preview(
     }
     if !reviewers.is_empty() {
         output::line!("would request reviewers: {}", reviewers.join(", "));
+    }
+    if !labels.is_empty() {
+        output::line!("would add labels: {}", labels.join(", "));
+    }
+    if !assignees.is_empty() {
+        output::line!("would assign: {}", assignees.join(", "));
     }
     if let Some(existing) = value["existing_open_pull_requests"].as_array() {
         if !existing.is_empty() {
@@ -1203,8 +1373,8 @@ fn remote_tracking_matches_head(remote: &str, branch: &str) -> bool {
     git_rev_parse(&format!("refs/remotes/{remote}/{branch}")).as_deref() == Some(head.as_str())
 }
 
-/// Parsed `pr merge` flags. `expected_head` is always `None` with `auto`
-/// (clap rejects the combination).
+/// Parsed `pr merge` flags. With `auto`, `expected_head` binds the
+/// auto-merge to that commit instead of being refused.
 struct MergeArgs<'a> {
     number: i64,
     squash: bool,
@@ -1236,7 +1406,26 @@ async fn merge(
     };
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     if auto {
-        let value = pulls.enable_auto_merge(number, strategy).await?;
+        let value = pulls
+            .enable_auto_merge_with_expected_head(number, strategy, expected_head)
+            .await?;
+        if let Some(expected) = expected_head {
+            if value["expected_head_sha"].as_str() != Some(expected) {
+                // An older server ignored the binding and enabled an unbound
+                // auto-merge. Turn it off instead of leaving a merge that could
+                // take a commit the caller never reviewed.
+                let cleanup = pulls.disable_auto_merge_raw(number).await;
+                let suffix = match cleanup {
+                    Ok(_) => "auto-merge was turned off".to_string(),
+                    Err(error) => format!(
+                        "turning auto-merge off also failed ({error}); run `ifg -R {repo} pr merge {number} --disable-auto`"
+                    ),
+                };
+                return Err(AppError::Other(format!(
+                    "server did not confirm the expected-head binding for auto-merge (an older IronForge server may ignore expected_head_sha); {suffix}"
+                )));
+            }
+        }
         // Machine-readable modes keep stdout pure: the confirmation goes to
         // stderr, because `--json` output must parse as one JSON document.
         if cli.structured() {
@@ -1254,6 +1443,14 @@ async fn merge(
             "Auto-merge enabled for {repo}#{number} ({}).",
             strategy.as_str()
         );
+        if let Some(expected) = expected_head {
+            output::line!("Bound to head commit {}.", short_merge_sha(expected));
+        }
+        if value["status"].as_str() == Some("canceled") {
+            if let Some(reason) = value["reason"].as_str() {
+                output::line!("Auto-merge canceled: {}", output::sanitize(reason));
+            }
+        }
         output::print_json(&value);
         return Ok(());
     }
@@ -1505,125 +1702,6 @@ async fn disable_auto_merge(
     Ok(())
 }
 
-struct CommentArgs {
-    number: i64,
-    body: String,
-    path: Option<String>,
-    line: Option<i64>,
-    side: Option<String>,
-    start_line: Option<i64>,
-    start_side: Option<String>,
-    suggestion: Option<String>,
-    reply_to: Option<i64>,
-}
-
-fn normalize_side(side: Option<&str>, default: &str) -> String {
-    side.unwrap_or(default).to_ascii_uppercase()
-}
-
-async fn comment(
-    ctx: &super::CommandContext,
-    cli: &Cli,
-    repo: &RepoContext,
-    args: &CommentArgs,
-) -> Result<(), AppError> {
-    if args.body.trim().is_empty() {
-        return Err(AppError::Usage("comment body must not be empty".into()));
-    }
-    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
-
-    if let Some(parent_id) = args.reply_to {
-        let comments = pulls.comments_raw(args.number).await?;
-        let parent = comments
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|comment| comment["id"].as_i64() == Some(parent_id))
-            .ok_or_else(|| {
-                AppError::NotFound(format!(
-                    "inline comment #{parent_id} was not found on {repo}#{}",
-                    args.number
-                ))
-            })?;
-        let path = parent["path"]
-            .as_str()
-            .ok_or_else(|| AppError::Other("parent comment has no path".into()))?
-            .to_string();
-        let options = CreateReviewCommentOptions {
-            path,
-            body: args.body.clone(),
-            reply_to_id: Some(parent_id),
-            ..Default::default()
-        };
-        let value = pulls.create_comment_raw(args.number, &options).await?;
-        if cli.structured() {
-            show_value(cli, &value);
-        } else {
-            output::line!("Replied to comment #{parent_id} on {repo}#{}.", args.number);
-        }
-        return Ok(());
-    }
-
-    let Some(path) = args.path.as_ref() else {
-        let value = pulls
-            .review_raw(args.number, ReviewAction::Comment, Some(&args.body))
-            .await?;
-        show_value(cli, &value);
-        return Ok(());
-    };
-    let line = args
-        .line
-        .ok_or_else(|| AppError::Usage("an inline comment requires --line".into()))?;
-    let side = normalize_side(args.side.as_deref(), "RIGHT");
-    let start_side = args
-        .start_side
-        .as_deref()
-        .map(|value| normalize_side(Some(value), "RIGHT"));
-    if let Some(start_line) = args.start_line {
-        if start_line < 1 || start_line > line {
-            return Err(AppError::Usage(
-                "--start-line must be a positive line not after --line".into(),
-            ));
-        }
-    }
-    if let Some(suggestion) = &args.suggestion {
-        if side != "RIGHT" || start_side.as_deref().is_some_and(|side| side != "RIGHT") {
-            return Err(AppError::Usage(
-                "a suggestion must target a RIGHT-side range".into(),
-            ));
-        }
-        if suggestion.is_empty() && args.start_line.is_none() && line < 1 {
-            return Err(AppError::Usage("invalid suggestion range".into()));
-        }
-    }
-    let options = CreateReviewCommentOptions {
-        path: path.clone(),
-        body: args.body.clone(),
-        line: Some(line),
-        start_line: args.start_line,
-        side: Some(side),
-        start_side,
-        suggestion: args.suggestion.clone(),
-        commit_id: None,
-        reply_to_id: None,
-        review_id: None,
-    };
-    let value = pulls.create_comment_raw(args.number, &options).await?;
-    if cli.structured() {
-        show_value(cli, &value);
-        return Ok(());
-    }
-    if args.suggestion.is_some() {
-        output::line!(
-            "Suggested a change on {repo}#{} ({path}:{line}).",
-            args.number
-        );
-    } else {
-        output::line!("Commented on {repo}#{} ({path}:{line}).", args.number);
-    }
-    Ok(())
-}
-
 async fn resolve_thread(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -1803,6 +1881,7 @@ async fn queue(
             squash,
             rebase,
             merge: _,
+            expected_head,
         } => {
             let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
             let strategy = if *squash {
@@ -1812,7 +1891,27 @@ async fn queue(
             } else {
                 MergeStrategy::Merge
             };
-            let value = pulls.enqueue_merge_queue_raw(number, strategy).await?;
+            let value = pulls
+                .enqueue_merge_queue_with_expected_head_raw(
+                    number,
+                    strategy,
+                    expected_head.as_deref(),
+                )
+                .await?;
+            if let Some(expected) = expected_head.as_deref() {
+                if value["entry"]["expected_head_sha"].as_str() != Some(expected) {
+                    let cleanup = pulls.remove_from_merge_queue(number).await;
+                    let suffix = match cleanup {
+                        Ok(()) => "the queue entry was removed".to_string(),
+                        Err(error) => format!(
+                            "removing the queue entry also failed ({error}); run `ifg -R {repo} pr queue remove {number}`"
+                        ),
+                    };
+                    return Err(AppError::Other(format!(
+                        "server did not confirm the expected-head binding for the merge queue (an older IronForge server may ignore expected_head_sha); {suffix}"
+                    )));
+                }
+            }
             if cli.structured() {
                 show_value(cli, &value);
                 return Ok(());
@@ -1821,8 +1920,19 @@ async fn queue(
                 "Added {repo}#{number} to the merge queue ({}).",
                 strategy.as_str()
             );
+            if let Some(expected) = expected_head.as_deref() {
+                output::line!("Bound to head commit {}.", short_merge_sha(expected));
+            }
             if let Some(reason) = value["process"]["waiting_reason"].as_str() {
                 output::line!("waiting: {}", output::sanitize(reason));
+            }
+            if let Some(failed) = value["process"]["failed"].as_array() {
+                if !failed.is_empty() {
+                    output::line!(
+                        "merge queue failed {} entry(ies); see `ifg pr queue list` and the PR timeline.",
+                        failed.len()
+                    );
+                }
             }
             if let Some(merged) = value["process"]["merged"].as_array() {
                 if !merged.is_empty() {

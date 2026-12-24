@@ -93,6 +93,7 @@ const WRITE: &[&str] = &[
     "pr resolve",
     "pr queue add",
     "pr queue remove",
+    "pr revert",
     "pr suggestion apply",
     "pr attachment upload",
     "pr attachment download",
@@ -569,7 +570,7 @@ mod tests {
         let mut expected_head = flag(
             "--expected-head",
             "expected_head",
-            Some("Merge only if the head branch still points at this commit: the full 40-character SHA you reviewed (case-insensitive). The server refuses the merge with REF_ADVANCED when the head has moved; re-read the PR with `ifg pr checks` and retry with the current SHA. Not accepted with --auto"),
+            Some("Merge only if the head branch still points at this commit: the full 40-character SHA you reviewed (case-insensitive). The server refuses the merge with REF_ADVANCED when the head has moved; re-read the PR with `ifg pr checks` and retry with the current SHA. With --auto the auto-merge is bound to this commit: a later push cancels it instead of merging the new commit"),
         );
         expected_head["takes_value"] = json!(true);
         let mut delete_branch = flag(
@@ -596,7 +597,7 @@ mod tests {
                 flag("--merge", "merge", None),
                 flag("--squash", "squash", None),
                 flag("--rebase", "rebase", None),
-                flag("--auto", "auto", Some("Enable auto-merge instead of merging now. The auto-merge endpoint does not take an expected head, so this cannot be combined with --expected-head")),
+                flag("--auto", "auto", Some("Enable auto-merge instead of merging now. With --expected-head the auto-merge is bound to that commit: a later push cancels it instead of merging the new commit")),
                 flag("--disable-auto", "disable_auto", Some("Turn auto-merge off instead of merging")),
                 delete_branch,
                 expected_head,

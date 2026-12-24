@@ -10,17 +10,6 @@ pub(super) async fn resolve(
     super::resolve::resolve_number(ctx, repo, target).await
 }
 
-fn has_label(labels: &Value, label: &str) -> bool {
-    match labels {
-        Value::Array(a) => a.iter().any(|v| v == label || v["name"] == label),
-        Value::String(s) => serde_json::from_str::<Vec<Value>>(s).map_or_else(
-            |_| s.split(',').any(|l| l.trim() == label),
-            |v| has_label(&Value::Array(v), label),
-        ),
-        _ => false,
-    }
-}
-
 pub(super) async fn filtered(
     ctx: &CommandContext,
     repo: &RepoContext,
@@ -28,50 +17,44 @@ pub(super) async fn filtered(
     limit: u64,
     f: &PrFilters,
 ) -> Result<Vec<Value>, AppError> {
-    let mut pages = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .list_raw((state != "all").then_some(state));
-    let author = match f.author.as_deref() {
-        Some("@me") => Some(ctx.client.users().me().await?.id),
-        Some(name) => Some(ctx.client.users().get(name).await?.id),
+    let mut author = None;
+    let mut author_id = None;
+    match f.author.as_deref() {
+        Some("@me") => {
+            let me = ctx.client.users().me().await?;
+            author_id = Some(me.id);
+            author = Some(me.username);
+        }
+        Some(name) => {
+            let user = ctx.client.users().get(name).await?;
+            author_id = Some(user.id);
+            author = Some(name.to_string());
+        }
+        None => {}
+    }
+    let assignee = match f.assignee.as_deref() {
+        Some("@me") => Some(ctx.client.users().me().await?.username),
+        Some(name) => Some(name.to_string()),
         None => None,
     };
-    let search = f.search.as_ref().map(|s| s.to_lowercase());
-    let mut items = Vec::new();
-    if author.is_none()
-        && search.is_none()
-        && f.draft.is_none()
-        && f.base.is_none()
-        && f.head.is_none()
-        && f.label.is_empty()
-    {
-        return Ok(pages.limit(limit).collect().await?);
-    }
-    while (items.len() as u64) < limit {
-        let Some(page) = pages.next_page().await? else {
-            break;
-        };
-        for p in page.data {
-            if author.is_some_and(|id| p["author_id"] != id)
-                || f.head.as_deref().is_some_and(|b| p["head_branch"] != b)
-                || f.base.as_deref().is_some_and(|b| p["base_branch"] != b)
-                || f.draft
-                    .is_some_and(|d| p["is_draft"].as_bool().unwrap_or(false) != d)
-                || !f.label.iter().all(|l| has_label(&p["labels"], l))
-                || search.as_ref().is_some_and(|q| {
-                    !["title", "body"]
-                        .iter()
-                        .any(|k| p[*k].as_str().is_some_and(|s| s.to_lowercase().contains(q)))
-                })
-            {
-                continue;
-            }
-            items.push(p);
-            if items.len() as u64 == limit {
-                break;
-            }
-        }
+    let filter = ifg_client::PullListFilter {
+        author,
+        author_id,
+        base: f.base.clone(),
+        head: f.head.clone(),
+        draft: f.draft,
+        labels: f.label.clone(),
+        search: f.search.clone(),
+        assignee,
+    };
+    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+    let (items, server_filtered) = pulls
+        .list_filtered_raw((state != "all").then_some(state), &filter, limit)
+        .await?;
+    if !server_filtered && !filter.is_empty() {
+        eprintln!(
+            "ifg: server does not support server-side pull request filters; filtered locally across all pages"
+        );
     }
     Ok(items)
 }

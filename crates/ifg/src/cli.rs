@@ -2969,6 +2969,11 @@ pub enum PrQueueCommand {
         squash: bool,
         #[arg(long, group = "strategy")]
         rebase: bool,
+        /// Bind the queue entry to the head commit you reviewed (full 40-char
+        /// SHA). A later push fails the entry with a reason instead of merging
+        /// the new commit.
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_head: Option<String>,
     },
     /// Remove a pull request from the merge queue
     Remove {
@@ -3073,6 +3078,12 @@ pub enum PrCommand {
         /// Request a reviewer by username (repeatable)
         #[arg(short = 'r', long = "reviewer", value_name = "USER")]
         reviewer: Vec<String>,
+        /// Add a label by name after creation (repeatable)
+        #[arg(short = 'l', long = "label", value_name = "LABEL")]
+        label: Vec<String>,
+        /// Assign a user by username after creation (repeatable; `@me` is your account)
+        #[arg(short = 'a', long = "assignee", value_name = "USER")]
+        assignee: Vec<String>,
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
@@ -3080,18 +3091,95 @@ pub enum PrCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Update the PR title, body or draft state
+    /// Update a PR's title, body, base, milestone, labels, assignees or draft state
+    ///
+    /// Label and assignee flags are incremental: `--add-label` / `--remove-label`
+    /// and `--add-assignee` / `--remove-assignee` change only the named entries.
+    /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// New base branch of an open PR
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
+        /// Attach a milestone by title
+        #[arg(long, value_name = "TITLE", conflicts_with = "remove_milestone")]
+        milestone: Option<String>,
+        /// Clear the milestone
+        #[arg(long, conflicts_with = "milestone")]
+        remove_milestone: bool,
+        /// Add a label by name without touching other labels (repeatable)
+        #[arg(long = "add-label", value_name = "LABEL")]
+        add_label: Vec<String>,
+        /// Remove a label by name if present (repeatable)
+        #[arg(long = "remove-label", value_name = "LABEL")]
+        remove_label: Vec<String>,
+        /// Add an assignee by username (repeatable; `@me` is your account)
+        #[arg(long = "add-assignee", value_name = "USER")]
+        add_assignee: Vec<String>,
+        /// Remove an assignee by username (repeatable)
+        #[arg(long = "remove-assignee", value_name = "USER")]
+        remove_assignee: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
         #[arg(long, conflicts_with = "draft")]
         ready: bool,
+    },
+    /// Show a pull request's timeline (paginated, includes fork source)
+    Timeline {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Stop after N events (default: all)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List a pull request's commits (paginated, includes fork source)
+    Commits {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Stop after N commits (default: all)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Revert a merged pull request on a new branch and open a revert PR
+    ///
+    /// Never writes to the base branch: it creates a revert branch at the base
+    /// tip, applies `commit revert` (same preview, expected-SHA check and
+    /// mainline rule) and opens a pull request from that branch. A merge commit
+    /// needs `--mainline`; a rebase-merged PR with several commits needs an
+    /// explicit `--commit` for each commit to revert.
+    Revert {
+        /// PR number, URL or branch
+        target: String,
+        /// Parent number to treat as the mainline when reverting a merge commit
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        mainline: Option<u32>,
+        /// Commit on the base branch to revert (repeatable; overrides the
+        /// commit derived from the merged PR)
+        #[arg(long = "commit", value_name = "SHA")]
+        commits: Vec<String>,
+        /// Revert branch to create (default: revert-pr-<number>)
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Title of the revert pull request
+        #[arg(short = 't', long)]
+        title: Option<String>,
+        /// Body of the revert pull request
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read the revert PR body from FILE (`-` reads stdin)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// Check everything and print what would happen without writing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Close an open PR
     Close {
@@ -3103,17 +3191,35 @@ pub enum PrCommand {
         /// PR number, URL or branch
         target: String,
     },
-    /// Add a general or line review comment, or reply to an inline comment
+    /// Add, edit or delete a general PR comment, or post an inline review comment
     ///
-    /// Without `--path` this posts a general review comment (the historical
-    /// behavior). With `--path` and `--line` it posts an inline diff comment;
+    /// Without `--path` this posts a general PR comment (the historical
+    /// behavior). `--edit-last` / `--delete-last` act on your latest general
+    /// comment only (never on someone else's comment and never on an inline
+    /// review thread); `--create-if-none` posts only when the PR has no general
+    /// comment yet. With `--path` and `--line` it posts an inline diff comment;
     /// `--reply-to` answers an existing inline comment thread, and
     /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
         /// PR number, URL or branch
         target: Option<String>,
-        #[arg(short = 'b', long)]
-        body: String,
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read the comment body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// Edit your latest general comment on this PR
+        #[arg(long, conflicts_with_all = ["delete_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        edit_last: bool,
+        /// Delete your latest general comment on this PR
+        #[arg(long, conflicts_with_all = ["edit_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        delete_last: bool,
+        /// Post the comment only when the PR has no general comment yet
+        #[arg(long, conflicts_with_all = ["edit_last", "delete_last", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        create_if_none: bool,
+        /// Skip the delete confirmation (with --delete-last)
+        #[arg(short = 'y', long)]
+        yes: bool,
         /// File path for an inline comment
         #[arg(
             long,
@@ -3176,9 +3282,9 @@ pub enum PrCommand {
         squash: bool,
         #[arg(long, group = "strategy")]
         rebase: bool,
-        /// Enable auto-merge instead of merging now. The auto-merge endpoint
-        /// does not take an expected head, so this cannot be combined with
-        /// --expected-head.
+        /// Enable auto-merge instead of merging now. With --expected-head the
+        /// auto-merge is bound to that commit: a later push cancels it instead
+        /// of merging the new commit.
         #[arg(long)]
         auto: bool,
         /// Turn auto-merge off instead of merging
@@ -3190,9 +3296,10 @@ pub enum PrCommand {
         /// Merge only if the head branch still points at this commit: the
         /// full 40-character SHA you reviewed (case-insensitive). The server
         /// refuses the merge with REF_ADVANCED when the head has moved; re-read
-        /// the PR with `ifg pr checks` and retry with the current SHA. Not
-        /// accepted with --auto.
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha, conflicts_with = "auto")]
+        /// the PR with `ifg pr checks` and retry with the current SHA. With
+        /// --auto the auto-merge is bound to this commit: a later push cancels
+        /// it instead of merging the new commit.
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
     },
     /// Show what stands between a pull request and a merge
@@ -3316,6 +3423,9 @@ pub struct PrFilters {
     /// Match a literal substring in the title or body
     #[arg(short = 'S', long)]
     pub search: Option<String>,
+    /// Filter by assignee username or @me
+    #[arg(short = 'a', long)]
+    pub assignee: Option<String>,
     #[arg(short='d',long,num_args=0..=1,default_missing_value="true",require_equals=true)]
     pub draft: Option<bool>,
 }
