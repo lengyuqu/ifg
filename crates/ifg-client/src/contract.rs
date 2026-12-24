@@ -260,6 +260,27 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ),
     ("GET", "/repos/{owner}/{name}/pulls/{number}/reviews"),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/reviews"),
+    ("PATCH", "/repos/{owner}/{name}/pulls/{number}/reviews/{id}"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{id}",
+    ),
+    ("GET", "/repos/{owner}/{name}/pulls/{number}/timeline"),
+    ("GET", "/repos/{owner}/{name}/pulls/{number}/commits"),
+    ("GET", "/repos/{owner}/{name}/pulls/compare"),
+    ("GET", "/repos/{owner}/{name}/pulls/{number}/labels"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/labels"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/pulls/{number}/labels/{label}",
+    ),
+    ("GET", "/repos/{owner}/{name}/pulls/{number}/assignees"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/assignees"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/pulls/{number}/assignees/{username}",
+    ),
+    ("POST", "/repos/{owner}/{name}/refs/branches"),
     ("GET", "/repos/{owner}/{name}/commits/{sha}/status"),
     // ci (M3)
     ("GET", "/repos/{owner}/{name}/pipelines"),

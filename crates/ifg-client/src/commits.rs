@@ -169,6 +169,19 @@ impl Commits<'_> {
 }
 
 impl Branches<'_> {
+    /// `POST …/refs/branches` — create a branch at `source` (a branch name,
+    /// tag or commit-ish the server resolves). Fails with 409 when the branch
+    /// already exists.
+    pub async fn create_raw(&self, name: &str, source: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/refs/branches", repo_path(&self.owner, &self.repo)),
+                Some(&json!({ "name": name, "source": source })),
+            )
+            .await
+    }
+
     /// `DELETE …/branches/{branch}`. The server refuses the default branch,
     /// a protected branch and a branch an open pull request uses. With
     /// `expected_sha` it deletes only while the branch is still at that

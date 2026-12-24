@@ -278,6 +278,8 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
     match command {
         PrCommand::View { target, .. }
         | PrCommand::Diff { target, .. }
+        | PrCommand::Timeline { target, .. }
+        | PrCommand::Commits { target, .. }
         | PrCommand::Edit { target, .. }
         | PrCommand::Close { target, .. }
         | PrCommand::Comment { target, .. }
@@ -289,6 +291,7 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         | PrCommand::Checks { target, .. } => target.as_deref(),
         PrCommand::Reopen { target }
         | PrCommand::Resolve { target, .. }
+        | PrCommand::Revert { target, .. }
         | PrCommand::Checkout { target, .. } => Some(target.as_str()),
         PrCommand::Suggestion { command } => match command {
             PrSuggestionCommand::Preview { target, .. }
