@@ -127,12 +127,12 @@ impl Repos<'_> {
             .await
     }
 
-    /// `PUT /repos/{owner}/{name}/star` — toggles the star (server semantics).
-    pub async fn toggle_star_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+    /// Request a specific state so retries and concurrent callers do not toggle it off.
+    pub async fn star_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
         self.client
             .send(
                 crate::Method::PUT,
-                &format!("{}/star", repo_path(owner, name)),
+                &format!("{}/star?starred=true", repo_path(owner, name)),
                 None,
             )
             .await

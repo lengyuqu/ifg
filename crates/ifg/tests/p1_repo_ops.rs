@@ -423,14 +423,12 @@ async fn star_unstar_watch_and_people_listings_cover_json_and_jsonl() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"starred": false})))
         .mount(&server)
         .await;
-    mount(
-        &server,
-        "PUT",
-        "/api/v1/repos/a/r/star",
-        200,
-        json!({"starred": true}),
-    )
-    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/repos/a/r/star"))
+        .and(wiremock::matchers::query_param("starred", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"starred": true})))
+        .mount(&server)
+        .await;
     let result = run(&server, &home, &["--json", "repo", "star"]);
     assert_eq!(result.code, 0, "stderr {}", result.stderr);
     assert_eq!(
@@ -640,6 +638,14 @@ async fn transfer_confirms_target_and_prints_local_remote_update() {
 async fn fork_org_sends_org_body_and_bodyless_fork_keeps_old_shape() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r",
+        200,
+        json!({"supports_org_fork":true}),
+    )
+    .await;
     let forked = json!({"id": 9, "owner_id": 1, "name": "r", "org_id": 3});
     Mock::given(method("POST"))
         .and(path("/api/v1/repos/a/r/fork"))
@@ -675,9 +681,33 @@ async fn fork_org_sends_org_body_and_bodyless_fork_keeps_old_shape() {
     let bad_org = run(&server, &home, &["repo", "fork", "--org", "bad org"]);
     assert_eq!(bad_org.code, 2, "stderr {}", bad_org.stderr);
 
+    let legacy = MockServer::start().await;
+    mount(
+        &legacy,
+        "GET",
+        "/api/v1/repos/a/r",
+        200,
+        json!({"name":"r"}),
+    )
+    .await;
+    let unsupported = run(&legacy, &home, &["repo", "fork", "--org", "acme"]);
+    assert_ne!(unsupported.code, 0);
+    assert!(unsupported.stderr.contains("no fork was requested"));
+    assert!(requests_to(&legacy, "/api/v1/repos/a/r/fork")
+        .await
+        .is_empty());
+
     // An older server ignoring the org body returns a personal fork (org_id
     // null); the command must fail instead of reporting an org fork.
     let ignored_server = MockServer::start().await;
+    mount(
+        &ignored_server,
+        "GET",
+        "/api/v1/repos/a/r",
+        200,
+        json!({"supports_org_fork":true}),
+    )
+    .await;
     Mock::given(method("POST"))
         .and(path("/api/v1/repos/a/r/fork"))
         .respond_with(

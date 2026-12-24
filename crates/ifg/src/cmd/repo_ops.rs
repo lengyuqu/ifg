@@ -36,10 +36,15 @@ pub async fn star(ctx: &CommandContext, cli: &Cli, repo: &RepoContext) -> Result
         json!({ "starred": true })
     } else {
         repos
-            .toggle_star_raw(&repo.owner, &repo.name)
+            .star_raw(&repo.owner, &repo.name)
             .await
             .map_err(|error| capability_hint(error, "repository stars"))?
     };
+    if value["starred"] != true {
+        return Err(AppError::Other(
+            "server did not confirm the star; check repository state before retrying".into(),
+        ));
+    }
     if cli.structured() {
         show(cli, &value);
     } else if starred {

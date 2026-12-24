@@ -795,6 +795,18 @@ async fn fork(
     };
     let value = match org {
         Some(org) => {
+            // Older servers ignore the request body and create a personal
+            // fork. Checking org_id after the POST cannot undo that write.
+            let capabilities = ctx
+                .client
+                .repos()
+                .get_raw(&source.owner, &source.name)
+                .await?;
+            if capabilities["supports_org_fork"] != true {
+                return Err(AppError::Other(
+                    "server does not advertise organization forks; upgrade IronForge before using --org (no fork was requested)".into()
+                ));
+            }
             ctx.client
                 .repos()
                 .fork_into(&source.owner, &source.name, org)
