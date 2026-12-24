@@ -605,7 +605,40 @@ broken:
     assert!(log_text(job_by_name(&detail1, "good")).contains(&format!("good-v2-{id}")));
     assert!(log_text(job_by_name(&detail1, "broken")).contains(&format!("V2-BROKEN-ERROR-{id}")));
 
-    // Single-job rerun keeps attempt 1 frozen and records the job_rerun source.
+    // Whole-pipeline retry first (while pipeline1 is still failed) creates a
+    // new pipeline whose history carries the frozen attempt 1.
+    let whole = h.run_json(&["-R", &repo, "--json", "ci", "retry", &pipeline1.to_string()]);
+    let pipeline2 = whole["id"].as_i64().expect("retry id");
+    let detail2 = wait_for_pipeline_status(&h, &repo, pipeline2, &["success"]);
+    assert_eq!(
+        detail2["pipeline"]["attempt_source"]["kind"],
+        "pipeline_retry"
+    );
+    assert_eq!(detail2["pipeline"]["attempt_count"], 2, "{detail2}");
+    let attempt1 = h.run_json(&[
+        "-R",
+        &repo,
+        "--json",
+        "ci",
+        "view",
+        &pipeline2.to_string(),
+        "--attempt",
+        "1",
+    ]);
+    assert_eq!(attempt1["historical"], true);
+    assert_eq!(attempt1["pipeline"]["attempt"], 1);
+    assert!(
+        attempt1["stages"][0]["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|job| log_text(job).contains(&format!("V2-BROKEN-ERROR-{id}"))),
+        "{attempt1}"
+    );
+    assert!(!attempt1.to_string().contains(&format!("good-v1-{id}")));
+
+    // Single-job rerun on pipeline1 keeps attempt 1 frozen and records the
+    // job_rerun source without mixing the new log into the old attempt.
     h.run_ok(&[
         "-R",
         &repo,
@@ -616,7 +649,7 @@ broken:
         "broken",
     ]);
     let after_job_rerun = wait_for_pipeline_status(&h, &repo, pipeline1, &["success"]);
-    assert!(after_job_rerun["pipeline"]["attempt"].as_i64().unwrap() >= 2);
+    assert_eq!(after_job_rerun["pipeline"]["attempt_count"], 2);
     assert_eq!(
         after_job_rerun["pipeline"]["attempt_source"]["kind"],
         "job_rerun"
@@ -656,38 +689,6 @@ broken:
         !new_log.contains(&format!("V2-BROKEN-ERROR-{id}")),
         "{new_log}"
     );
-
-    // Whole-pipeline retry carries the attempt timeline into the new last attempt.
-    let whole = h.run_json(&["-R", &repo, "--json", "ci", "retry", &pipeline1.to_string()]);
-    let pipeline2 = whole["id"].as_i64().expect("retry id");
-    let detail2 = wait_for_pipeline_status(&h, &repo, pipeline2, &["success"]);
-    assert_eq!(
-        detail2["pipeline"]["attempt_source"]["kind"],
-        "pipeline_retry"
-    );
-    let attempt_count = detail2["pipeline"]["attempt_count"].as_i64().unwrap_or(0);
-    assert!(attempt_count >= 3, "{detail2}");
-    let attempt1 = h.run_json(&[
-        "-R",
-        &repo,
-        "--json",
-        "ci",
-        "view",
-        &pipeline2.to_string(),
-        "--attempt",
-        "1",
-    ]);
-    assert_eq!(attempt1["historical"], true);
-    assert_eq!(attempt1["pipeline"]["attempt"], 1);
-    assert!(
-        attempt1["stages"][0]["jobs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|job| log_text(job).contains(&format!("V2-BROKEN-ERROR-{id}"))),
-        "{attempt1}"
-    );
-    assert!(!attempt1.to_string().contains(&format!("good-v1-{id}")));
 
     // ── Cancellation, active-delete guard and real delete ──────────────
     let config_slow = format!(

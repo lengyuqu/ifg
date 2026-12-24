@@ -3679,11 +3679,13 @@ pub enum CiCommand {
         yes: bool,
     },
     /// Configure deployment environment approval gates
+    #[command(alias = "env", alias = "environments")]
     Environment {
         #[command(subcommand)]
         command: CiEnvironmentCommand,
     },
     /// Read, edit and preview the repository CI retention policy
+    #[command(alias = "retentions")]
     Retention {
         #[command(subcommand)]
         command: CiRetentionCommand,
@@ -3744,6 +3746,7 @@ pub enum CiArtifactCommand {
 #[derive(Debug, Subcommand)]
 pub enum CiEnvironmentCommand {
     /// List deployment environments and their approval rules
+    #[command(alias = "ls")]
     List,
     /// Create a deployment environment
     Create {
@@ -3760,6 +3763,7 @@ pub enum CiEnvironmentCommand {
         approvers: Vec<i64>,
     },
     /// Change an environment's approval configuration
+    #[command(alias = "edit")]
     Update {
         /// Environment id or exact name
         selector: String,
@@ -3792,8 +3796,10 @@ pub enum CiEnvironmentCommand {
 #[derive(Debug, Subcommand)]
 pub enum CiRetentionCommand {
     /// Show the repository's artifact and cache retention policy
+    #[command(alias = "get")]
     Show,
     /// Edit the retention windows (days, 1-3650)
+    #[command(alias = "edit")]
     Set {
         /// Days to keep artifacts
         #[arg(long = "artifact-days", alias = "artifact-retention-days", value_parser = clap::value_parser!(i32).range(1..=3650))]
@@ -3826,7 +3832,13 @@ pub enum SecretCommand {
         /// Omit the name to import a dotenv file (use --file or --stdin).
         name: Option<String>,
         /// Read the value from FILE; '-' reads stdin (with no NAME: dotenv import)
-        #[arg(long, value_name = "FILE|-", conflicts_with = "stdin")]
+        #[arg(
+            short = 'f',
+            long,
+            alias = "env-file",
+            value_name = "FILE|-",
+            conflicts_with = "stdin"
+        )]
         file: Option<String>,
         /// Read the value from stdin (with no NAME: dotenv import)
         #[arg(long, conflicts_with = "file")]
@@ -3838,7 +3850,13 @@ pub enum SecretCommand {
     /// appear in stdout, stderr, errors, URLs or logs.
     Import {
         /// Dotenv file to import; '-' reads stdin
-        #[arg(long, value_name = "FILE|-", conflicts_with = "path")]
+        #[arg(
+            short = 'f',
+            long,
+            alias = "env-file",
+            value_name = "FILE|-",
+            conflicts_with = "path"
+        )]
         file: Option<String>,
         /// Dotenv file to import (positional form)
         #[arg(value_name = "FILE", conflicts_with = "file")]
