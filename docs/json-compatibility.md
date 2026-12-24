@@ -62,7 +62,7 @@
 | `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组；`api --paginate --slurp --json` 输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。`--slurp` 与 `--jq`/`--template` 互斥；`--silent` 不写 stdout。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行；`--include` 在同一原始输出前加 HTTP 状态行、响应头与空行，且不能与 `--json`/`--template`/`--jq`/`--paginate`/`--slurp`/`--cache` 同用。`--jq` 只支持 GET，且优于 `--json`。缓存命中也遵循同一输出转换，缓存只影响是否发出网络请求。 |
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
 | `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
-| `repo fork` | 服务端创建的 fork 对象。`--org` 在请求体发送 `{"org":...}`（不带 `--org` 时保持无请求体调用）；`--remote` 成功添加本地 remote 后输出同一对象。 |
+| `repo fork` | 服务端创建的 fork 对象。`--org` 在请求体发送 `{"org":...}`（不带 `--org` 时保持无请求体调用）；旧服务端忽略 `org` 字段导致响应缺少 `org_id` 时命令失败，不报告组织 fork 成功；`--remote` 成功添加本地 remote 后输出同一对象。 |
 | `branch create`、`tag create` | 对应创建接口响应对象原样保留（`name`、`sha`、`dry_run:false`）。`--from` 可为短分支/标签名、完整引用或完整提交 SHA。 |
 | `branch rename`、`tag delete` | 对应写接口响应对象原样保留；`--dry-run` 输出服务端预览对象（`dry_run:true`）。真实写入锁定预览得到的 SHA，对不上返回 409 `REF_ADVANCED`。 |
 | `commit diff` | `GET …/commits/{sha}/diff` 响应对象原样保留（`commit_sha`、`parent_sha`、`files_changed`、`stats`、`files_truncated`）；`--parent N` 作为查询参数发送。 |

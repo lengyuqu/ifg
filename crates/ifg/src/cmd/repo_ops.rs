@@ -312,6 +312,21 @@ fn read_password(file: Option<&str>, stdin_flag: bool) -> Result<String, AppErro
     Ok(value.to_string())
 }
 
+/// Never display stored credential columns even if an older server includes
+/// them in a mirror response.
+fn sanitize_mirror(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        let had_password =
+            object.contains_key("password_encrypted") || object.contains_key("password");
+        object.remove("password_encrypted");
+        object.remove("password");
+        if had_password && !object.contains_key("has_password") {
+            object.insert("has_password".to_string(), Value::Bool(true));
+        }
+    }
+    value
+}
+
 fn mirror_human(value: &Value) {
     let url = value["url"]
         .as_str()
@@ -364,6 +379,7 @@ pub async fn mirror(
                         format!("no pull mirror configured for {repo}"),
                     )
                 })?;
+            let value = sanitize_mirror(value);
             if cli.structured() {
                 show(cli, &value);
             } else {
@@ -477,6 +493,7 @@ pub async fn mirror(
                     .await
                     .map_err(|error| capability_hint(error, "pull mirrors"))?
             };
+            let value = sanitize_mirror(value);
             if cli.structured() {
                 show(cli, &value);
             } else {

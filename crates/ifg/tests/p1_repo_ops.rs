@@ -674,6 +674,32 @@ async fn fork_org_sends_org_body_and_bodyless_fork_keeps_old_shape() {
 
     let bad_org = run(&server, &home, &["repo", "fork", "--org", "bad org"]);
     assert_eq!(bad_org.code, 2, "stderr {}", bad_org.stderr);
+
+    // An older server ignoring the org body returns a personal fork (org_id
+    // null); the command must fail instead of reporting an org fork.
+    let ignored_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/a/r/fork"))
+        .respond_with(
+            ResponseTemplate::new(202)
+                .set_body_json(json!({"id": 11, "name": "r", "org_id": null})),
+        )
+        .mount(&ignored_server)
+        .await;
+    let ignored = run(
+        &ignored_server,
+        &home,
+        &["--json", "repo", "fork", "--org", "acme"],
+    );
+    assert_eq!(ignored.code, 1, "stderr {}", ignored.stderr);
+    assert!(ignored.stdout.is_empty());
+    assert!(
+        ignored
+            .stderr
+            .contains("did not place the fork in organization"),
+        "{}",
+        ignored.stderr
+    );
 }
 
 #[tokio::test]
@@ -832,6 +858,31 @@ async fn mirror_config_uses_secure_password_input_and_never_echoes_it() {
         })))
         .mount(&server)
         .await;
+    // Even if an older server echoes password_encrypted, the CLI strips it.
+    let legacy_server = MockServer::start().await;
+    mount(
+        &legacy_server,
+        "GET",
+        "/api/v1/repos/a/r/mirror",
+        200,
+        json!({
+            "url": "http://127.0.0.1:9/upstream.git",
+            "password_encrypted": "ciphertext-blob",
+            "status": "active"
+        }),
+    )
+    .await;
+    let legacy = run(
+        &legacy_server,
+        &home,
+        &["--json", "repo", "mirror", "status"],
+    );
+    assert_eq!(legacy.code, 0, "stderr {}", legacy.stderr);
+    assert!(!legacy.stdout.contains("ciphertext-blob"));
+    let legacy_value: Value = serde_json::from_str(&legacy.stdout).unwrap();
+    assert!(legacy_value.get("password_encrypted").is_none());
+    assert_eq!(legacy_value["has_password"], true);
+
     let created = run_with(
         &server,
         &home,

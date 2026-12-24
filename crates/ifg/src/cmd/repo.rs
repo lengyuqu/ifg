@@ -792,6 +792,16 @@ async fn fork(
     let name = value["name"].as_str().ok_or_else(|| {
         AppError::Other("fork was accepted, but its response lacks a name".into())
     })?;
+    // An older server ignores the `org` body field and silently forks into the
+    // caller's account. Never report that as an organization fork.
+    if let Some(org) = org {
+        if value["org_id"].as_i64().is_none() {
+            return Err(AppError::Other(format!(
+                "server did not place the fork in organization '{}' (org_id missing; older IronForge ignores --org); check where the fork landed and delete it if needed",
+                output::sanitize(org)
+            )));
+        }
+    }
 
     if let Some(remote) = remote {
         let target = if let Some(org) = org {
