@@ -39,6 +39,7 @@ pub mod notifications;
 pub mod org;
 pub mod pr;
 pub mod preferences;
+pub mod projects;
 pub mod release;
 pub mod release_download;
 pub mod release_verify;
@@ -252,6 +253,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "milestone edit",
     "board",
     "project",
+    "projects",
 ];
 
 /// Whether the leaf or group at `path` (clap names, outermost first) accepts

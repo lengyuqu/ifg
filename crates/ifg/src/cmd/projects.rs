@@ -1,0 +1,861 @@
+//! `ifg projects …`: personal cross-repository projects of issues and pull
+//! requests. Distinct from `ifg project` (the singular alias for `ifg board`,
+//! which stays repository-scoped and unchanged).
+//!
+//! None of these commands resolve a repository (no `-R` or Git checkout is
+//! needed). Every item is addressed by an explicit `OWNER/REPO`, type and
+//! number when added, and reads are filtered by the server according to the
+//! current visibility of each source repository and the token's repository
+//! allow-list. Structured output (`--json` / `--jsonl` / `--template` /
+//! `--fields` / `--jq`) keeps the server's field names.
+
+use ifg_client::{
+    AddProjectItem, Error as ClientError, ListProjectItemsOptions, ListProjectsOptions, Project,
+    ProjectItem, ProjectItemsPage, Projects, ProjectsPage, UpdateProjectItemOptions,
+    UpdateProjectOptions,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+use super::{bootstrap, confirm, show, CommandContext};
+use crate::cli::{Cli, ProjectsCommand, ProjectsItemCommand};
+use crate::error::AppError;
+use crate::output;
+
+const DEFAULT_LIMIT: u64 = 30;
+const MAX_LIMIT: u64 = 100;
+
+pub async fn run(command: &ProjectsCommand, cli: &Cli) -> Result<(), AppError> {
+    let ctx = bootstrap(cli)?;
+    match command {
+        ProjectsCommand::List {
+            state,
+            page,
+            limit,
+            all,
+        } => list_projects(&ctx, cli, state.as_deref(), *page, *limit, *all).await,
+        ProjectsCommand::View { project } => view_project(&ctx, cli, project).await,
+        ProjectsCommand::Create { name, description } => {
+            create_project(&ctx, cli, name, description.as_deref()).await
+        }
+        ProjectsCommand::Edit {
+            project,
+            name,
+            description,
+            clear_description,
+            expected_version,
+        } => {
+            edit_project(
+                &ctx,
+                cli,
+                project,
+                name.as_deref(),
+                description.as_deref(),
+                *clear_description,
+                *expected_version,
+            )
+            .await
+        }
+        ProjectsCommand::Close {
+            project,
+            expected_version,
+        } => set_state(&ctx, cli, project, *expected_version, true).await,
+        ProjectsCommand::Reopen {
+            project,
+            expected_version,
+        } => set_state(&ctx, cli, project, *expected_version, false).await,
+        ProjectsCommand::Item { command } => run_item(&ctx, cli, command).await,
+    }
+}
+
+fn projects(ctx: &CommandContext) -> Projects<'_> {
+    ctx.client.projects()
+}
+
+/// Rewrite a 404 from a projects endpoint: an old server without the projects
+/// family reports it as unknown-route 404. Ask the capability document whether
+/// `projects.v1` is advertised; when it is not, tell the user to upgrade
+/// instead of letting the command look like a missing object (and never fall
+/// back to repository boards).
+async fn endpoint_error(ctx: &CommandContext, operation: &str, error: ClientError) -> AppError {
+    if error.is_not_found() {
+        let advertised = match ctx.client.capabilities().await {
+            Ok(value) => value["api_capabilities"].as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.as_str() == Some("projects.v1"))
+            }),
+            Err(_) => false,
+        };
+        if !advertised {
+            return AppError::Other(format!(
+                "{operation}: this server does not support cross-repository projects \
+                 (HTTP 404 and no `projects.v1` capability); upgrade IronForge. \
+                 `ifg project` and `ifg board` only manage repository boards: {error}"
+            ));
+        }
+    }
+    AppError::Client(error)
+}
+
+async fn mapped<T>(
+    ctx: &CommandContext,
+    operation: &str,
+    result: Result<T, ClientError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(endpoint_error(ctx, operation, error).await),
+    }
+}
+
+fn parse<T: DeserializeOwned>(value: Value, what: &str) -> Result<T, AppError> {
+    serde_json::from_value(value)
+        .map_err(|error| AppError::Other(format!("unexpected {what} response: {error}")))
+}
+
+fn item_id(raw: &str) -> Result<i64, AppError> {
+    raw.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(|| {
+        AppError::Usage(format!(
+            "item '{}' must be a numeric item id; run `ifg projects item list` to find it",
+            clean(raw, 80)
+        ))
+    })
+}
+
+async fn resolve_project(ctx: &CommandContext, selector: &str) -> Result<Project, AppError> {
+    if let Ok(id) = selector.parse::<i64>() {
+        if id > 0 {
+            let value = mapped(ctx, "ifg projects", projects(ctx).get_raw(id).await).await?;
+            return parse(value, "project");
+        }
+    }
+    let all = mapped(ctx, "ifg projects", projects(ctx).list_all(None).await).await?;
+    let matches: Vec<Project> = all
+        .into_iter()
+        .filter(|project| project.name == selector)
+        .collect();
+    match matches.len() {
+        1 => Ok(matches.into_iter().next().expect("one match")),
+        0 => Err(AppError::NotFound(format!(
+            "project '{}' not found; run `ifg projects list`",
+            clean(selector, 80)
+        ))),
+        _ => {
+            let candidates: Vec<String> = matches
+                .iter()
+                .map(|project| format!("#{}", project.id))
+                .collect();
+            Err(AppError::Usage(format!(
+                "project name '{}' is ambiguous: candidates {}; pass the numeric id",
+                clean(selector, 80),
+                candidates.join(", ")
+            )))
+        }
+    }
+}
+
+/// Print a paginated list: plain `--json` keeps the envelope (data +
+/// pagination); per-item modes print `data` as an array/JSONL lines.
+fn show_list(cli: &Cli, envelope: Value, data: &[Value]) {
+    let per_item = cli.jsonl
+        || cli.template.is_some()
+        || cli.output_fields.is_some()
+        || cli.jq.is_some()
+        || cli.list_fields;
+    if per_item {
+        show(cli, &Value::Array(data.to_vec()));
+    } else {
+        show(cli, &envelope);
+    }
+}
+
+fn clean(text: &str, max_chars: usize) -> String {
+    let sanitized = output::sanitize(text);
+    let collapsed = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let mut out: String = collapsed
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect();
+    out.push('…');
+    out
+}
+
+fn clean_option(text: Option<&str>, max_chars: usize) -> String {
+    text.map(|text| clean(text, max_chars)).unwrap_or_default()
+}
+
+fn print_projects_table(parsed: &[Project]) {
+    if parsed.is_empty() {
+        output::line!("No projects.");
+        return;
+    }
+    let rows: Vec<Vec<String>> = parsed
+        .iter()
+        .map(|project| {
+            vec![
+                project.id.to_string(),
+                clean(&project.name, 60),
+                project.state.clone(),
+                project.version.to_string(),
+                project.item_count.to_string(),
+                project.status_counts.todo.to_string(),
+                project.status_counts.in_progress.to_string(),
+                project.status_counts.done.to_string(),
+            ]
+        })
+        .collect();
+    output::print_table(
+        &[
+            "ID",
+            "NAME",
+            "STATE",
+            "VERSION",
+            "ITEMS",
+            "TODO",
+            "IN_PROGRESS",
+            "DONE",
+        ],
+        &rows,
+    );
+}
+
+async fn list_projects(
+    ctx: &CommandContext,
+    cli: &Cli,
+    state: Option<&str>,
+    page: Option<u64>,
+    limit: Option<u64>,
+    all: bool,
+) -> Result<(), AppError> {
+    let structured = cli.structured();
+    let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+    if all {
+        let mut items: Vec<Value> = Vec::new();
+        let mut next_page = 1u64;
+        loop {
+            let opts = ListProjectsOptions {
+                state: state.map(str::to_string),
+                page: Some(next_page),
+                per_page: Some(MAX_LIMIT),
+            };
+            let value = mapped(
+                ctx,
+                "ifg projects list",
+                projects(ctx).list_raw(&opts).await,
+            )
+            .await?;
+            let data = value
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let empty = data.is_empty();
+            items.extend(data);
+            if limit.is_some_and(|cap| items.len() as u64 >= cap) {
+                items.truncate(limit.unwrap_or(0) as usize);
+                break;
+            }
+            let has_next = value
+                .pointer("/pagination/has_next")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if empty || !has_next {
+                break;
+            }
+            next_page += 1;
+        }
+        if structured {
+            let envelope = Value::Array(items.clone());
+            show_list(cli, envelope, &items);
+            return Ok(());
+        }
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            parsed.push(parse::<Project>(item, "project")?);
+        }
+        print_projects_table(&parsed);
+        return Ok(());
+    }
+    let opts = ListProjectsOptions {
+        state: state.map(str::to_string),
+        page: Some(page.unwrap_or(1)),
+        per_page: Some(per_page),
+    };
+    let value = mapped(
+        ctx,
+        "ifg projects list",
+        projects(ctx).list_raw(&opts).await,
+    )
+    .await?;
+    if structured {
+        let data = value
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        show_list(cli, value, &data);
+        return Ok(());
+    }
+    let parsed: ProjectsPage = parse(value, "project list")?;
+    print_projects_table(&parsed.data);
+    if parsed.pagination.total > 0 {
+        output::line!(
+            "Page {}/{} (total {}).",
+            parsed.pagination.page,
+            parsed.pagination.total_pages,
+            parsed.pagination.total
+        );
+    }
+    Ok(())
+}
+
+async fn view_project(ctx: &CommandContext, cli: &Cli, selector: &str) -> Result<(), AppError> {
+    let project = resolve_project(ctx, selector).await?;
+    if cli.structured() {
+        let value = mapped(
+            ctx,
+            "ifg projects view",
+            projects(ctx).get_raw(project.id).await,
+        )
+        .await?;
+        show(cli, &value);
+        return Ok(());
+    }
+    output::line!(
+        "Project '{}' (#{}) [{}] version {}",
+        clean(&project.name, 80),
+        project.id,
+        project.state,
+        project.version
+    );
+    if let Some(description) = project.description.as_deref() {
+        output::line!("  {}", clean(description, 200));
+    }
+    output::line!(
+        "  Items: {} (todo {}, in_progress {}, done {})",
+        project.item_count,
+        project.status_counts.todo,
+        project.status_counts.in_progress,
+        project.status_counts.done
+    );
+    Ok(())
+}
+
+async fn create_project(
+    ctx: &CommandContext,
+    cli: &Cli,
+    name: &str,
+    description: Option<&str>,
+) -> Result<(), AppError> {
+    let value = mapped(
+        ctx,
+        "ifg projects create",
+        projects(ctx).create_raw(name, description).await,
+    )
+    .await?;
+    if cli.structured() {
+        show(cli, &value);
+        return Ok(());
+    }
+    let created: Project = parse(value, "project")?;
+    output::line!(
+        "Created project '{}' (#{}) version {}.",
+        clean(&created.name, 80),
+        created.id,
+        created.version
+    );
+    Ok(())
+}
+
+async fn edit_project(
+    ctx: &CommandContext,
+    cli: &Cli,
+    selector: &str,
+    name: Option<&str>,
+    description: Option<&str>,
+    clear_description: bool,
+    expected_version: Option<i64>,
+) -> Result<(), AppError> {
+    if name.is_none() && description.is_none() && !clear_description {
+        return Err(AppError::Usage(
+            "specify --name, --description or --clear-description".into(),
+        ));
+    }
+    let project = resolve_project(ctx, selector).await?;
+    let options = UpdateProjectOptions {
+        name: name.map(str::to_string),
+        description: if clear_description {
+            Some(None)
+        } else {
+            description.map(|text| Some(text.to_string()))
+        },
+        expected_version: expected_version.unwrap_or(project.version),
+    };
+    let value = mapped(
+        ctx,
+        "ifg projects edit",
+        projects(ctx).update_raw(project.id, &options).await,
+    )
+    .await?;
+    if cli.structured() {
+        show(cli, &value);
+        return Ok(());
+    }
+    let updated: Project = parse(value, "project")?;
+    output::line!(
+        "Updated project '{}' (#{}) version {}.",
+        clean(&updated.name, 80),
+        updated.id,
+        updated.version
+    );
+    Ok(())
+}
+
+async fn set_state(
+    ctx: &CommandContext,
+    cli: &Cli,
+    selector: &str,
+    expected_version: Option<i64>,
+    close: bool,
+) -> Result<(), AppError> {
+    let project = resolve_project(ctx, selector).await?;
+    let version = expected_version.unwrap_or(project.version);
+    let operation = if close {
+        "ifg projects close"
+    } else {
+        "ifg projects reopen"
+    };
+    let value = mapped(
+        ctx,
+        operation,
+        if close {
+            projects(ctx).close_raw(project.id, version).await
+        } else {
+            projects(ctx).reopen_raw(project.id, version).await
+        },
+    )
+    .await?;
+    if cli.structured() {
+        show(cli, &value);
+        return Ok(());
+    }
+    let updated: Project = parse(value, "project")?;
+    output::line!(
+        "{} project '{}' (#{}) version {}.",
+        if close { "Closed" } else { "Reopened" },
+        clean(&updated.name, 80),
+        updated.id,
+        updated.version
+    );
+    Ok(())
+}
+
+async fn run_item(
+    ctx: &CommandContext,
+    cli: &Cli,
+    command: &ProjectsItemCommand,
+) -> Result<(), AppError> {
+    match command {
+        ProjectsItemCommand::List {
+            project,
+            status,
+            kind,
+            source_repo,
+            page,
+            limit,
+            all,
+        } => {
+            list_items(
+                ctx,
+                cli,
+                project,
+                status.as_deref(),
+                kind.as_deref(),
+                source_repo.as_deref(),
+                *page,
+                *limit,
+                *all,
+            )
+            .await
+        }
+        ProjectsItemCommand::Add {
+            project,
+            repo,
+            kind,
+            number,
+            status,
+            note,
+        } => {
+            add_item(
+                ctx,
+                cli,
+                project,
+                repo,
+                kind,
+                *number,
+                status.as_deref(),
+                note.as_deref(),
+            )
+            .await
+        }
+        ProjectsItemCommand::Edit {
+            project,
+            item,
+            status,
+            note,
+            clear_note,
+            expected_version,
+        } => {
+            edit_item(
+                ctx,
+                cli,
+                project,
+                item,
+                status.as_deref(),
+                note.as_deref(),
+                *clear_note,
+                *expected_version,
+            )
+            .await
+        }
+        ProjectsItemCommand::Remove {
+            project,
+            item,
+            expected_version,
+            yes,
+        } => remove_item(ctx, cli, project, item, *expected_version, *yes).await,
+    }
+}
+
+fn print_items_table(items: &[ProjectItem]) {
+    if items.is_empty() {
+        output::line!("No items.");
+        return;
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            vec![
+                item.id.to_string(),
+                item.object_type.clone(),
+                format!("#{}", item.number),
+                item.status.clone(),
+                clean(&format!("{}/{}", item.repo_owner, item.repo_name), 40),
+                clean(&item.title, 60),
+                clean_option(item.note.as_deref(), 40),
+            ]
+        })
+        .collect();
+    output::print_table(
+        &["ID", "TYPE", "REF", "STATUS", "REPO", "TITLE", "NOTE"],
+        &rows,
+    );
+}
+
+fn item_query(
+    status: Option<&str>,
+    kind: Option<&str>,
+    source_repo: Option<&str>,
+    page: Option<u64>,
+    per_page: Option<u64>,
+) -> ListProjectItemsOptions {
+    ListProjectItemsOptions {
+        status: status.map(str::to_string),
+        object_type: kind.map(str::to_string),
+        repo: source_repo.map(str::to_string),
+        page,
+        per_page,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn list_items(
+    ctx: &CommandContext,
+    cli: &Cli,
+    project_selector: &str,
+    status: Option<&str>,
+    kind: Option<&str>,
+    source_repo: Option<&str>,
+    page: Option<u64>,
+    limit: Option<u64>,
+    all: bool,
+) -> Result<(), AppError> {
+    let project = resolve_project(ctx, project_selector).await?;
+    let structured = cli.structured();
+    let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+    if all {
+        let mut items: Vec<Value> = Vec::new();
+        let mut next_page = 1u64;
+        loop {
+            let opts = item_query(status, kind, source_repo, Some(next_page), Some(MAX_LIMIT));
+            let value = mapped(
+                ctx,
+                "ifg projects item list",
+                projects(ctx).items_raw(project.id, &opts).await,
+            )
+            .await?;
+            let data = value
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let empty = data.is_empty();
+            items.extend(data);
+            if limit.is_some_and(|cap| items.len() as u64 >= cap) {
+                items.truncate(limit.unwrap_or(0) as usize);
+                break;
+            }
+            let has_next = value
+                .pointer("/pagination/has_next")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if empty || !has_next {
+                break;
+            }
+            next_page += 1;
+        }
+        if structured {
+            let envelope = Value::Array(items.clone());
+            show_list(cli, envelope, &items);
+            return Ok(());
+        }
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            parsed.push(parse::<ProjectItem>(item, "project item")?);
+        }
+        print_items_table(&parsed);
+        return Ok(());
+    }
+    let opts = item_query(
+        status,
+        kind,
+        source_repo,
+        Some(page.unwrap_or(1)),
+        Some(per_page),
+    );
+    let value = mapped(
+        ctx,
+        "ifg projects item list",
+        projects(ctx).items_raw(project.id, &opts).await,
+    )
+    .await?;
+    if structured {
+        let data = value
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        show_list(cli, value, &data);
+        return Ok(());
+    }
+    let parsed: ProjectItemsPage = parse(value, "project item list")?;
+    print_items_table(&parsed.data);
+    output::line!(
+        "Visible: {} (todo {}, in_progress {}, done {}); matching page {}/{} ({} total).",
+        parsed.item_count,
+        parsed.status_counts.todo,
+        parsed.status_counts.in_progress,
+        parsed.status_counts.done,
+        parsed.pagination.page,
+        parsed.pagination.total_pages,
+        parsed.pagination.total
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn add_item(
+    ctx: &CommandContext,
+    cli: &Cli,
+    project_selector: &str,
+    repo: &str,
+    kind: &str,
+    number: i64,
+    status: Option<&str>,
+    note: Option<&str>,
+) -> Result<(), AppError> {
+    let project = resolve_project(ctx, project_selector).await?;
+    let request = AddProjectItem {
+        repo: repo.to_string(),
+        object_type: kind.to_string(),
+        number,
+        status: status.map(str::to_string),
+        note: note.map(str::to_string),
+    };
+    let value = mapped(
+        ctx,
+        "ifg projects item add",
+        projects(ctx).add_item_raw(project.id, &request).await,
+    )
+    .await?;
+    if cli.structured() {
+        show(cli, &value);
+        return Ok(());
+    }
+    let item: ProjectItem = parse(value, "project item")?;
+    output::line!(
+        "Added {} {}/{}#{} to project '{}' (#{}) as item #{} (status {}).",
+        item.object_type,
+        clean(&item.repo_owner, 40),
+        clean(&item.repo_name, 40),
+        item.number,
+        clean(&project.name, 80),
+        project.id,
+        item.id,
+        item.status
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn edit_item(
+    ctx: &CommandContext,
+    cli: &Cli,
+    project_selector: &str,
+    item_selector: &str,
+    status: Option<&str>,
+    note: Option<&str>,
+    clear_note: bool,
+    expected_version: Option<i64>,
+) -> Result<(), AppError> {
+    if status.is_none() && note.is_none() && !clear_note {
+        return Err(AppError::Usage(
+            "specify --status, --note or --clear-note".into(),
+        ));
+    }
+    let project = resolve_project(ctx, project_selector).await?;
+    let id = item_id(item_selector)?;
+    let version = match expected_version {
+        Some(version) => version,
+        None => {
+            let current = mapped(
+                ctx,
+                "ifg projects item edit",
+                projects(ctx).item_raw(project.id, id).await,
+            )
+            .await?;
+            parse::<ProjectItem>(current, "project item")?.version
+        }
+    };
+    let options = UpdateProjectItemOptions {
+        status: status.map(str::to_string),
+        note: if clear_note {
+            Some(None)
+        } else {
+            note.map(|text| Some(text.to_string()))
+        },
+        expected_version: version,
+    };
+    let value = mapped(
+        ctx,
+        "ifg projects item edit",
+        projects(ctx)
+            .update_item_raw(project.id, id, &options)
+            .await,
+    )
+    .await?;
+    if cli.structured() {
+        show(cli, &value);
+        return Ok(());
+    }
+    let item: ProjectItem = parse(value, "project item")?;
+    output::line!(
+        "Updated item #{} in project '{}' (#{}) status {} version {}.",
+        item.id,
+        clean(&project.name, 80),
+        project.id,
+        item.status,
+        item.version
+    );
+    Ok(())
+}
+
+async fn remove_item(
+    ctx: &CommandContext,
+    cli: &Cli,
+    project_selector: &str,
+    item_selector: &str,
+    expected_version: Option<i64>,
+    yes: bool,
+) -> Result<(), AppError> {
+    let project = resolve_project(ctx, project_selector).await?;
+    let id = item_id(item_selector)?;
+    let current = mapped(
+        ctx,
+        "ifg projects item remove",
+        projects(ctx).item_raw(project.id, id).await,
+    )
+    .await?;
+    let current: ProjectItem = parse(current, "project item")?;
+    let version = expected_version.unwrap_or(current.version);
+    let prompt = format!(
+        "Remove {} {}/{}#{} ('{}') from project '{}' (#{})?",
+        current.object_type,
+        clean(&current.repo_owner, 40),
+        clean(&current.repo_name, 40),
+        current.number,
+        clean(&current.title, 60),
+        clean(&project.name, 80),
+        project.id
+    );
+    if !yes && !confirm(&prompt)? {
+        return aborted(cli, project.id, id);
+    }
+    mapped(
+        ctx,
+        "ifg projects item remove",
+        projects(ctx).remove_item(project.id, id, version).await,
+    )
+    .await?;
+    let result = json!({
+        "removed": true,
+        "project_id": project.id,
+        "item_id": id,
+        "expected_version": version,
+    });
+    if cli.structured() {
+        show(cli, &result);
+    } else {
+        output::line!(
+            "Removed item #{} from project '{}' (#{}).",
+            id,
+            clean(&project.name, 80),
+            project.id
+        );
+    }
+    Ok(())
+}
+
+fn aborted(cli: &Cli, project_id: i64, item_id: i64) -> Result<(), AppError> {
+    if cli.structured() {
+        show(
+            cli,
+            &json!({"removed": false, "project_id": project_id, "item_id": item_id}),
+        );
+    } else {
+        output::line!("Aborted.");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_id_requires_a_positive_number() {
+        assert_eq!(item_id("7").unwrap(), 7);
+        assert!(matches!(item_id("0"), Err(AppError::Usage(_))));
+        assert!(matches!(item_id("abc"), Err(AppError::Usage(_))));
+    }
+
+    #[test]
+    fn clean_collapses_whitespace_and_truncates() {
+        assert_eq!(clean("a\n b\tc", 20), "a b c");
+        assert_eq!(clean("中文标题很长", 5), "中文标题…");
+    }
+}
