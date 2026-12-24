@@ -64,6 +64,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             draft,
             prerelease,
+            latest,
             generate_notes,
             notes_start_tag,
             notes_from_tag,
@@ -83,6 +84,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                     target: target.clone(),
                     draft: *draft,
                     prerelease: *prerelease,
+                    latest: *latest,
                     generate_notes: *generate_notes,
                     notes_start_tag: notes_start_tag.clone(),
                     notes_from_tag: *notes_from_tag,
@@ -100,6 +102,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             notes_file,
             draft,
             prerelease,
+            latest,
         } => {
             edit(
                 &ctx,
@@ -111,6 +114,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                 notes_file.clone(),
                 *draft,
                 *prerelease,
+                *latest,
             )
             .await
         }
@@ -149,14 +153,35 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             };
             super::release_download::run(&ctx, &repo, tag.as_deref(), &options).await
         }
-        ReleaseCommand::Verify { tag, remote } => {
-            super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref(), *remote).await
+        ReleaseCommand::Verify {
+            tag,
+            remote,
+            attestation,
+            require_attestation,
+            trust_file,
+        } => {
+            let options = super::release_verify::VerifyOptions {
+                remote: *remote,
+                attestation: *attestation || *require_attestation,
+                require_attestation: *require_attestation,
+                trust_file: trust_file.clone(),
+            };
+            super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref(), &options).await
         }
         ReleaseCommand::VerifyAsset {
             tag,
             args,
             asset_id,
+            attestation,
+            require_attestation,
+            trust_file,
         } => {
+            let options = super::release_verify::VerifyOptions {
+                remote: false,
+                attestation: *attestation || *require_attestation,
+                require_attestation: *require_attestation,
+                trust_file: trust_file.clone(),
+            };
             super::release_verify::run_verify_asset(
                 &ctx,
                 cli,
@@ -164,8 +189,46 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                 tag.as_deref(),
                 args,
                 *asset_id,
+                &options,
             )
             .await
+        }
+        ReleaseCommand::Manifest {
+            tag,
+            output,
+            tbs_output,
+        } => {
+            super::release_manifest::run_manifest(
+                &ctx,
+                cli,
+                &repo,
+                tag.as_deref(),
+                output.as_deref(),
+                tbs_output.as_deref(),
+            )
+            .await
+        }
+        ReleaseCommand::Attest {
+            tag,
+            manifest,
+            public_key,
+            public_key_file,
+            signature_file,
+        } => {
+            super::release_attestation::run_attest(
+                &ctx,
+                cli,
+                &repo,
+                tag,
+                manifest,
+                public_key.as_deref(),
+                public_key_file.as_deref(),
+                signature_file,
+            )
+            .await
+        }
+        ReleaseCommand::Attestations { tag } => {
+            super::release_attestation::run_attestations(&ctx, cli, &repo, tag.as_deref()).await
         }
     }
 }
@@ -209,22 +272,32 @@ pub(super) async fn all_releases_raw(
         .map_err(AppError::from)
 }
 
-/// Latest published stable release (not draft, not pre-release), scanning all
-/// pages and applying the deterministic tie-break.
+/// Default stable release: the explicit `is_latest` marker when one is set on
+/// a published stable release; otherwise the newest published stable release
+/// across all pages with the deterministic `(created_at, id)` tie-break.
 pub(super) async fn resolve_stable_release_raw(
     ctx: &super::CommandContext,
     repo: &RepoContext,
 ) -> Result<Value, AppError> {
-    let mut items = all_releases_raw(ctx, repo).await?;
-    items.retain(is_stable_release);
-    items
-        .into_iter()
+    let items = all_releases_raw(ctx, repo).await?;
+    let mut stable: Vec<Value> = items.into_iter().filter(is_stable_release).collect();
+    if stable.is_empty() {
+        return Err(AppError::NotFound(format!(
+            "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
+        )));
+    }
+    let explicit = stable
+        .iter()
+        .filter(|item| item.get("is_latest").and_then(Value::as_bool) == Some(true))
+        .max_by_key(|item| release_sort_key(item))
+        .cloned();
+    if let Some(explicit) = explicit {
+        return Ok(explicit);
+    }
+    stable
+        .drain(..)
         .max_by_key(release_sort_key)
-        .ok_or_else(|| {
-            AppError::NotFound(format!(
-                "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
-            ))
-        })
+        .ok_or_else(|| AppError::NotFound(format!("no published stable release in {repo}")))
 }
 
 async fn list(
@@ -433,6 +506,7 @@ struct CreateRequest<'a> {
     target: Option<String>,
     draft: bool,
     prerelease: bool,
+    latest: bool,
     generate_notes: bool,
     notes_start_tag: Option<String>,
     notes_from_tag: bool,
@@ -455,6 +529,7 @@ async fn create(
         mut target,
         draft,
         prerelease,
+        latest,
         generate_notes,
         notes_start_tag,
         notes_from_tag,
@@ -462,6 +537,11 @@ async fn create(
         verify_tag,
         files,
     } = request;
+    if latest && (draft || prerelease) {
+        return Err(AppError::Usage(
+            "--latest cannot be combined with --draft or --prerelease".into(),
+        ));
+    }
     if notes_start_tag.is_some() && !generate_notes {
         return Err(AppError::Usage(
             "--notes-start-tag requires --generate-notes".into(),
@@ -608,12 +688,18 @@ async fn create(
         target_commitish: target,
         is_draft: Some(draft),
         is_prerelease: Some(prerelease),
+        is_latest: latest.then_some(true),
     };
     // Open every attachment before publishing the release. Upload directly
     // from these handles so a later path lookup cannot invalidate the check.
     let attachments = prepare_uploads(files).await?;
     if cli.structured() {
         let mut value = releases.create_raw(&options).await?;
+        if latest && value.get("is_latest").and_then(Value::as_bool) != Some(true) {
+            return Err(AppError::Other(
+                "server ignored explicit latest on release create; upgrade IronForge (the release was created without an explicit default marker)".into(),
+            ));
+        }
         if !attachments.is_empty() {
             let id = value["id"].as_i64().ok_or_else(|| {
                 AppError::Other("created release response lacks id; cannot upload assets".into())
@@ -633,6 +719,11 @@ async fn create(
         return Ok(());
     }
     let release = releases.create(&options).await?;
+    if latest && !release.is_latest {
+        return Err(AppError::Other(
+            "server ignored explicit latest on release create; upgrade IronForge (the release was created without an explicit default marker)".into(),
+        ));
+    }
     output::line!("Created release {} ({})", release.tag_name, release.id);
 
     send_uploads(&releases, release.id, attachments, true).await?;
@@ -999,6 +1090,7 @@ async fn edit(
     notes_file: Option<String>,
     draft: Option<bool>,
     prerelease: Option<bool>,
+    latest: Option<bool>,
 ) -> Result<(), AppError> {
     let body = match (notes, notes_file) {
         (Some(_), Some(_)) => {
@@ -1012,9 +1104,15 @@ async fn edit(
         }
         (None, None) => None,
     };
-    if title.is_none() && body.is_none() && draft.is_none() && prerelease.is_none() {
+    if title.is_none()
+        && body.is_none()
+        && draft.is_none()
+        && prerelease.is_none()
+        && latest.is_none()
+    {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, -n/--notes-file, --draft or --prerelease".into(),
+            "nothing to edit: pass --title, -n/--notes-file, --draft, --prerelease or --latest"
+                .into(),
         ));
     }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
@@ -1027,9 +1125,11 @@ async fn edit(
         body,
         is_draft: draft,
         is_prerelease: prerelease,
+        is_latest: latest,
     };
     if cli.structured() {
         let value = releases.update_raw(release.id, &options).await?;
+        check_latest_response(&value, latest)?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
@@ -1037,7 +1137,30 @@ async fn edit(
         return Ok(());
     }
     let updated = releases.update(release.id, &options).await?;
+    check_latest_applied(updated.is_latest, latest)?;
     output::line!("Updated release {} ({}).", updated.tag_name, updated.title);
+    Ok(())
+}
+
+/// An older server ignores unknown `is_latest` fields and still answers 200;
+/// refuse to report success when the response does not reflect the request.
+fn check_latest_response(value: &Value, requested: Option<bool>) -> Result<(), AppError> {
+    let actual = value
+        .get("is_latest")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    check_latest_applied(actual, requested)
+}
+
+fn check_latest_applied(actual: bool, requested: Option<bool>) -> Result<(), AppError> {
+    let Some(wanted) = requested else {
+        return Ok(());
+    };
+    if actual != wanted {
+        return Err(AppError::Other(format!(
+            "server did not apply explicit latest={wanted} (response is_latest={actual}); upgrade IronForge"
+        )));
+    }
     Ok(())
 }
 

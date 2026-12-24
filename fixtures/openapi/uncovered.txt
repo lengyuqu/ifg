@@ -13,3 +13,8 @@ POST /projects/{id}/items
 GET /projects/{id}/items/{item_id}
 PATCH /projects/{id}/items/{item_id}
 DELETE /projects/{id}/items/{item_id}
+# P2 B release-trust: new IronForge routes absent from the pinned v0.7.0
+# snapshot. Remove both entries when the baseline snapshot/image is rebuilt
+# from codex/p2-release-trust.
+GET /repos/{owner}/{name}/releases/{release_id}/attestations
+POST /repos/{owner}/{name}/releases/{release_id}/attestations

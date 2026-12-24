@@ -43,10 +43,19 @@ ifg\-release\-download(1)
 Download release assets (SHA\-256 checked when available) or the source archive
 .TP
 ifg\-release\-verify(1)
-Verify a release manifest and tag source (integrity only; no publisher signature)
+Verify a release manifest and tag source; optionally verify a trusted publisher proof
 .TP
 ifg\-release\-verify\-asset(1)
 Verify local asset file(s) against a release manifest
+.TP
+ifg\-release\-manifest(1)
+Export the canonical v1 release manifest and exact bytes to sign
+.TP
+ifg\-release\-attest(1)
+Submit a detached Ed25519 signature over an exported manifest
+.TP
+ifg\-release\-attestations(1)
+List stored publisher signatures for a release
 .TP
 ifg\-release\-help(1)
 Print this message or the help of the given subcommand(s)

@@ -41,7 +41,9 @@ pub mod pr;
 pub mod preferences;
 pub mod projects;
 pub mod release;
+pub mod release_attestation;
 pub mod release_download;
+pub mod release_manifest;
 pub mod release_verify;
 pub mod repo;
 pub mod repo_content;
@@ -244,6 +246,9 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release delete-asset",
     "release verify",
     "release verify-asset",
+    "release manifest",
+    "release attest",
+    "release attestations",
     "label list",
     "label create",
     "label edit",

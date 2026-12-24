@@ -12,6 +12,9 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::release::{release_id, resolve_stable_release_raw};
+use super::release_attestation::{
+    check_release_proof, legacy_attestation_not_checked, not_checked_proof, ProofOutcome,
+};
 use crate::cli::Cli;
 use crate::context::RepoContext;
 use crate::error::AppError;
@@ -25,11 +28,72 @@ fn digest_source_object() -> Value {
     })
 }
 
-fn attestation_object() -> Value {
+fn build_provenance_object() -> Value {
     json!({
-        "status": "unsupported",
-        "provided": false,
-        "detail": "IronForge exposes no signed release attestation or publisher-signature API; publisher identity and build provenance are not provided."
+        "status": "not_attested",
+        "verified": false,
+        "detail": "A publisher signature proves control of a trusted key over the release manifest; it does not attest a CI build, source revision origin or build environment."
+    })
+}
+
+fn content_digest_object(manifest: &ManifestReport) -> Value {
+    json!({
+        "status": if manifest.failures.is_empty() { "verified" } else { "failed" },
+        "asset_count": manifest.assets.len(),
+        "missing_digest_count": manifest.missing_digests,
+        "detail": "SHA-256 values are compared with the release asset records returned by the same server; they detect corruption and tampering after upload but do not authenticate the publisher.",
+    })
+}
+
+struct ProofFields {
+    legacy_attestation: Value,
+    proof: Value,
+    signature_validity: &'static str,
+    publisher_trust_top: &'static str,
+    failures: Vec<Value>,
+}
+
+async fn evaluate_proof(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    release: &Value,
+    options: &VerifyOptions,
+) -> Result<ProofFields, AppError> {
+    if !options.attestation {
+        return Ok(ProofFields {
+            legacy_attestation: legacy_attestation_not_checked(),
+            proof: not_checked_proof(),
+            signature_validity: "not_checked",
+            publisher_trust_top: "unverified",
+            failures: Vec::new(),
+        });
+    }
+    let ProofOutcome {
+        proof,
+        legacy_attestation,
+        signature_validity,
+        publisher_trust,
+        failures,
+        ..
+    } = check_release_proof(
+        ctx,
+        repo,
+        release,
+        options.trust_file.as_deref(),
+        options.require_attestation,
+    )
+    .await?;
+    let publisher_trust_top = match publisher_trust {
+        "trusted" => "trusted",
+        "untrusted" => "untrusted",
+        _ => "unverified",
+    };
+    Ok(ProofFields {
+        legacy_attestation,
+        proof,
+        signature_validity,
+        publisher_trust_top,
+        failures,
     })
 }
 
@@ -37,11 +101,21 @@ fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct VerifyOptions {
+    pub remote: bool,
+    /// Run signature/trust checks over stored attestations.
+    pub attestation: bool,
+    /// Fail unless a trusted valid attestation covers the current manifest.
+    pub require_attestation: bool,
+    pub trust_file: Option<String>,
+}
+
 pub(super) fn is_commit_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-async fn resolve_release_raw(
+pub(super) async fn resolve_release_raw(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     tag: Option<&str>,
@@ -332,8 +406,13 @@ pub(super) async fn run_verify(
     cli: &Cli,
     repo: &RepoContext,
     tag: Option<&str>,
-    remote: bool,
+    options: &VerifyOptions,
 ) -> Result<(), AppError> {
+    if options.trust_file.is_some() && !options.attestation {
+        return Err(AppError::Usage(
+            "--trust-file requires --attestation or --require-attestation".into(),
+        ));
+    }
     let release = resolve_release_raw(ctx, repo, tag).await?;
     let id = release_id(&release)?;
     let tag_name = release
@@ -353,7 +432,7 @@ pub(super) async fn run_verify(
 
     let mut remote_rows = Vec::new();
     let mut remote_ok = true;
-    if remote {
+    if options.remote {
         let client = ctx.client.releases(&repo.owner, &repo.name);
         for item in assets_value.as_array().expect("validated manifest") {
             let mut row = json!({"id":item["id"],"filename":item["filename"]});
@@ -405,7 +484,7 @@ pub(super) async fn run_verify(
             remote_rows.push(row);
         }
     }
-    let remote_status = if !remote {
+    let remote_status = if !options.remote {
         "not_checked"
     } else if !remote_ok {
         "failed"
@@ -414,11 +493,19 @@ pub(super) async fn run_verify(
     } else {
         "verified"
     };
+    let proof = evaluate_proof(ctx, repo, &release, options).await?;
+    failures.extend(proof.failures);
+    let content_digest = content_digest_object(&manifest);
     let ok = failures.is_empty();
     let report = json!({
         "mode": "release",
-        "integrity_scope": if remote { "manifest_tag_and_remote_content" } else { "manifest_and_tag" },
+        "integrity_scope": if options.remote { "manifest_tag_and_remote_content" } else { "manifest_and_tag" },
+        "content_digest": content_digest,
         "remote_content": {"status": remote_status, "assets": remote_rows},
+        "signature_validity": proof.signature_validity,
+        "publisher_trust": proof.publisher_trust_top,
+        "build_provenance": build_provenance_object(),
+        "publisher_proof": proof.proof,
         "tag": tag_name,
         "release_id": id,
         "release_target": release.get("target_commitish").cloned().unwrap_or(Value::Null),
@@ -433,8 +520,7 @@ pub(super) async fn run_verify(
         },
         "digest_source": digest_source_object(),
         "tag_source": tag_source,
-        "attestation": attestation_object(),
-        "publisher_trust": "unverified",
+        "attestation": proof.legacy_attestation,
         "failures": failures,
     });
 
@@ -496,8 +582,22 @@ fn print_verify_human(report: &Value) {
         report["attestation"]["detail"].as_str().unwrap_or("")
     );
     output::line!(
+        "Signature validity: {}",
+        report["signature_validity"].as_str().unwrap_or("")
+    );
+    output::line!(
         "Publisher trust: {}",
         report["publisher_trust"].as_str().unwrap_or("")
+    );
+    output::line!(
+        "Build provenance: {} — {}",
+        report["build_provenance"]["status"].as_str().unwrap_or(""),
+        report["build_provenance"]["detail"].as_str().unwrap_or("")
+    );
+    output::line!(
+        "Publisher proof: {} — {}",
+        report["publisher_proof"]["status"].as_str().unwrap_or(""),
+        report["publisher_proof"]["detail"].as_str().unwrap_or("")
     );
     if let Some(assets) = report["manifest"]["assets"].as_array() {
         if !assets.is_empty() {
@@ -550,7 +650,14 @@ pub(super) async fn run_verify_asset(
     tag_opt: Option<&str>,
     args: &[String],
     selected_id: Option<i64>,
+    options: &VerifyOptions,
 ) -> Result<(), AppError> {
+    if options.trust_file.is_some() && !options.attestation {
+        return Err(AppError::Usage(
+            "--trust-file requires --attestation or --require-attestation".into(),
+        ));
+    }
+
     // Without --tag, a positional first argument is a tag only when it is not
     // an existing path and there is at least one file after it.
     let (tag, files): (Option<String>, Vec<String>) = match tag_opt {
@@ -748,6 +855,13 @@ pub(super) async fn run_verify_asset(
         file_reports.push(entry);
     }
 
+    let content_ok = failures.is_empty();
+    let proof = evaluate_proof(ctx, repo, &release, options).await?;
+    failures.extend(proof.failures);
+    let content_digest = json!({
+        "status": if content_ok { "verified" } else { "failed" },
+        "detail": "local file SHA-256 values are compared with the release asset records returned by the same server.",
+    });
     let ok = failures.is_empty();
     let report = json!({
         "mode": "asset",
@@ -755,10 +869,14 @@ pub(super) async fn run_verify_asset(
         "release_id": id,
         "release_target": release.get("target_commitish").cloned().unwrap_or(Value::Null),
         "status": if ok { "ok" } else { "failed" },
-        "integrity": if ok { "verified" } else { "failed" },
+        "integrity": if content_ok { "verified" } else { "failed" },
+        "content_digest": content_digest,
+        "signature_validity": proof.signature_validity,
+        "publisher_trust": proof.publisher_trust_top,
+        "build_provenance": build_provenance_object(),
+        "publisher_proof": proof.proof,
         "digest_source": digest_source_object(),
-        "attestation": attestation_object(),
-        "publisher_trust": "unverified",
+        "attestation": proof.legacy_attestation,
         "verified": verified,
         "failed": failed,
         "files": file_reports,
@@ -829,8 +947,22 @@ fn print_verify_asset_human(report: &Value) {
         report["attestation"]["detail"].as_str().unwrap_or("")
     );
     output::line!(
+        "Signature validity: {}",
+        report["signature_validity"].as_str().unwrap_or("")
+    );
+    output::line!(
         "Publisher trust: {}",
         report["publisher_trust"].as_str().unwrap_or("")
+    );
+    output::line!(
+        "Build provenance: {} — {}",
+        report["build_provenance"]["status"].as_str().unwrap_or(""),
+        report["build_provenance"]["detail"].as_str().unwrap_or("")
+    );
+    output::line!(
+        "Publisher proof: {} — {}",
+        report["publisher_proof"]["status"].as_str().unwrap_or(""),
+        report["publisher_proof"]["detail"].as_str().unwrap_or("")
     );
     if let Some(failures) = report["failures"].as_array() {
         for item in failures {
