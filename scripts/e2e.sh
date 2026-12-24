@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Fork-mirror recovery needs a newer server than the canonical baseline.
+# Fork-mirror recovery runs separately from the default suite.
 # Select it explicitly so a baseline pass never claims this extra coverage.
 case "${1:-}" in
     ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow) unset IFG_E2E_FORK_MIRROR ;;

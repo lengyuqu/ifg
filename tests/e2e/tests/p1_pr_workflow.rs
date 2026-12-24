@@ -3,9 +3,7 @@
 //! list filters, fork/same-name branches, pagination, bound auto-merge/queue,
 //! merge conflicts, revert differences and permission revocation.
 //!
-//! Run: cargo test -p ifg-e2e --test p1_pr_workflow --locked -- --ignored
-//! Requires a server with the P1 A server additions (build a temporary image
-//! from the IronForge branch and pass IFG_E2E_IMAGE).
+//! Run with the pinned image via bash scripts/e2e-docker.sh --pr-workflow
 
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;

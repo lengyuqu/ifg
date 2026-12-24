@@ -1,19 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-# P1 group A: pull-request workflow additions (server already registered in openapi.rs).
-PATCH /repos/{owner}/{name}/pulls/{number}/reviews/{id}
-DELETE /repos/{owner}/{name}/pulls/{number}/reviews/{id}
-GET /repos/{owner}/{name}/pulls/{number}/labels
-POST /repos/{owner}/{name}/pulls/{number}/labels
-DELETE /repos/{owner}/{name}/pulls/{number}/labels/{label}
-GET /repos/{owner}/{name}/pulls/{number}/assignees
-POST /repos/{owner}/{name}/pulls/{number}/assignees
-DELETE /repos/{owner}/{name}/pulls/{number}/assignees/{username}
-DELETE /repos/{owner}/{name}/pipelines/{id}
-GET /repos/{owner}/{name}/actions/retention/expired
-DELETE /repos/{owner}/{name}/star
-GET /repos/{owner}/{name}/autolinks
-POST /repos/{owner}/{name}/autolinks
-GET /repos/{owner}/{name}/autolinks/{id}
-PATCH /repos/{owner}/{name}/autolinks/{id}
-DELETE /repos/{owner}/{name}/autolinks/{id}
