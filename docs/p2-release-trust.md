@@ -169,3 +169,24 @@ docker rm -f "$c"; rm -rf "$tmp"
 - 当前 release API 不提供改标签或改目标提交接口；清单已绑定 `tag_name`/`target_commitish`，一旦未来新增修改路径会因清单不匹配使旧证明失效（测试通过直接改库验证）。
 - 敏感场景下 `--trust-file` 内容需由用户自行保护；CLI 不读取系统密钥链。
 - 旧服务端不支持显式 latest 证明接口时：latest 写入会被检测为失败，证明验证降级为 `unsupported`（严格模式失败）。
+
+## 10. 本轮验收记录（2026-12-24）
+
+- 基线：ifg `4d94423270a574c0ddc3a383b33275e2487c4bce`；IronForge `972f46af1d3a8c7176a97aaf11c8e31680452078`（均与 `github/main` 一致）。
+- 工作树/分支：两仓均使用 `codex/p2-release-trust`（独立工作树 `/Users/yuqu/.codex/worktrees/ifg-p2-release-trust/{ifg,ironforge}`），未改动主工作区。
+- 自动检查：
+  - ifg：`bash scripts/check.sh` 全通过（fmt、clippy `-D warnings`、man 生成检查、release packaging、`cargo test --workspace --locked`、audit 跳过/无新告警、ifg-client 依赖边界）。
+  - IronForge：`bash scripts/check.sh --full` 全通过（文档检查、fmt、clippy、workspace + doctest，373s）。
+- 专项测试：
+  - `cargo test -p ifg --test p2_release_trust`：9 passed（显式 latest 选择/旧端拒绝、manifest 导出/拒绝对非固定提交/缺摘要、外部签名提交与本地拒签、attestations 查看、verify 默认兼容/严格/未知公钥/未签名/旧端 404 与 HTML 回退/无效签名/过期/跨实例、verify-asset 严格模式、信任文件校验）。
+  - `cargo test -p rg-http --test http_packages release_trust_tests`：SQLite、PostgreSQL 17、MySQL 8 各 4 passed（生命周期/回退/校验、6 并发 latest 唯一、鉴权/幂等重试/无效签名/400/409/清单变更与改名/私有库读权限、跨仓拒绝与删除清理）。
+  - `cargo test -p rg-db --test release_trust_migration -- --ignored`：SQLite 文件、PostgreSQL 17、MySQL 8 各 1 passed（从本组迁移之前升级、列/表与旧数据保留、唯一索引约束、显式 down/up、重连重启、8 并发同身份仅 1 条成功）。
+  - `cargo test -p ifg-client --test contract` 通过（两条新路由登记在 `fixtures/openapi/uncovered.txt` 并带本组注释）。
+- 真实隔离容器 E2E：
+  - 临时镜像：`ironforge:ifg-p2-release-trust-59116f8f37a0`，镜像 ID `sha256:d3506c8a487c3974115b83f319be7e693aa0266929ad21414f532aead45bef5b`；来自干净提交 `59116f8f37a0aa6464b8dc8721bccbf8a6ae6da6`（`IRONFORGE_BUILD_COMMIT` 同上、`IRONFORGE_BUILD_DIRTY=false`）；能力接口回报 `build_commit=59116f8f37a0aa6464b8dc8721bccbf8a6ae6da6`、`build_dirty=false`、`server_version=0.7.0`。
+  - 运行镜像的 `/api-docs/openapi.json` 已确认 `/repos/{owner}/{name}/releases/{release_id}/attestations` 同时存在 `get` 与 `post`。
+  - `IFG_E2E_URL=<一次性容器> CARGO_BIN_EXE_ifg=<worktree>/target/debug/ifg cargo test --locked -p ifg-e2e --test p2_release_trust -- --ignored --nocapture`：1 passed（显式旧版置顶/下载/取消/降级/删除回退/6 并发、清单导出与外部 OpenSSL Ed25519 签名、未签名/严格失败/受信通过/未知公钥/跨仓拒绝/覆盖后旧证明过期/新证明重签、改名与转移后证明延续、只读验真不增下载计数）。
+  - 回归上一轮：同一隔离方式运行 `cargo test --locked -p ifg-e2e --test p2_release_assets -- --ignored --nocapture`：2 passed（制品存储、条件替换、同重名/改名、下载校验与幂等重试不退化）。
+  - 旧服务端（固定基线镜像 `ironforge:ifg-p1-972f46af1d3a`，ID `sha256:6120d840...`）：`release create/edit --latest` 退出 1 并明确提示旧服务端忽略；默认 `release verify` 成功并保持 `attestation.status=unsupported`、`publisher_proof.status=not_checked`、`publisher_trust=unverified`；`--attestation` 将 SPA HTML 回退识别为 `unsupported` 并退出 0；`--require-attestation` 退出 1，failure `attestation_unsupported`。
+- 依赖/迁移：ifg 新增 `base64 0.23`、`ed25519-dalek 3.0`（仅本地验签/测试签名）；IronForge 运行依赖无新增，仅 rg-http dev-dependency 使用已有 workspace `ed25519-dalek`。迁移 `m20261224_140001_add_release_latest_marker`、`m20261224_140002_create_release_attestations`，独立命名避免与其它 P2 分支冲突。
+- 未执行：未创建 PR、未合并、未推 main/CNB/标签/镜像、未修改部署配置、GitHub workflow 或公共 E2E 分发脚本；临时镜像只存在本机 Docker。
