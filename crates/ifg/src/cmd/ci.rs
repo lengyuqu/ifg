@@ -51,6 +51,8 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             commit,
             workflow,
             event,
+            user,
+            created,
             limit,
         } => {
             runs(
@@ -62,11 +64,40 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
                 commit.as_deref(),
                 workflow.as_deref(),
                 event.as_deref(),
+                user.as_deref(),
+                created.as_deref(),
                 *limit,
             )
             .await
         }
-        CiCommand::View { id, log_failed } => view(&ctx, cli, &repo, *id, *log_failed).await,
+        CiCommand::View {
+            id,
+            log_failed,
+            job,
+            log,
+            web,
+            attempt,
+        } => {
+            view(
+                &ctx,
+                cli,
+                &repo,
+                *id,
+                *log_failed,
+                job.as_deref(),
+                *log,
+                *web,
+                *attempt,
+            )
+            .await
+        }
+        CiCommand::Delete { id, yes } => delete(&ctx, cli, &repo, *id, *yes).await,
+        CiCommand::Environment { command } => {
+            super::ci_environments::run(command, cli, &ctx, &repo).await
+        }
+        CiCommand::Retention { command } => {
+            super::ci_retention::run(command, cli, &ctx, &repo).await
+        }
         CiCommand::Logs {
             id,
             job,
@@ -330,6 +361,8 @@ async fn runs(
     commit: Option<&str>,
     workflow: Option<&str>,
     event: Option<&str>,
+    user: Option<&str>,
+    created: Option<&str>,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
@@ -337,12 +370,43 @@ async fn runs(
         Some(selector) => Some(resolve_workflow_filter(ctx, repo, selector).await?),
         None => None,
     };
+    if let Some(raw) = user {
+        if raw.trim().is_empty() {
+            return Err(AppError::Usage("--user must not be empty".into()));
+        }
+    }
+    let (created_after, created_before) = match created {
+        Some(raw) => {
+            let (after, before) = crate::time::parse_date_filter(raw).map_err(AppError::Usage)?;
+            let after = after
+                .map(|time| {
+                    crate::time::format_rfc3339(time)
+                        .ok_or_else(|| AppError::Usage("created date is out of range".into()))
+                })
+                .transpose()?;
+            let before = before
+                .map(|time| {
+                    crate::time::format_rfc3339(time)
+                        .ok_or_else(|| AppError::Usage("created date is out of range".into()))
+                })
+                .transpose()?;
+            (after, before)
+        }
+        None => (None, None),
+    };
     let filters = PipelineFilters {
         reference: branch.clone(),
         status: status.clone(),
         trigger: event.map(str::to_string),
         commit: commit.map(str::to_string),
         workflow: workflow_id,
+        user: user.map(str::to_string),
+        created_after,
+        created_before,
+    };
+    let parsed_created = match created {
+        Some(raw) => Some(crate::time::parse_date_filter(raw).map_err(AppError::Usage)?),
+        None => None,
     };
     let mut paginator = ctx
         .client
@@ -350,6 +414,7 @@ async fn runs(
         .list_filtered(&filters);
     let mut filtered = Vec::new();
     let mut commit_filter_local = false;
+    let mut created_filter_local = false;
     while (filtered.len() as u64) < limit {
         let Some(page) = paginator.next_page().await? else {
             break;
@@ -360,18 +425,21 @@ async fn runs(
             // can never leak unfiltered rows into the result (pagination
             // continues until enough matching rows are collected or the
             // server has no more pages).
-            match matches_filtered_pipeline(&item, &filters) {
+            match matches_filtered_pipeline(&item, &filters, parsed_created) {
                 Ok(true) => {}
                 Ok(false) => {
                     if filters.commit.is_some() {
                         commit_filter_local = true;
+                    }
+                    if parsed_created.is_some() {
+                        created_filter_local = true;
                     }
                     continue;
                 }
                 Err(reason) => {
                     return Err(AppError::NotFound(format!(
                         "server did not apply the requested pipeline filter: {reason}; \
-                         the server may predate `ci runs --workflow`, upgrade IronForge"
+                         the server may predate `ci runs` filter support, upgrade IronForge"
                     )));
                 }
             }
@@ -383,6 +451,9 @@ async fn runs(
     }
     if commit_filter_local {
         eprintln!("ifg: note: server did not apply --commit before pagination; filtered locally");
+    }
+    if created_filter_local {
+        eprintln!("ifg: note: server did not apply --created before pagination; filtered locally");
     }
     if cli.structured() {
         match &cli.template {
@@ -406,6 +477,11 @@ async fn runs(
                 pipeline.ref_name.clone(),
                 short_sha(pipeline.commit_sha.as_deref()),
                 pipeline.trigger_type.clone(),
+                pipeline
+                    .triggered_by_username
+                    .clone()
+                    .or_else(|| pipeline.triggered_by.clone())
+                    .unwrap_or_else(|| "—".into()),
                 short_date(pipeline.created_at.as_deref()),
             ]
         })
@@ -415,7 +491,9 @@ async fn runs(
         return Ok(());
     }
     output::print_table(
-        &["ID", "STATUS", "REF", "COMMIT", "TRIGGER", "CREATED"],
+        &[
+            "ID", "STATUS", "REF", "COMMIT", "TRIGGER", "USER", "CREATED",
+        ],
         &rows,
     );
     Ok(())
@@ -450,7 +528,11 @@ async fn resolve_workflow_filter(
 /// Check one returned pipeline against every requested filter. `Ok(false)`
 /// means the row does not match and must be dropped locally; `Err` means the
 /// server response cannot be checked at all (it predates `workflow_id`).
-fn matches_filtered_pipeline(item: &Value, filters: &PipelineFilters) -> Result<bool, String> {
+fn matches_filtered_pipeline(
+    item: &Value,
+    filters: &PipelineFilters,
+    created: Option<(Option<std::time::SystemTime>, Option<std::time::SystemTime>)>,
+) -> Result<bool, String> {
     let id = item["id"]
         .as_i64()
         .map(|id| id.to_string())
@@ -494,28 +576,118 @@ fn matches_filtered_pipeline(item: &Value, filters: &PipelineFilters) -> Result<
             return Ok(false);
         }
     }
+    if let Some(want) = &filters.user {
+        // An old server does not return the login; refusing is safer than
+        // leaking rows that may belong to another user.
+        let Some(field) = item.get("triggered_by_username") else {
+            return Err(format!(
+                "--user {want} returned pipeline {id} without triggered_by_username metadata"
+            ));
+        };
+        let actual = field.as_str().unwrap_or("");
+        if !actual.eq_ignore_ascii_case(want) {
+            return Ok(false);
+        }
+    }
+    if let Some((after, before)) = created {
+        let Some(raw) = item.get("created_at").and_then(Value::as_str) else {
+            return Err(format!(
+                "--created returned pipeline {id} without created_at metadata"
+            ));
+        };
+        match crate::time::in_range(raw, after, before) {
+            Some(true) => {}
+            Some(false) => return Ok(false),
+            None => {
+                return Err(format!(
+                    "--created could not parse created_at '{raw}' on pipeline {id}"
+                ))
+            }
+        }
+    }
     Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn view(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
     id: i64,
     log_failed: bool,
+    job_selector: Option<&str>,
+    log: bool,
+    web: bool,
+    attempt: Option<i64>,
 ) -> Result<(), AppError> {
+    if web {
+        let url = format!(
+            "{}/pipelines?run={id}",
+            crate::web::repo_url(&ctx.host.url, repo)
+        );
+        return crate::web::open(&url);
+    }
+    if log && cli.structured() {
+        return Err(AppError::Usage(
+            "ci view --log prints the sanitized job log and cannot be combined with --json, --jsonl, --fields, --jq or --template".into(),
+        ));
+    }
     let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let raw_attempt = match attempt {
+        Some(wanted) => {
+            let value = ci.get_raw_attempt(id, Some(wanted)).await?;
+            let returned = value.pointer("/pipeline/attempt").and_then(Value::as_i64);
+            if returned != Some(wanted) {
+                return Err(AppError::NotFound(format!(
+                    "server did not return attempt {wanted} for pipeline {id} (pipeline.attempt field is missing or different); the server may predate attempt history"
+                )));
+            }
+            Some(value)
+        }
+        None => None,
+    };
     if cli.structured() {
-        let value = ci.get_raw(id).await?;
+        let value = match raw_attempt {
+            Some(value) => value,
+            None => ci.get_raw(id).await?,
+        };
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
         }
         return Ok(());
     }
-    let detail = ci.get(id).await?;
+    let historical = raw_attempt
+        .as_ref()
+        .and_then(|value| value.get("historical"))
+        .and_then(Value::as_bool);
+    let detail: PipelineDetail = match raw_attempt {
+        Some(value) => serde_json::from_value(value)
+            .map_err(|error| AppError::Other(format!("could not decode pipeline: {error}")))?,
+        None => ci.get(id).await?,
+    };
+    if log {
+        let selected = match job_selector {
+            Some(selector) => detail.select_job(selector).map_err(AppError::Usage)?,
+            None => {
+                let jobs = detail.jobs();
+                if jobs.len() == 1 {
+                    jobs[0]
+                } else {
+                    let names: Vec<String> = jobs.iter().map(|job| job.name.clone()).collect();
+                    return Err(AppError::Usage(format!(
+                        "pipeline {id} has several jobs; pass --job: {}",
+                        names.join(", ")
+                    )));
+                }
+            }
+        };
+        eprintln!("{}", job_header(selected));
+        print_log(&selected.log);
+        return Ok(());
+    }
     let pipeline = &detail.pipeline;
-    let summary = vec![
+    let mut summary = vec![
         vec!["id".into(), pipeline.id.to_string()],
         vec!["status".into(), pipeline.status.clone()],
         vec!["ref".into(), pipeline.ref_name.clone()],
@@ -528,12 +700,70 @@ async fn view(
             format!(
                 "{} ({})",
                 pipeline.trigger_type,
-                pipeline.triggered_by.clone().unwrap_or_else(|| "—".into())
+                pipeline
+                    .triggered_by_username
+                    .clone()
+                    .or_else(|| pipeline.triggered_by.clone())
+                    .unwrap_or_else(|| "—".into())
             ),
         ],
         vec!["created".into(), short_date(pipeline.created_at.as_deref())],
     ];
+    if let Some(attempt_no) = pipeline.attempt {
+        summary.push(vec![
+            "attempt".into(),
+            format!(
+                "{attempt_no} of {}",
+                pipeline.attempt_count.unwrap_or(attempt_no)
+            ),
+        ]);
+        if historical == Some(true) {
+            summary.push(vec!["history".into(), "frozen snapshot".into()]);
+        }
+    }
+    if let Some(source) = pipeline.attempt_source.as_ref() {
+        summary.push(vec!["source".into(), source_label(source)]);
+    } else if pipeline.attempt.is_some() {
+        summary.push(vec!["source".into(), "unknown".into()]);
+    }
     output::print_table(&["FIELD", "VALUE"], &summary);
+
+    if let Some(selector) = job_selector {
+        let selected = detail.select_job(selector).map_err(AppError::Usage)?;
+        let stage_name = stage_for_job(&detail, selected.id);
+        let rows = vec![
+            vec!["id".into(), selected.id.to_string()],
+            vec!["stage".into(), stage_name],
+            vec!["name".into(), selected.name.clone()],
+            vec!["status".into(), selected.status.clone()],
+            vec![
+                "exit".into(),
+                selected
+                    .exit_code
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "—".into()),
+            ],
+            vec![
+                "environment".into(),
+                selected
+                    .environment_name
+                    .clone()
+                    .unwrap_or_else(|| "—".into()),
+            ],
+            vec!["started".into(), short_date(selected.started_at.as_deref())],
+            vec![
+                "finished".into(),
+                short_date(selected.finished_at.as_deref()),
+            ],
+        ];
+        output::line!();
+        output::print_table(&["FIELD", "VALUE"], &rows);
+        if log_failed || selected.is_failed() {
+            output::line!();
+            render_job_failure_summary(selected);
+        }
+        return Ok(());
+    }
 
     let rows: Vec<Vec<String>> = detail
         .stages
@@ -562,9 +792,84 @@ async fn view(
     Ok(())
 }
 
+fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
+    detail
+        .stages
+        .iter()
+        .find(|stage| stage.jobs.iter().any(|job| job.id == job_id))
+        .map(|stage| stage.stage.name.clone())
+        .unwrap_or_else(|| "—".into())
+}
+
+fn source_label(source: &Value) -> String {
+    match source.get("kind").and_then(Value::as_str) {
+        Some("initial") => "initial".into(),
+        Some("pipeline_retry") => format!(
+            "pipeline retry of pipeline {} (attempt {})",
+            source
+                .get("from_pipeline_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            source
+                .get("from_attempt")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        ),
+        Some("job_rerun") => format!(
+            "job rerun of job {} ({}) in pipeline {}",
+            source.get("job_id").and_then(Value::as_i64).unwrap_or(0),
+            output::sanitize(
+                source
+                    .get("job_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+            ),
+            source
+                .get("pipeline_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        ),
+        Some(other) => output::sanitize(other),
+        None => "unknown".into(),
+    }
+}
+
 /// Print one section per failed job using the bounded `failure_summary`
 /// (server-provided when present, derived from the log otherwise). Full logs
 /// belong to `ci logs --failed`; this view stays bounded for triage.
+fn render_job_failure_summary(job: &Job) {
+    let summary: FailureSummary = job.summary();
+    let exit = summary.exit_code.or(job.exit_code);
+    output::line!(
+        "==> job {} ({}): {} ({})",
+        job.id,
+        output::sanitize(&job.name),
+        output::sanitize(&job.status),
+        exit.map(|code| format!("exit {code}"))
+            .unwrap_or_else(|| "exit unknown".into())
+    );
+    if summary.is_empty() {
+        output::line!("  no log recorded");
+        return;
+    }
+    if !summary.error_lines.is_empty() {
+        output::line!("  failure reason:");
+        for line in &summary.error_lines {
+            output::line!("    {}", output::sanitize(line));
+        }
+    }
+    if !summary.tail.is_empty() {
+        if summary.truncated {
+            output::line!("  ... last {} lines:", summary.tail.len());
+        } else {
+            output::line!("  log tail:");
+        }
+        for line in &summary.tail {
+            output::line!("    {}", output::sanitize(line));
+        }
+    }
+}
+
 fn render_failure_summaries(pipeline_id: i64, detail: &PipelineDetail) {
     let failed = detail.failed_jobs();
     if failed.is_empty() {
@@ -573,37 +878,8 @@ fn render_failure_summaries(pipeline_id: i64, detail: &PipelineDetail) {
         return;
     }
     for job in failed {
-        let summary: FailureSummary = job.summary();
-        let exit = summary.exit_code.or(job.exit_code);
         output::line!();
-        output::line!(
-            "==> job {} ({}): {} ({})",
-            job.id,
-            output::sanitize(&job.name),
-            output::sanitize(&job.status),
-            exit.map(|code| format!("exit {code}"))
-                .unwrap_or_else(|| "exit unknown".into())
-        );
-        if summary.is_empty() {
-            output::line!("  no log recorded");
-            continue;
-        }
-        if !summary.error_lines.is_empty() {
-            output::line!("  failure reason:");
-            for line in &summary.error_lines {
-                output::line!("    {}", output::sanitize(line));
-            }
-        }
-        if !summary.tail.is_empty() {
-            if summary.truncated {
-                output::line!("  ... last {} lines:", summary.tail.len());
-            } else {
-                output::line!("  log tail:");
-            }
-            for line in &summary.tail {
-                output::line!("    {}", output::sanitize(line));
-            }
-        }
+        render_job_failure_summary(job);
     }
 }
 
@@ -1033,6 +1309,43 @@ fn print_increment(log: &Option<String>, printed: usize) -> usize {
     let rest = increment(log, printed);
     print_log_text(&rest);
     rest.chars().count()
+}
+
+async fn delete(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    id: i64,
+    yes: bool,
+) -> Result<(), AppError> {
+    if !yes
+        && !confirm(&format!(
+            "Delete pipeline {id} from {repo}? It removes the run, its job history and every artifact it produced (ci artifact delete removes only one artifact)."
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    let ci = ctx.client.ci(&repo.owner, &repo.name);
+    let value = ci.delete_raw(id).await.map_err(|error| {
+        if error.status() == Some(409) {
+            AppError::Other(format!(
+                "pipeline {id} is still active; cancel it before deleting ({error})"
+            ))
+        } else {
+            map_ci_not_found(error, "`ifg ci delete`", "pipeline")
+        }
+    })?;
+    if cli.structured() {
+        show(cli, &value);
+    } else {
+        let artifacts = value
+            .get("artifacts_deleted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        output::line!("Deleted pipeline {id} ({artifacts} artifact(s) removed).");
+    }
+    Ok(())
 }
 
 async fn act(

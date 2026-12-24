@@ -1,2 +1,4 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+DELETE /repos/{owner}/{name}/pipelines/{id}
+GET /repos/{owner}/{name}/actions/retention/expired

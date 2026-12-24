@@ -4,6 +4,7 @@
 //! never appears in arguments, output, logs, JSON or error messages; the
 //! server only returns names and timestamps.
 
+use std::collections::HashSet;
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 
@@ -12,7 +13,7 @@ use serde_json::json;
 
 use super::{bootstrap, confirm, map_ci_not_found, show, validate_ci_name};
 use crate::cli::{Cli, SecretCommand};
-use crate::context::resolve_repo;
+use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
 
@@ -54,22 +55,50 @@ pub async fn run(command: &SecretCommand, cli: &Cli) -> Result<(), AppError> {
             output::print_table(&["NAME", "CREATED", "UPDATED"], &rows);
             Ok(())
         }
-        SecretCommand::Set { name, file, stdin } => {
-            validate_ci_name("secret", name)?;
-            let value = read_secret_value(file.as_deref(), *stdin)?;
-            let secret = Secret::new(value);
-            let result = ctx
-                .client
-                .secrets(&repo.owner, &repo.name)
-                .set_raw(name, &secret)
-                .await
-                .map_err(|error| map_ci_not_found(error, "`ifg secret set`", "CI secrets"))?;
-            if structured {
-                show(cli, &result);
-            } else {
-                output::line!("Set secret {name} in {repo}.");
+        SecretCommand::Set { name, file, stdin } => match name {
+            Some(name) => {
+                validate_ci_name("secret", name)?;
+                let value = read_secret_value(file.as_deref(), *stdin)?;
+                let secret = Secret::new(value);
+                let result = ctx
+                    .client
+                    .secrets(&repo.owner, &repo.name)
+                    .set_raw(name, &secret)
+                    .await
+                    .map_err(|error| map_ci_not_found(error, "`ifg secret set`", "CI secrets"))?;
+                if structured {
+                    show(cli, &result);
+                } else {
+                    output::line!("Set secret {name} in {repo}.");
+                }
+                Ok(())
             }
-            Ok(())
+            None => {
+                let source = match (file.as_deref(), *stdin) {
+                    (Some(source), _) => source.to_string(),
+                    (None, true) => "-".to_string(),
+                    (None, false) => {
+                        return Err(AppError::Usage(
+                            "secret set needs a NAME for one value, or --file FILE/--stdin to import a dotenv file"
+                                .into(),
+                        ))
+                    }
+                };
+                batch_import(&ctx, cli, &repo, &source).await
+            }
+        },
+        SecretCommand::Import { file, path } => {
+            let source = match (file.as_deref(), path.as_deref()) {
+                (Some(source), _) => source.to_string(),
+                (None, Some(path)) => path.to_string(),
+                (None, None) => {
+                    return Err(AppError::Usage(
+                        "secret import needs a dotenv file: pass --file FILE or a positional FILE ('-' reads stdin)"
+                            .into(),
+                    ))
+                }
+            };
+            batch_import(&ctx, cli, &repo, &source).await
         }
         SecretCommand::Delete { name, yes } => {
             validate_ci_name("secret", name)?;
@@ -98,6 +127,235 @@ pub async fn run(command: &SecretCommand, cli: &Cli) -> Result<(), AppError> {
 
 fn short_date(iso: Option<&str>) -> String {
     crate::output::human_time(iso)
+}
+
+const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_dotenv_source(source: &str) -> Result<String, AppError> {
+    let bytes = if source == "-" {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(MAX_IMPORT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| AppError::Io(format!("could not read stdin: {error}")))?;
+        bytes
+    } else {
+        let metadata = std::fs::metadata(source)
+            .map_err(|error| AppError::Io(format!("could not read {source}: {error}")))?;
+        if metadata.len() > MAX_IMPORT_BYTES {
+            return Err(AppError::Usage(format!(
+                "secret import input is larger than {} MiB",
+                MAX_IMPORT_BYTES / (1024 * 1024)
+            )));
+        }
+        std::fs::read(source)
+            .map_err(|error| AppError::Io(format!("could not read {source}: {error}")))?
+    };
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err(AppError::Usage(format!(
+            "secret import input is larger than {} MiB",
+            MAX_IMPORT_BYTES / (1024 * 1024)
+        )));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| AppError::Usage("secret import input is not valid UTF-8".into()))
+}
+
+/// Parse a dotenv file completely before any request is sent. Every error
+/// names only a line number and (when already validated) a secret name; the
+/// raw line and value are never included.
+fn parse_dotenv(text: &str) -> Result<Vec<(String, Secret)>, AppError> {
+    let mut entries: Vec<(String, Secret)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (index, raw_line) in text.lines().enumerate() {
+        let line_no = index + 1;
+        let line = if index == 0 {
+            raw_line.strip_prefix('\u{FEFF}').unwrap_or(raw_line)
+        } else {
+            raw_line
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        let Some((raw_name, raw_value)) = body.split_once('=') else {
+            return Err(AppError::Usage(format!(
+                "line {line_no}: expected NAME=VALUE"
+            )));
+        };
+        let name = raw_name.trim();
+        validate_ci_name("secret", name)
+            .map_err(|error| AppError::Usage(format!("line {line_no}: {error}")))?;
+        let value = parse_dotenv_value(raw_value, line_no)?;
+        if value.len() < 4 {
+            return Err(AppError::Usage(format!(
+                "line {line_no}: secret {name} value must contain at least 4 bytes (the server minimum)"
+            )));
+        }
+        if value.len() > MAX_SECRET_BYTES {
+            return Err(AppError::Usage(format!(
+                "line {line_no}: secret {name} value must be at most {MAX_SECRET_BYTES} bytes"
+            )));
+        }
+        if value.contains('\0') {
+            return Err(AppError::Usage(format!(
+                "line {line_no}: secret {name} value must not contain NUL bytes"
+            )));
+        }
+        if !seen.insert(name.to_string()) {
+            return Err(AppError::Usage(format!(
+                "line {line_no}: secret {name} appears more than once"
+            )));
+        }
+        entries.push((name.to_string(), Secret::new(value)));
+    }
+    Ok(entries)
+}
+
+fn parse_dotenv_value(raw: &str, line_no: usize) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    let (quote, rest) = match trimmed.chars().next() {
+        Some(quote @ ('"' | '\'')) => (Some(quote), &trimmed[quote.len_utf8()..]),
+        _ => (None, trimmed),
+    };
+    let Some(quote) = quote else {
+        return Ok(trimmed.to_string());
+    };
+    let mut value = String::new();
+    let mut chars = rest.chars();
+    let mut closed = false;
+    while let Some(ch) = chars.next() {
+        if ch == quote {
+            closed = true;
+            break;
+        }
+        if quote == '"' && ch == '\\' {
+            match chars.next() {
+                Some('n') => value.push('\n'),
+                Some('r') => value.push('\r'),
+                Some('t') => value.push('\t'),
+                Some('"') => value.push('"'),
+                Some('\\') => value.push('\\'),
+                Some(other) => {
+                    value.push('\\');
+                    value.push(other);
+                }
+                None => {
+                    return Err(AppError::Usage(format!(
+                        "line {line_no}: unterminated quoted value"
+                    )))
+                }
+            }
+        } else {
+            value.push(ch);
+        }
+    }
+    if !closed {
+        return Err(AppError::Usage(format!(
+            "line {line_no}: unterminated quoted value"
+        )));
+    }
+    let trailing: String = chars.collect();
+    let trailing = trailing.trim();
+    if !trailing.is_empty() && !trailing.starts_with('#') {
+        return Err(AppError::Usage(format!(
+            "line {line_no}: unexpected text after closing quote"
+        )));
+    }
+    Ok(value)
+}
+
+fn batch_error_kind(error: &ifg_client::Error) -> &'static str {
+    if matches!(error, ifg_client::Error::Transport(_)) {
+        return "network";
+    }
+    if error.is_unauthorized() || error.is_forbidden() {
+        return "auth";
+    }
+    match error.status() {
+        Some(404) => "not_found",
+        Some(409) => "conflict",
+        Some(422) => "validation",
+        Some(429) => "rate_limited",
+        Some(500..=599) => "server",
+        _ => "other",
+    }
+}
+
+async fn batch_import(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    source: &str,
+) -> Result<(), AppError> {
+    // Validate the complete input before sending anything.
+    let text = read_dotenv_source(source)?;
+    let entries = parse_dotenv(&text)?;
+    if entries.is_empty() {
+        return Err(AppError::Usage(
+            "secret import input contains no NAME=VALUE entries".into(),
+        ));
+    }
+    let secrets = ctx.client.secrets(&repo.owner, &repo.name);
+    let structured = cli.structured();
+    let mut succeeded: Vec<serde_json::Value> = Vec::new();
+    let mut failed: Vec<serde_json::Value> = Vec::new();
+    for (name, secret) in &entries {
+        match secrets.set_raw(name, secret).await {
+            Ok(response) => {
+                if !structured {
+                    output::line!("Set secret {name} in {repo}.");
+                }
+                succeeded.push(json!({"name": name, "response": response}));
+            }
+            Err(error) => {
+                let mut message = output::sanitize(&error.to_string());
+                if error.is_not_found() || error.status() == Some(405) {
+                    message.push_str(" (the server may predate `ifg secret` CI secret support)");
+                }
+                if !structured {
+                    eprintln!("Failed to set secret {name}: {message}");
+                }
+                failed.push(json!({
+                    "name": name,
+                    "kind": batch_error_kind(&error),
+                    "http_status": error.status(),
+                    "message": message,
+                }));
+            }
+        }
+    }
+    let complete = failed.is_empty();
+    let partial = !succeeded.is_empty() && !failed.is_empty();
+    if structured {
+        let summary = json!({
+            "requested": entries.len(),
+            "succeeded": succeeded,
+            "failed": failed,
+            "complete": complete,
+            "partial": partial,
+        });
+        show(cli, &summary);
+    } else if !complete {
+        eprintln!(
+            "ifg: secret import incomplete: {} of {} secret(s) failed",
+            failed.len(),
+            entries.len()
+        );
+    }
+    if complete {
+        Ok(())
+    } else {
+        Err(AppError::Other(format!(
+            "secret import incomplete: {} of {} secret(s) failed",
+            failed.len(),
+            entries.len()
+        )))
+    }
 }
 
 /// Read the secret value without ever putting it in an error message.

@@ -3455,6 +3455,9 @@ pub enum WorkflowCommand {
         /// Git ref or commit SHA to read the definition from
         #[arg(long = "ref")]
         ref_name: Option<String>,
+        /// Print the workflow source file exactly as stored at the parsed commit
+        #[arg(short = 'y', long)]
+        yaml: bool,
     },
     /// Run a workflow by hand and print its pipeline number
     ///
@@ -3566,16 +3569,40 @@ pub enum CiCommand {
         /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
         #[arg(long, value_name = "EVENT")]
         event: Option<String>,
+        /// Filter by the username that triggered the run
+        #[arg(long, value_name = "LOGIN")]
+        user: Option<String>,
+        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+        #[arg(long, value_name = "DATE|FILTER")]
+        created: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
     },
     /// Show a pipeline with its stages and jobs
+    ///
+    /// `--job` narrows human output to one job; `--log` prints that job's full
+    /// sanitized log with the same selection rules as `ci logs`; `--attempt N`
+    /// shows a recorded historical attempt (whole-run retry or single-job
+    /// rerun) without mixing logs or artifacts from other attempts. `--web`
+    /// opens the run in the browser.
     View {
         id: i64,
         /// Print a bounded failure summary for each failed job
-        #[arg(long)]
+        #[arg(long, conflicts_with = "web")]
         log_failed: bool,
+        /// Show only this job (id or unique name)
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
+        job: Option<String>,
+        /// Print the full sanitized log of the selected job
+        #[arg(long, conflicts_with_all = ["log_failed", "web"])]
+        log: bool,
+        /// Open the pipeline in the browser
+        #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
+        web: bool,
+        /// View a specific historical attempt (1-based)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+        attempt: Option<i64>,
     },
     /// Print a job log; --follow polls until the job finishes
     Logs {
@@ -3639,6 +3666,28 @@ pub enum CiCommand {
         /// Job id or unique name
         job: String,
     },
+    /// Delete a finished pipeline and its artifacts (asks for confirmation)
+    ///
+    /// Refuses a pipeline that is still active; cancel it first. Removes the
+    /// pipeline's stages, jobs, approvals and every artifact it produced, and
+    /// writes an audit entry. This deletes the whole run; `ci artifact delete`
+    /// removes one artifact and keeps the pipeline.
+    Delete {
+        id: i64,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Configure deployment environment approval gates
+    Environment {
+        #[command(subcommand)]
+        command: CiEnvironmentCommand,
+    },
+    /// Read, edit and preview the repository CI retention policy
+    Retention {
+        #[command(subcommand)]
+        command: CiRetentionCommand,
+    },
     /// List artifacts produced by a pipeline
     Artifacts { id: i64 },
     /// Download one pipeline artifact (by id or name) into a directory
@@ -3693,6 +3742,77 @@ pub enum CiArtifactCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum CiEnvironmentCommand {
+    /// List deployment environments and their approval rules
+    List,
+    /// Create a deployment environment
+    Create {
+        /// Environment name
+        name: String,
+        /// Require approvals before jobs targeting this environment run
+        #[arg(long)]
+        protected: bool,
+        /// Number of approvals required (1-10)
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(i32).range(1..=10))]
+        required_approvals: i32,
+        /// Restrict approvers to this user id; repeat for several
+        #[arg(long = "approver", value_name = "USER_ID", value_parser = clap::value_parser!(i64).range(1..))]
+        approvers: Vec<i64>,
+    },
+    /// Change an environment's approval configuration
+    Update {
+        /// Environment id or exact name
+        selector: String,
+        /// Rename the environment
+        #[arg(long)]
+        name: Option<String>,
+        /// Whether the environment requires approval (omit value for true)
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool))]
+        protected: Option<bool>,
+        /// Number of approvals required (1-10)
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..=10))]
+        required_approvals: Option<i32>,
+        /// Replace the approver list with these user ids; repeat for several
+        #[arg(long = "approver", value_name = "USER_ID", value_parser = clap::value_parser!(i64).range(1..))]
+        approvers: Vec<i64>,
+        /// Clear the approver list (any repository admin may approve)
+        #[arg(long, conflicts_with = "approvers")]
+        clear_approvers: bool,
+    },
+    /// Delete a deployment environment (asks for confirmation unless --yes)
+    Delete {
+        /// Environment id or exact name
+        selector: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiRetentionCommand {
+    /// Show the repository's artifact and cache retention policy
+    Show,
+    /// Edit the retention windows (days, 1-3650)
+    Set {
+        /// Days to keep artifacts
+        #[arg(long = "artifact-days", alias = "artifact-retention-days", value_parser = clap::value_parser!(i32).range(1..=3650))]
+        artifact_days: Option<i32>,
+        /// Days to keep caches
+        #[arg(long = "cache-days", alias = "cache-retention-days", value_parser = clap::value_parser!(i32).range(1..=3650))]
+        cache_days: Option<i32>,
+    },
+    /// Preview expired artifacts and caches without deleting them
+    Preview,
+    /// Delete expired artifacts and caches (asks for confirmation unless --yes)
+    Cleanup {
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SecretCommand {
     /// List CI secret names and timestamps (values are never returned)
     List,
@@ -3702,13 +3822,27 @@ pub enum SecretCommand {
     /// or from a hidden prompt on a terminal.
     Set {
         /// Secret name: [A-Z_][A-Z0-9_]*, at most 100 characters
-        name: String,
-        /// Read the value from FILE; '-' reads stdin
+        ///
+        /// Omit the name to import a dotenv file (use --file or --stdin).
+        name: Option<String>,
+        /// Read the value from FILE; '-' reads stdin (with no NAME: dotenv import)
         #[arg(long, value_name = "FILE|-", conflicts_with = "stdin")]
         file: Option<String>,
-        /// Read the value from stdin
+        /// Read the value from stdin (with no NAME: dotenv import)
         #[arg(long, conflicts_with = "file")]
         stdin: bool,
+    },
+    /// Import several repository secrets from a dotenv file
+    ///
+    /// The entire file is parsed and validated before any write; values never
+    /// appear in stdout, stderr, errors, URLs or logs.
+    Import {
+        /// Dotenv file to import; '-' reads stdin
+        #[arg(long, value_name = "FILE|-", conflicts_with = "path")]
+        file: Option<String>,
+        /// Dotenv file to import (positional form)
+        #[arg(value_name = "FILE", conflicts_with = "file")]
+        path: Option<String>,
     },
     /// Delete a CI secret (asks for confirmation unless --yes)
     Delete {
@@ -3759,7 +3893,21 @@ pub enum VariableCommand {
 #[derive(Debug, Subcommand)]
 pub enum CacheCommand {
     /// List CI cache entries for the repository (repository admin)
+    ///
+    /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
+    /// prefixed with >=, >, <= or <). Cache metadata on IronForge stores only
+    /// the SHA-256 key hash and no branch/ref, so `--name`/`--branch` are
+    /// refused explicitly instead of returning misleading unfiltered rows.
     List {
+        /// Filter by cache key name (not stored by the server; refused)
+        #[arg(long = "name", alias = "key", value_name = "KEY")]
+        name: Option<String>,
+        /// Filter by branch/ref (not stored by the server; refused)
+        #[arg(long = "branch", alias = "ref", value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+        #[arg(long, value_name = "DATE|FILTER")]
+        created: Option<String>,
         /// Stop after N entries
         #[arg(long)]
         limit: Option<u64>,
@@ -4225,6 +4373,34 @@ pub enum EventsCommand {
         /// Stop after printing this many events
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
         max_events: Option<u64>,
+    },
+    /// Wait for a PR, pipeline run or release to reach a terminal state
+    ///
+    /// Takes the starting cursor first, then checks the resource's current
+    /// state, so an event between the two is still observed. Events only wake
+    /// the wait; the final decision always comes from re-reading the resource.
+    /// Exit codes: 0 target reached successfully (PR merged, run success,
+    /// release published); 1 target ended unsuccessfully or timed out;
+    /// 2 usage; 4 authentication/permission revoked; 8 resource not found;
+    /// 130 interrupted by Ctrl-C. `--json` emits one structured result object.
+    #[command(group(clap::ArgGroup::new("wait_target").required(true).multiple(false).args(["pr", "run", "release"])))]
+    Wait {
+        /// Pull request number to wait for
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        pr: Option<i64>,
+        /// Pipeline run id to wait for (alias: --pipeline)
+        #[arg(long, alias = "pipeline", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..))]
+        run: Option<i64>,
+        /// Release tag to wait for
+        #[arg(long, value_name = "TAG")]
+        release: Option<String>,
+        /// Event name to subscribe to; repeat for several (default: the
+        /// resource's terminal event types)
+        #[arg(long = "type", alias = "kind", value_name = "EVENT")]
+        types: Vec<String>,
+        /// Maximum wait in seconds
+        #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
     },
 }
 

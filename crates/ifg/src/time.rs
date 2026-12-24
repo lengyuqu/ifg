@@ -63,19 +63,6 @@ pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
     UNIX_EPOCH.checked_add(Duration::new(seconds as u64, nanos))
 }
 
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day = i64::from(day);
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
 /// "3m ago"-style age; `None` when the timestamp cannot be parsed.
 pub fn relative(iso: &str) -> Option<String> {
     let then = parse_rfc3339(iso)?;
@@ -92,6 +79,128 @@ pub fn relative(iso: &str) -> Option<String> {
         _ => format!("{}y ago", seconds / 31_536_000),
     };
     Some(text)
+}
+
+/// Format a `SystemTime` as UTC RFC 3339 without fractional seconds.
+pub fn format_rfc3339(time: SystemTime) -> Option<String> {
+    let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let days = (seconds / 86_400) as i64;
+    let rem = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    ))
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let day = i64::from(day);
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Inverse of [`days_from_civil`].
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month as u32, day as u32)
+}
+
+fn parse_day(text: &str) -> Option<SystemTime> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let year: i64 = text.get(0..4)?.parse().ok()?;
+    let month: u32 = text.get(5..7)?.parse().ok()?;
+    let day: u32 = text.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if days < 0 {
+        return None;
+    }
+    UNIX_EPOCH.checked_add(Duration::from_secs(days as u64 * 86_400))
+}
+
+/// Parse a date filter used by `ci runs --created` and `cache list --created`.
+///
+/// Accepted forms: `YYYY-MM-DD` (the whole UTC day), an RFC 3339 timestamp
+/// (exact second), optionally prefixed with `>=`, `>`, `<=` or `<`.
+/// Returns inclusive lower bound and exclusive upper bound.
+pub fn parse_date_filter(raw: &str) -> Result<(Option<SystemTime>, Option<SystemTime>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("date filter must not be empty".into());
+    }
+    let (operator, rest) = if let Some(rest) = trimmed.strip_prefix(">=") {
+        (">=", rest.trim())
+    } else if let Some(rest) = trimmed.strip_prefix("<=") {
+        ("<=", rest.trim())
+    } else if let Some(rest) = trimmed.strip_prefix('>') {
+        (">", rest.trim())
+    } else if let Some(rest) = trimmed.strip_prefix('<') {
+        ("<", rest.trim())
+    } else {
+        ("", trimmed)
+    };
+    let (start, next) = if let Some(day) = parse_day(rest) {
+        let next = day
+            .checked_add(Duration::from_secs(86_400))
+            .ok_or_else(|| "date is out of range".to_string())?;
+        (day, next)
+    } else if let Some(instant) = parse_rfc3339(rest) {
+        let next = instant
+            .checked_add(Duration::from_secs(1))
+            .ok_or_else(|| "date is out of range".to_string())?;
+        (instant, next)
+    } else {
+        return Err(format!(
+            "invalid date '{raw}': use YYYY-MM-DD or an RFC 3339 timestamp, optionally prefixed with >=, >, <= or <"
+        ));
+    };
+    Ok(match operator {
+        "" => (Some(start), Some(next)),
+        ">=" => (Some(start), None),
+        ">" => (Some(next), None),
+        "<=" => (None, Some(next)),
+        "<" => (None, Some(start)),
+        _ => unreachable!(),
+    })
+}
+
+/// Whether an RFC 3339 timestamp falls inside `[after, before)`.
+pub fn in_range(iso: &str, after: Option<SystemTime>, before: Option<SystemTime>) -> Option<bool> {
+    let instant = parse_rfc3339(iso)?;
+    if after.is_some_and(|bound| instant < bound) {
+        return Some(false);
+    }
+    if before.is_some_and(|bound| instant >= bound) {
+        return Some(false);
+    }
+    Some(true)
 }
 
 #[cfg(test)]
@@ -141,24 +250,5 @@ mod tests {
             (rem % 3_600) / 60,
             rem % 60
         )
-    }
-
-    fn civil_from_days(days: i64) -> (i64, u32, u32) {
-        let z = days + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let day_of_era = z - era * 146_097;
-        let year_of_era =
-            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-        let year = year_of_era + era * 400;
-        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-        let month_prime = (5 * day_of_year + 2) / 153;
-        let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-        let month = if month_prime < 10 {
-            month_prime + 3
-        } else {
-            month_prime - 9
-        };
-        let year = if month <= 2 { year + 1 } else { year };
-        (year, month as u32, day as u32)
     }
 }
