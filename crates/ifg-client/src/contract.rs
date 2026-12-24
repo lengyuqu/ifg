@@ -183,6 +183,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     // issues
     ("GET", "/repos/{owner}/{name}/issues"),
     ("POST", "/repos/{owner}/{name}/issues"),
+    ("GET", "/repos/{owner}/{name}/issue_templates"),
     ("GET", "/repos/{owner}/{name}/issues/{number}"),
     ("PATCH", "/repos/{owner}/{name}/issues/{number}"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/relations"),
@@ -203,6 +204,14 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/issues/{number}/comments"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/assets"),
     ("POST", "/repos/{owner}/{name}/issues/{number}/assets"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/issues/comments/{comment_id}/assets",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/issues/comments/{comment_id}/assets",
+    ),
     (
         "GET",
         "/repos/{owner}/{name}/issues/{number}/assets/{attachment_id}",

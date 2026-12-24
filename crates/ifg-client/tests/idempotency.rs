@@ -126,6 +126,7 @@ async fn keyed_create_is_retried_after_503_with_the_same_key() {
         labels: None,
         assignees: None,
         milestone_id: None,
+        ..Default::default()
     };
     let body = serde_json::to_value(&options).unwrap();
     let created = keyed(&server)

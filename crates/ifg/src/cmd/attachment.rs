@@ -50,7 +50,7 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "zip",
 ];
 
-fn validate_upload_name(name: &str) -> Result<String, AppError> {
+pub(crate) fn validate_upload_name(name: &str) -> Result<String, AppError> {
     let name = name.trim();
     if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
         return Err(AppError::Usage(
@@ -92,7 +92,7 @@ fn safe_download_name(name: &str) -> Result<String, AppError> {
     Ok(trimmed.to_string())
 }
 
-fn guess_content_type(name: &str) -> &'static str {
+pub(crate) fn guess_content_type(name: &str) -> &'static str {
     let extension = name
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
@@ -116,16 +116,84 @@ fn guess_content_type(name: &str) -> &'static str {
     }
 }
 
+/// A locally validated file ready for a multipart upload. The same checks are
+/// used by `issue attachment upload` and the multi-file `issue create/comment --attach`
+/// paths, all before any request is sent.
+pub(crate) struct PreparedUpload {
+    pub path: PathBuf,
+    pub filename: String,
+    pub content_type: &'static str,
+}
+
+pub(crate) async fn prepare_upload(
+    path: &Path,
+    name_override: Option<&str>,
+) -> Result<PreparedUpload, AppError> {
+    let metadata = tokio::fs::metadata(path)
+        .await
+        .map_err(|error| AppError::NotFound(format!("cannot read {}: {error}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(AppError::Usage(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    let size = metadata.len();
+    if size == 0 {
+        return Err(AppError::Usage("attachment cannot be empty".into()));
+    }
+    if size > ifg_client::MAX_ATTACHMENT_SIZE {
+        return Err(AppError::Usage(
+            "attachment exceeds the 100 MiB file limit".into(),
+        ));
+    }
+    let derived = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Usage("file path has no usable filename; pass --name".into()))?;
+    let filename = validate_upload_name(name_override.unwrap_or(derived))?;
+    let content_type = guess_content_type(&filename);
+    Ok(PreparedUpload {
+        path: path.to_path_buf(),
+        filename,
+        content_type,
+    })
+}
+
+pub(crate) async fn prepare_uploads(paths: &[String]) -> Result<Vec<PreparedUpload>, AppError> {
+    let mut uploads = Vec::with_capacity(paths.len());
+    for raw in paths {
+        uploads.push(prepare_upload(Path::new(raw), None).await?);
+    }
+    Ok(uploads)
+}
+
 pub(crate) async fn run(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    target: AttachmentTarget,
+    default_target: AttachmentTarget,
     command: &AttachmentCommand,
 ) -> Result<(), AppError> {
+    let comment = match command {
+        AttachmentCommand::List { comment, .. }
+        | AttachmentCommand::Upload { comment, .. }
+        | AttachmentCommand::View { comment, .. }
+        | AttachmentCommand::Download { comment, .. } => *comment,
+    };
+    if comment && default_target != AttachmentTarget::Issue {
+        return Err(AppError::Usage(
+            "--comment is only valid for issue comment attachments".into(),
+        ));
+    }
+    let target = if comment {
+        AttachmentTarget::IssueComment
+    } else {
+        default_target
+    };
     let attachments = ctx.client.attachments(&repo.owner, &repo.name);
     match command {
-        AttachmentCommand::List { number } => {
+        AttachmentCommand::List { number, .. } => {
             if cli.structured() {
                 let value = attachments.list_raw(target, *number).await?;
                 match &cli.template {
@@ -159,6 +227,7 @@ pub(crate) async fn run(
         AttachmentCommand::View {
             number,
             attachment_id,
+            ..
         } => {
             let items = attachments.list_raw(target, *number).await?;
             let found = items
@@ -203,36 +272,19 @@ pub(crate) async fn run(
             }
             Ok(())
         }
-        AttachmentCommand::Upload { number, file, name } => {
-            let path = Path::new(file);
-            let metadata = tokio::fs::metadata(path).await.map_err(|error| {
-                AppError::NotFound(format!("cannot read {}: {error}", path.display()))
-            })?;
-            if !metadata.is_file() {
-                return Err(AppError::Usage(format!(
-                    "{} is not a regular file",
-                    path.display()
-                )));
-            }
-            let size = metadata.len();
-            if size == 0 {
-                return Err(AppError::Usage("attachment cannot be empty".into()));
-            }
-            if size > ifg_client::MAX_ATTACHMENT_SIZE {
-                return Err(AppError::Usage(
-                    "attachment exceeds the 100 MiB file limit".into(),
-                ));
-            }
-            let derived = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| {
-                    AppError::Usage("file path has no usable filename; pass --name".into())
-                })?;
-            let filename = validate_upload_name(name.as_deref().unwrap_or(derived))?;
-            let content_type = guess_content_type(&filename);
+        AttachmentCommand::Upload {
+            number, file, name, ..
+        } => {
+            let prepared = prepare_upload(Path::new(file), name.as_deref()).await?;
+            let content_type = prepared.content_type;
             let value = attachments
-                .upload_file_raw(target, *number, path, &filename, content_type)
+                .upload_file_raw(
+                    target,
+                    *number,
+                    &prepared.path,
+                    &prepared.filename,
+                    content_type,
+                )
                 .await?;
             if cli.structured() {
                 match &cli.template {
@@ -260,6 +312,7 @@ pub(crate) async fn run(
             attachment_id,
             output: target_path,
             clobber,
+            ..
         } => {
             let items = attachments.list(target, *number).await?;
             let attachment = items

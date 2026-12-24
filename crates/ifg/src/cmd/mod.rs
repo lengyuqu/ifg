@@ -143,6 +143,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "ruleset",
     "issue list",
     "issue status",
+    "issue template list",
     "issue relation",
     "issue view",
     "issue create",
@@ -443,6 +444,28 @@ pub(crate) fn validate_idempotency(
         ));
     }
     if let crate::cli::Command::Issue {
+        command: crate::cli::IssueCommand::Create { attachments, .. },
+    } = &cli.command
+    {
+        if !attachments.is_empty() {
+            return Err(AppError::Usage(
+                "issue create with --attach performs follow-up attachment uploads; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if let crate::cli::Command::Issue {
+        command: crate::cli::IssueCommand::Comment { attachments, .. },
+    } = &cli.command
+    {
+        if !attachments.is_empty() {
+            return Err(AppError::Usage(
+                "issue comment with --attach performs follow-up attachment uploads; omit the idempotency key"
+                    .into(),
+            ));
+        }
+    }
+    if let crate::cli::Command::Issue {
         command: crate::cli::IssueCommand::Edit { numbers, .. },
     } = &cli.command
     {
@@ -489,10 +512,16 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         ));
     }
     if cli.template.is_some()
-        && (cli.json || cli.output_fields.is_some() || cli.jq.is_some() || cli.jsonl)
+        && (cli.json
+            || cli.output_fields.is_some()
+            || cli.jq.is_some()
+            || cli.jsonl
+            || cli.items
+            || cli.list_fields
+            || cli.strict_fields)
     {
         return Err(AppError::Usage(
-            "--template cannot be combined with --json, --jsonl, --fields or --jq".into(),
+            "--template cannot be combined with --json, --jsonl, --fields, --jq, --items, --list-fields or --strict-fields".into(),
         ));
     }
     if cli.jq.is_some() && cli.jsonl {
@@ -500,8 +529,27 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
             "--jq and --jsonl are mutually exclusive".into(),
         ));
     }
+    let fields_discovery = cli
+        .output_fields
+        .as_deref()
+        .is_some_and(crate::output::fields_is_discovery);
+    if cli.list_fields && cli.output_fields.is_some() {
+        return Err(AppError::Usage(
+            "--list-fields and --fields cannot be combined (use one of them)".into(),
+        ));
+    }
+    if cli.strict_fields && (cli.list_fields || fields_discovery) {
+        return Err(AppError::Usage(
+            "--strict-fields applies to --fields projection, not field discovery".into(),
+        ));
+    }
+    if cli.strict_fields && cli.output_fields.is_none() {
+        return Err(AppError::Usage("--strict-fields requires --fields".into()));
+    }
     if let Some(raw) = &cli.output_fields {
-        crate::output::parse_fields(raw).map_err(AppError::Usage)?;
+        if !crate::output::fields_is_discovery(raw) {
+            crate::output::parse_fields(raw).map_err(AppError::Usage)?;
+        }
     }
     if cli
         .jq
@@ -513,6 +561,19 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         ));
     }
     let (path, leaf) = leaf_of(matches);
+    if cli.items {
+        let search_listing = path.as_slice() == ["search"]
+            || matches!(
+                path.as_slice(),
+                ["search", "issues"] | ["search", "prs"] | ["search", "repos"] | ["search", "wiki"]
+            );
+        if !search_listing {
+            return Err(AppError::Usage(
+                "--items is only valid for search result listings (search, search issues/repos/prs/wiki)"
+                    .into(),
+            ));
+        }
+    }
     // `--web` opens a browser page instead of printing a result.
     let web = leaf
         .try_get_one::<bool>("web")
@@ -535,6 +596,12 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         if cli.output_fields.is_some() && !cli.jsonl {
             return Err(AppError::Usage(
                 "--fields requires --jsonl with events watch".into(),
+            ));
+        }
+        if cli.list_fields || fields_discovery {
+            return Err(AppError::Usage(
+                "--list-fields and --fields ? are not supported with the events watch stream"
+                    .into(),
             ));
         }
         if cli.jsonl {
@@ -676,6 +743,56 @@ pub(crate) struct CommandContext {
     pub config: Config,
     pub host: ResolvedHost,
     pub client: Client,
+    /// Cached `GET /users/me`: every `@me` in one invocation resolves through
+    /// this cell, so the identity endpoint is queried at most once.
+    me: tokio::sync::OnceCell<ifg_client::UserProfile>,
+}
+
+impl CommandContext {
+    /// Resolve the authenticated user, at most once per command invocation.
+    ///
+    /// A missing local credential, an anonymous caller and a token that is not
+    /// allowed to read `/users/me` (for example a repository-restricted PAT
+    /// without the `user` scope) are reported explicitly; callers never drop
+    /// or widen the filter that needed `@me`.
+    pub(crate) async fn current_user(&self) -> Result<&ifg_client::UserProfile, AppError> {
+        self.me
+            .get_or_try_init(|| async {
+                if self.host.token.is_none() {
+                    return Err(AppError::Auth(
+                        "cannot resolve @me: not authenticated; run `ifg auth login` or set IRONFORGE_PAT"
+                            .into(),
+                    ));
+                }
+                match self.client.users().me().await {
+                    Ok(user) => Ok(user),
+                    Err(error) if error.is_unauthorized() => Err(AppError::Auth(format!(
+                        "cannot resolve @me: authentication required ({error})"
+                    ))),
+                    Err(error) if error.is_forbidden() => Err(AppError::Auth(format!(
+                        "cannot resolve @me: this token cannot read /users/me (a repository-restricted token lacks the `user` scope); pass an explicit username or use a token with the `user` scope ({error})"
+                    ))),
+                    Err(error) if error.is_not_found() => Err(AppError::NotFound(format!(
+                        "cannot resolve @me: current user not found ({error})"
+                    ))),
+                    Err(error) => Err(AppError::Client(error)),
+                }
+            })
+            .await
+    }
+}
+
+/// Resolve one username argument; `@me` is expanded through the cached
+/// current-user lookup and every other value is trimmed and returned as is.
+pub(crate) async fn resolve_username(ctx: &CommandContext, raw: &str) -> Result<String, AppError> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(AppError::Usage("username cannot be empty".into()));
+    }
+    if name == "@me" {
+        return Ok(ctx.current_user().await?.username.clone());
+    }
+    Ok(name.to_string())
 }
 
 pub(crate) fn user_agent() -> String {
@@ -703,6 +820,7 @@ pub(crate) fn bootstrap(cli: &Cli) -> Result<CommandContext, AppError> {
         config,
         host,
         client,
+        me: tokio::sync::OnceCell::new(),
     })
 }
 

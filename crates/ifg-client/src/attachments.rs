@@ -43,6 +43,8 @@ pub struct Attachment {
 pub enum AttachmentTarget {
     Issue,
     PullRequest,
+    /// `number` is the comment id under `issues/comments/{id}/assets`.
+    IssueComment,
 }
 
 impl AttachmentTarget {
@@ -50,6 +52,7 @@ impl AttachmentTarget {
         match self {
             Self::Issue => "issues",
             Self::PullRequest => "pulls",
+            Self::IssueComment => "issues/comments",
         }
     }
 }
