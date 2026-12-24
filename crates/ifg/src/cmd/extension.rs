@@ -357,6 +357,8 @@ async fn install_remote(
 struct Fetched {
     version: String,
     tag: String,
+    asset: String,
+    asset_sha256: Option<String>,
 }
 
 /// The release-asset pipeline: find the release, choose this platform's
@@ -402,6 +404,7 @@ async fn fetch(
         .iter()
         .find(|asset| asset.filename == chosen.filename)
         .expect("select only returns names that are in the list");
+    let asset_name = asset.filename.clone();
     let expected = asset.sha256.clone();
 
     let staging = Staging::new(name)?;
@@ -428,6 +431,8 @@ async fn fetch(
     Ok(Fetched {
         version: metadata.version,
         tag: release.tag_name,
+        asset: asset_name,
+        asset_sha256: expected,
     })
 }
 
@@ -619,6 +624,75 @@ fn readme(name: &str) -> String {
     out.push_str("this directory: nothing outside it is ever discovered.\n");
     out
 }
+/// One resolved release asset that an upgrade would install.
+#[derive(Debug, Clone)]
+struct UpgradeTarget {
+    tag: String,
+    version: String,
+    asset: String,
+    asset_sha256: Option<String>,
+}
+
+impl UpgradeTarget {
+    fn json(&self) -> Value {
+        json!({
+            "tag": self.tag,
+            "version": self.version,
+            "asset": self.asset,
+            "asset_sha256": self.asset_sha256,
+        })
+    }
+}
+
+/// Details shared by every outcome of one upgrade attempt.
+#[derive(Debug, Clone)]
+struct UpgradeInfo {
+    from_version: String,
+    to_version: Option<String>,
+    source: &'static str,
+    origin: Option<String>,
+    installed_tag: Option<String>,
+    target: Option<UpgradeTarget>,
+    source_verification: Value,
+    reason: Option<String>,
+}
+
+/// Structured row for one extension in `extension upgrade --json`.
+#[allow(clippy::too_many_arguments)]
+fn upgrade_row(
+    name: &str,
+    action: &str,
+    ok: bool,
+    dry_run: bool,
+    info: Option<&UpgradeInfo>,
+    reason: Option<&str>,
+    error: Option<&AppError>,
+) -> Value {
+    let verification = match info {
+        Some(info) => super::distribution::verification(info.source_verification.clone()),
+        None => super::distribution::verification(super::distribution::source_report(
+            "not_checked",
+            None,
+            "the extension metadata could not be read, so no source was inspected",
+        )),
+    };
+    json!({
+        "name": name,
+        "ok": ok,
+        "action": action,
+        "dry_run": dry_run,
+        "from_version": info.map(|i| i.from_version.clone()),
+        "to_version": info.and_then(|i| i.to_version.clone()),
+        "source": info.map(|i| i.source),
+        "origin": info.and_then(|i| i.origin.clone()),
+        "installed_tag": info.and_then(|i| i.installed_tag.clone()),
+        "target": info.and_then(|i| i.target.as_ref().map(UpgradeTarget::json)),
+        "verification": verification,
+        "reason": reason.or_else(|| info.and_then(|i| i.reason.as_deref())),
+        "error": error.map(|error| error.json_report()["error"].clone()),
+    })
+}
+
 /// Upgrade one extension, or every remote one with `--all`. A local install
 /// has no release to fetch from, so it is reported and skipped rather than
 /// silently re-copied from a path that may be gone.
@@ -647,55 +721,162 @@ async fn upgrade(
         vec![name.to_string()]
     };
     if names.is_empty() {
-        output::line!("No extensions installed.");
+        if cli.structured() {
+            super::show(cli, &Value::Array(Vec::new()));
+        } else {
+            output::line!("No extensions installed.");
+        }
         return Ok(());
     }
+    let structured = cli.structured();
     let mut upgraded = 0usize;
     let mut skipped = 0usize;
     let mut failed: Vec<String> = Vec::new();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut local_refusal: Option<AppError> = None;
     for name in &names {
         match upgrade_one(cli, name, tag, dry_run).await {
-            Ok(Outcome::Upgraded { from, to }) => {
-                output::line!("Upgraded {name} {from} -> {to}.");
+            Ok(Outcome::Upgraded(info)) => {
+                let to = info.to_version.clone().unwrap_or_default();
+                if !structured {
+                    output::line!("Upgraded {name} {} -> {to}.", info.from_version);
+                }
                 upgraded += 1;
+                rows.push(upgrade_row(
+                    name,
+                    "upgraded",
+                    true,
+                    dry_run,
+                    Some(&info),
+                    None,
+                    None,
+                ));
             }
-            Ok(Outcome::WouldUpgrade { from, to }) => {
-                output::line!("{name} {from} -> {to} would be installed (--dry-run).");
+            Ok(Outcome::WouldUpgrade(info)) => {
+                let to = info.to_version.clone().unwrap_or_default();
+                if !structured {
+                    output::line!(
+                        "{name} {} -> {to} would be installed (--dry-run).",
+                        info.from_version
+                    );
+                }
                 upgraded += 1;
+                rows.push(upgrade_row(
+                    name,
+                    "would_upgrade",
+                    true,
+                    dry_run,
+                    Some(&info),
+                    None,
+                    None,
+                ));
             }
-            Ok(Outcome::Current { version }) => {
-                output::line!("{name} {version} is already the newest release.");
+            Ok(Outcome::Current(info)) => {
+                let version = info.from_version.clone();
+                if !structured {
+                    output::line!("{name} {version} is already the newest release.");
+                }
                 skipped += 1;
+                rows.push(upgrade_row(
+                    name,
+                    "current",
+                    true,
+                    dry_run,
+                    Some(&info),
+                    None,
+                    None,
+                ));
             }
-            Ok(Outcome::Local) => {
+            Ok(Outcome::Local(info)) => {
                 // Naming one local extension is a mistake worth failing on;
                 // `--all` just reports it and moves on.
-                if !all {
+                if !all && !structured {
                     return Err(AppError::Other(format!(
                         "{name} was installed from a local path, so there is no release to upgrade from; reinstall it from that path instead"
                     )));
                 }
-                output::line!(
-                    "Skipped {name}: installed from a local path, so there is nothing to fetch."
-                );
+                if !structured {
+                    output::line!(
+                        "Skipped {name}: installed from a local path, so there is nothing to fetch."
+                    );
+                } else if !all {
+                    local_refusal = Some(AppError::Other(format!(
+                        "{name} was installed from a local path, so there is no release to upgrade from; reinstall it from that path instead"
+                    )));
+                }
                 skipped += 1;
+                rows.push(upgrade_row(
+                    name,
+                    "skipped",
+                    true,
+                    dry_run,
+                    Some(&info),
+                    None,
+                    None,
+                ));
             }
             // One failure does not stop `--all`; it is reported, the rest
             // still upgrade, and the command ends non-zero so a partial run
             // is never mistaken for a complete one. A single named extension
-            // fails the command immediately.
-            Err(error) if all => {
-                eprintln!("ifg: {name}: {error}");
+            // fails the command immediately (unless structured output needs
+            // the row, which is still followed by a non-zero exit).
+            Err(error) if all || structured => {
+                if !structured {
+                    eprintln!("ifg: {name}: {error}");
+                }
                 failed.push(name.clone());
+                let info = extensions::load(name)
+                    .ok()
+                    .and_then(|installed| installed.metadata)
+                    .map(|metadata| UpgradeInfo {
+                        from_version: metadata.version,
+                        to_version: None,
+                        source: metadata.source.as_str(),
+                        origin: metadata.origin,
+                        installed_tag: metadata.tag,
+                        target: None,
+                        source_verification: super::distribution::source_report(
+                            "not_verified",
+                            Some(false),
+                            "the upgrade failed before source verification completed",
+                        ),
+                        reason: Some(error.to_string()),
+                    });
+                rows.push(upgrade_row(
+                    name,
+                    "failed",
+                    false,
+                    dry_run,
+                    info.as_ref(),
+                    Some(&error.to_string()),
+                    Some(&error),
+                ));
             }
             Err(error) => return Err(error),
         }
     }
+    if structured {
+        super::show(cli, &Value::Array(rows));
+        if let Some(error) = local_refusal {
+            return Err(error);
+        }
+        if !failed.is_empty() {
+            return Err(AppError::Other(format!(
+                "{} of {} extensions could not be upgraded: {}; the installed versions still run",
+                failed.len(),
+                names.len(),
+                failed.join(", ")
+            )));
+        }
+        return Ok(());
+    }
     if all {
-        output::line!(
-            "{upgraded} upgraded, {skipped} skipped, {} failed.",
-            failed.len()
-        );
+        if !structured {
+            output::line!(
+                "{upgraded} upgraded, {skipped} skipped, {} failed.",
+                failed.len()
+            );
+        }
         if !failed.is_empty() {
             return Err(AppError::Other(format!(
                 "{} of {} extensions could not be upgraded: {}; the installed versions still run",
@@ -709,19 +890,11 @@ async fn upgrade(
 }
 
 enum Outcome {
-    Upgraded {
-        from: String,
-        to: String,
-    },
+    Upgraded(UpgradeInfo),
     /// A dry run: the release and asset resolved, nothing was downloaded.
-    WouldUpgrade {
-        from: String,
-        to: String,
-    },
-    Current {
-        version: String,
-    },
-    Local,
+    WouldUpgrade(UpgradeInfo),
+    Current(UpgradeInfo),
+    Local(UpgradeInfo),
 }
 
 async fn upgrade_one(
@@ -733,7 +906,23 @@ async fn upgrade_one(
     let installed = extensions::load(name)?;
     let metadata = installed.metadata()?;
     if metadata.source != Source::Remote {
-        return Ok(Outcome::Local);
+        return Ok(Outcome::Local(UpgradeInfo {
+            from_version: metadata.version.clone(),
+            to_version: None,
+            source: "local",
+            origin: None,
+            installed_tag: metadata.tag.clone(),
+            target: None,
+            source_verification: super::distribution::source_report(
+                "not_applicable",
+                None,
+                "installed from a local path; there is no remote source to verify",
+            ),
+            reason: Some(
+                "installed from a local path, so there is no release to upgrade from; reinstall it from that path instead"
+                    .to_string(),
+            ),
+        }));
     }
     let origin = metadata.origin.clone().ok_or_else(|| {
         AppError::Other(format!(
@@ -751,13 +940,32 @@ async fn upgrade_one(
         // never downloads or swaps anything.
         let ctx = super::bootstrap(cli)?;
         let release = resolve_release(&ctx, &remote, name, tag).await?;
-        let version = extension_asset::version_from_tag(&release.0);
-        if version == metadata.version {
-            return Ok(Outcome::Current { version });
+        if release.asset_sha256.is_none() {
+            return Err(AppError::Other(format!(
+                "release asset {} has no recorded SHA-256, so it cannot be verified; re-upload it so the server records a digest",
+                release.asset
+            )));
         }
-        return Ok(Outcome::WouldUpgrade {
-            from: metadata.version.clone(),
-            to: version,
+        let verification = super::distribution::source_report(
+            "digest_recorded_not_verified",
+            None,
+            "preview resolved the release asset and its recorded SHA-256 without downloading anything; a real upgrade verifies the downloaded bytes against it",
+        );
+        let same = release.version == metadata.version;
+        let info = UpgradeInfo {
+            from_version: metadata.version.clone(),
+            to_version: Some(release.version.clone()),
+            source: "remote",
+            origin: Some(origin),
+            installed_tag: metadata.tag.clone(),
+            target: Some(release),
+            source_verification: verification,
+            reason: same.then(|| "resolved release is the installed version".to_string()),
+        };
+        return Ok(if same {
+            Outcome::Current(info)
+        } else {
+            Outcome::WouldUpgrade(info)
         });
     }
     // Hold the store lock across the download and the swap. Two concurrent
@@ -772,12 +980,32 @@ async fn upgrade_one(
         .map(|metadata| metadata.version.clone())
         .unwrap_or_else(|_| metadata.version.clone());
     let fetched = fetch(cli, &remote, name, tag).await?;
-    if fetched.version == previous {
-        return Ok(Outcome::Current { version: previous });
-    }
-    Ok(Outcome::Upgraded {
-        from: previous,
-        to: fetched.version,
+    let verification = super::distribution::source_report(
+        "digest_verified",
+        Some(true),
+        "downloaded release asset matched the SHA-256 recorded on the release",
+    );
+    let target = UpgradeTarget {
+        tag: fetched.tag.clone(),
+        version: fetched.version.clone(),
+        asset: fetched.asset.clone(),
+        asset_sha256: fetched.asset_sha256.clone(),
+    };
+    let same = fetched.version == previous;
+    let info = UpgradeInfo {
+        from_version: previous.clone(),
+        to_version: Some(fetched.version.clone()),
+        source: "remote",
+        origin: Some(origin),
+        installed_tag: metadata.tag.clone(),
+        target: Some(target),
+        source_verification: verification,
+        reason: same.then(|| "already at the resolved release version".to_string()),
+    };
+    Ok(if same {
+        Outcome::Current(info)
+    } else {
+        Outcome::Upgraded(info)
     })
 }
 
@@ -787,7 +1015,7 @@ async fn resolve_release(
     remote: &RemoteSource,
     name: &str,
     tag: Option<&str>,
-) -> Result<(String, String), AppError> {
+) -> Result<UpgradeTarget, AppError> {
     let releases = ctx.client.releases(&remote.owner, &remote.repo);
     let release = match tag {
         Some(tag) => releases
@@ -806,8 +1034,19 @@ async fn resolve_release(
     let assets = releases.assets(release.id).await?;
     let filenames: Vec<String> = assets.iter().map(|asset| asset.filename.clone()).collect();
     let chosen = extension_asset::select(name, &filenames)?;
-    Ok((release.tag_name, chosen.filename))
+    let asset_sha256 = assets
+        .iter()
+        .find(|asset| asset.filename == chosen.filename)
+        .and_then(|asset| asset.sha256.clone())
+        .filter(|value| !value.is_empty());
+    Ok(UpgradeTarget {
+        version: extension_asset::version_from_tag(&release.tag_name),
+        tag: release.tag_name,
+        asset: chosen.filename,
+        asset_sha256,
+    })
 }
+
 // --- discovery: search and browse -------------------------------------------
 
 /// Default and maximum number of candidates `extension search` reports.
