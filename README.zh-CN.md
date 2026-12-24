@@ -405,6 +405,8 @@ ifg pr merge --squash --delete-branch
 
 **部署密钥与保护规则。** `repo deploy-key list|view|add|delete` 管理仓库级 SSH 部署公钥（仅仓库管理员；与账户 `ssh-key` 不同）。`add` 从 `FILE` 或 `-`（标准输入）读取恰好一个 OpenSSH 公钥，默认只读，只有显式 `--allow-write` 才允许推送；私钥、空输入、多条或混合公钥会被拒绝且错误不回显材料，重复公钥（包括已注册为账户 SSH Key 的公钥）由服务端返回 409。`delete` 按当前仓库内 ID 定位，需交互确认或 `--yes`。`ruleset list|view|check|create|edit|delete` 管理 IronForge 分支与标签保护规则，它不是 GitHub ruleset 模型：ID 仅在类型内唯一（`view`/`edit`/`delete` 必须带 `--kind branch|tag`），JSON 用 `kind`、`model` 和 `github_ruleset_equivalent: false` 明确区分。`ruleset check NAME [--kind branch|tag] [--action push|direct-commit]` 调用服务端只读预检，复用真实的推送/直接提交决策函数，并检查仓库写权限、归档状态与当前令牌的 scope/分支限制；输出 `allowed`、`denied` 或 `unknown`（未知绝不视为允许），并列出匹配规则、实际生效要求、适用对象、被拒原因和未知项。它不评估 PR 合并门槛，PR 请使用 `pr readiness`；分支检查的 `merge` 段只列出首个匹配规则的要求且保持 `unknown`。`create`/`edit`/`delete` 需要仓库管理员；`edit` 只发送显式指定的字段，未指定字段由服务端保留（标签规则编辑替换 `allowed_user_ids`，这是服务端标签 PATCH 唯一接受的字段；标签模式与分支名不可改名），`edit`/`delete` 需交互确认或 `--yes`；服务端没有版本前置条件，并发编辑为后写覆盖（JSON 中标记为 `concurrency`）。
 
+**分支、标签、提交视图与仓库操作。** `branch create NAME [--from SOURCE]` 和 `tag create NAME [--from SOURCE]` 接受短分支/标签名（`main`、`v1`）、完整引用（`refs/heads/...`、`refs/tags/...`）或完整提交 SHA；同名分支与标签指向不同提交时明确报歧义。`branch rename OLD NEW [--expected-sha SHA] [--dry-run]` 与 `tag delete NAME [--expected-sha SHA] [--dry-run]` 先预览影响并把写入锁定到预览 SHA（引用已移动返回 409 `REF_ADVANCED`）；均需确认（`--yes`），`--no-input` 且无 `--yes` 会在发送任何请求前失败。`commit diff SHA [--parent N]` 返回有界文件 diff，`commit signature SHA` 返回签名状态；存在签名但无法取得验证信息时明确报告 `unknown`，不会视为已验证。`repo star`/`unstar`、`repo watch [--state watching|ignoring]`/`unwatch`、`repo stargazers` 与 `repo watchers` 管理星标和关注（幂等；关注者列表只含 `watching` 用户）。`repo transfer NEW_OWNER` 将仓库转移到本人账户或所属组织（遵守源仓库管理员/组织管理员规则），确认时显示完整目标 `NEW_OWNER/REPO`，并提示旧克隆及当前检出中匹配远端应执行的 `git remote set-url`。`repo fork --org ORG` 可 Fork 到组织而非个人账户。`repo edit --add-topic` / `--remove-topic` 与 `repo list --topic` 在保持仓库设置版本保护的前提下修改和筛选主题，筛选由服务端分页前完成并在 `applied_filters` 中确认。`repo mirror status|set|sync|delete` 与 `repo push-mirror status|set|sync|delete` 管理拉取/推送镜像；密码只能来自 `--password-file FILE|-`、`--password-stdin` 或隐藏提示，拒绝包含凭据的 URL，响应不会回显已存密码或密文。`repo autolink list|view|add|edit|delete` 管理仓库 autolink 规则：前缀为 1-50 个 ASCII 字母/数字/`-`/`_`，模板必须是包含 `{number}` 且不含凭据的绝对 `http(s)` URL，写操作支持 `--dry-run` 预览与确认（`--yes`），规则随仓库改名/转移保留。
+
 **仓库生命周期与模板。** `repo create --template OWNER/NAME` 复制服务端标记为模板的仓库（私有模板要求可读权限）；未用 `--default-branch` 覆盖时沿用模板的默认分支。`--readme KEY`、`--license KEY` 与可重复或逗号分隔的 `--gitignore KEY` 会自动启用 `--init` 并生成对应文件。在 `repo create` 上，含 `{{` 的 `--template` 值仍表示全局输出模板；也可使用 `--template-repo`。`repo template list` 列出可用模板，`repo template options [--kind gitignores|licenses|readmes|labels]` 列出键名，`repo template set --enable|--disable` 更新仅管理员可改的模板标记。`repo rename NEW` 读取 `settings_version`（或用 `--expected-version`）并在成功后打印旧克隆的 `git remote set-url origin` 提示；重名、版本过期或目标路径被占用返回 409 且不修改任何内容。`repo archive` / `repo unarchive` 仅管理员可执行，并需确认（非交互时加 `--yes`）。归档仓库仍可读（克隆/拉取、REST 读取、归档下载），但 Git HTTP/SSH 推送、REST 写入以及镜像同步、Fork 同步等后台写入在管理员解除归档前都会被拒绝。`repo sync --fork` 明确区分源（上游）和目标（Fork），只做快进；分叉历史、分支保护冲突与已归档 Fork 都会被拒绝且不覆盖 ref，也不会退化为镜像刷新。缺少这些路由的旧服务端会给出明确的不支持提示。
 
 **仓库文件、模板与本地发布。** `repo read-dir [PATH] --ref REF` 返回路径、类型、大小与对象 SHA；`repo read-file PATH --ref REF` 默认输出解码后的原始字节（仅终端显示时清理终端控制字符；终端不直接输出二进制，需 `--output FILE`），在输出前校验声明大小、编码与截断标记；`--output` 目标已存在且未传 `--clobber` 时在发请求前失败，写失败不会破坏原文件或留下临时文件。`--ref` 支持带斜杠分支、标签、`refs/heads/...`/`refs/tags/...` 或完整提交 SHA；同名分支与标签并存且指向不同提交时未限定会明确报歧义。`repo gitignore|license list|view` 列出键名并查看模板内容。`repo list` 的 `--visibility public|private`、`--archived[=BOOL]`、`--fork[=BOOL]` 由服务端在分页前过滤并在 `applied_filters` 中确认，忽略未知参数的旧服务端会明确失败。`repo create --source PATH --push --remote NAME --clone` 发布已有本地检出：创建远端前先检查本地/远端冲突（空仓库或无提交、detached HEAD、已有同名 remote、已有目标目录、与 init/模板选项冲突）；只推送当前检出的单个分支，不暂存、不提交、不强推、不推送其他 refs；新 remote URL 不含令牌，未指定 `--remote` 时工作树、索引和原有 remote 均保持不变。创建后任一步骤失败都会保留已创建仓库，并输出已完成步骤、远端地址与不含凭据的恢复命令。`browse` 按 IronForge 实际网页路由与编码定位文件、目录（`--dir`）、提交（`--commit`）、ref（`--ref`）与行号范围（`--lines START[-END]`），`--no-browser` 仅打印 URL。
@@ -414,8 +416,24 @@ ifg pr merge --squash --delete-branch
 
 ```bash
 ifg repo fork upstream/demo --remote fork         # 创建个人 fork，并在当前检出目录添加 Git remote
+ifg repo fork upstream/demo --org acme            # Fork 到所属组织
 ifg branch list -R yourname/demo
+ifg branch create feature/x --from main -R yourname/demo
+ifg branch rename old new --yes -R yourname/demo
 ifg tag list -R yourname/demo
+ifg tag create v1 --from refs/heads/main -R yourname/demo
+ifg tag delete v1 --yes -R yourname/demo
+ifg commit diff <SHA> --parent 1 -R yourname/demo
+ifg commit signature <SHA> -R yourname/demo
+ifg repo star -R yourname/demo
+ifg repo watch -R yourname/demo
+ifg repo stargazers -R yourname/demo
+ifg repo transfer acme --yes -R yourname/demo
+ifg repo edit --add-topic rust --remove-topic old -R yourname/demo
+ifg repo mirror set --url https://upstream.example/repo.git --username reader --password-stdin < token.txt
+ifg repo mirror sync -R yourname/demo
+ifg repo push-mirror set --url https://target.example/repo.git -R yourname/demo
+ifg repo autolink add TN 'https://tracker.example/{number}' --yes -R yourname/demo
 ifg repo import start https://github.com/acme/demo --platform github --full --wait  # 完整迁移：包含 wiki、webhook、发布资源在内的全部元数据族
 ifg repo import start https://github.com/acme/demo --platform github --issues --no-pull-requests --releases  # 单项开关覆盖预设
 ifg repo import status 42

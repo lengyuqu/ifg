@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -24,6 +24,10 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 printf 'IRONFORGE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
+if [[ "${1:-}" == --repo-ops ]]; then
+    # Mirrors in this scenario only talk to this disposable container.
+    printf 'IRONFORGE_ALLOW_LOCAL_OUTBOUND=1\n' >> "$tmp/env"
+fi
 # The workflow fixtures use shell steps. Run them only in their own
 # disposable container, without host mounts or a Docker socket.
 scenario=${1:-}
@@ -67,4 +71,8 @@ if [[ -z "${health:-}" ]]; then
 fi
 echo "IronForge health: $health"
 # Never reuse a PAT intended for an existing installation.
-env -u IFG_E2E_PAT IFG_E2E_URL="$url" bash scripts/e2e.sh "$scenario"
+if [[ "$scenario" == --repo-ops ]]; then
+    env -u IFG_E2E_PAT IFG_E2E_URL="$url" IFG_E2E_INTERNAL_URL="http://127.0.0.1:8080" bash scripts/e2e.sh "$scenario"
+else
+    env -u IFG_E2E_PAT IFG_E2E_URL="$url" bash scripts/e2e.sh "$scenario"
+fi

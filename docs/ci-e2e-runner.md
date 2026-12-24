@@ -51,6 +51,7 @@ bash scripts/e2e-docker.sh --repo-files
 bash scripts/e2e-docker.sh --repo-policy
 bash scripts/e2e-docker.sh --release-assets
 bash scripts/e2e-docker.sh --extension-skill
+bash scripts/e2e-docker.sh --repo-ops
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -62,6 +63,7 @@ bash scripts/e2e-docker.sh --extension-skill
 - `--repo-policy` 在隔离仓库和临时 SSH 公钥下验证仓库部署密钥、分支/标签保护规则 CRUD、只读预检与真实 Git 推送/PR 结果对比；脚本同时发布容器 SSH 端口并通过 `IFG_E2E_SSH_PORT` 驱动真实部署密钥传输。
 - `--release-assets` 在隔离实例创建稳定版与更新的预发布、私有仓库草稿、含斜杠的标签和附件，验证最新正式版选择、精确标签、过滤排序、源码归档对应目标提交、下载校验/幂等重试，以及 verify/verify-asset 的完整性报告与篡改检测。另测同名重试、条件替换、改名后按 ID 下载校验和远端核验不增加下载计数。
 - `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
+- `--repo-ops` 在隔离实例和临时账号/组织中验证分支与标签（`git ls-remote` 比对、预期 SHA、同名分支/标签歧义、权限撤销与归档）、提交 diff/签名、星标/关注、主题分页前筛选、组织 fork、仓库改名/转移后 P0 Release 制品可读及旧路径复用不串仓、同实例测试凭据下的拉取/推送镜像（含失败同步不损坏原数据）以及 autolink 预览/确认/CRUD。该场景仅在一次性容器内启用 `IRONFORGE_ALLOW_LOCAL_OUTBOUND=1`，让镜像访问容器自身的 HTTP Git 端点；不接触任何外部托管平台。
 
 只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
