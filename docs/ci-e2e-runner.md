@@ -14,6 +14,8 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
+P1 C 组的临时验证镜像基于本组 IronForge 干净提交构建（不提交镜像 ID 或替换固定基线）：`git archive <sha> | docker build --build-arg IRONFORGE_BUILD_COMMIT=<sha> --build-arg IRONFORGE_BUILD_DIRTY=false -t ironforge:ifg-ci-events-<short> -`，随后 `IFG_E2E_IMAGE=ironforge:ifg-ci-events-<short> bash scripts/e2e-docker.sh --ci-events`。
+
 含制品存储迁移和条件替换接口的 IronForge 0.7.0 开发基线使用 [IronForge 提交 `88f57388f435`](https://github.com/lengyuqu/ironforge/commit/88f57388f435220ece86cb4eee5a1fcad4d2683d) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:0317b044e3f0188c0ed47b1bee50a8611a607ba27570c96424498f7e68378ead`，服务端版本为 `0.7.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.7.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
@@ -45,6 +47,7 @@ gh variable set IFG_LINUX_E2E_ENABLED --body true
 bash scripts/e2e-docker.sh --fork-mirror
 bash scripts/e2e-docker.sh --workflows
 bash scripts/e2e-docker.sh --ci-triage
+bash scripts/e2e-docker.sh --ci-events
 bash scripts/e2e-docker.sh --issue-collab
 bash scripts/e2e-docker.sh --dashboard-output
 bash scripts/e2e-docker.sh --repo-files
@@ -56,6 +59,7 @@ bash scripts/e2e-docker.sh --extension-skill
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
 - `--workflows` 验证工作流定义、手动触发、停用及恢复。
 - `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
+- `--ci-events` 验证工作流源文件、环境审批、Secret 批量导入、单作业/整条重跑尝试快照、同分支多 SHA 隔离、取消/删除保护与 `events wait`（PR 合并、运行终态、发布）。
 - `--issue-collab` 验证 Issue 分派、增量修改、附件、标签克隆以及父子和阻塞关系的双向查询、版本保护与防环。
 - `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
 - `--repo-files` 验证私有仓库的目录/文件读取（中文、空格、特殊字符、二进制、空文件、同名分支/标签与精确 SHA）、模板内容、筛选列表与本地仓库发布（保留工作树/原有 remote/凭据，单分支推送与失败恢复）。
@@ -63,7 +67,7 @@ bash scripts/e2e-docker.sh --extension-skill
 - `--release-assets` 在隔离实例创建稳定版与更新的预发布、私有仓库草稿、含斜杠的标签和附件，验证最新正式版选择、精确标签、过滤排序、源码归档对应目标提交、下载校验/幂等重试，以及 verify/verify-asset 的完整性报告与篡改检测。另测同名重试、条件替换、改名后按 ID 下载校验和远端核验不增加下载计数。
 - `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
 
-只有 `--workflows` 与 `--ci-triage` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+只有 `--workflows`、`--ci-triage` 与 `--ci-events` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 
