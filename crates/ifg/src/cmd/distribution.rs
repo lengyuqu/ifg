@@ -1,9 +1,8 @@
 //! Shared diagnostic vocabulary for `extension upgrade` and `skill update`.
 //!
 //! Source verification and publisher-signature trust are reported as two
-//! separate facts. IronForge exposes no signed release attestation or
-//! publisher-signature API, so digests recorded on the same server prove
-//! integrity of the downloaded bytes, never who published them.
+//! separate facts. These previews do not fetch Release attestations.
+//! A server digest alone does not establish who published the bytes.
 
 use serde_json::{json, Value};
 
@@ -13,7 +12,7 @@ pub(crate) fn signature_report() -> Value {
         "status": "unavailable",
         "verified": false,
         "provided": false,
-        "detail": "IronForge exposes no signed release attestation, skill-signing or publisher-signature API; a digest from the same server verifies integrity only, not who published the artifact."
+        "detail": "This command does not check publisher-signature trust. A digest verifies integrity only. For a release asset use ifg release verify-asset --require-attestation with a trust file."
     })
 }
 

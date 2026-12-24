@@ -175,7 +175,7 @@ ifg collab search task needle --limit 20 --cursor CURSOR -R owner/repo --json
 | 来源 | 扩展：`source`（`remote`/`local`）、`origin`（`OWNER/REPO`）、`installed_tag`；Skill：既有 `owner`、`repo` |
 | 目标 | `target`：扩展为 `{tag, version, asset, asset_sha256}`；Skill 为 `{version, commit, content_digest, archive_digest}` |
 | `verification.source` | 来源验证状态：`digest_recorded_not_verified`（扩展预览仅解析到已记录 SHA-256，未下载）、`digest_verified`（实际下载并校验通过）、`server_built_from_commit`（Skill 清单 `source_verified=true` 且归档摘要与 resolve 一致）、`resolved_not_verified`（Skill 预览只做 resolve，未下载清单/归档）、`not_applicable`（本地扩展）、`not_verified`（失败） |
-| `verification.signature` | 出版商签名/证明：`status: "unavailable"`、`provided: false`，明确说明 IronForge 不提供 release attestation / 发布者签名 API；同一服务端记录的摘要只证明完整性，不证明发布者身份 |
+| `verification.signature` | 本命令不请求签名证明，兼容字段为 `status: "unavailable"`、`provided: false`。验证 Release 制品的发布者时，用 `release verify-asset --require-attestation` 并提供本地信任配置。 |
 | `reason` | 跳过/已是当前/失败原因（`failed` 时同时保留既有 `error` 对象） |
 
 示例（`extension upgrade --all --dry-run --json`）：
@@ -244,69 +244,10 @@ ifg collab search task needle --limit 20 --cursor CURSOR -R owner/repo --json
 
 ---
 
-## 5. 测试与验收
+## 5. 测试与限制
 
-```sh
-# 单元/契约/CLI（无外部服务）
-cargo test -p ifg-client --test contract --locked
-cargo test -p ifg-client --test p2_collab_registry --locked
-cargo test -p ifg --test p2_collab_registry_cli --locked
-cargo test -p ifg --test p2_distribution_diagnostics --locked
-bash scripts/check.sh
-```
+运行 `bash scripts/e2e-docker.sh --collab-registry`，验证模板版本与来源、任务组关联、权限变化、健康度、搜索、MCP 注册表及分发预览。
 
-真实 E2E 入口：`tests/e2e/tests/p2_collab_registry.rs`（需要用当前工作树编译的
-`ifg` 二进制和隔离实例；清除外部 `IFG_E2E_PAT`）：
-
-```sh
-# 1. 启动一次性容器（P1 基线镜像；如有本组 IronForge 改动替换为临时镜像）
-tmp=$(mktemp -d)
-printf 'IRONFORGE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
-cid=$(docker run -d -p 127.0.0.1::8080 --env-file "$tmp/env" \
-  --tmpfs /data:rw,exec,mode=1777 \
-  ironforge:ifg-p1-972f46af1d3a)
-port=$(docker port "$cid" 8080/tcp | sed -n 's/^127\.0\.0\.1://p')
-# 2. 构建二进制并运行
-cargo build -p ifg --locked
-env -u IFG_E2E_PAT IFG_E2E_URL="http://127.0.0.1:$port" \
-  CARGO_BIN_EXE_ifg="$PWD/target/debug/ifg" \
-  cargo test --locked -p ifg-e2e --test p2_collab_registry -- --ignored --nocapture
-# 3. 清理
-docker rm -f "$cid"; rm -rf "$tmp"
-```
-
-E2E 覆盖（3 个 `#[ignore]` 用例）：
-
-1. 模板 v1 创建任务 → 发布 v2 → 回查 v1/任务来源；幂等重放与冲突；组创建/关联/分页/移除/可见性（跨私有目标仓库）；权限撤销；健康度与基线单独确认；仓库作用域搜索与分页；会话结束后 `SESSION_EXPIRED`；非成员 403/404。
-2. MCP 发布（文件/stdin）、重放、`VERSION_IMMUTABLE`、乱序版本与精确版本/范围/无匹配解析；全局目录搜索与仓库限定搜索、匿名/无关账号不泄漏私有条目；写权限授权与撤销；恶意清单仅作数据展示；非法命名与本地输入错误。
-3. 扩展与 Skill 升级预览：JSON 字段、来源验证/签名分开说明、安装目录快照前后一致、未下载归档；Skill 预览不产生锁文件；扩展本地安装跳过原因。
-
-### 主控接入公共 E2E 脚本（本组未修改公共脚本）
-
-后续主控可在 `scripts/e2e.sh` 与 `scripts/e2e-docker.sh` 的允许场景中新增
-`--collab-registry`，并分别指向：
-
-```sh
-# scripts/e2e.sh
-if [[ "${1:-}" == --collab-registry ]]; then
-    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p2_collab_registry --locked -- --ignored --nocapture
-fi
-```
-
-```sh
-# scripts/e2e-docker.sh：在 case 的白名单中加入 --collab-registry 即可
-```
-
----
-
-## 6. 变更范围、依赖与限制
-
-- 仅修改 `ifg` 仓库；IronForge 无改动（未发现需要修复的真实服务端缺陷），
-  因此使用 `ifg` Cargo.toml 固定的基线镜像
-  `ironforge_image_id = sha256:6120d8406d865acffab959819e410044ea5f1dec9adf7e4a0582370ced91e5e6`
-  （`ironforge:ifg-p1-972f46af1d3a`，能力接口报告构建 SHA
-  `972f46af1d3a8c7176a97aaf11c8e31680452078`）。
-- 无迁移、无新增依赖、无 `Cargo.lock` 变更。
 - 已知限制：
   - `mcp registry search --owner/--repo-name` 在忽略筛选参数的旧服务端上只能对
     当前页做本地过滤并警告（服务端游标按原始页推进）；新服务端返回
@@ -316,5 +257,3 @@ fi
   - `collab template create-task` 必须带 `--session-file`（服务端只接受会话
     角色创建任务）。
   - 健康度接口只对仓库 admin 开放，不提供 per-session/per-agent 指标。
-  - 发布者签名/证明：IronForge 无相关 API，诊断中始终标记 `unavailable`；
-    B 组若新增 release 选版/签名公共逻辑，应复用同一事实表述。

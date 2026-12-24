@@ -1,9 +1,8 @@
 //! `ifg release verify` and `ifg release verify-asset`: report local file
 //! integrity, the release manifest, digest provenance and tag source.
 //!
-//! IronForge has no signed release attestation API, so these commands never
-//! claim publisher trust: they verify file integrity against the digest in the
-//! same server's release manifest and say so explicitly.
+//! Publisher trust requires explicit attestation verification and local trust.
+//! Default verification retains the original digest and tag checks.
 
 use std::collections::BTreeMap;
 use std::io::Read;

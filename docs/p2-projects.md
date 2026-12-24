@@ -109,40 +109,6 @@ ifg projects ...: this server does not support cross-repository projects (HTTP 4
 
 任何情况下都**不会**回退到创建仓库看板或调用 `/repos/.../boards`。服务端新能力在 `api_capabilities` 追加 `projects.v1`。
 
-## OpenAPI 与契约
+## 契约与测试
 
-- 服务端 11 个 `/projects*` 路由与 DTO 均已注册到 `crates/rg-http/src/openapi.rs`（tag `Projects`），运行实例的 `/api-docs/openapi.json` 可见。
-- 未刷新固定快照 `fixtures/openapi/openapi-v0.7.0.json`；`fixtures/openapi/uncovered.txt` 以 `p2-projects` 注释登记了 11 条精确 `METHOD PATH`。快照随下一版本重同步后删除这些条目即可（契约测试会在条目被覆盖却仍留在 uncovered 时失败并提示移除）。
-- `crates/ifg-client/src/contract.rs` 的 `USED_PATHS` 包含全部 11 条路径。
-
-## 测试与 E2E
-
-- `cargo test -p ifg --test projects`：wiremock CLI 测试（含 `ifg project` 与 `ifg board` 输出一致性、旧服务端提示升级且不访问 boards、schema 分类）。
-- `cargo test -p ifg-client --test projects`：客户端路径/查询/请求体/错误解析与 raw/typed 一致性。
-- `cargo test -p ifg --test contract` / `contract` 相关：覆盖路径均在快照或 uncovered 中。
-- IronForge：`cargo test -p rg-http --test projects_tests`、`cargo test -p rg-db --test projects_migration -- --ignored`、`cargo test -p rg-http --test http_contracts`。
-
-真实 E2E 入口 `tests/e2e/tests/p2_projects.rs`（独立测试入口，默认 ignored）：
-
-```sh
-# 需要先构建包含本组服务端改动的临时 IronForge 镜像
-#   docker build --build-arg IRONFORGE_BUILD_COMMIT=$(git rev-parse HEAD) -t ironforge:ifg-p2-projects .
-# 启动一次性容器（随机回环端口，临时数据目录），记录能力接口报告的构建 SHA：
-#   docker run -d -p 127.0.0.1::8080 -e IRONFORGE_JWT_SECRET=$(openssl rand -hex 32) \
-#     ironforge:ifg-p2-projects
-#   URL=http://127.0.0.1:<port>
-#   curl -s -H "Authorization: Bearer <任意 PAT>" $URL/api/v1/collaboration/capabilities
-# 运行（清除外部 PAT）：
-cd /Users/yuqu/.codex/worktrees/ifg-p2-projects/ifg
-env -u IFG_E2E_PAT -u IRONFORGE_PAT \
-    CARGO_BIN_EXE_ifg=$PWD/target/debug/ifg IFG_E2E_URL=$URL \
-    cargo test --locked -p ifg-e2e --test p2_projects -- --ignored --nocapture
-```
-
-主控接入 `scripts/e2e-docker.sh` / `scripts/e2e.sh` 的 `--projects` 时，只需在场景参数和分发处追加 `cargo test -p ifg-e2e --test p2_projects --locked -- --ignored --nocapture`（本组未改公共分发脚本，避免与其他组冲突）。E2E 使用一次性容器、临时账号、私库、临时 `HOME`/`XDG_CONFIG_HOME`，不连接生产服务。
-
-## 公共文件冲突点（本组增量）
-
-- `ifg`：`crates/ifg/src/cli.rs`（`Command::Projects` 与 `ProjectsCommand`/`ProjectsItemCommand`）、`main.rs`（分发一处）、`cmd/mod.rs`（模块 + `STRUCTURED_OUTPUT` 追加 `projects`）、`cmd/schema.rs`（`WRITE`/`DESTRUCTIVE` 追加）、`crates/ifg-client/src/lib.rs`（模块与导出）、`crates/ifg-client/src/contract.rs`（11 条路径）、`fixtures/openapi/uncovered.txt`（11 条登记）、`man/`（`ifg-projects.1` 生成）。
-- IronForge：`crates/rg-db/src/{entities,ops,migrations}/mod.rs`、`crates/rg-core/src/lib.rs`、`crates/rg-core/src/auth/route_meta.rs`、`crates/rg-http/src/{lib.rs,openapi.rs,error.rs,api/mod.rs,api/collab_capabilities.rs}`、`crates/rg-http/tests/http_contracts/route_metadata_tests.rs`（为 `/projects` 家族补 oracle）、`docs/README.md`。
-- 迁移名 `m20261224_120001_create_projects` 独立于其他组（如 `m20261224_140001_*`），注册在迁移列表末尾；回退测试按名称定位目标迁移。
+`ifg-client` 在契约测试中核对 11 个跨仓项目操作。运行 `bash scripts/e2e-docker.sh --projects`，验证权限过滤、版本冲突、项目状态、源仓库生命周期与旧看板命令。

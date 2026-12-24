@@ -245,6 +245,10 @@ async fn extension_upgrade_preview_reports_targets_skips_and_leaves_install_unto
     assert!(hello["verification"]["signature"]["detail"]
         .as_str()
         .unwrap()
+        .contains("--require-attestation"));
+    assert!(hello["verification"]["signature"]["detail"]
+        .as_str()
+        .unwrap()
         .contains("publisher-signature"));
     assert!(hello["reason"].is_null() || hello["reason"].is_string());
 

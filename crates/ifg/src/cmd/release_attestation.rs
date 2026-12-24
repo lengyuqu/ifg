@@ -467,7 +467,7 @@ pub(super) fn legacy_attestation_not_checked() -> Value {
     json!({
         "status": "unsupported",
         "provided": false,
-        "detail": "IronForge exposes no signed release attestation or publisher-signature API; publisher identity and build provenance are not provided."
+        "detail": "Publisher signatures were not checked. Use --attestation to request verification with local trust."
     })
 }
 
