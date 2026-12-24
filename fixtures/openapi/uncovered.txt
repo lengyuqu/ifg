@@ -9,3 +9,5 @@ DELETE /repos/{owner}/{name}/pulls/{number}/labels/{label}
 GET /repos/{owner}/{name}/pulls/{number}/assignees
 POST /repos/{owner}/{name}/pulls/{number}/assignees
 DELETE /repos/{owner}/{name}/pulls/{number}/assignees/{username}
+DELETE /repos/{owner}/{name}/pipelines/{id}
+GET /repos/{owner}/{name}/actions/retention/expired

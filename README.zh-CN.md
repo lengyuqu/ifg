@@ -151,7 +151,17 @@ ifg branch delete feature/old --expected-sha <SHA> --yes                        
 ifg ci logs 7 --follow                                 # WebSocket 流式日志（断线自动续传；无 WS 时退回轮询）
 ifg ci logs 7 --failed                                 # 分段输出每个失败 job 的完整日志（保留 ID、名称、原因）
 ifg ci view 7 --log-failed                             # 每个失败 job 的有界失败摘要
-ifg ci runs --commit <完整SHA> --event push --workflow <id>  # 分页前服务端筛选；精确 SHA；工作流稳定标识或唯一名称
+ifg ci view 7 --job build --log                        # 单个 job 的完整脱敏日志（头部/选择规则/退出码同 ci logs）
+ifg ci view 7 --attempt 2 --json                       # 冻结的历史尝试（整条重跑或单作业重跑）
+ifg ci view 7 --web                                    # 在浏览器打开流水线页面
+ifg ci runs --commit <完整SHA> --event push --workflow <id> --user alice --created 2026-12-22  # 合并筛选后再分页
+ifg ci delete 7 --yes                                  # 删除已完成运行及其全部制品（运行中拒绝）
+ifg ci environment list                                # 部署环境与审批门禁（写入需管理员）
+ifg ci retention show                                  # 制品/缓存保留策略
+ifg ci retention preview                               # 只预览过期资源不删除
+ifg ci retention set --artifact-days 30 --cache-days 14
+ifg secret import --file secrets.env                   # 先校验完整 dotenv；明文绝不输出
+ifg cache list --created 2026-12-22                    # 时间筛选；--name/--branch 因服务端不存储而明确拒绝
 ifg ci run --ref refs/heads/main --wait --timeout 600  # 触发并等待；也可传提交 SHA
 ifg ci wait 7 --timeout 600                            # 等待已有流水线
 ifg ci watch 7 --compact --timeout 600                 # stderr 纯文本进度；stdout 与 ci wait 相同输出终态 JSON；compact 省略成功 job
@@ -338,7 +348,7 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 **仓库看板。** `ifg board`（以及兼容别名 `ifg project`）管理现有看板模型中仓库级看板：`list`、`view`、`create`、`edit`、`delete`、`column list/create/edit/delete` 和 `card list/add/edit/move/reorder/delete`。暂不支持组织级 Projects、自定义字段与跨仓库看板。看板、列、卡片选择器接受数字 ID 或精确名称（卡片为备注文本）；同名歧义时以退出码 2 失败并列出候选 ID，写操作不会猜测目标。位置从 0 开始并与网页一致：省略 `--position` 时追加到目标列末尾，`reorder` 需要恰好列出该列全部卡片一次并按期望顺序提交。`--issue NUMBER` 通过现有 Issue 查询在目标仓库内把编号解析为数据库 ID 后再发送（不发送仓库内编号）；`card edit` 未传 Issue 选项时不发送该字段，`--clear-issue` 发送 JSON `null`，`--issue` 重新关联。删除看板或列会在 stderr 列出受影响的卡片并要求确认（`--yes` 可跳过；`--no-input` 且无 `--yes` 会在任何写入前以退出码 2 拒绝）。读取与写入的结构化输出保留服务端字段，删除返回小对象（`deleted`、`id`，以及适用的 `columns_deleted`/`cards_deleted`；交互取消时输出 `deleted: false`）。看板路由不支持 `--idempotency-key`，该参数会在发请求前被拒绝。
 
-CI 的取消、重试和审批、CI 制品列表/下载/删除、Secret、Variable、缓存、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
+CI 的取消、重试、审批、删除、查看/筛选、环境、保留策略、CI 制品列表/下载/删除、Secret（含批量导入）、Variable、缓存、PR 评审、组织成员操作、通知操作、仓库设置修改和认证状态列表均支持 `--json` / `--template`。`notifications count --json` 返回 `{"unread_count": N}`。机器输出的 stdout 只含结果，其他提示不会混入其中。输出写入失败返回非零；管道消费者提前退出产生的 BrokenPipe 仍按正常结束处理。
 
 以下命令不支持结构化输出，携带 `--json` / `--template` 会在执行前返回用法错误：`auth login/logout/token/git-credential/switch/setup-git`、`repo clone/delete/set-default`、不带 `--fork` 的 `repo sync`（`--fork` 支持 `--json`/`--template`）、`browse`、`alias set/delete`、`config set`、`pr checkout/diff`、`ci logs`、`release upload/download/delete`、`label delete`、`milestone delete`、`extension install/exec/remove/create/upgrade`（`extension list` 支持）、`version` 和 `completions`，以及使用 `--web` 的命令。
 
@@ -356,7 +366,15 @@ Variable 是普通、可见的配置。`--environment NAME` 把值限定到指�
 
 `ci run` 的 ref 由 IronForge 服务端解析，省略时使用服务端默认的 `refs/heads/main`。`ci runs --branch feature` 同时匹配短名和 `refs/heads/feature`，不会计入同名 tag；指定 `--branch refs/tags/feature` 则仅匹配该 tag。`--status`、`--event`（触发类型）、`--commit` 和 `--workflow` 作为服务端查询参数在分页前过滤：`--commit` 只接受完整 40 位 SHA，仅匹配该精确提交（绝不命中同分支的更新提交）；`--workflow` 接受工作流稳定标识（或唯一显示名，重名拒绝猜测）。旧服务端流水线条目缺少 `workflow_id` 时 `--workflow` 会明确报错；忽略 `--commit` 的旧服务端会在本地过滤并提示，绝不返回未过滤结果。`ci wait` 或 `ci run --wait` 只有流水线成功才返回 0；失败、取消、人工门禁、未知状态和超时都返回非零。`ci watch` 共用这些退出码，并在 stdout 像 `ci wait` 一样只输出最终流水线原始 JSON；纯文本进度快照写 stderr（非 TTY 不输出 ANSI/控制动画），`--compact` 省略成功与跳过 job，并为阻塞 job 提示 play/approve 命令。人工门禁可用 `ci view` 查看，或用 `ci play <流水线> <作业>` 放行人工作业；环境审批仍使用 `ci approve`。触发成功后即使等待超时也不会取消流水线，流水线编号会输出到 stderr。
 
-`ci view --log-failed` 优先使用服务端的 `failure_summary`（旧服务端缺失时从日志本地生成同规则摘要），为每个失败 job 输出有界分段，保留 job ID、名称、状态、退出码与错误行；`ci logs --failed` 输出所有失败 job 的完整日志，并用相同头部（ID、名称、状态、退出码）分段，失败但无日志会明确说明。作业选择器（`--job`、`ci play`、`ci approve`）接受 job ID 或精确唯一名称，重名或来自其他流水线的 ID 会在任何写入前拒绝。不带参数的 `ci retry <流水线>` 仍重跑整条流水线；`--job` 只调用一次单作业 rerun 接口；`--failed` 依次对每个失败 job 调用单作业 rerun 接口，并明确报告依赖拒绝、并发状态变化和部分成功结果，绝不退化成整条重试。`ci download --pattern GLOB` 使用 shell 风格通配符（`*`、`?`、`[...]`）选择制品，写入前预检全部目标，选中多个同名制品时拒绝，不加 `--clobber` 不覆盖，拒绝路径穿越名，报告部分失败，并在 `--json` 下输出与单个下载结果对象同形状的数组。
+`ci view` 还支持 `--job <ID|唯一名称>`（人类输出只看该作业）、`--log`（输出选中作业的完整脱敏日志，头部、选择错误与退出码复用 `ci logs`；与结构化输出互斥）、`--web`（打开 SPA 流水线页面，不发 API 请求）与 `--attempt N`（查看冻结的历史尝试）。每次整条重跑与单作业重跑前都会保存当前尝试的快照，分别记录来源、日志和制品 ID，绝不拼接不同尝试的结果；没有历史记录的可追溯来源时只把第 1 次视为当前，其他尝试明确报告未知而不猜测。`ci view --log-failed` 优先使用服务端的 `failure_summary`（旧服务端缺失时从日志本地生成同规则摘要），为每个失败 job 输出有界分段，保留 job ID、名称、状态、退出码与错误行；`ci logs --failed` 输出所有失败 job 的完整日志，并用相同头部（ID、名称、状态、退出码）分段，失败但无日志会明确说明。作业选择器（`--job`、`ci play`、`ci approve`）接受 job ID 或精确唯一名称，重名或来自其他流水线的 ID 会在任何写入前拒绝。不带参数的 `ci retry <流水线>` 仍重跑整条流水线；`--job` 只调用一次单作业 rerun 接口；`--failed` 依次对每个失败 job 调用单作业 rerun 接口，并明确报告依赖拒绝、并发状态变化和部分成功结果，绝不退化成整条重试。`ci download --pattern GLOB` 使用 shell 风格通配符（`*`、`?`、`[...]`）选择制品，写入前预检全部目标，选中多个同名制品时拒绝，不加 `--clobber` 不覆盖，拒绝路径穿越名，报告部分失败，并在 `--json` 下输出与单个下载结果对象同形状的数组。`ci delete <流水线>` 需要确认（或 `--yes`；`--no-input` 绝不代为确认）、仓库写权限，运行中的流水线返回 409 要求先取消，删除会移除阶段/作业/审批/全部制品（文件与记录）并写入审计（`ci.pipeline.delete`）；与 `ci artifact delete` 只删单个制品不同，它删除整条运行及其所有制品。
+
+`ci environment list|create|update|delete` 封装 `/actions/environments`：写入需仓库管理员，更新发送合并后的完整配置（不会意外清空审批人），重复或超限的审批配置在请求前本地拒绝，删除先解析环境再确认 `--yes`。`ci retention show|set|preview|cleanup` 封装 `/actions/retention`：`set` 先读当前策略再同时提交两个窗口（1-3650 天），`preview`（GET `/actions/retention/expired`）只预览过期制品/缓存不删除，`cleanup` 走现有 DELETE 并需确认；旧服务端缺少对应路由时明确提示 predate。
+
+`secret import --file FILE`（或不带名称的 `secret set --file FILE`）批量导入 dotenv 文件。发请求前先完整解析并校验输入（名称、重复、引号、4-65536 字节值、大小与 UTF-8），明文绝不出现在 stdout、stderr、错误、URL 或 JSON 汇总里；请求失败按密钥逐项报告 `complete`/`partial` 并返回非零。Secret 仍是仓库级作用域（没有环境密钥作用域，传 `--environment` 会被拒绝），Variable 的仓库/环境作用域与其保持分离。
+
+`cache list` 新增 `--created`（YYYY-MM-DD、RFC 3339，或 `>=`/`>`/`<=`/`<`），在 `--limit` 之前过滤；由于 IronForge 只保存 key 的 SHA-256 且不记录分支，`--name`/`--key` 与 `--branch`/`--ref` 会明确拒绝而不是静默返回未过滤结果。`ci runs` 新增 `--user` 与 `--created`，与既有筛选一起在分页前由服务端执行；旧服务端缺少 `triggered_by_username` 时 `--user` 明确失败，`--created` 会本地过滤并提示。
+
+`events wait`（三选一：`--pr N`、`--run ID`/`--pipeline ID`、`--release TAG`，可配 `--type` 与 `--timeout`）先取起始游标，再检查资源当前状态，然后长轮询订阅事件（默认 PR 合并/关闭、`pipeline.completed`、发布创建/发布/删除）。事件只触发复查，最终状态永远以资源当前状态为准，因此重复事件、游标过期（重新复查并重新锚定，结果 `cursor_expired: true`）与瞬时断连都安全。退出码：PR 已合并/运行成功/发布成功 0；未合并关闭、运行失败/取消、发布被删或超时 1；等待中权限被撤 4；资源不存在 8；Ctrl-C 130。`--json` 输出单个结构化结果（`resource`、`types`、`state`、`matched`、`timed_out`、`cancelled`、`already_terminal`、`cursor`、`cursor_expired`、`event`、`resource_state`、`elapsed_seconds`）。
 
 仓库协作者权限为 `read`、`write` 或 `admin`；列表仅包含直接协作者，用户 ID 和协作者记录 ID 是不同的值。权限调整后会重新读取确认是否生效；旧版服务端可能存在更新未持久化的问题，CLI 会报错而不声称成功。
 
@@ -529,6 +547,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 
 - 稳定标识是**仓库相对路径**（`.gitea/workflows/ci.yml`）：它唯一，且不随显示名改名而变化。`list` 与 `view` 同时显示显示名、来源格式、声明的触发器与启停状态。两个文件共用一个显示名时会被拒绝，并列出可选的标识——请传路径。
 - `--ref` 从另一个提交读取定义；不带时用默认分支。无法成为流水线的文件仍会被列出并给出原因（表格里是 `invalid`，`view` 里是具体信息），而不是悄悄消失。
+- `workflow view --yaml` 按列表响应的同一个提交读取源文件字节（ref 只解析一次，分支前移不会换文件）；路径逐段编码，重名拒绝，二进制/非文本直接报错不输出，终端上会清理控制字符；不能与结构化输出参数同用。
 - `workflow run` 只接受声明了 `workflow_dispatch` 的工作流。值通过 `--input NAME=VALUE` 传入，并先按声明校验：工作流没声明的输入、不是 `true`/`false` 的 `boolean`、不在 `options` 里的 `choice`、或缺少必填输入，都会以退出码 2 失败且不发送任何请求。值以 `INPUT_<NAME>` 环境变量交给作业——绝不拼接进 shell 文本，所以 `$(rm -rf /)` 这样的值只是数据。
 - `run` 打印流水线编号，`ifg ci view`、`ifg ci logs`、`ifg ci wait` 原样接受；`--wait` 会像 `ci run --wait` 一样跟到终态。
 - `workflow disable` 改变推送是否跑 CI，所以会要求确认；`--yes` 用于非交互确认，`--no-input` 且没有 `--yes` 时直接拒绝而不是当作同意。`workflow enable` 反之。两者都带上读到的版本号，并发改动会被拒绝（409）而不是覆盖；`--if-changed` 把「已经是该状态」变成空操作而不是报错。

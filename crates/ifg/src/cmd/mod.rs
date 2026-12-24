@@ -14,6 +14,8 @@ pub mod branch;
 pub mod cache;
 pub mod capabilities;
 pub mod ci;
+pub mod ci_environments;
+pub mod ci_retention;
 pub mod collab;
 pub mod commit;
 pub mod dashboard;
@@ -21,6 +23,7 @@ pub mod deploy_key;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+pub mod events_wait;
 pub mod extension;
 pub mod extension_asset;
 pub mod extension_exec;
@@ -202,6 +205,9 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "ci view",
     "ci watch",
     "ci cancel",
+    "ci delete",
+    "ci environment",
+    "ci retention",
     "ci retry",
     "ci play",
     "ci approve",
@@ -218,6 +224,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "workflow disable",
     "events list",
     "events watch",
+    "events wait",
     "release list",
     "release view",
     "release create",

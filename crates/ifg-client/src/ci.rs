@@ -25,12 +25,24 @@ pub struct Pipeline {
     pub workflow_id: Option<String>,
     #[serde(default, deserialize_with = "triggered_by_string")]
     pub triggered_by: Option<String>,
+    /// Triggering account login, when the server resolves it.
+    #[serde(default)]
+    pub triggered_by_username: Option<String>,
     #[serde(default)]
     pub started_at: Option<String>,
     #[serde(default)]
     pub finished_at: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+    /// Current attempt number on servers that support attempt history.
+    #[serde(default)]
+    pub attempt: Option<i64>,
+    /// Origin of the current attempt (`initial`, `pipeline_retry`,
+    /// `job_rerun`); `serde_json::Value::Null` or absent for old pipelines.
+    #[serde(default)]
+    pub attempt_source: Option<Value>,
+    #[serde(default)]
+    pub attempt_count: Option<i64>,
 }
 
 /// `triggered_by` is a username string on some server versions and the user id
@@ -60,6 +72,9 @@ pub struct Artifact {
     pub created_at: Option<String>,
     #[serde(default)]
     pub expires_at: Option<String>,
+    /// Pipeline attempt that produced this artifact (newer servers).
+    #[serde(default)]
+    pub attempt: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -367,6 +382,12 @@ pub struct PipelineFilters {
     pub commit: Option<String>,
     /// Stable workflow definition id.
     pub workflow: Option<String>,
+    /// Triggering username.
+    pub user: Option<String>,
+    /// Inclusive lower bound on created_at (RFC 3339).
+    pub created_after: Option<String>,
+    /// Exclusive upper bound on created_at (RFC 3339).
+    pub created_before: Option<String>,
 }
 
 impl PipelineFilters {
@@ -379,6 +400,9 @@ impl PipelineFilters {
             ("trigger", &self.trigger),
             ("commit", &self.commit),
             ("workflow", &self.workflow),
+            ("user", &self.user),
+            ("created_after", &self.created_after),
+            ("created_before", &self.created_before),
         ] {
             if let Some(value) = value {
                 pairs.append_pair(key, value);
@@ -462,6 +486,26 @@ impl Ci<'_> {
     pub async fn get_raw(&self, id: i64) -> Result<Value, Error> {
         self.client
             .send(crate::Method::GET, &self.pipeline_path(id), None)
+            .await
+    }
+
+    /// `GET …/pipelines/{id}[?attempt=N]` — raw detail of the current or a
+    /// historical attempt. Callers that pass `Some(n)` must verify the
+    /// response actually carries `pipeline.attempt == n`; an old server
+    /// ignores the query parameter and returns the current detail.
+    pub async fn get_raw_attempt(&self, id: i64, attempt: Option<i64>) -> Result<Value, Error> {
+        let path = match attempt {
+            Some(attempt) => format!("{}?attempt={attempt}", self.pipeline_path(id)),
+            None => self.pipeline_path(id),
+        };
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// `DELETE …/pipelines/{id}` — delete a finished pipeline and its
+    /// artifacts. Returns the server's report object.
+    pub async fn delete_raw(&self, id: i64) -> Result<Value, Error> {
+        self.client
+            .send(crate::Method::DELETE, &self.pipeline_path(id), None)
             .await
     }
 
@@ -682,6 +726,9 @@ mod tests {
             trigger: Some("manual".into()),
             commit: Some("a".repeat(40)),
             workflow: Some(".gitea/workflows/release.yml".into()),
+            user: None,
+            created_after: None,
+            created_before: None,
         };
         assert_eq!(
             filters.query_suffix(),

@@ -44,10 +44,36 @@ impl Events<'_> {
         let path = format!("{}/events{}", self.path, query_string(since, kinds, limit));
         self.client.send(reqwest::Method::GET, &path, None).await
     }
+
+    /// Long-poll variant: `timeout` asks the server to hold the request open
+    /// for up to that many seconds when there is nothing new (server cap 60).
+    pub async fn list_with_timeout(
+        &self,
+        since: Option<i64>,
+        kinds: &[String],
+        limit: Option<u64>,
+        timeout_secs: Option<u64>,
+    ) -> Result<Value, Error> {
+        let path = format!(
+            "{}/events{}",
+            self.path,
+            query_string_with_timeout(since, kinds, limit, timeout_secs)
+        );
+        self.client.send(reqwest::Method::GET, &path, None).await
+    }
 }
 
 /// Build the `?since=…&types=…&limit=…` suffix; empty when nothing is set.
 pub(crate) fn query_string(since: Option<i64>, kinds: &[String], limit: Option<u64>) -> String {
+    query_string_with_timeout(since, kinds, limit, None)
+}
+
+pub(crate) fn query_string_with_timeout(
+    since: Option<i64>,
+    kinds: &[String],
+    limit: Option<u64>,
+    timeout_secs: Option<u64>,
+) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     if let Some(since) = since {
         query.append_pair("since", &since.to_string());
@@ -57,6 +83,9 @@ pub(crate) fn query_string(since: Option<i64>, kinds: &[String], limit: Option<u
     }
     if let Some(limit) = limit {
         query.append_pair("limit", &limit.to_string());
+    }
+    if let Some(timeout) = timeout_secs {
+        query.append_pair("timeout", &timeout.to_string());
     }
     let encoded = query.finish();
     if encoded.is_empty() {
