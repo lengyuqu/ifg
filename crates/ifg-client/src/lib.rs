@@ -86,7 +86,10 @@ pub use issues::{
 pub use labels::{Label, LabelOptions, LabelPatch, Labels};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
-pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
+pub use orgs::{
+    CreateOrgOptions, OrgAccess, OrgAccessMembership, OrgAccessOrganization, OrgAccessRequest,
+    OrgAccessSummary, OrgMember, OrgRepositoryAccess, Organization, Orgs,
+};
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
 pub use projects::{
     AddProjectItem, ListProjectItemsOptions, ListProjectsOptions, Project, ProjectItem,
@@ -114,7 +117,7 @@ pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};
 pub use skills::{SkillArchive, SkillDiscoveryQuery, Skills};
 pub use text::sanitize;
-pub use users::{has_scope, TokenInfo, UserProfile, Users};
+pub use users::{has_scope, CredentialInfo, CredentialToken, TokenInfo, UserProfile, Users};
 pub use variables::{CiVariable, Variables};
 pub use wiki::Wiki;
 pub use workflows::{

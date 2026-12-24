@@ -192,6 +192,8 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ),
     // users
     ("GET", "/users/me"),
+    ("GET", "/users/me/credential"),
+    ("GET", "/orgs/{name}/access"),
     ("GET", "/users/me/work"),
     ("GET", "/users/me/work-items"),
     ("GET", "/users/{username}"),

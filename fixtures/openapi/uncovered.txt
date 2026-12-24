@@ -18,3 +18,8 @@ DELETE /projects/{id}/items/{item_id}
 # from codex/p2-release-trust.
 GET /repos/{owner}/{name}/releases/{release_id}/attestations
 POST /repos/{owner}/{name}/releases/{release_id}/attestations
+
+# P2 group C (auth): new self-introspection and organization access diagnostic
+# endpoints not yet in the pinned snapshot; remove when the snapshot is synced.
+GET /users/me/credential
+GET /orgs/{name}/access

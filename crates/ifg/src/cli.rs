@@ -1946,12 +1946,45 @@ pub enum AuthCommand {
         #[arg(long, requires = "web")]
         no_browser: bool,
     },
-    /// List configured hosts, token prefixes, usable scopes and the credential source
+    /// Re-authorize an existing host or saved account (a new login, not a token refresh)
+    ///
+    /// Validates the new credential's account, scopes and repository/branch
+    /// restrictions against the existing credential before switching
+    /// atomically. The old token is left valid (revoke it separately). Refuses
+    /// to run while IRONFORGE_PAT is set so environment credentials are never
+    /// overwritten. Use --with-token to read from stdin; --web reuses the
+    /// browser device flow. Non-interactive mode (--no-input) needs
+    /// --with-token for stdin or --web --no-browser and never prompts.
+    Refresh {
+        /// Read the new token from stdin instead of an interactive prompt
+        #[arg(long)]
+        with_token: bool,
+        /// Use the IronForge browser device flow
+        #[arg(short = 'w', long, conflicts_with = "with_token")]
+        web: bool,
+        /// Display the verification URL without launching a browser
+        #[arg(long, requires = "web")]
+        no_browser: bool,
+        /// Refresh this saved account instead of the active one
+        #[arg(short = 'u', long, value_name = "USER")]
+        user: Option<String>,
+    },
+    /// List configured hosts, token metadata, usable scopes and the credential source
     ///
     /// `source` is `env` (IRONFORGE_URL and IRONFORGE_PAT), `config-dir`
     /// (IRONFORGE_CONFIG_DIR) or `default` (XDG_CONFIG_HOME or HOME). The
-    /// token is never printed; only its redacted form is.
-    Status,
+    /// token is never printed; only its redacted form is. Credential metadata
+    /// comes from the server; old configs, environment credentials and old
+    /// servers report unknown instead of guessing.
+    ///
+    /// With --org ORG, perform a read-only organization access diagnostic for
+    /// the selected host: request authorization, membership and per-repository
+    /// access for this account are reported separately.
+    Status {
+        /// Diagnose access to an organization by the selected host's credential
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Remove local credentials (the token stays valid server-side)
     Logout,
     /// Print the token of the resolved host (for scripts)

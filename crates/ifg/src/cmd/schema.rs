@@ -26,6 +26,7 @@ const WRITE: &[&str] = &[
     "api",
     "context index",
     "auth login",
+    "auth refresh",
     "auth switch",
     "auth setup-git",
     "config set",
