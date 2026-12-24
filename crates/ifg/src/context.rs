@@ -499,6 +499,7 @@ mod tests {
                     token: Some(format!("ifp_{name}")),
                     git_protocol: None,
                     keyring_slot: None,
+                    credential: None,
                 },
             );
         }

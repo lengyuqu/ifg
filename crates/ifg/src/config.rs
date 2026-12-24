@@ -82,6 +82,43 @@ impl Config {
     }
 }
 
+/// Last credential metadata the server reported for a host entry.
+///
+/// Stored without secrets so `auth refresh` can still check the identity and
+/// restrictions of an expired credential, and so offline diagnostics can show
+/// the last known state with a `recorded` basis. Only `token_sha256` (a
+/// truncated hash of the token) is kept, to recognise when the stored token no
+/// longer matches the metadata that described it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialRecord {
+    /// `personal_access_token` or `session`
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_restricted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_restricted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Vec<String>>,
+    /// RFC 3339 expiry; `None` with `expiry_known = true` means no expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub expiry_known: bool,
+    /// RFC 3339 time the server reported this metadata.
+    pub observed_at: String,
+    /// First 16 hex digits of SHA-256 of the token described above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_sha256: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct HostEntry {
     pub url: String,
@@ -98,6 +135,10 @@ pub struct HostEntry {
     /// Legacy credentials use the host name. New entries use one slot per identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyring_slot: Option<String>,
+    /// Server-reported metadata of the stored token, when the server exposes
+    /// it. Absent on old configs and old servers ("unknown").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<CredentialRecord>,
 }
 
 impl std::fmt::Debug for HostEntry {
@@ -121,6 +162,7 @@ impl HostEntry {
             token: None,
             git_protocol: None,
             keyring_slot: None,
+            credential: None,
         }
     }
 }
@@ -723,6 +765,7 @@ mod tests {
                     token: Some("ifp_x".into()),
                     git_protocol: Some("https".into()),
                     keyring_slot: None,
+                    credential: None,
                 },
             )]
             .into_iter()
