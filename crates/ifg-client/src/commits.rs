@@ -61,6 +61,13 @@ pub struct Branches<'a> {
     repo: String,
 }
 
+/// Accessor for tag endpoints of one repository.
+pub struct Tags<'a> {
+    client: &'a Client,
+    owner: String,
+    repo: String,
+}
+
 impl Client {
     /// Commit-writing endpoints of `owner/repo`.
     pub fn commits(&self, owner: &str, repo: &str) -> Commits<'_> {
@@ -74,6 +81,15 @@ impl Client {
     /// Branch endpoints of `owner/repo`.
     pub fn branches(&self, owner: &str, repo: &str) -> Branches<'_> {
         Branches {
+            client: self,
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+        }
+    }
+
+    /// Tag endpoints of `owner/repo`.
+    pub fn tags(&self, owner: &str, repo: &str) -> Tags<'_> {
+        Tags {
             client: self,
             owner: owner.to_string(),
             repo: repo.to_string(),
@@ -166,6 +182,34 @@ impl Commits<'_> {
             .send(crate::Method::POST, &self.path(&tail), Some(&body))
             .await
     }
+
+    /// `GET …/commits/{sha}/diff` — bounded file diff, optionally against a
+    /// 1-based parent number. The server's object is returned unchanged.
+    pub async fn diff_raw(&self, sha: &str, parent: Option<u32>) -> Result<Value, Error> {
+        let mut path = format!(
+            "{}/commits/{}/diff",
+            repo_path(&self.owner, &self.repo),
+            crate::path_segment(sha)
+        );
+        if let Some(parent) = parent {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("parent", &parent.to_string())
+                .finish();
+            path.push('?');
+            path.push_str(&query);
+        }
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// `GET …/commits/{sha}/signature` — signature verification report.
+    pub async fn signature_raw(&self, sha: &str) -> Result<Value, Error> {
+        let path = format!(
+            "{}/commits/{}/signature",
+            repo_path(&self.owner, &self.repo),
+            crate::path_segment(sha)
+        );
+        self.client.send(crate::Method::GET, &path, None).await
+    }
 }
 
 impl Branches<'_> {
@@ -200,5 +244,93 @@ impl Branches<'_> {
             path.push_str(&query);
         }
         self.client.send(crate::Method::DELETE, &path, None).await
+    }
+}
+
+impl Branches<'_> {
+    fn refs_path(&self, tail: &str) -> String {
+        format!("{}/refs{tail}", repo_path(&self.owner, &self.repo))
+    }
+
+    /// `POST …/refs/branches` — create a branch from a branch, tag, short
+    /// name or full commit ID. The server keeps full ref names distinct from
+    /// short names and returns 409 when the name is taken.
+    pub async fn create_raw(&self, name: &str, source: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.refs_path("/branches"),
+                Some(&json!({ "name": name, "source": source })),
+            )
+            .await
+    }
+
+    /// `POST …/refs/branches/rename` — rename a branch. With `dry_run` the
+    /// server reports the current SHA without moving anything; a real rename
+    /// needs `expected_sha` so a branch that moved is refused.
+    pub async fn rename_raw(
+        &self,
+        name: &str,
+        new_name: &str,
+        expected_sha: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
+        let mut body = json!({ "name": name, "new_name": new_name });
+        if let Some(sha) = expected_sha {
+            body["expected_sha"] = Value::String(sha.to_string());
+        }
+        if dry_run {
+            body["dry_run"] = Value::Bool(true);
+        }
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.refs_path("/branches/rename"),
+                Some(&body),
+            )
+            .await
+    }
+}
+
+impl Tags<'_> {
+    fn refs_path(&self, tail: &str) -> String {
+        format!("{}/refs{tail}", repo_path(&self.owner, &self.repo))
+    }
+
+    /// `POST …/refs/tags` — create a tag from a branch, tag, short name or
+    /// full commit ID.
+    pub async fn create_raw(&self, name: &str, source: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.refs_path("/tags"),
+                Some(&json!({ "name": name, "source": source })),
+            )
+            .await
+    }
+
+    /// `POST …/refs/tags/delete` — delete a tag. `dry_run` previews the
+    /// current target; a real delete needs `expected_sha` so a tag that moved
+    /// is refused.
+    pub async fn delete_raw(
+        &self,
+        name: &str,
+        expected_sha: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
+        let mut body = json!({ "name": name });
+        if let Some(sha) = expected_sha {
+            body["expected_sha"] = Value::String(sha.to_string());
+        }
+        if dry_run {
+            body["dry_run"] = Value::Bool(true);
+        }
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.refs_path("/tags/delete"),
+                Some(&body),
+            )
+            .await
     }
 }

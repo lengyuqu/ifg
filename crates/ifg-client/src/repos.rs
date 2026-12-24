@@ -23,6 +23,8 @@ pub struct Repo {
     pub default_branch: String,
     #[serde(default)]
     pub settings_version: Option<String>,
+    #[serde(default)]
+    pub topics: Option<Vec<String>>,
     pub stars_count: i64,
     pub forks_count: i64,
     #[serde(default)]
@@ -112,6 +114,308 @@ impl Repos<'_> {
                 None,
             )
             .await
+    }
+
+    /// Fork into an organization namespace (`POST …/fork` with `{org}`).
+    pub async fn fork_into(&self, owner: &str, name: &str, org: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/fork", repo_path(owner, name)),
+                Some(&serde_json::json!({ "org": org })),
+            )
+            .await
+    }
+
+    /// `PUT /repos/{owner}/{name}/star` — toggles the star (server semantics).
+    pub async fn toggle_star_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PUT,
+                &format!("{}/star", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// `DELETE /repos/{owner}/{name}/star` — idempotent unstar.
+    pub async fn unstar_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::DELETE,
+                &format!("{}/star", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// `GET /repos/{owner}/{name}/watch` — current watch state object.
+    pub async fn watch_status_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/watch", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// `PUT /repos/{owner}/{name}/watch` with `{state}`.
+    pub async fn set_watch_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        state: &str,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PUT,
+                &format!("{}/watch", repo_path(owner, name)),
+                Some(&serde_json::json!({ "state": state })),
+            )
+            .await
+    }
+
+    /// `DELETE /repos/{owner}/{name}/watch` — stop watching.
+    pub async fn unwatch_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::DELETE,
+                &format!("{}/watch", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// Paginated stargazers (`GET …/stargazers`).
+    pub fn stargazers_raw(&self, owner: &str, name: &str) -> Paginator<Value> {
+        self.client
+            .paginate(format!("{}/stargazers", repo_path(owner, name)))
+    }
+
+    /// Paginated active watchers (`GET …/watchers`).
+    pub fn watchers_raw(&self, owner: &str, name: &str) -> Paginator<Value> {
+        self.client
+            .paginate(format!("{}/watchers", repo_path(owner, name)))
+    }
+
+    /// `POST /repos/{owner}/{name}/transfer`.
+    pub async fn transfer_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        new_owner: &str,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/transfer", repo_path(owner, name)),
+                Some(&serde_json::json!({ "new_owner": new_owner })),
+            )
+            .await
+    }
+
+    /// Pull-mirror configuration (`GET /repos/{owner}/{name}/mirror`).
+    pub async fn get_mirror_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/mirror", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// Pull-mirror configuration (`POST /repos/{owner}/{name}/mirror`).
+    pub async fn create_mirror_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/mirror", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Pull-mirror configuration (`PATCH /repos/{owner}/{name}/mirror`).
+    pub async fn update_mirror_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!("{}/mirror", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Pull-mirror configuration (`DELETE /repos/{owner}/{name}/mirror`).
+    pub async fn delete_mirror_raw(&self, owner: &str, name: &str) -> Result<(), Error> {
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/mirror", repo_path(owner, name)),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)?;
+        Ok(())
+    }
+
+    /// Trigger one pull-mirror sync (`POST …/mirror/sync`).
+    pub async fn sync_mirror_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/mirror/sync", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// Push-mirror configuration (`GET /repos/{owner}/{name}/push-mirror`).
+    pub async fn get_push_mirror_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/push-mirror", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// Push-mirror configuration (`POST /repos/{owner}/{name}/push-mirror`).
+    pub async fn create_push_mirror_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/push-mirror", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Push-mirror configuration (`PATCH /repos/{owner}/{name}/push-mirror`).
+    pub async fn update_push_mirror_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!("{}/push-mirror", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    /// Push-mirror configuration (`DELETE /repos/{owner}/{name}/push-mirror`).
+    pub async fn delete_push_mirror_raw(&self, owner: &str, name: &str) -> Result<(), Error> {
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/push-mirror", repo_path(owner, name)),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)?;
+        Ok(())
+    }
+
+    /// Trigger one push-mirror sync (`POST …/push-mirror/sync`).
+    pub async fn sync_push_mirror_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/push-mirror/sync", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    /// Repository autolinks (`GET …/autolinks`, `POST …/autolinks`,
+    /// `GET|PATCH|DELETE …/autolinks/{id}`).
+    pub async fn list_autolinks_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/autolinks", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    pub async fn get_autolink_raw(&self, owner: &str, name: &str, id: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/autolinks/{id}", repo_path(owner, name)),
+                None,
+            )
+            .await
+    }
+
+    pub async fn create_autolink_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/autolinks", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    pub async fn update_autolink_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        id: i64,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!("{}/autolinks/{id}", repo_path(owner, name)),
+                Some(body),
+            )
+            .await
+    }
+
+    pub async fn delete_autolink_raw(
+        &self,
+        owner: &str,
+        name: &str,
+        id: i64,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
+        let mut path = format!("{}/autolinks/{id}", repo_path(owner, name));
+        if dry_run {
+            path.push_str("?dry_run=true");
+        }
+        self.client.send(crate::Method::DELETE, &path, None).await
     }
 
     pub async fn list_branches(&self, owner: &str, name: &str) -> Result<Vec<String>, Error> {
@@ -402,11 +706,16 @@ pub struct RepoListFilter {
     pub visibility: Option<String>,
     pub archived: Option<bool>,
     pub fork: Option<bool>,
+    /// Exact topic matched by the server before counting and pagination.
+    pub topic: Option<String>,
 }
 
 impl RepoListFilter {
     pub fn is_empty(&self) -> bool {
-        self.visibility.is_none() && self.archived.is_none() && self.fork.is_none()
+        self.visibility.is_none()
+            && self.archived.is_none()
+            && self.fork.is_none()
+            && self.topic.is_none()
     }
 
     fn requested_keys(&self) -> Vec<&'static str> {
@@ -419,6 +728,9 @@ impl RepoListFilter {
         }
         if self.fork.is_some() {
             keys.push("fork");
+        }
+        if self.topic.is_some() {
+            keys.push("topic");
         }
         keys
     }
@@ -433,6 +745,9 @@ impl RepoListFilter {
         }
         if let Some(fork) = self.fork {
             serializer.append_pair("fork", if fork { "true" } else { "false" });
+        }
+        if let Some(topic) = &self.topic {
+            serializer.append_pair("topic", topic);
         }
         serializer.finish()
     }

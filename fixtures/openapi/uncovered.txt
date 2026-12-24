@@ -1,2 +1,8 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+DELETE /repos/{owner}/{name}/star
+GET /repos/{owner}/{name}/autolinks
+POST /repos/{owner}/{name}/autolinks
+GET /repos/{owner}/{name}/autolinks/{id}
+PATCH /repos/{owner}/{name}/autolinks/{id}
+DELETE /repos/{owner}/{name}/autolinks/{id}
