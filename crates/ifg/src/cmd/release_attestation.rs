@@ -198,6 +198,22 @@ pub(super) fn load_trust_file(path: &str) -> Result<TrustStore, AppError> {
     })
 }
 
+/// An older IronForge has no attestation route: it either answers 404/405 or
+/// falls through to the SPA HTML page with HTTP 200, which fails JSON decode.
+pub(super) fn unsupported_route(error: &ifg_client::Error) -> bool {
+    if error.is_not_found() || error.status() == Some(405) {
+        return true;
+    }
+    matches!(
+        error,
+        ifg_client::Error::Decode { body_snippet, .. }
+            if {
+                let lower = body_snippet.trim_start().to_ascii_lowercase();
+                lower.starts_with("<!doctype html") || lower.starts_with("<html") || lower.starts_with('<')
+            }
+    )
+}
+
 fn read_limited(path: &str, what: &str, limit: u64) -> Result<Vec<u8>, AppError> {
     let metadata = std::fs::metadata(Path::new(path))
         .map_err(|error| AppError::Io(format!("could not read {what} {path}: {error}")))?;
@@ -282,7 +298,7 @@ pub(super) async fn run_attest(
         .submit_attestation_raw(id, &request)
         .await
         .map_err(|error| {
-            if error.is_not_found() {
+            if unsupported_route(&error) {
                 AppError::NotFound(format!(
                     "server does not support release attestations (upgrade IronForge): {error}"
                 ))
@@ -338,7 +354,7 @@ pub(super) async fn run_attestations(
         .list_attestations_raw(id)
         .await
         .map_err(|error| {
-            if error.is_not_found() {
+            if unsupported_route(&error) {
                 AppError::NotFound(format!(
                     "server does not support release attestations (upgrade IronForge): {error}"
                 ))
@@ -564,7 +580,7 @@ pub(super) async fn check_release_proof(
         .await
     {
         Ok(response) => response,
-        Err(error) if error.is_not_found() => {
+        Err(error) if unsupported_route(&error) => {
             let detail = format!(
                 "server does not support release attestations (upgrade IronForge): {error}"
             );

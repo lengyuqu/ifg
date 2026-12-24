@@ -718,6 +718,26 @@ async fn verify_strict_distinguishes_unsigned_unsupported_invalid_and_stale() {
     assert_eq!(report["failures"][0]["kind"], "attestation_unsupported");
     assert_eq!(report["attestation"]["status"], "unsupported");
 
+    // Old server SPA fallback: HTTP 200 HTML instead of JSON is also unsupported.
+    let fixture = verify_fixture().await;
+    mount_release(&fixture.server, &fixture.release).await;
+    mount_assets(&fixture.server, 5, json!([fixture.asset.clone()])).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/releases/5/attestations"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string("<!doctype html><html><body>app</body></html>"),
+        )
+        .mount(&fixture.server)
+        .await;
+    let output = fixture
+        .verify(&["--json", "release", "verify", "v1", "--require-attestation"])
+        .failure();
+    let report: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["publisher_proof"]["status"], "unsupported");
+    assert_eq!(report["failures"][0]["kind"], "attestation_unsupported");
+
     // Invalid signature (tampered bytes) even though the key is trusted.
     let fixture = verify_fixture().await;
     let (public_key, _) = sign([21u8; 32], &fixture.manifest);
