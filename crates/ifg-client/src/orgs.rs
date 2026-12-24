@@ -67,6 +67,62 @@ pub struct CreateOrgOptions {
     pub visibility: Option<String>,
 }
 
+/// `GET /orgs/{name}/access`: read-only diagnostic for the presented
+/// credential. It separates what the request was authorized as, organization
+/// membership, and per-repository access the caller can read.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgAccess {
+    pub organization: OrgAccessOrganization,
+    pub request: OrgAccessRequest,
+    pub membership: OrgAccessMembership,
+    pub access: OrgAccessSummary,
+    #[serde(default)]
+    pub repositories: Vec<OrgRepositoryAccess>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgAccessOrganization {
+    pub name: String,
+    pub visibility: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgAccessRequest {
+    pub authorized: bool,
+    pub required_scope: String,
+    pub credential: String,
+    #[serde(default)]
+    pub scopes: Option<Vec<String>>,
+    #[serde(default)]
+    pub repo_restricted: Option<bool>,
+    #[serde(default)]
+    pub repos: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgAccessMembership {
+    pub is_member: bool,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgAccessSummary {
+    pub can_read_org: bool,
+    pub can_admin_org: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrgRepositoryAccess {
+    pub name: String,
+    pub full_name: String,
+    pub visibility: String,
+    pub archived: bool,
+    pub can_read: bool,
+    pub can_write: bool,
+    pub can_admin: bool,
+}
+
 /// Accessor for the organization endpoints.
 pub struct Orgs<'a> {
     client: &'a Client,
@@ -107,6 +163,29 @@ impl Orgs<'_> {
             .send(
                 crate::Method::GET,
                 &format!("orgs/{}", crate::path_segment(name)),
+                None,
+            )
+            .await
+    }
+
+    /// `GET /orgs/{name}/access` — the caller's organization access
+    /// diagnostic (read-only). Old servers answer 404/405.
+    pub async fn access(&self, name: &str) -> Result<OrgAccess, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("orgs/{}/access", crate::path_segment(name)),
+                None,
+            )
+            .await
+    }
+
+    /// Raw JSON twin of [`Orgs::access`].
+    pub async fn access_raw(&self, name: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("orgs/{}/access", crate::path_segment(name)),
                 None,
             )
             .await
