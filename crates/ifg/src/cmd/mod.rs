@@ -17,9 +17,11 @@ pub mod ci;
 pub mod ci_environments;
 pub mod ci_retention;
 pub mod collab;
+pub mod collab_registry;
 pub mod commit;
 pub mod dashboard;
 pub mod deploy_key;
+pub mod distribution;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -34,6 +36,7 @@ mod issue_relation;
 pub mod label;
 mod local_checkout;
 pub mod mcp;
+pub mod mcp_registry;
 pub mod milestone;
 pub mod notifications;
 pub mod org;
@@ -113,6 +116,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "api",
     "mcp config",
     "mcp doctor",
+    "mcp registry",
     "status",
     "search",
     "context",
@@ -183,6 +187,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "extension list",
     "extension search",
     "extension browse",
+    "extension upgrade",
     "skill search",
     "skill list",
     "skill preview",

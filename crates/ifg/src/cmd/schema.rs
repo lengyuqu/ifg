@@ -191,6 +191,14 @@ const WRITE: &[&str] = &[
     "collab condition set",
     "collab condition confirm",
     "collab usage report",
+    "collab template create",
+    "collab template publish",
+    "collab template create-task",
+    "collab group create",
+    "collab group add-link",
+    "collab group remove-link",
+    "collab health baseline",
+    "mcp registry publish",
 ];
 
 /// Leaf commands that delete data.

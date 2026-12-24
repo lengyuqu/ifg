@@ -23,7 +23,7 @@ struct StoredSession {
     secret: String,
 }
 
-fn session_path(path: Option<&Path>) -> Result<&Path, AppError> {
+pub(super) fn session_path(path: Option<&Path>) -> Result<&Path, AppError> {
     path.ok_or_else(|| AppError::Usage("this operation requires --session-file".into()))
 }
 
@@ -36,7 +36,11 @@ fn create_private(path: &Path) -> Result<std::fs::File, AppError> {
     })
 }
 
-fn load_session(path: &Path, host: &str, repo: &str) -> Result<SessionCredentials, AppError> {
+pub(super) fn load_session(
+    path: &Path,
+    host: &str,
+    repo: &str,
+) -> Result<SessionCredentials, AppError> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|e| AppError::Io(format!("cannot inspect session file: {e}")))?;
     if !metadata.file_type().is_file() {
@@ -98,7 +102,7 @@ fn load_session(path: &Path, host: &str, repo: &str) -> Result<SessionCredential
     ))
 }
 
-fn query(path: &str, params: &[(&str, Option<String>)]) -> String {
+pub(super) fn query(path: &str, params: &[(&str, Option<String>)]) -> String {
     let mut encoded = url::form_urlencoded::Serializer::new(String::new());
     for (key, value) in params {
         if let Some(value) = value {
@@ -128,7 +132,7 @@ fn read_conditions_body(source: &str) -> Result<Value, AppError> {
     Ok(value)
 }
 
-fn show(cli: &Cli, value: &Value) {
+pub(super) fn show(cli: &Cli, value: &Value) {
     if let Some(template) = &cli.template {
         if let Some(items) = value.get("items").and_then(Value::as_array) {
             output::print_template(items, template);
@@ -141,6 +145,15 @@ fn show(cli: &Cli, value: &Value) {
 }
 
 pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Result<(), AppError> {
+    if matches!(
+        command,
+        CollabCommand::Template { .. }
+            | CollabCommand::Group { .. }
+            | CollabCommand::Health { .. }
+            | CollabCommand::Search { .. }
+    ) {
+        return super::collab_registry::run(command, file, cli).await;
+    }
     let ctx = super::bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let repo_key = repo.to_string();
@@ -818,6 +831,12 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
             ),
             None,
         ),
+        CollabCommand::Template { .. }
+        | CollabCommand::Group { .. }
+        | CollabCommand::Health { .. }
+        | CollabCommand::Search { .. } => {
+            unreachable!("collab_registry handles templates, groups, health and search")
+        }
     };
     let value = collab
         .request(method, &path, body.as_ref(), session.as_ref())

@@ -1416,6 +1416,205 @@ pub enum CollabCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// List, view, create and version task templates; create tasks from them
+    Template {
+        #[command(subcommand)]
+        command: CollabTemplateCommand,
+    },
+    /// Create and inspect cross-repository coordination groups and their links
+    Group {
+        #[command(subcommand)]
+        command: CollabGroupCommand,
+    },
+    /// Read repository collaboration health metrics and drill into tasks
+    Health {
+        #[command(subcommand)]
+        command: CollabHealthCommand,
+    },
+    /// Search live collaboration objects in this repository
+    Search {
+        /// Object kind: task, question, decision, handoff, message or work_package
+        kind: String,
+        /// Literal substring to search for (1-256 bytes; LIKE wildcards rejected)
+        q: String,
+        /// Maximum hits per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous search page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+}
+
+/// `ifg collab template …`: repository-admin managed immutable template
+/// versions, and tasks pinned to the version they were created from.
+#[derive(Debug, Subcommand)]
+pub enum CollabTemplateCommand {
+    /// List templates newest first, each with its latest version
+    List {
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Page size (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Show one template, its latest version by default
+    View {
+        id: String,
+        /// Show this version instead of the latest
+        #[arg(long)]
+        version: Option<i64>,
+    },
+    /// Create a template (version 1) from a JSON request file
+    ///
+    /// The JSON object is sent unchanged and needs `client_template_id`
+    /// (idempotency key), `name`, `title_pattern`, `goal`, and optional
+    /// `deliverables` and `checklist` entries. `--file -` reads stdin.
+    Create {
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Publish a new immutable version of a template from a JSON request file
+    ///
+    /// The JSON object is sent unchanged and needs `client_version_id`
+    /// (idempotency key), `expected_version` (the latest version seen), plus
+    /// the content fields. A stale `expected_version` is VERSION_CONFLICT.
+    Publish {
+        id: String,
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Create a task from a template version from a JSON request file
+    ///
+    /// Requires `--session-file`: the server records the acting session as
+    /// the task creator. The JSON object is sent unchanged and needs
+    /// `client_task_id` (idempotency key), `template_id`, optional `version`
+    /// (default latest), `params`, `notes`, `owner_session_id`, `branch`,
+    /// `paths` and `rules_ref`.
+    CreateTask {
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Show the template version a task was created from, and its snapshot
+    Source { task_id: String },
+}
+
+/// `ifg collab group …`: a group is owned by this repository (the anchor)
+/// and links tasks or commits of other repositories by repository id.
+#[derive(Debug, Subcommand)]
+pub enum CollabGroupCommand {
+    /// Create a coordination group owned by this repository
+    Create {
+        /// Idempotency key, unique per creating actor
+        #[arg(long)]
+        key: String,
+        /// Group title (1-200 characters)
+        #[arg(long)]
+        title: String,
+        /// Group description (at most 16 KiB)
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Show a group and the first visible page of its links
+    View {
+        id: String,
+        /// Links to embed (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List the links of a group that you may see
+    Links {
+        id: String,
+        /// Links per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Link a task or commit of another repository into a group
+    AddLink {
+        id: String,
+        /// Idempotency key, unique per adding actor
+        #[arg(long)]
+        key: String,
+        /// Stable numeric id of the target repository (not owner/name)
+        #[arg(long)]
+        target_repo_id: i64,
+        /// A collaboration task of the target repository
+        #[arg(long)]
+        target_task: Option<String>,
+        /// Full commit id present in the target repository
+        #[arg(long)]
+        commit: Option<String>,
+        /// The group's `version` as last read
+        #[arg(long)]
+        expected_version: i64,
+    },
+    /// Remove a link from a group (soft removal)
+    RemoveLink {
+        id: String,
+        link_id: String,
+        /// Idempotency key, unique per removing actor
+        #[arg(long)]
+        key: String,
+        /// The group's `version` as last read
+        #[arg(long)]
+        expected_version: i64,
+    },
+}
+
+/// `ifg collab health …`: repository-administrator health metrics computed
+/// from the platform event log.
+#[derive(Debug, Subcommand)]
+pub enum CollabHealthCommand {
+    /// Show health metrics for a time window
+    ///
+    /// Requires repository admin access. `--from` is inclusive and defaults
+    /// to seven days before `--to`; `--to` is exclusive and not in the future.
+    Show {
+        /// Inclusive start, RFC 3339
+        #[arg(long)]
+        from: Option<String>,
+        /// Exclusive end, RFC 3339 (default now)
+        #[arg(long)]
+        to: Option<String>,
+        /// Comma-separated metrics (default all)
+        #[arg(long)]
+        metrics: Option<String>,
+    },
+    /// List the tasks behind one health metric, ordered by task id
+    Tasks {
+        /// Drill-down metric: blocked_at_to, entered_blocked, blocked_duration, handoff_waiting, open_questions or unknown_state
+        #[arg(long)]
+        metric: String,
+        /// Inclusive start, RFC 3339
+        #[arg(long)]
+        from: Option<String>,
+        /// Exclusive end, RFC 3339 (default now)
+        #[arg(long)]
+        to: Option<String>,
+        /// Tasks per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Record a health baseline for objects that have no recorded event yet
+    ///
+    /// This changes the repository's health baseline. It asks for explicit
+    /// confirmation unless `--yes` is passed; `--no-input` without `--yes`
+    /// refuses before any request.
+    Baseline {
+        /// Confirm without prompting
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1873,6 +2072,75 @@ pub enum McpCommand {
         /// else `ironforge-mcp`)
         #[arg(long = "command", value_name = "PATH")]
         server_command: Option<String>,
+    },
+    /// Search and manage published MCP server manifests (metadata only)
+    ///
+    /// `search` reads the cross-repository catalog; `list`, `view`, `resolve`,
+    /// `version` and `publish` operate on the target repository (`-R` or the
+    /// checkout). Nothing here runs, installs or contacts a server named in a
+    /// manifest, and `publish` only sends the manifest as data.
+    Registry {
+        #[command(subcommand)]
+        command: McpRegistryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpRegistryCommand {
+    /// Search manifests visible across repositories
+    ///
+    /// Anonymous callers see public repositories; signed-in callers also see
+    /// private repositories they may read. Repository-limited tokens are
+    /// refused by this route; use `list` for a specific repository.
+    Search {
+        /// Case-insensitive substring of the server name or description
+        query: Option<String>,
+        /// Only manifests published in repositories of this owner
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Only manifests published in a repository with this name
+        /// (the global `-R/--repo` selects the target repository instead)
+        #[arg(long = "repo-name", value_name = "REPO")]
+        repo_name: Option<String>,
+        /// Entries per page (1-100, default 20)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// List manifests published in the target repository's registry
+    List,
+    /// Show one server of the target repository with its versions
+    View {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+    },
+    /// Resolve a version constraint to one exact, non-yanked version + digest
+    Resolve {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+        /// Cargo-style semantic-version requirement, e.g. ^1.2, ~1.2.3, >=1,<2
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+    },
+    /// Show the stored manifest of one exact version
+    Version {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+        /// Exact version
+        version: String,
+    },
+    /// Publish a server.json manifest into the target repository's registry
+    ///
+    /// Requires write access to the repository. The file is sent as data as
+    /// `{"server": <manifest>}`; publishing the same version with an
+    /// identical canonical manifest is a no-op, a different manifest for an
+    /// existing version is VERSION_IMMUTABLE. `--file -` reads stdin.
+    Publish {
+        /// JSON manifest file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
     },
 }
 
