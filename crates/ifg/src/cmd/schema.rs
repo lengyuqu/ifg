@@ -155,6 +155,12 @@ const WRITE: &[&str] = &[
     "project card edit",
     "project card move",
     "project card reorder",
+    "projects create",
+    "projects edit",
+    "projects close",
+    "projects reopen",
+    "projects item add",
+    "projects item edit",
     "wiki create",
     "wiki edit",
     "org create",
@@ -233,6 +239,7 @@ const DESTRUCTIVE: &[&str] = &[
     "project delete",
     "project column delete",
     "project card delete",
+    "projects item remove",
 ];
 
 /// Print the document for `command_path` (empty: every command) to stdout.

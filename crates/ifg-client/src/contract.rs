@@ -414,6 +414,18 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "GET",
         "/repos/{owner}/{name}/releases/assets/{asset_id}/download",
     ),
+    // personal cross-repository projects (p2-projects)
+    ("POST", "/projects"),
+    ("GET", "/projects"),
+    ("GET", "/projects/{id}"),
+    ("PATCH", "/projects/{id}"),
+    ("POST", "/projects/{id}/close"),
+    ("POST", "/projects/{id}/reopen"),
+    ("GET", "/projects/{id}/items"),
+    ("POST", "/projects/{id}/items"),
+    ("GET", "/projects/{id}/items/{item_id}"),
+    ("PATCH", "/projects/{id}/items/{item_id}"),
+    ("DELETE", "/projects/{id}/items/{item_id}"),
     // repository boards (Kanban): the 13 existing server operations
     ("GET", "/repos/{owner}/{name}/boards"),
     ("POST", "/repos/{owner}/{name}/boards"),

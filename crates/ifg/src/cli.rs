@@ -499,6 +499,22 @@ pub enum Command {
         #[command(subcommand)]
         command: BoardCommand,
     },
+    /// Manage personal cross-repository projects of issues and pull requests
+    ///
+    /// Projects belong to your account and need no Git checkout; `-R` is not
+    /// used. Add items with an explicit OWNER/REPO, `--type issue|pr` and
+    /// `--number`; the repository must be on the same IronForge instance and
+    /// currently readable by you (and by your token's repository allow-list).
+    /// Built-in statuses are todo, in_progress and done; changing them never
+    /// writes back to the linked issue or pull request. Item and project
+    /// updates are versioned: when `--expected-version` is omitted the command
+    /// reads the current version first, and a concurrent change is reported as
+    /// a version conflict. Closing a project refuses item writes until it is
+    /// reopened. `ifg project` (singular) remains the repository-board alias.
+    Projects {
+        #[command(subcommand)]
+        command: ProjectsCommand,
+    },
     /// Show the current branch's pull request and recent pipeline runs, or
     /// cross-repository work with --all / --org
     ///
@@ -4869,6 +4885,178 @@ pub enum BoardCardCommand {
         board: String,
         /// Card id or exact note text
         card: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectsCommand {
+    /// List your projects with visible item counts and status totals
+    ///
+    /// Without --all one page is requested (--page, --limit). `--json` prints
+    /// the paginated envelope (`data` + `pagination`); `--jsonl`, `--template`,
+    /// `--fields` and `--jq` operate on the project items in `data`. `--all`
+    /// walks every page; its JSON output is an array of projects.
+    List {
+        /// open, closed or all (default)
+        #[arg(long, value_name = "STATE", value_parser = ["open", "closed", "all"])]
+        state: Option<String>,
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one project with its visible totals
+    View {
+        /// Project id or exact project name
+        project: String,
+    },
+    /// Create a personal project
+    Create {
+        /// Project name
+        name: String,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Change a project's name or description
+    ///
+    /// Omitted fields stay unchanged. `--clear-description` sends JSON null.
+    /// The version defaults to the one just read; pass --expected-version to
+    /// fail instead of acting on a project changed since you read it.
+    Edit {
+        /// Project id or exact project name
+        project: String,
+        /// New project name
+        #[arg(long)]
+        name: Option<String>,
+        /// New description
+        #[arg(long, conflicts_with = "clear_description")]
+        description: Option<String>,
+        /// Clear the description (sends JSON null)
+        #[arg(long)]
+        clear_description: bool,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Close a project; item add/edit/remove is refused until reopened
+    Close {
+        /// Project id or exact project name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Reopen a closed project so item writes are accepted again
+    Reopen {
+        /// Project id or exact project name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Work with the items of a project
+    Item {
+        #[command(subcommand)]
+        command: ProjectsItemCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectsItemCommand {
+    /// List visible items of a project
+    ///
+    /// Only items whose source repository and object are currently visible to
+    /// you (and to your token's repository allow-list) appear; pagination
+    /// totals and status counts are computed after that filtering. `--json`
+    /// prints the envelope with `data`, `pagination`, `item_count` and
+    /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
+    /// `data`. `--all` walks every page and prints an array.
+    List {
+        /// Project id or exact project name
+        project: String,
+        /// Filter by status: todo, in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// Filter by object type: issue or pr
+        #[arg(long = "type", value_name = "KIND")]
+        kind: Option<String>,
+        /// Filter by the current OWNER/REPO of the source repository
+        #[arg(long = "source-repo", value_name = "OWNER/REPO")]
+        source_repo: Option<String>,
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Add an issue or pull request of OWNER/REPO to a project
+    ///
+    /// The repository must be on the same instance and currently readable;
+    /// status defaults to todo. Adding the same object twice is refused with
+    /// ITEM_ALREADY_EXISTS.
+    Add {
+        /// Project id or exact project name
+        project: String,
+        /// Source repository as OWNER/REPO (same instance)
+        repo: String,
+        /// issue or pr
+        #[arg(long = "type", value_name = "KIND")]
+        kind: String,
+        /// Issue or pull-request number in that repository
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Initial status: todo (default), in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// Optional note
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Change an item's status or note
+    ///
+    /// Omitted fields stay unchanged. `--status` sets the built-in status;
+    /// `--note` replaces the note and `--clear-note` sends JSON null. At least
+    /// one change is required. The version defaults to the one just read.
+    Edit {
+        /// Project id or exact project name
+        project: String,
+        /// Item id
+        item: String,
+        /// New status: todo, in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// New note text
+        #[arg(long, conflicts_with = "clear_note")]
+        note: Option<String>,
+        /// Clear the note (sends JSON null)
+        #[arg(long)]
+        clear_note: bool,
+        /// Item version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Remove an item from a project (asks for confirmation unless --yes)
+    Remove {
+        /// Project id or exact project name
+        project: String,
+        /// Item id
+        item: String,
+        /// Item version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
