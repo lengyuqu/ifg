@@ -27,6 +27,9 @@ pub struct Release {
     pub created_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
+    /// True only for the repository's explicit default stable release.
+    #[serde(default)]
+    pub is_latest: bool,
 }
 
 /// `PATCH …/releases/{id}` body (all fields optional).
@@ -40,6 +43,10 @@ pub struct UpdateReleaseOptions {
     pub is_draft: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_prerelease: Option<bool>,
+    /// Explicit default-stable choice: true pins, false clears, None leaves
+    /// unchanged unless the release becomes a draft or pre-release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_latest: Option<bool>,
 }
 
 /// `POST …/releases` request body.
@@ -55,6 +62,9 @@ pub struct CreateReleaseOptions {
     pub is_draft: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_prerelease: Option<bool>,
+    /// Make this new release the explicit default stable release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_latest: Option<bool>,
 }
 
 /// A release asset (plain JSON array endpoint, not paginated).
@@ -126,6 +136,10 @@ impl Releases<'_> {
 
     fn assets_path(&self, release_id: i64) -> String {
         format!("{}/assets", self.release_path(release_id))
+    }
+
+    fn attestations_path(&self, release_id: i64) -> String {
+        format!("{}/attestations", self.release_path(release_id))
     }
 
     fn asset_path(&self, asset_id: i64) -> String {
@@ -408,6 +422,35 @@ impl Releases<'_> {
             .raw(crate::Method::DELETE, &self.asset_path(asset_id), None)
             .await?;
         crate::error::json_or_null(&bytes)
+    }
+
+    /// `GET …/releases/{release_id}/attestations` — stored detached publisher
+    /// signatures. The server reports `current` as a hint only; clients verify
+    /// signatures and trust independently.
+    pub async fn list_attestations_raw(&self, release_id: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &self.attestations_path(release_id),
+                None,
+            )
+            .await
+    }
+
+    /// `POST …/releases/{release_id}/attestations` — submit a detached
+    /// Ed25519 signature over the canonical release manifest.
+    pub async fn submit_attestation_raw(
+        &self,
+        release_id: i64,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.attestations_path(release_id),
+                Some(body),
+            )
+            .await
     }
 
     /// `POST …/releases/generate-notes` — read-only preview of generated notes.

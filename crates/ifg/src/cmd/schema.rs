@@ -134,6 +134,7 @@ const WRITE: &[&str] = &[
     "release edit",
     "release upload",
     "release download",
+    "release attest",
     "label create",
     "label edit",
     "label clone",

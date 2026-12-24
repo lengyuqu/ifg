@@ -4506,6 +4506,9 @@ pub enum ReleaseCommand {
         draft: bool,
         #[arg(long)]
         prerelease: bool,
+        /// Make this the repository's explicit default stable release
+        #[arg(long, conflicts_with_all = ["draft", "prerelease"])]
+        latest: bool,
         /// Generate release notes from commits since the previous published release
         #[arg(long)]
         generate_notes: bool,
@@ -4547,6 +4550,10 @@ pub enum ReleaseCommand {
         /// --prerelease / --prerelease=false
         #[arg(long, num_args = 0..=1, default_missing_value = "true")]
         prerelease: Option<bool>,
+        /// --latest / --latest=false: pin as explicit default stable release,
+        /// or clear the marker and restore automatic newest-stable selection
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        latest: Option<bool>,
     },
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
@@ -4597,11 +4604,20 @@ pub enum ReleaseCommand {
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
     },
-    /// Verify a release manifest and tag source (integrity only; no publisher signature)
+    /// Verify a release manifest and tag source; optionally verify a trusted publisher proof
     Verify {
         /// Ask the server to read and hash every asset without counting downloads
         #[arg(long)]
         remote: bool,
+        /// Check stored detached publisher signatures (reports unsigned/untrusted/invalid/stale)
+        #[arg(long)]
+        attestation: bool,
+        /// Require a valid signature from a key named in --trust-file (exit non-zero otherwise)
+        #[arg(long)]
+        require_attestation: bool,
+        /// Local trust config (TOML version 1) listing trusted publisher public keys
+        #[arg(long, value_name = "FILE")]
+        trust_file: Option<String>,
         /// Release tag; omit to select the latest published stable release
         tag: Option<String>,
     },
@@ -4617,9 +4633,60 @@ pub enum ReleaseCommand {
         /// Release tag; omit to select the latest published stable release
         #[arg(long, value_name = "TAG")]
         tag: Option<String>,
+        /// Check stored detached publisher signatures (reports unsigned/untrusted/invalid/stale)
+        #[arg(long)]
+        attestation: bool,
+        /// Require a valid signature from a key named in --trust-file (exit non-zero otherwise)
+        #[arg(long)]
+        require_attestation: bool,
+        /// Local trust config (TOML version 1) listing trusted publisher public keys
+        #[arg(long, value_name = "FILE")]
+        trust_file: Option<String>,
         /// Optional TAG followed by local asset files
         #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
         args: Vec<String>,
+    },
+    /// Export the canonical v1 release manifest and exact bytes to sign
+    ///
+    /// Prints an envelope with the manifest, manifest_sha256 and
+    /// signing_input_base64. --output writes the manifest JSON; --tbs-output
+    /// writes the exact bytes a publisher signs.
+    Manifest {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+        /// Write the canonical manifest JSON to FILE
+        #[arg(short = 'O', long, value_name = "FILE")]
+        output: Option<String>,
+        /// Write the exact signing bytes to FILE
+        #[arg(long, value_name = "FILE")]
+        tbs_output: Option<String>,
+    },
+    /// Submit a detached Ed25519 signature over an exported manifest
+    Attest {
+        /// Release tag the signed manifest names
+        tag: String,
+        /// Manifest JSON file exported by `ifg release manifest`
+        #[arg(long, value_name = "FILE")]
+        manifest: String,
+        /// Ed25519 public key as base64 text
+        #[arg(
+            long,
+            value_name = "BASE64",
+            conflicts_with = "public_key_file",
+            required_unless_present = "public_key_file"
+        )]
+        public_key: Option<String>,
+        /// File holding the raw 32-byte, base64 or hex Ed25519 public key
+        #[arg(long, value_name = "FILE", conflicts_with = "public_key")]
+        public_key_file: Option<String>,
+        /// File holding the raw 64-byte, base64 or hex detached signature
+        #[arg(long, value_name = "FILE")]
+        signature_file: String,
+    },
+    /// List stored publisher signatures for a release
+    Attestations {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
     },
 }
 
