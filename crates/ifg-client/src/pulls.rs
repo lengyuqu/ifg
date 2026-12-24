@@ -83,6 +83,152 @@ pub struct UpdatePrOptions {
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<bool>,
+    /// Tri-state milestone: absent = untouched, `Some(None)` = JSON null
+    /// (clear), `Some(Some(id))` = set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<Option<i64>>,
+    /// New base branch of an open pull request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+}
+
+/// Filter for pull-request listings. Each set field is sent to the server as
+/// a query parameter and applied before pagination; older servers that do not
+/// confirm the filters get the same filters applied locally across all pages
+/// (assignee cannot be evaluated locally and is refused instead).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullListFilter {
+    /// Author username (or `@me`).
+    pub author: Option<String>,
+    /// Resolved author id, used only when filtering locally against an older
+    /// server.
+    pub author_id: Option<i64>,
+    pub base: Option<String>,
+    pub head: Option<String>,
+    pub draft: Option<bool>,
+    pub labels: Vec<String>,
+    /// Case-insensitive literal substring of title or body.
+    pub search: Option<String>,
+    /// Assignee username (or `@me`).
+    pub assignee: Option<String>,
+}
+
+impl PullListFilter {
+    pub fn is_empty(&self) -> bool {
+        self.author.is_none()
+            && self.base.is_none()
+            && self.head.is_none()
+            && self.draft.is_none()
+            && self.labels.is_empty()
+            && self.search.is_none()
+            && self.assignee.is_none()
+    }
+
+    fn requested_keys(&self) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.author.is_some() {
+            keys.push("author");
+        }
+        if self.base.is_some() {
+            keys.push("base");
+        }
+        if self.head.is_some() {
+            keys.push("head");
+        }
+        if self.draft.is_some() {
+            keys.push("draft");
+        }
+        if !self.labels.is_empty() {
+            keys.push("label");
+        }
+        if self.search.is_some() {
+            keys.push("q");
+        }
+        if self.assignee.is_some() {
+            keys.push("assignee");
+        }
+        keys
+    }
+
+    fn query(&self, state: Option<&str>) -> String {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(state) = state {
+            serializer.append_pair("state", state);
+        }
+        if let Some(author) = &self.author {
+            serializer.append_pair("author", author);
+        }
+        if let Some(base) = &self.base {
+            serializer.append_pair("base", base);
+        }
+        if let Some(head) = &self.head {
+            serializer.append_pair("head", head);
+        }
+        if let Some(draft) = self.draft {
+            serializer.append_pair("draft", if draft { "true" } else { "false" });
+        }
+        for label in &self.labels {
+            serializer.append_pair("label", label);
+        }
+        if let Some(search) = &self.search {
+            serializer.append_pair("q", search);
+        }
+        if let Some(assignee) = &self.assignee {
+            serializer.append_pair("assignee", assignee);
+        }
+        serializer.finish()
+    }
+}
+
+fn pr_has_label(labels: &Value, wanted: &str) -> bool {
+    match labels {
+        Value::Array(items) => items
+            .iter()
+            .any(|item| item.as_str() == Some(wanted) || item["name"].as_str() == Some(wanted)),
+        Value::String(raw) => serde_json::from_str::<Vec<Value>>(raw).map_or_else(
+            |_| raw.split(',').any(|item| item.trim() == wanted),
+            |items| pr_has_label(&Value::Array(items), wanted),
+        ),
+        _ => false,
+    }
+}
+
+fn local_matches(pr: &Value, filter: &PullListFilter, keys: &[&str]) -> bool {
+    for key in keys {
+        let ok = match *key {
+            "author" => filter
+                .author_id
+                .is_some_and(|id| pr["author_id"].as_i64() == Some(id)),
+            "base" => filter
+                .base
+                .as_deref()
+                .is_some_and(|base| pr["base_branch"].as_str() == Some(base)),
+            "head" => filter
+                .head
+                .as_deref()
+                .is_some_and(|head| pr["head_branch"].as_str() == Some(head)),
+            "draft" => filter
+                .draft
+                .is_some_and(|draft| pr["is_draft"].as_bool().unwrap_or(false) == draft),
+            "label" => filter
+                .labels
+                .iter()
+                .all(|label| pr_has_label(&pr["labels"], label)),
+            "q" => filter.search.as_ref().is_some_and(|needle| {
+                let needle = needle.to_lowercase();
+                ["title", "body"].iter().any(|field| {
+                    pr[*field]
+                        .as_str()
+                        .is_some_and(|text| text.to_lowercase().contains(&needle))
+                })
+            }),
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
 }
 
 /// Merge strategy (`merge` / `squash` / `rebase`).
@@ -172,6 +318,27 @@ pub struct ReviewComment {
     pub body: String,
     #[serde(default)]
     pub created_at: Option<String>,
+}
+
+/// Extract one page of items and whether more pages follow. Older servers
+/// answer with a plain array instead of the paginated `{data, pagination}`
+/// object; that is a single complete page.
+fn page_data_and_next(value: &Value) -> Result<(Vec<Value>, bool), Error> {
+    if let Some(items) = value.as_array() {
+        return Ok((items.clone(), false));
+    }
+    let data = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            Error::Config("invalid pull request list response: data must be an array".into())
+        })?
+        .clone();
+    let has_next = value
+        .pointer("/pagination/has_next")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok((data, has_next))
 }
 
 pub struct Pulls<'a> {
@@ -272,6 +439,284 @@ impl Pulls<'_> {
     /// Raw JSON twin of [`Pulls::list`].
     pub fn list_raw(&self, state: Option<&str>) -> Paginator<Value> {
         self.client.paginate(self.list_path(state))
+    }
+
+    /// Filtered pull-request listing. Filters are sent to the server and are
+    /// expected to run before pagination; the response must confirm each
+    /// requested key in `applied_filters`. A server that ignores the query
+    /// keys gets the client-side filters applied across every page instead
+    /// (and the returned flag is `false` so the caller can say so). An
+    /// unconfirmed `assignee` filter cannot be evaluated client-side and is
+    /// reported as an error rather than dropped.
+    pub async fn list_filtered_raw(
+        &self,
+        state: Option<&str>,
+        filter: &PullListFilter,
+        limit: u64,
+    ) -> Result<(Vec<Value>, bool), Error> {
+        let requested = filter.requested_keys();
+        let filter_query = filter.query(state);
+        let base = self.pulls_path();
+        let per_page = if limit > 0 {
+            limit.min(crate::pagination::PER_PAGE)
+        } else {
+            crate::pagination::PER_PAGE
+        };
+        let fetch_page = |page: u64| {
+            let route = if filter_query.is_empty() {
+                format!("{base}?page={page}&per_page={per_page}")
+            } else {
+                format!("{base}?{filter_query}&page={page}&per_page={per_page}")
+            };
+            let client = &self.client;
+            async move {
+                let bytes = client.raw(crate::Method::GET, &route, None).await?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
+                        body_snippet: crate::error::snippet(&bytes),
+                        source,
+                    })?;
+                Ok::<Value, Error>(value)
+            }
+        };
+        let first = fetch_page(1).await?;
+        let applied = first
+            .get("applied_filters")
+            .and_then(Value::as_array)
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<std::collections::HashSet<_>>()
+            });
+        let unconfirmed: Vec<&'static str> = requested
+            .iter()
+            .copied()
+            .filter(|key| !applied.as_ref().is_some_and(|set| set.contains(key)))
+            .collect();
+        if unconfirmed.is_empty() {
+            let mut items = Vec::new();
+            let mut value = first;
+            let mut page = 1u64;
+            loop {
+                let (data, has_next) = page_data_and_next(&value)?;
+                items.extend(data);
+                if limit > 0 && items.len() as u64 >= limit {
+                    break;
+                }
+                if !has_next || items.is_empty() {
+                    break;
+                }
+                page += 1;
+                value = fetch_page(page).await?;
+            }
+            items.truncate(limit as usize);
+            return Ok((items, true));
+        }
+        if unconfirmed.contains(&"assignee") {
+            return Err(Error::Config(
+                "server did not confirm the assignee filter; upgrade IronForge before filtering pull requests by assignee (the filter was not applied and no rows were returned as matches)"
+                    .into(),
+            ));
+        }
+        if unconfirmed.contains(&"author") && filter.author_id.is_none() {
+            return Err(Error::Config(
+                "server does not filter pull requests by author and the author id is unknown; resolve the username before filtering"
+                    .into(),
+            ));
+        }
+        let mut items = Vec::new();
+        let mut value = first;
+        let mut page = 1u64;
+        loop {
+            let (data, has_next) = page_data_and_next(&value)?;
+            items.extend(
+                data.iter()
+                    .filter(|pr| local_matches(pr, filter, &unconfirmed))
+                    .cloned(),
+            );
+            if !has_next || data.is_empty() {
+                break;
+            }
+            page += 1;
+            value = fetch_page(page).await?;
+        }
+        items.truncate(limit as usize);
+        Ok((items, false))
+    }
+
+    /// `GET …/pulls/compare?base=…&head=…` — branch comparison with revision
+    /// ids (`base_sha`, `head_sha`). Used to read a branch tip without writing.
+    pub async fn compare_raw(&self, base: &str, head: &str) -> Result<Value, Error> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("base", base);
+        query.append_pair("head", head);
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/compare?{}", self.pulls_path(), query.finish()),
+                None,
+            )
+            .await
+    }
+
+    /// Labels currently applied to the pull request.
+    pub async fn list_labels_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/labels", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Add labels incrementally.
+    pub async fn add_labels_raw(&self, number: i64, labels: &[String]) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/labels", self.pull_path(number)),
+                Some(&serde_json::json!({ "labels": labels })),
+            )
+            .await
+    }
+
+    /// Remove one label incrementally.
+    pub async fn remove_label_raw(&self, number: i64, label: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::DELETE,
+                &format!(
+                    "{}/labels/{}",
+                    self.pull_path(number),
+                    crate::collab_segment(label)
+                ),
+                None,
+            )
+            .await
+    }
+
+    /// Assignees currently assigned to the pull request.
+    pub async fn list_assignees_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/assignees", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Add assignees incrementally.
+    pub async fn add_assignees_raw(
+        &self,
+        number: i64,
+        assignees: &[String],
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/assignees", self.pull_path(number)),
+                Some(&serde_json::json!({ "assignees": assignees })),
+            )
+            .await
+    }
+
+    /// Remove one assignee incrementally.
+    pub async fn remove_assignee_raw(&self, number: i64, username: &str) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::DELETE,
+                &format!(
+                    "{}/assignees/{}",
+                    self.pull_path(number),
+                    crate::collab_segment(username)
+                ),
+                None,
+            )
+            .await
+    }
+
+    /// Edit a general PR comment (a review with `action = "comment"`).
+    pub async fn update_comment_raw(
+        &self,
+        number: i64,
+        review_id: i64,
+        body: &str,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!("{}/reviews/{review_id}", self.pull_path(number)),
+                Some(&serde_json::json!({ "body": body })),
+            )
+            .await
+    }
+
+    /// Delete a general PR comment.
+    pub async fn delete_comment(&self, number: i64, review_id: i64) -> Result<(), Error> {
+        self.client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/reviews/{review_id}", self.pull_path(number)),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Legacy timeline (a flat array of events).
+    pub async fn timeline_raw(&self, number: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/timeline", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// One page of the timeline in the paginated object form.
+    pub async fn timeline_page_raw(
+        &self,
+        number: i64,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!(
+                    "{}/timeline?paginated=true&offset={offset}&limit={limit}",
+                    self.pull_path(number)
+                ),
+                None,
+            )
+            .await
+    }
+
+    /// One page of the PR's commits; pass the previous page's `base_sha:head_sha`
+    /// as `snapshot` so changed revisions are refused instead of mixed.
+    pub async fn commits_page_raw(
+        &self,
+        number: i64,
+        offset: u64,
+        limit: u64,
+        snapshot: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("offset", &offset.to_string());
+        query.append_pair("limit", &limit.to_string());
+        if let Some(snapshot) = snapshot {
+            query.append_pair("snapshot", snapshot);
+        }
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/commits?{}", self.pull_path(number), query.finish()),
+                None,
+            )
+            .await
     }
 
     /// All open review requests for the authenticated user in this repository.
@@ -459,11 +904,26 @@ impl Pulls<'_> {
         number: i64,
         strategy: MergeStrategy,
     ) -> Result<Value, Error> {
+        self.enqueue_merge_queue_with_expected_head_raw(number, strategy, None)
+            .await
+    }
+
+    /// Enqueue a pull request, optionally bound to the reviewed head commit.
+    pub async fn enqueue_merge_queue_with_expected_head_raw(
+        &self,
+        number: i64,
+        strategy: MergeStrategy,
+        expected_head_sha: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut body = serde_json::json!({ "strategy": strategy.as_str() });
+        if let Some(sha) = expected_head_sha {
+            body["expected_head_sha"] = Value::String(sha.to_string());
+        }
         self.client
             .send(
                 crate::Method::PUT,
                 &format!("{}/merge-queue", self.pull_path(number)),
-                Some(&serde_json::json!({ "strategy": strategy.as_str() })),
+                Some(&body),
             )
             .await
     }
@@ -572,11 +1032,26 @@ impl Pulls<'_> {
         number: i64,
         strategy: MergeStrategy,
     ) -> Result<Value, Error> {
+        self.enable_auto_merge_with_expected_head(number, strategy, None)
+            .await
+    }
+
+    /// Enable auto-merge, optionally bound to the reviewed head commit.
+    pub async fn enable_auto_merge_with_expected_head(
+        &self,
+        number: i64,
+        strategy: MergeStrategy,
+        expected_head_sha: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut body = serde_json::json!({ "strategy": strategy.as_str() });
+        if let Some(sha) = expected_head_sha {
+            body["expected_head_sha"] = Value::String(sha.to_string());
+        }
         self.client
             .send(
                 crate::Method::PUT,
                 &format!("{}/auto-merge", self.pull_path(number)),
-                Some(&serde_json::json!({ "strategy": strategy.as_str() })),
+                Some(&body),
             )
             .await
     }
