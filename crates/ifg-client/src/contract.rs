@@ -517,4 +517,61 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/api/v1/ai/repos/{owner}/{name}/map"),
     ("GET", "/api/v1/ai/repos/{owner}/{name}/symbols"),
     ("GET", "/ai/repos/{owner}/{name}/pulls/{number}/context"),
+    // Collaboration templates, groups, health and live search.
+    ("GET", "/repos/{owner}/{name}/collaboration/templates"),
+    ("POST", "/repos/{owner}/{name}/collaboration/templates"),
+    ("GET", "/repos/{owner}/{name}/collaboration/templates/{id}"),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/templates/{id}/versions",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/tasks/from-template",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/tasks/{id}/template",
+    ),
+    ("POST", "/repos/{owner}/{name}/collaboration/groups"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links/{link_id}",
+    ),
+    ("GET", "/repos/{owner}/{name}/collaboration/health"),
+    ("GET", "/repos/{owner}/{name}/collaboration/health/tasks"),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/health/baseline",
+    ),
+    ("GET", "/repos/{owner}/{name}/collaboration/search"),
+    // MCP server manifest registry: cross-repository discovery and
+    // per-repository catalog.
+    ("GET", "/mcp-servers"),
+    ("GET", "/repos/{owner}/{name}/mcp-servers"),
+    ("POST", "/repos/{owner}/{name}/mcp-servers"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}/resolve",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}/versions/{version}",
+    ),
 ];

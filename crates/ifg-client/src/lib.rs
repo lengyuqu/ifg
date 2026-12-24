@@ -16,6 +16,7 @@ mod boards;
 mod caches;
 mod ci;
 mod collab;
+mod collab_registry;
 mod commits;
 mod contract;
 mod dashboard;
@@ -27,6 +28,7 @@ mod http;
 mod idempotency;
 mod issues;
 mod labels;
+mod mcp_registry;
 mod milestones;
 mod notifications;
 mod orgs;
@@ -83,6 +85,7 @@ pub use issues::{
     IssueListFilter, Issues, RelationChange, TransferIssueOptions, UpdateIssueOptions,
 };
 pub use labels::{Label, LabelOptions, LabelPatch, Labels};
+pub use mcp_registry::{split_server_name, McpDiscoveryQuery, McpRegistry};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
 pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
