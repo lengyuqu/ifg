@@ -280,14 +280,27 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
 /// A 404/405 with no JSON error code means the route is absent on this
 /// server (an older IronForge), not a missing resource. Say so plainly.
 pub(crate) fn capability_hint(error: ifg_client::Error, capability: &str) -> AppError {
+    let unsupported = |capability: &str| {
+        AppError::Other(format!(
+            "server does not support {capability}; it is older than this ifg — upgrade IronForge"
+        ))
+    };
     match &error {
         ifg_client::Error::Api {
             status: 404 | 405,
             code: None,
             ..
-        } => AppError::Other(format!(
-            "server does not support {capability}; it is older than this ifg — upgrade IronForge"
-        )),
+        } => unsupported(capability),
+        // Older servers without the API route answer with the SPA HTML page
+        // (often HTTP 200), so JSON decoding fails instead of a 404 error.
+        ifg_client::Error::Decode { body_snippet, .. } => {
+            let lower = body_snippet.to_ascii_lowercase();
+            if lower.trim_start().starts_with("<!doctype") || lower.contains("<html") {
+                unsupported(capability)
+            } else {
+                AppError::Client(error)
+            }
+        }
         _ => AppError::Client(error),
     }
 }

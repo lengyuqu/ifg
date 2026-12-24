@@ -1318,6 +1318,22 @@ async fn autolink_crud_previews_confirms_and_rejects_bad_input() {
         "{}",
         unsupported.stderr
     );
+
+    // Real servers without the route may return the SPA HTML page with 200.
+    let html_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/a/r/autolinks"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<!doctype html><html></html>"))
+        .mount(&html_server)
+        .await;
+    let html = run(&html_server, &home, &["--json", "repo", "autolink", "list"]);
+    assert_eq!(html.code, 1, "stderr {}", html.stderr);
+    assert!(
+        html.stderr
+            .contains("server does not support repository autolinks"),
+        "{}",
+        html.stderr
+    );
 }
 
 #[tokio::test]
