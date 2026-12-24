@@ -768,6 +768,19 @@ fn recovery_quote(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
+// Older servers ignore unknown JSON fields and may silently apply only part
+// of a create or edit. Check support before any write, including attachments.
+async fn require_relation_writes(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+) -> Result<(), AppError> {
+    let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+    if capabilities["supports_issue_relation_writes"] != true {
+        return Err(AppError::Other("server does not advertise issue relationship writes. Upgrade IronForge before changing relationships".into()));
+    }
+    Ok(())
+}
+
 async fn create(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -841,6 +854,9 @@ async fn create(
         Some(raw) => Some(resolve_milestone_id(ctx, repo, &raw).await?),
         None => None,
     };
+    if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty() {
+        require_relation_writes(ctx, repo).await?;
+    }
     let options = CreateIssueOptions {
         title,
         body,
@@ -1755,6 +1771,14 @@ async fn edit(
             "issue #{common} cannot both block and be blocked by the same issue"
         )));
     }
+    let no_relation_change = spec.parent.is_none()
+        && !spec.remove_parent
+        && spec.add_child.is_empty()
+        && spec.remove_child.is_empty()
+        && spec.add_blocked_by.is_empty()
+        && spec.remove_blocked_by.is_empty()
+        && spec.add_blocks.is_empty()
+        && spec.remove_blocks.is_empty();
     let no_body_change = spec.title.is_none()
         && spec.body.is_none()
         && spec.label.is_empty()
@@ -1767,14 +1791,7 @@ async fn edit(
         && !spec.clear_assignees
         && spec.milestone.is_none()
         && !spec.remove_milestone
-        && spec.parent.is_none()
-        && !spec.remove_parent
-        && spec.add_child.is_empty()
-        && spec.remove_child.is_empty()
-        && spec.add_blocked_by.is_empty()
-        && spec.remove_blocked_by.is_empty()
-        && spec.add_blocks.is_empty()
-        && spec.remove_blocks.is_empty();
+        && no_relation_change;
     if no_body_change {
         return Err(AppError::Usage(
             "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
@@ -1818,6 +1835,9 @@ async fn edit(
         _ => None,
     };
 
+    if !no_relation_change && !spec.dry_run {
+        require_relation_writes(ctx, repo).await?;
+    }
     let resolved = ResolvedEditSpec {
         numbers: spec.numbers.clone(),
         title: spec.title.clone(),

@@ -287,6 +287,26 @@ async fn create_edit_and_search_share_one_current_user_lookup_per_invocation() {
 }
 
 #[tokio::test]
+async fn legacy_server_cannot_silently_discard_issue_relationships() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"name": "demo"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    for args in [
+        vec!["issue", "create", "-t", "x", "--parent", "1"],
+        vec!["issue", "edit", "1", "--title", "x", "--remove-parent"],
+    ] {
+        let out = ifg(&server, &home, &args).assert().failure();
+        assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("relationship writes"));
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn issue_create_and_edit_relationships_shortcuts_and_conflicts() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
@@ -323,6 +343,16 @@ async fn issue_create_and_edit_relationships_shortcuts_and_conflicts() {
         assert!(!stderr.trim().is_empty(), "usage error for {args:?}");
     }
     assert!(server.received_requests().await.unwrap().is_empty());
+
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"supports_issue_relation_writes":true})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
 
     Mock::given(method("POST"))
         .and(path("/api/v1/repos/alice/demo/issues"))
