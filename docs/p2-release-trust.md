@@ -14,7 +14,7 @@
 
 | 命令 | 读/写 | 最低服务端权限 | 说明 |
 |---|---|---|---|
-| `ifg release create TAG --latest` | 写 | 仓库写 | 仅已发布稳定版；与 `--draft`/`--prerelease` 冲突（退出 2）。响应未反映 `is_latest:true`（旧服务端忽略）→ 退出 1。 |
+| `ifg release create TAG --latest` | 写 | 仓库写 | 仅已发布稳定版；与 `--draft`/`--prerelease` 冲突（退出 2）。仓库不支持或响应未反映 `is_latest:true`→ 退出 1。 |
 | `ifg release edit TAG --latest` / `--latest=false` | 写 | 仓库写 | 置位 / 清除恢复自动选择；省略保持原标记。响应不一致 → 退出 1。 |
 | `ifg release manifest [TAG] [--output F] [--tbs-output F]` | 读 | 仓库读（公开仓匿名可读） | 恒输出信封 JSON；只读，不增加下载计数。 |
 | `ifg release attest TAG --manifest F (--public-key B64\|--public-key-file F) --signature-file F` | 写 | 仓库写（归档仓库拒绝） | 本地先验签；`POST /releases/{id}/attestations`；同键同签名重试幂等。 |
@@ -98,7 +98,7 @@ ifg release attestations v2.0.0 --json
 - 事务：`create/update` 在事务内先对 `repositories` 行加写锁（SQLite 写锁 / PG/MySQL 行锁），再清旧标记并写入新标记；并发设置串行化，最终始终恰好一个标记（测试覆盖 6 并发）。
 - 拒绝：草稿/预发布设置 `is_latest:true` 返回 400；创建时 `is_latest:true` 配 draft/prerelease 返回 400。
 - 回退规则：显式标记被清除、release 被删除、或被 PATCH 成草稿/预发布时服务端清空标记；之后默认选择走原自动排序（最新已发布稳定版），不会自动改选另一个版本。转回稳定版也不会自动恢复旧标记。
-- 旧服务端：未知字段 `is_latest` 被忽略；客户端在请求了 `--latest`/`--latest=false` 后核对响应的 `is_latest`，不一致返回 1（create 可能已在无标记状态下创建，不会谎报成功）。
+- 指定或清除默认版本前先检查仓库详情中的 `supports_release_latest`。未明确支持时拒绝写入。写入后再次核对响应中的 `is_latest`，缺失或不一致时返回 1。
 
 ## 6. 证明模型、信任与失败语义
 

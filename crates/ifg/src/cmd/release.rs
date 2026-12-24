@@ -693,6 +693,9 @@ async fn create(
     // Open every attachment before publishing the release. Upload directly
     // from these handles so a later path lookup cannot invalidate the check.
     let attachments = prepare_uploads(files).await?;
+    if latest {
+        require_latest(ctx, repo).await?;
+    }
     if cli.structured() {
         let mut value = releases.create_raw(&options).await?;
         if latest && value.get("is_latest").and_then(Value::as_bool) != Some(true) {
@@ -1120,6 +1123,9 @@ async fn edit(
         .get_by_tag(tag)
         .await?
         .ok_or_else(|| not_found(tag))?;
+    if latest.is_some() {
+        require_latest(ctx, repo).await?;
+    }
     let options = ifg_client::UpdateReleaseOptions {
         title,
         body,
@@ -1127,9 +1133,15 @@ async fn edit(
         is_prerelease: prerelease,
         is_latest: latest,
     };
-    if cli.structured() {
+    if cli.structured() || latest.is_some() {
         let value = releases.update_raw(release.id, &options).await?;
         check_latest_response(&value, latest)?;
+        if !cli.structured() {
+            let updated: ifg_client::Release = serde_json::from_value(value)
+                .map_err(|e| AppError::Other(format!("invalid updated release: {e}")))?;
+            output::line!("Updated release {} ({}).", updated.tag_name, updated.title);
+            return Ok(());
+        }
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
@@ -1137,25 +1149,33 @@ async fn edit(
         return Ok(());
     }
     let updated = releases.update(release.id, &options).await?;
-    check_latest_applied(updated.is_latest, latest)?;
+
     output::line!("Updated release {} ({}).", updated.tag_name, updated.title);
     Ok(())
 }
 
-/// An older server ignores unknown `is_latest` fields and still answers 200;
-/// refuse to report success when the response does not reflect the request.
-fn check_latest_response(value: &Value, requested: Option<bool>) -> Result<(), AppError> {
-    let actual = value
-        .get("is_latest")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    check_latest_applied(actual, requested)
+// Legacy servers silently ignore is_latest and can still create the release
+// or apply other edits. Check support before either write.
+async fn require_latest(ctx: &super::CommandContext, repo: &RepoContext) -> Result<(), AppError> {
+    let response = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+    if response["supports_release_latest"] != true {
+        return Err(AppError::Other(
+            "server does not advertise explicit latest support. Upgrade IronForge before using --latest".into()
+        ));
+    }
+    Ok(())
 }
 
-fn check_latest_applied(actual: bool, requested: Option<bool>) -> Result<(), AppError> {
+fn check_latest_response(value: &Value, requested: Option<bool>) -> Result<(), AppError> {
     let Some(wanted) = requested else {
         return Ok(());
     };
+    let actual = value
+        .get("is_latest")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| {
+            AppError::Other("server did not confirm explicit latest (missing is_latest)".into())
+        })?;
     if actual != wanted {
         return Err(AppError::Other(format!(
             "server did not apply explicit latest={wanted} (response is_latest={actual}); upgrade IronForge"

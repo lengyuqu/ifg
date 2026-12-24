@@ -261,8 +261,47 @@ async fn explicit_latest_wins_over_newer_stable_and_ignores_markers_on_draft() {
 }
 
 #[tokio::test]
-async fn old_server_ignoring_latest_is_reported_as_failure() {
+async fn unsupported_latest_never_creates_or_partially_edits_a_release() {
     let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    mount_release(
+        &server,
+        &release(1, "v1", "2026-12-01T00:00:00Z", false, false),
+    )
+    .await;
+    for args in [
+        vec!["release", "create", "v2", "--latest"],
+        vec!["release", "edit", "v1", "--title", "change", "--latest"],
+        vec!["release", "edit", "v1", "--latest=false"],
+    ] {
+        let out = ifg(&server, &home).args(args).assert().failure();
+        assert!(
+            String::from_utf8_lossy(&out.get_output().stderr).contains("explicit latest support")
+        );
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| r.method.as_str() == "GET"));
+}
+
+#[tokio::test]
+async fn server_advertising_but_ignoring_latest_is_reported_as_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"supports_release_latest":true})),
+        )
+        .mount(&server)
+        .await;
     let home = TempDir::new().unwrap();
     let legacy = release(1, "v1", "2026-12-01T00:00:00Z", false, false);
     Mock::given(method("POST"))
@@ -277,10 +316,17 @@ async fn old_server_ignoring_latest_is_reported_as_failure() {
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(stderr.contains("ignored explicit latest"), "{stderr}");
     let requests = server.received_requests().await.unwrap();
-    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
     assert_eq!(body["is_latest"], true);
 
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"supports_release_latest":true})),
+        )
+        .mount(&server)
+        .await;
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/demo/releases/tags/v1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(release(
