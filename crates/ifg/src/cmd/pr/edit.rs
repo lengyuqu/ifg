@@ -10,7 +10,6 @@ use crate::cli::Cli;
 use crate::cmd::CommandContext;
 use crate::context::RepoContext;
 use crate::error::AppError;
-use crate::output;
 use ifg_client::UpdatePrOptions;
 
 pub(super) struct EditArgs {
@@ -402,61 +401,43 @@ pub(super) async fn run(
 
     let labels_touched = !add_labels.is_empty() || !remove_labels.is_empty();
     let assignees_touched = !add_assignees.is_empty() || !remove_assignees.is_empty();
-    if cli.structured() {
-        let mut value = match final_value {
-            Some(value) if !labels_touched && !assignees_touched => value,
-            _ => pulls.get_raw(number).await?,
+    let mut value = match final_value {
+        Some(value) if !labels_touched && !assignees_touched => value,
+        _ => pulls.get_raw(number).await?,
+    };
+    if labels_touched || assignees_touched {
+        let label_names = if labels_touched {
+            Some(
+                labels_state
+                    .clone()
+                    .unwrap_or_else(|| parse_labels_field(&value)),
+            )
+        } else {
+            None
         };
-        if labels_touched || assignees_touched {
-            let label_names = if labels_touched {
-                Some(
-                    labels_state
-                        .clone()
-                        .unwrap_or_else(|| parse_labels_field(&value)),
-                )
-            } else {
-                None
-            };
-            let assignee_names = if assignees_touched {
-                Some(match &assignees_state {
-                    Some(names) => names.clone(),
-                    None => string_list(&pulls.list_assignees_raw(number).await?, "assignees"),
-                })
-            } else {
-                None
-            };
-            let Some(map) = value.as_object_mut() else {
-                return Err(AppError::Other(
-                    "pull request response is not an object".into(),
-                ));
-            };
-            if let Some(names) = label_names {
-                map.insert("label_names".into(), serde_json::json!(names));
-            }
-            if let Some(names) = assignee_names {
-                map.insert("assignees".into(), serde_json::json!(names));
-            }
+        let assignee_names = if assignees_touched {
+            Some(match &assignees_state {
+                Some(names) => names.clone(),
+                None => string_list(&pulls.list_assignees_raw(number).await?, "assignees"),
+            })
+        } else {
+            None
+        };
+        let Some(map) = value.as_object_mut() else {
+            return Err(AppError::Other(
+                "pull request response is not an object".into(),
+            ));
+        };
+        if let Some(names) = label_names {
+            map.insert("label_names".into(), serde_json::json!(names));
         }
-        super::show_value(cli, &value);
-        return Ok(());
+        if let Some(names) = assignee_names {
+            map.insert("assignees".into(), serde_json::json!(names));
+        }
     }
-
-    let mut lines = Vec::new();
-    if patch_needed {
-        lines.push(format!("Updated {repo}#{number}."));
-    }
-    if let Some(labels) = &labels_state {
-        lines.push(format!("Labels: {}", labels.join(", ")));
-    }
-    if let Some(assignees) = &assignees_state {
-        lines.push(format!("Assignees: {}", assignees.join(", ")));
-    }
-    if lines.is_empty() {
-        lines.push(format!("Updated {repo}#{number}."));
-    }
-    for line in lines {
-        output::line!("{line}");
-    }
+    // Keep the historical output: the PR object on stdout (the PATCH response
+    // when metadata changed, otherwise the refreshed PR), not a summary line.
+    super::show_value(cli, &value);
     Ok(())
 }
 
