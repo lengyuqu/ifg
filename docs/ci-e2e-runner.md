@@ -46,6 +46,7 @@ bash scripts/e2e-docker.sh --fork-mirror
 bash scripts/e2e-docker.sh --workflows
 bash scripts/e2e-docker.sh --ci-triage
 bash scripts/e2e-docker.sh --issue-collab
+bash scripts/e2e-docker.sh --issue-search
 bash scripts/e2e-docker.sh --dashboard-output
 bash scripts/e2e-docker.sh --repo-files
 bash scripts/e2e-docker.sh --repo-policy
@@ -57,6 +58,7 @@ bash scripts/e2e-docker.sh --extension-skill
 - `--workflows` 验证工作流定义、手动触发、停用及恢复。
 - `--ci-triage` 验证 CI 筛选、失败摘要、日志、重跑、手动执行和制品下载。
 - `--issue-collab` 验证 Issue 分派、增量修改、附件、标签克隆以及父子和阻塞关系的双向查询、版本保护与防环。
+- `--issue-search` 验证 `@me` 身份解析与受限令牌报错、Issue 关系快捷参数原子创建与编辑、模板发现选择、创建/评论附件报告、评论 `--create-if-none`、搜索新条件（里程碑/提及/参与者/归档/跨仓范围）、撤权后的可见性与计数，以及 `--items`/嵌套字段/字段发现/严格校验；需要包含本组服务端改动的新镜像（`IFG_E2E_IMAGE`）。
 - `--dashboard-output` 注册隔离账号并跨仓创建超过 100 条指派 Issue，验证分页汇总、字段投影、JSONL 和 jq。
 - `--repo-files` 验证私有仓库的目录/文件读取（中文、空格、特殊字符、二进制、空文件、同名分支/标签与精确 SHA）、模板内容、筛选列表与本地仓库发布（保留工作树/原有 remote/凭据，单分支推送与失败恢复）。
 - `--repo-policy` 在隔离仓库和临时 SSH 公钥下验证仓库部署密钥、分支/标签保护规则 CRUD、只读预检与真实 Git 推送/PR 结果对比；脚本同时发布容器 SSH 端口并通过 `IFG_E2E_SSH_PORT` 驱动真实部署密钥传输。

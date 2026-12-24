@@ -233,6 +233,13 @@ ifg release download v1.0.0 --archive zip --dir src       # 发布目标提交�
 ifg release verify v1.0.0 --json                          # 清单与标签来源报告（不含发布者签名）
 ifg release verify-asset v1.0.0 dist/pkg.tar.gz           # 本地文件与发布清单比对
 ifg issue list --author alice --milestone v1 --search 超时  # 作者、里程碑与文本筛选
+ifg search issues 超时 --milestone v1 --mentions @me --participant alice --archived=false --owner acme
+ifg search issues 超时 --owner acme --owner beta         # 跨仓库命名空间范围
+ifg search issues 超时 --items --jsonl --fields number,title  # 显式逐条结果 JSONL
+ifg search issues 超时 --items --list-fields              # 发现可用的嵌套字段路径
+ifg issue template list                                   # 默认分支上发现的 Issue 模板
+ifg issue create --issue-template bug-report --attach evidence.txt
+ifg issue create -t "后续" --parent 1 --child 2 --blocked-by 3 --blocks 4
 ifg issue pin 3 && ifg issue lock 3                     # 置顶；锁定评论
 ifg issue develop 3 --base main                         # 创建并关联开发分支（默认 issue-3-<slug>）
 ifg issue develop 3 --checkout                          # 同时获取并在当前工作区检出该分支
@@ -260,7 +267,7 @@ Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` �
 
 `--editor` 支持带参数的 `VISUAL` 或 `EDITOR`，例如 `EDITOR='code --wait'`；含空格的程序路径需加引号，例如 `EDITOR='"/path with spaces/editor" --wait'`。命令直接启动程序而不经过 shell，不会展开变量、管道或重定向；可执行文件路径本身含空格时也可单独指定完整路径。
 
-`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。支持 `--json` 的命令也可使用全局 `--fields A,B`（字段投影，缺失为 `null`，隐含 JSON）、`--jq '<表达式>'`（对同一 JSON 运行 jq）与 `--jsonl`（每条一行紧凑 JSON，空数组无输出）；四者与 `-q/--template` 按 `docs/json-compatibility.md` 互斥。`events watch --jsonl` 仅支持流式 JSONL。
+`ifg api <path> --jq '<表达式>'` 使用 PATH 中的 `jq` 处理 GET 的 JSON 响应，`--jq-raw` 输出未加引号的字符串；缺少 jq、响应不是 JSON 或表达式出错时返回非零。`--paginate --jq` 将各页合并为数组后再执行表达式。支持 `--json` 的命令也可使用全局 `--fields A,B`（字段投影，缺失为 `null`；支持 `user.login` 等嵌套路径并生成嵌套对象；隐含 JSON）、`--jq '<表达式>'`（对同一 JSON 运行 jq）、`--jsonl`（每条一行紧凑 JSON，空数组无输出）、`--items`（仅搜索列表：对合并后的 `results` 数组而非分页包络套用结构化渲染，使每条结果可以逐条投影并输出 JSONL）、`--list-fields`（或 `--fields ?`：打印可用的点分字段路径）与 `--strict-fields`（任一请求路径缺失时在写出前失败）。这些模式与 `-q/--template` 按 `docs/json-compatibility.md` 互斥。`events watch --jsonl` 仅支持流式 JSONL。
 
 `ifg api` 默认输出服务端原始字节，不追加换行，**不做**终端控制字符清洗（它的用途是管道给 jq 或重定向到文件）。显式使用 `--json` 或 `--template` 时会解析 JSON，非 JSON 响应返回非零，合法空响应按 `null` 处理；模板对数组逐项渲染。其余子命令会剥离 `ESC` 等控制序列，避免仓库里的正文劫持终端；直接查看不受信任的原始响应时请走 `--jq` 或 `| cat -v`。
 
@@ -323,7 +330,7 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 **Issue 关系。** 只接受同一仓库内的 Issue 编号。每个 Issue 最多有一个父项，可以依赖多个 Issue，父子关系与依赖关系分别检查环。需使用支持关系接口的新版 IronForge。可从 `ifg issue relation 12 --json` 读取 `updated_at`，写入时传入 `--expected-updated-at` 拒绝过期版本。四个写命令均支持 `--idempotency-key`。跨仓转移前请先解除所有相关关系。关闭 Issue 会保留关系。
 
-**Issue 协作与附件。** `issue create` 支持重复 `--assignee`（`@me` 为当前账号）和 `--milestone`（标题或本仓库数字 ID）；重名/未知负责人和跨仓里程碑 ID 会在创建前报错。`issue edit` 支持一个或多个编号，并区分未指定、显式清空与替换：`--label` 仍为整体替换，新增 `--add-label`/`--remove-label`/`--clear-labels`、`--add-assignee`/`--remove-assignee`/`--clear-assignees` 与 `--remove-milestone` 提交原子增量修改。冲突参数在发出请求前以退出码 2 拒绝；每次修改带版本保护，并发改动返回 409 而不会静默覆盖。多个编号或 `--dry-run` 输出逐项结果，部分失败返回非零且不隐藏已成功项。`issue comment` 支持 `--body-file -`（标准输入）、`--edit-last` 与 `--delete-last`（确认或 `--yes`），编辑/删除只定位当前账号自己的最新评论。`issue attachment` 与 `pr attachment` 提供 `list`、`upload`、`view`、`download`，校验大小、类型、文件名，目标已存在时需 `--clobber`。`label clone <源仓库>` 克隆到 `-R` 目标仓库，默认跳过同名标签，`--overwrite` 才更新，`--dry-run` 仅预览。多编号 `issue edit` 与 `label clone` 不接受 `--idempotency-key`；单编号附件上传在体积满足服务端幂等缓冲时会发送该键。
+**Issue 协作与附件。** `issue create`、`issue edit`、`issue list`、`issue comment` 与 `search` 中的 `@me` 在每次调用内共用一次缓存的 `GET /users/me`；缺少令牌、匿名调用或没有 `user` scope 的仓库受限 PAT 会明确以退出码 4 失败，绝不静默丢弃或放宽筛选。`issue create` 支持重复 `--assignee` 与 `--milestone`（标题或本仓库数字 ID）；重名/未知负责人和跨仓里程碑 ID 会在创建前报错。它还支持关系快捷参数 `--parent`、可重复的 `--child`、`--blocked-by`（阻塞新 Issue 的 Issue）与 `--blocks`（被新 Issue 阻塞的 Issue）；服务端在同一事务中创建 Issue 与全部关系，非法目标或环路不会留下新 Issue。`issue template list` 发现默认分支模板，`issue create --issue-template NAME` 用模板预填标题、正文、标签与负责人（显式参数优先）。`issue edit` 支持一个或多个编号，并区分未指定、显式清空与替换：`--label` 仍为整体替换，新增 `--add-label`/`--remove-label`/`--clear-labels`、`--add-assignee`/`--remove-assignee`/`--clear-assignees`、`--remove-milestone` 以及关系参数（`--parent`、`--remove-parent`、可重复的 `--add-child`/`--remove-child`、`--add-blocked-by`/`--remove-blocked-by`、`--add-blocks`/`--remove-blocks`），提交原子服务端修改。冲突参数在发出请求前以退出码 2 拒绝；每次修改带版本保护，并发改动返回 409 而不会静默覆盖，关系修改在仓库锁内做防环检查。多个编号或 `--dry-run` 输出逐项结果，部分失败返回非零且不隐藏已成功项。`issue comment` 支持 `--body-file -`（标准输入）、`--edit-last`（加 `--create-if-none` 时在你尚无评论时新建）与 `--delete-last`（确认或 `--yes`），编辑/删除只定位当前账号自己的最新评论。`issue create` 与 `issue comment` 的 `--attach FILE` 会在写入前校验全部文件，在 Issue/评论创建后上传，并报告 `completed`、`incomplete` 与 `recovery` 步骤（部分失败时 `ok: false`、退出非零但保留已完成项）；`issue attachment --comment` 用于评论附件的列表、上传、查看与下载。`issue attachment` 与 `pr attachment` 提供 `list`、`upload`、`view`、`download`，校验大小、类型、文件名，目标已存在时需 `--clobber`。`label clone <源仓库>` 克隆到 `-R` 目标仓库，默认跳过同名标签，`--overwrite` 才更新，`--dry-run` 仅预览。多编号 `issue edit`、带 `--attach` 的 `issue create`/`comment` 与 `label clone` 不接受 `--idempotency-key`；单编号附件上传在体积满足服务端幂等缓冲时会发送该键。
 
 **仓库看板。** `ifg board`（以及兼容别名 `ifg project`）管理现有看板模型中仓库级看板：`list`、`view`、`create`、`edit`、`delete`、`column list/create/edit/delete` 和 `card list/add/edit/move/reorder/delete`。暂不支持组织级 Projects、自定义字段与跨仓库看板。看板、列、卡片选择器接受数字 ID 或精确名称（卡片为备注文本）；同名歧义时以退出码 2 失败并列出候选 ID，写操作不会猜测目标。位置从 0 开始并与网页一致：省略 `--position` 时追加到目标列末尾，`reorder` 需要恰好列出该列全部卡片一次并按期望顺序提交。`--issue NUMBER` 通过现有 Issue 查询在目标仓库内把编号解析为数据库 ID 后再发送（不发送仓库内编号）；`card edit` 未传 Issue 选项时不发送该字段，`--clear-issue` 发送 JSON `null`，`--issue` 重新关联。删除看板或列会在 stderr 列出受影响的卡片并要求确认（`--yes` 可跳过；`--no-input` 且无 `--yes` 会在任何写入前以退出码 2 拒绝）。读取与写入的结构化输出保留服务端字段，删除返回小对象（`deleted`、`id`，以及适用的 `columns_deleted`/`cards_deleted`；交互取消时输出 `deleted: false`）。看板路由不支持 `--idempotency-key`，该参数会在发请求前被拒绝。
 
@@ -488,7 +495,7 @@ ifg auth login --host https://forge.example.com -R owner/repo --with-token < pat
 写命令超时后，调用方不知道服务端是否已经执行。给命令加上 `--idempotency-key <KEY>`（或设置 `IRONFORGE_IDEMPOTENCY_KEY`，命令行参数优先），ifg 会把它作为 `Idempotency-Key` 请求头发送。同一个键重跑同一请求时，服务端返回第一次的结果，不会重复创建。
 
 - 键由调用方自己选择，ifg 从不生成。取值为 1 到 255 个字符，只能是 `A-Z`、`a-z`、`0-9`、`.`、`_`、`:`、`-`；格式错误直接以退出码 2 失败，且不发送任何请求。
-- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen`、`issue edit`（仅单个编号）、`issue attachment upload`、`pr attachment upload`、`issue pin/unpin/lock/unlock/develop`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete/delete-asset` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
+- 只有“一次调用只发一个写请求、且路由受服务端支持”的命令接受该参数，例如 `issue create/comment/close/reopen`（带 `--attach` 时除外）、`issue edit`（仅单个编号，含关系快捷参数）、`issue attachment upload`、`pr attachment upload`、`issue pin/unpin/lock/unlock/develop`、`pr create/edit/close/reopen/comment/review/merge/update-branch/reviewers add|remove`、`commit create/apply-patch/cherry-pick/revert`、`branch delete`、`label`、`milestone`、`wiki` 的增改删，`release edit/delete/delete-asset` 与 `repo create`。`ifg schema` 中的 `accepts_idempotency_key` 列出了全部命令。
 - 其他命令（包括所有读命令、`release create`、`release upload`、`issue transfer`、`repo edit`、`ci`、`collab` 等）收到该参数时以退出码 2 拒绝，不发送任何请求。`release create` 会对每个附件各发一次请求，共用同一个键会被服务端以 `IDEMPOTENCY_KEY_REUSED` 拒绝。
 - 带键的写请求在连接中断、HTTP 5xx 和 429 时会用同一个键自动重试（沿用退出前的退避与重试次数设置，并遵守 `Retry-After`）。不带键的写请求从不自动重试。
 - 服务端拒绝时，错误对象的 `reason` 原样输出（例如 `IDEMPOTENCY_NOT_SUPPORTED`、`IDEMPOTENCY_KEY_REUSED`，后者为 409）。
