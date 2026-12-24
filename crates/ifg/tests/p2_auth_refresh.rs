@@ -334,7 +334,7 @@ async fn status_reports_restricted_token_scope_expiry_and_warnings() {
 }
 
 #[tokio::test]
-async fn status_distinguishes_expired_revoked_and_rejected() {
+async fn status_distinguishes_expiry_from_rejection_without_assuming_revocation() {
     // Expired: server says expired with metadata.
     let server = MockServer::start().await;
     let dir = TempDir::new().unwrap();
@@ -356,7 +356,7 @@ async fn status_distinguishes_expired_revoked_and_rejected() {
         .to_string()
         .contains("reports expired"));
 
-    // Revoked with matching recorded metadata: metadata 401, probes 401.
+    // Prior metadata does not establish why the server now rejects a token.
     let server = MockServer::start().await;
     let dir = TempDir::new().unwrap();
     let revocable = Credential::active(&["repo", "user"]);
@@ -378,14 +378,14 @@ async fn status_distinguishes_expired_revoked_and_rejected() {
         .assert()
         .success();
     let rows: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    assert_eq!(rows[0]["credential_state"], "revoked");
+    assert_eq!(rows[0]["credential_state"], "rejected");
     assert!(rows[0]["diagnosis"]["basis"]
         .as_str()
         .unwrap()
         .contains("server-rejection"));
     assert!(rows[0]["diagnosis"]["reasons"]
         .to_string()
-        .contains("revoked or deleted"));
+        .contains("did not confirm the reason"));
 
     // No recorded metadata and a 401: only "rejected" is provable.
     let server = MockServer::start().await;
@@ -609,6 +609,7 @@ async fn refresh_uses_recorded_metadata_when_old_token_is_revoked_or_expired() {
         .write_stdin(NEW)
         .assert()
         .success();
+    assert!(!String::from_utf8_lossy(&out.get_output().stdout).contains("remains valid"));
     assert!(String::from_utf8_lossy(&out.get_output().stdout)
         .contains("limited to repositories: alice/demo"));
 }

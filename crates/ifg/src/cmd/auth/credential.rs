@@ -259,10 +259,10 @@ pub fn snapshot(
                     "server rejected the credential and the recorded expiry has passed".into(),
                 );
             } else if recorded.is_some() {
-                snapshot.state = "revoked".into();
+                snapshot.state = "rejected".into();
                 snapshot.basis = "recorded-metadata+server-rejection".into();
                 reasons.push(
-                    "server rejected the credential before its recorded expiry; every credential held locally implements it, so it was revoked or deleted server-side".into(),
+                    "server rejected the recorded credential. It may have been revoked or deleted, but the server did not confirm the reason.".into(),
                 );
             } else {
                 snapshot.state = "rejected".into();
@@ -391,9 +391,9 @@ fn refine_with_evidence(
     if evidence.rejected {
         if recorded.is_some() {
             snapshot.basis = "recorded-metadata+server-rejection".into();
-            snapshot.state = "revoked".into();
+            snapshot.state = "rejected".into();
             reasons.push(
-                "recorded credential was rejected before its recorded expiry; it was revoked or deleted server-side".into(),
+                "server rejected the recorded credential. It may have been revoked or deleted, but the server did not confirm the reason.".into(),
             );
         } else {
             snapshot.basis = "http-probe".into();

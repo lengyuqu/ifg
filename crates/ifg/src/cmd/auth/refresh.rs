@@ -630,7 +630,7 @@ pub async fn run(
         output::line!("New token stored in {}", path.display());
     }
     output::line!(
-        "The previous token was NOT revoked and remains valid. Revoke it in the Web UI (Settings \u{2192} Tokens) after confirming the new credential works."
+        "The previous token was NOT revoked by this command. If still active, revoke it in the Web UI (Settings \u{2192} Tokens) after confirming the new credential works."
     );
     Ok(())
 }

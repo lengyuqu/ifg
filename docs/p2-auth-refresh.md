@@ -15,7 +15,7 @@
 | 字段 | 含义 |
 |---|---|
 | `credential_kind` | `personal_access_token`、`session`，服务端未提供时为 `null` |
-| `credential_state` | `active` / `expired` / `revoked` / `rejected` / `unreachable` / `no_credential` / `unknown` |
+| `credential_state` | `active` / `expired` / `rejected` / `unreachable` / `no_credential` / `unknown` |
 | `scopes` | 当前凭据的 scope 数组；未知为 `null` |
 | `scope_status` | `known` 或 `unknown` |
 | `repo_restricted` | `true` 表示服务端元数据给出仓库 allow-list；`false` 表示无限制；`null` 未知 |
@@ -39,9 +39,8 @@
 2. **无过期时间**：元数据中 `expires_at: null` 且 `expiry_known=true`。
 3. **已过期**：服务端元数据 `state=expired`，或本地记录（
    `hosts.toml` 的 `credential` 表，含 token SHA-256 前缀匹配）的到期时间已过。
-4. **被撤销**：仅当该 token 的本地记录与当前 token 指纹一致、记录未到期，
-   且服务端当前拒绝该凭据时，报告 `revoked`。没有本地记录时只能报告
-   `rejected`，并在 `reasons` 说明无法区分过期/撤销/无效——不猜测。
+4. **凭据被拒绝**。即使本地指纹匹配且未到期，单独的 401 也只能证明请求被拒绝。
+   报告 `rejected` 并说明原因未确定，避免把账号停用等情况误报为令牌已撤销。
 5. **权限不足**：`user_scope`/`repo_scope` 的 `denied` 保持原语义；若探针
    收到 403（PAT 中间件已解析出有效 token，但 scope 或仓库 allow-list 拒绝），
    `diagnosis.reasons` 明确写“token 已被接受、该请求被 scope/仓库限制拒绝”。
@@ -55,7 +54,7 @@
    `/repos/...` 探针，不调用 `GET /users/tokens`。
 
 文本模式保留原 8 列表格和 stderr 图例，并在 stderr 追加每个 host 的凭据摘要；
-`expired`、`expiring_soon`、`revoked`/`rejected` 会打印重新授权提示；结构化
+`expired`、`expiring_soon`、`rejected` 会打印重新授权提示；结构化
 模式只输出 JSON，不把这些提示混入 stderr。
 
 示例：
@@ -106,7 +105,7 @@ ifg auth refresh --host forge --user agent --with-token
    - `keyring`：先生成新 slot（`host#user#refresh-<nonce>`）写入新 token；写入
      失败立即中止，旧条目完全未动。配置写入失败则删除新 slot。配置提交成功后
      再尽力删除旧 slot，删不掉只警告，不影响新凭据。
-7. **旧令牌**：默认不调用 DELETE/撤销接口；成功输出明确提示旧令牌仍有效，
+7. **旧令牌**：默认不调用 DELETE/撤销接口；成功输出提示该命令没有撤销旧令牌。若旧令牌仍有效，
    需在 Web UI（Settings → Tokens）确认新凭据可用后自行撤销。
 
 ### 失败与安全边界
