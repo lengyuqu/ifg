@@ -31,6 +31,7 @@ mod milestones;
 mod notifications;
 mod orgs;
 mod pagination;
+mod projects;
 mod pulls;
 mod releases;
 mod repos;
@@ -87,6 +88,11 @@ pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
 pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
+pub use projects::{
+    AddProjectItem, ListProjectItemsOptions, ListProjectsOptions, Project, ProjectItem,
+    ProjectItemsPage, ProjectStatusCounts, Projects, ProjectsPage, UpdateProjectItemOptions,
+    UpdateProjectOptions,
+};
 pub use pulls::{
     CreatePrOptions, CreateReviewCommentOptions, MergeOutcome, MergeStrategy, PullListFilter,
     PullRequest, Pulls, ReviewAction, ReviewComment, UpdatePrOptions,

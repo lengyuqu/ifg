@@ -1,2 +1,15 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+# p2-projects: personal cross-repository projects. The pinned snapshot is not
+# refreshed for this work; remove these when the snapshot is re-synced.
+POST /projects
+GET /projects
+GET /projects/{id}
+PATCH /projects/{id}
+POST /projects/{id}/close
+POST /projects/{id}/reopen
+GET /projects/{id}/items
+POST /projects/{id}/items
+GET /projects/{id}/items/{item_id}
+PATCH /projects/{id}/items/{item_id}
+DELETE /projects/{id}/items/{item_id}
