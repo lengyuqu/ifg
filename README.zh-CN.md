@@ -125,8 +125,10 @@ ifg pr view 12 --comments                              # 含行内评审评论
 ifg pr create -t "标题"                                 # head 默认当前分支，未推送会拦截
 ifg pr create -t "标题" --body-file body.md --reviewer alice --milestone v1 --dry-run
 ifg pr edit 12 --title '新标题' --ready               # 修改标题并标记为可评审
+ifg pr edit 12 --milestone v1 --remove-label wip --add-assignee @me  # 里程碑、增量标签/指派与 base（--base）
 ifg pr close 12 && ifg pr reopen 12                    # 关闭、重新打开
-ifg pr comment 12 -b '请检查测试结果'                   # 提交普通评审评论
+ifg pr comment 12 -b '请检查测试结果'                   # 提交普通评论
+ifg pr comment 12 --edit-last -b '更新后的评论'            # 编辑自己最新的普通评论（--delete-last/--create-if-none）
 ifg pr comment 12 -b '这里要改' --path src/a.rs --line 10 --suggestion 'let x = 1;'  # 行评论或代码建议
 ifg pr resolve 12 7 --reopen                           # 解决或重开行内线程
 ifg pr suggestion preview 12 9                         # 在服务端预览建议应用计划；pr suggestion apply 应用
@@ -135,6 +137,8 @@ ifg pr diff 12 --name-only                             # 仅列出改动文件�
 ifg pr reviews 12                                      # 查看评审及普通评论
 ifg pr reviewers add 12 alice                          # 请求评审；也可 list / remove
 ifg pr queue list                                      # 合并队列；也支持 add / remove
+ifg pr queue add 12 --expected-head <SHA>              # 绑定预期头提交入队；头提交变化时条目失败并说明原因
+ifg pr revert 12 --mainline 1                          # 在新分支上回退已合并 PR 并创建回退 PR（不写默认分支）
 ifg pr merge 12 --disable-auto                         # 关闭自动合并
 ifg pr checks 12                                       # 成功返回 0，失败返回 1，待定返回 8
 ifg pr merge 12 --squash --expected-head <SHA>         # 仅当头提交仍是已审查的完整 SHA 时合并；被推进时返回 409 REF_ADVANCED，不自动重试
@@ -256,7 +260,7 @@ ifg auth setup-git --host https://your-forge.example.com   # git clone/push 免�
 
 Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` 时，ifg 在提交前读取最新版本，仅保护这次读取之后的并发修改；若正文基于更早的读取，请从 `ifg wiki view --json` 保存版本并显式传入。`repo edit` 同样支持 `--expected-version`。旧版服务端不提供版本时，ifg 会拒绝无保护的更新。
 
-`pr comment` 不带 `--path` 时提交带正文的普通评审（`action=comment`），可通过 `pr reviews` 查看；带 `--path` 与 `--line`（可选 `--start-line`、`--side`/`--start-side`、`--suggestion`）时提交文件行内评论，`--reply-to` 回复已有行内评论。`pr resolve <PR> <评论ID> [--reopen]` 解决或重开线程，`pr suggestion preview|apply <PR> <评论ID>...` 在服务端预览（不写入）或应用建议；预览需要服务端提供预览路由，旧服务端返回 404 且不会应用任何内容。行内评论仍由 `pr view --comments` 查看。
+`pr comment` 不带 `--path` 时提交带正文的普通评审（`action=comment`），可通过 `pr reviews` 查看；`--edit-last`/`--delete-last` 只修改/删除本人最新的普通评论（`--delete-last` 需 `--yes` 或确认，`--no-input` 未带 `--yes` 时退出码 2），忽略他人评论与行内审查线程；`--create-if-none` 仅在还没有普通评论时创建，已存在时输出 `created:false`。带 `--path` 与 `--line`（可选 `--start-line`、`--side`/`--start-side`、`--suggestion`）时提交文件行内评论，`--reply-to` 回复已有行内评论。`pr resolve <PR> <评论ID> [--reopen]` 解决或重开线程，`pr suggestion preview|apply <PR> <评论ID>...` 在服务端预览（不写入）或应用建议；预览需要服务端提供预览路由，旧服务端返回 404 且不会应用任何内容。行内评论仍由 `pr view --comments` 查看。
 
 `--editor` 支持带参数的 `VISUAL` 或 `EDITOR`，例如 `EDITOR='code --wait'`；含空格的程序路径需加引号，例如 `EDITOR='"/path with spaces/editor" --wait'`。命令直接启动程序而不经过 shell，不会展开变量、管道或重定向；可执行文件路径本身含空格时也可单独指定完整路径。
 
@@ -399,7 +403,7 @@ ifg pr merge --squash --delete-branch
 
 **本地配置。** `auth setup-git` 默认在全局 Git 配置中仅为所选实例的 Git URL 前缀注册凭据助手，加 `--local` 可仅作用于当前仓库。`config get/set` 支持 `default_host`、`git_protocol`（影响克隆）和 `token_store`（影响后续登录）。别名展开为内置命令和按空白分隔的参数，保留附加参数，不能执行 Shell。使用纯环境变量凭据时跳过别名展开。`repo set-default` 只修改当前工作区的本地 Git 配置，可用 `--view` 查看或 `--unset` 清除，显式 `-R` 优先。`repo sync` 仅在干净的工作区将当前分支快进至远端同名分支，可用 `--source OWNER/NAME` 选择来源。`repo sync --fork` 不同：它请求服务端把 `-R` 指定的 Fork 分支从上游快进（`-b` 指定分支），不依赖本地检出，也不是镜像刷新。
 
-**PR 工作流。** PR 选择器支持编号、同主机的完整 PR URL 或分支名；跨主机 URL 与 `-R` 目标矛盾会被拒绝，同名分支歧义报错，名为 `pr-N` 的分支没有检出标记时不会据此推断 PR。省略选择器时，使用 `pr checkout` 保存的仓库和 PR 关联（分支级，或 detached 检出的每工作树标记），或查找同仓库、同名来源分支唯一的开放 PR。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label` 及标题与正文子串 `--search`，匹配后再应用 `--limit`。`pr status` 按仓库分页查询待审 PR。缺少该接口的服务端（包括 v0.6.0）仅提供工作台摘要。判断没有待审项之前，请先确认 `requested_reviews_complete` 为 `true`。`--fill` 使用本地提交补全未指定的标题和正文。`pr create` 支持 `--body-file FILE`（`-` 读标准输入）、可重复 `--reviewer`、`--milestone`（写入前按标题解析）和 `--dry-run`（服务端预览，不推送/发布分支也不创建 PR）；PR 创建成功但后续评审请求失败时，命令返回非零，并明确给出已创建 PR 编号、失败操作和恢复命令。`pr diff --name-only` 列出路径；`pr diff --patch` 输出可供 `git apply` 使用的统一补丁，二进制文件或截断/缺失补丁时报错且不输出半截补丁。`pr merge --disable-auto` 关闭自动合并且不执行合并；`pr queue list|add|remove` 操作合并队列。detached PR 检出时 `status` 报告 `(detached)`，`pr status` 的 `branch` 为 null。
+**PR 工作流。** PR 选择器支持编号、同主机的完整 PR URL 或分支名；跨主机 URL 与 `-R` 目标矛盾会被拒绝，同名分支歧义报错，名为 `pr-N` 的分支没有检出标记时不会据此推断 PR。省略选择器时，使用 `pr checkout` 保存的仓库和 PR 关联（分支级，或 detached 检出的每工作树标记），或查找同仓库、同名来源分支唯一的开放 PR。`pr list` 支持 `--author`、`--base`、`--head`、`--draft[=false]`、重复 `--label`、标题与正文子串 `--search` 及 `--assignee`，筛选下推到服务端在分页前执行并在 `applied_filters` 中确认；旧服务端缺少确认时除指派外会在全部分页上本地过滤并提示，指派无法确认时明确报错。`--limit` 在筛选后截断。`pr status` 按仓库分页查询待审 PR。缺少该接口的服务端（包括 v0.6.0）仅提供工作台摘要。判断没有待审项之前，请先确认 `requested_reviews_complete` 为 `true`。`--fill` 使用本地提交补全未指定的标题和正文。`pr create` 支持 `--body-file FILE`（`-` 读标准输入）、可重复 `--reviewer`、`--label`、`--assignee`、`--milestone`（写入前按标题解析）和 `--dry-run`（服务端预览，不推送/发布分支也不创建 PR）；PR 创建成功但后续评审/标签/指派请求失败时，命令返回非零，并明确给出已创建 PR 编号、失败操作和恢复命令。`pr edit` 支持 `--milestone`/`--remove-milestone`（三态）、`--body-file`、`--base`、`--add-label`/`--remove-label`、`--add-assignee`/`--remove-assignee`，服务端未应用字段或缺少接口时报错。`pr comment --edit-last/--delete-last/--create-if-none` 只作用于普通 PR 评论，不触碰他人评论或行内审查线程。`pr timeline`/`pr commits` 分页合并并显示 fork 来源。`pr merge --auto` 与 `pr queue add` 可用 `--expected-head SHA` 绑定预期头提交，头提交变化时取消/失败并说明原因；`pr revert` 复用 commit revert 的预览、预期 SHA 与 mainline 规则，在新分支上回退并创建 PR，合并提交需 `--mainline`，多提交 rebase 合并需显式 `--commit`。`pr diff --name-only` 列出路径；`pr diff --patch` 输出可供 `git apply` 使用的统一补丁，二进制文件或截断/缺失补丁时报错且不输出半截补丁。`pr merge --disable-auto` 关闭自动合并且不执行合并；`pr queue list|add|remove` 操作合并队列。`pr merge --auto` 与 `pr queue add` 可加 `--expected-head SHA` 绑定预期头提交：服务端持久化约束并在真正执行前复核，头提交变化时取消自动合并或让队列条目失败并记录原因，不会自动改用新提交；旧服务端未确认绑定时命令回滚并报错。`pr timeline` 与 `pr commits` 按服务端分页合并输出并显示 fork 来源；`pr revert` 在新分支上复用 commit revert 的预览、预期 SHA 和 mainline 规则回退已合并 PR 并创建回退 PR，不直接写入受保护默认分支；合并提交未指定 `--mainline` 或 rebase 合并含多个提交未指定 `--commit` 时拒绝并说明所需输入。detached PR 检出时 `status` 报告 `(detached)`，`pr status` 的 `branch` 为 null。
 
 **脚本兼容性。** `pr checks` 默认查询外部状态和同一 SHA 的最新内置流水线（需新服务端）。成功返回 0，失败或超时返回 1，待定返回 8。资源不存在也使用 8，可通过 `--json` 输出区分。旧脚本可加 `--report-only` 保留查询成功即返回 0 的行为。`--required` 使用服务端合并预检中的必选检查，`--watch` 每次重新读取 PR 头提交。`--delete-branch` 仅用于同仓库立即合并，不能与自动合并或幂等键合用。远端清理锁定合并时的 SHA，服务端拒绝清理时明确报告合并已成功。本地只尝试安全删除未变化的分支，保留无法安全切换或删除的分支。
 
