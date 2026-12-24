@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Parse `YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)` into a `SystemTime`.
 pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
     let bytes = text.as_bytes();
-    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || !matches!(bytes[10], b'T' | b' ')
+    {
         return None;
     }
     let year: i64 = text.get(0..4)?.parse().ok()?;
@@ -213,6 +214,10 @@ mod tests {
         let offset = parse_rfc3339("2026-11-03T18:00:00+08:00").unwrap();
         assert_eq!(zulu, offset);
 
+        // Server pipeline rows serialize NaiveDateTime with a space and
+        // optional fractional seconds; treat the value as UTC.
+        let naive = parse_rfc3339("2026-11-03 10:00:00.123456").unwrap();
+        assert_eq!(naive, parse_rfc3339("2026-11-03T10:00:00.123456Z").unwrap());
         let fractional = parse_rfc3339("2026-11-03T10:00:00.123456Z").unwrap();
         let whole = parse_rfc3339("2026-11-03T10:00:00Z").unwrap();
         assert_eq!(
