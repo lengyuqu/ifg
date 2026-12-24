@@ -203,15 +203,17 @@ fn wait_for_pipeline_by_commit(h: &Harness, repo: &str, sha: &str, acceptable: &
 }
 
 fn wait_for_pipeline_status(h: &Harness, repo: &str, id: i64, acceptable: &[&str]) -> Value {
+    let mut last = Value::Null;
     for _ in 0..120 {
         let detail = h.run_json(&["-R", repo, "--json", "ci", "view", &id.to_string()]);
         let status = detail["pipeline"]["status"].as_str().unwrap_or_default();
         if acceptable.contains(&status) {
             return detail;
         }
+        last = detail;
         std::thread::sleep(Duration::from_millis(500));
     }
-    panic!("pipeline {id} did not reach {acceptable:?}");
+    panic!("pipeline {id} did not reach {acceptable:?}; last: {last}");
 }
 
 fn job_by_name<'a>(detail: &'a Value, name: &str) -> &'a Value {
@@ -533,7 +535,7 @@ good:
 broken:
   stage: test
   script:
-    - 'if [ -f /tmp/ifg-p1c-{id}; then echo "broken-fixed-{id}"; exit 0; fi'
+    - 'if [ -f /tmp/ifg-p1c-{id} ]; then echo "broken-fixed-{id}"; exit 0; fi'
     - 'touch /tmp/ifg-p1c-{id}'
     - 'echo "V2-BROKEN-ERROR-{id}"'
     - exit 1
