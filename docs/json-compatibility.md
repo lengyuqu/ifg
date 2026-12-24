@@ -22,7 +22,7 @@
 | `issue attachment list`、`issue attachment view`、`issue attachment upload`、`pr attachment list`、`pr attachment view`、`pr attachment upload` | 对应附件的服务端响应原样保留（列表/查看/上传响应）。`issue attachment` 子命令带 `--comment` 时 NUMBER 指 Issue 评论 ID，使用 `/issues/comments/{id}/assets` 路由；`pr attachment` 拒绝 `--comment`。 |
 | `issue attachment download`、`pr attachment download` | 对象含 `id`、`name`、`size`、`path`（实际写入的本地路径）。 |
 | `label clone` | 数组，每项含 `name`、`action`（`created`/`updated`/`unchanged`/`skipped`/`failed`）、`dry_run`、可选的 `id`；失败项含 `error`（与失败错误对象相同字段）。部分失败仍输出完整数组并返回非零。 |
-| `issue relation NUMBER`、`issue relation view` 和四个关系写命令 | 同一仓库内的直接关系对象。含 `parent`（无父项时为 null）、`children`、`blocks`（本项阻塞的 Issue）、`blocked_by`（阻塞本项的 Issue）和本项 `updated_at`。修改返回操作后的关系，重复设置、重复解除不产生新事件。未知字段保留。`issue create` 的 `--parent`/`--child`/`--blocks`/`--blocked-by` 与 `issue edit` 的关系参数提交到同一版本保护、防环与仓库锁事务中，创建失败不会留下 Issue。 |
+| `issue relation NUMBER`、`issue relation view` 和四个关系写命令 | 同一仓库内的直接关系对象。含 `parent`（无父项时为 null）、`children`、`blocks`（本项阻塞的 Issue）、`blocked_by`（阻塞本项的 Issue）和本项 `updated_at`。修改返回操作后的关系，重复设置、重复解除不产生新事件。未知字段保留。创建和编辑关系前检查仓库详情的 `supports_issue_relation_writes`，非 true 时拒绝写入。`issue create` 的 `--parent`/`--child`/`--blocks`/`--blocked-by` 与 `issue edit` 的关系参数提交到同一版本保护、防环与仓库锁事务中，创建失败不会留下 Issue。 |
 | `issue view --comments`、`pr view --comments` | 对应资源对象的 `comments` 被评论接口的数组覆盖，包含空数组；评论请求失败时命令失败。 |
 | `release list` | 服务端 Release 原始对象数组；客户端在 `--limit` 截断前完成 `--exclude-drafts`/`--exclude-pre-releases` 过滤与按 `created_at`（同值按 `id`）的升/降序排序。 |
 | `release view` | Release 原始对象的 `assets` 被附件接口的原始数组覆盖。省略 TAG 时选择最新已发布正式版（非草稿、非预发布，跨分页比较 `created_at` 并以 `id` 打破同时间平局）；显式 TAG 精确匹配。 |
@@ -80,12 +80,12 @@
 | `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组；`api --paginate --slurp --json` 输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。`--slurp` 与 `--jq`/`--template` 互斥；`--silent` 不写 stdout。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行；`--include` 在同一原始输出前加 HTTP 状态行、响应头与空行，且不能与 `--json`/`--template`/`--jq`/`--paginate`/`--slurp`/`--cache` 同用。`--jq` 只支持 GET，且优于 `--json`。缓存命中也遵循同一输出转换，缓存只影响是否发出网络请求。 |
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
 | `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
-| `repo fork` | 服务端创建的 fork 对象。`--org` 在请求体发送 `{"org":...}`（不带 `--org` 时保持无请求体调用）；旧服务端忽略 `org` 字段导致响应缺少 `org_id` 时命令失败，不报告组织 fork 成功；`--remote` 成功添加本地 remote 后输出同一对象。 |
+| `repo fork` | 服务端创建的 fork 对象。`--org` 在请求体发送 `{"org":...}`（不带 `--org` 时保持无请求体调用）；写入前检查仓库详情的 `supports_org_fork`，非 true 时拒绝提交，响应缺少 `org_id` 时也会报错；`--remote` 成功添加本地 remote 后输出同一对象。 |
 | `branch create`、`tag create` | 对应创建接口响应对象原样保留（`name`、`sha`、`dry_run:false`）。`--from` 可为短分支/标签名、完整引用或完整提交 SHA。 |
 | `branch rename`、`tag delete` | 对应写接口响应对象原样保留；`--dry-run` 输出服务端预览对象（`dry_run:true`）。真实写入锁定预览得到的 SHA，对不上返回 409 `REF_ADVANCED`。 |
 | `commit diff` | `GET …/commits/{sha}/diff` 响应对象原样保留（`commit_sha`、`parent_sha`、`files_changed`、`stats`、`files_truncated`）；`--parent N` 作为查询参数发送。 |
 | `commit signature` | `GET …/commits/{sha}/signature` 响应对象原样保留；`status` 为 `unknown` 时表示存在签名但验证信息不可用，不会被当作已验证。 |
-| `repo star`、`repo unstar`、`repo watch`、`repo unwatch` | 客户端对象 `{"starred": <bool>}` 或 `{"watch_state": <string>}`；无需写入时复用服务端读到的状态对象。`--no-input` 与 `--json` 等结构化选项遵循通用规则。 |
+| `repo star`、`repo unstar`、`repo watch`、`repo unwatch` | 客户端对象 `{"starred": <bool>}` 或 `{"watch_state": <string>}`；无需写入时复用服务端读到的状态对象。加星时发送 `PUT …/star?starred=true` 并核对响应。`--no-input` 与 `--json` 等结构化选项遵循通用规则。 |
 | `repo stargazers`、`repo watchers` | 服务端分页 `data` 合并后按 `--limit` 截断为数组，每项保留服务端字段（`user_id`、`username`、`created_at` 等）；`watchers` 只包含 `watching` 状态。 |
 | `repo transfer` | 服务端转移响应仓库对象原样保留；确认提示包含完整 `NEW_OWNER/REPO` 目标，非交互需 `--yes`。 |
 | `repo mirror status`、`repo mirror set` | 服务端 mirror 对象（已移除 `password_encrypted`，增加布尔 `has_password`）。`set` 对已有配置发 PATCH、不存在时发 POST；密码只从安全输入读取。 |
