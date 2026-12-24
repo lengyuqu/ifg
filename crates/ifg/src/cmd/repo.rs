@@ -50,6 +50,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             visibility,
             archived,
             fork,
+            topic,
         } => {
             list(
                 &ctx,
@@ -59,6 +60,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 visibility.as_deref(),
                 *archived,
                 *fork,
+                topic.as_deref(),
             )
             .await
         }
@@ -101,24 +103,37 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             visibility,
             default_branch,
             expected_version,
+            add_topic,
+            remove_topic,
         } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
+            let topic_changes = !add_topic.is_empty() || !remove_topic.is_empty();
             if description.is_none()
                 && !clear_description
                 && visibility.is_none()
                 && default_branch.is_none()
+                && !topic_changes
             {
                 return Err(AppError::Usage(
                     "provide at least one setting to change".into(),
                 ));
             }
+            let topic_update = if topic_changes {
+                Some(plan_topic_changes(add_topic, remove_topic)?)
+            } else {
+                None
+            };
             let repos = ctx.client.repos();
+            let fetched = if expected_version.is_none() || topic_changes {
+                Some(repos.get(&repo.owner, &repo.name).await?)
+            } else {
+                None
+            };
             let version = match expected_version {
                 Some(v) => v.clone(),
-                None => repos
-                    .get(&repo.owner, &repo.name)
-                    .await?
-                    .settings_version
+                None => fetched
+                    .as_ref()
+                    .and_then(|repo| repo.settings_version.clone())
                     .ok_or_else(|| {
                         AppError::Other(
                             "server does not expose a repository settings version".into(),
@@ -137,6 +152,19 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             }
             if let Some(branch) = default_branch {
                 body["default_branch"] = serde_json::json!(branch);
+            }
+            if let Some((add, remove)) = topic_update {
+                let current = fetched
+                    .as_ref()
+                    .and_then(|repo| repo.topics.clone())
+                    .unwrap_or_default();
+                let topics = apply_topic_changes(current, &add, &remove);
+                if topics.len() > 20 {
+                    return Err(AppError::Usage(
+                        "a repository may have at most 20 topics".into(),
+                    ));
+                }
+                body["topics"] = serde_json::json!(topics);
             }
             let updated = repos
                 .update_settings(&repo.owner, &repo.name, &body)
@@ -182,10 +210,46 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             };
             create(&ctx, cli, &args).await
         }
-        RepoCommand::Fork { target, remote } => {
+        RepoCommand::Fork {
+            target,
+            org,
+            remote,
+        } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
-            fork(&ctx, cli, &repo, remote.as_deref()).await
+            fork(&ctx, cli, &repo, org.as_deref(), remote.as_deref()).await
         }
+        RepoCommand::Star { target } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::star(&ctx, cli, &repo).await
+        }
+        RepoCommand::Unstar { target } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::unstar(&ctx, cli, &repo).await
+        }
+        RepoCommand::Watch { target, state } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::watch(&ctx, cli, &repo, state).await
+        }
+        RepoCommand::Unwatch { target } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::unwatch(&ctx, cli, &repo).await
+        }
+        RepoCommand::Stargazers { target, limit } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::stargazers(&ctx, cli, &repo, *limit).await
+        }
+        RepoCommand::Watchers { target, limit } => {
+            let repo = resolve_target(cli, &ctx, target.clone())?;
+            super::repo_ops::watchers(&ctx, cli, &repo, *limit).await
+        }
+        RepoCommand::Transfer { new_owner, yes } => {
+            super::repo_ops::transfer(&ctx, cli, new_owner, *yes).await
+        }
+        RepoCommand::Mirror { command } => super::repo_ops::mirror(&ctx, cli, command).await,
+        RepoCommand::PushMirror { command } => {
+            super::repo_ops::push_mirror(&ctx, cli, command).await
+        }
+        RepoCommand::Autolink { command } => super::repo_ops::autolink(&ctx, cli, command).await,
         RepoCommand::Import { command } => super::imports::run(&ctx, command, cli).await,
         RepoCommand::Clone { target, dir, ssh } => clone(&ctx, target, dir.clone(), *ssh),
         RepoCommand::Delete { target, yes } => {
@@ -215,15 +279,28 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
 
 /// A 404/405 with no JSON error code means the route is absent on this
 /// server (an older IronForge), not a missing resource. Say so plainly.
-fn capability_hint(error: ifg_client::Error, capability: &str) -> AppError {
+pub(crate) fn capability_hint(error: ifg_client::Error, capability: &str) -> AppError {
+    let unsupported = |capability: &str| {
+        AppError::Other(format!(
+            "server does not support {capability}; it is older than this ifg — upgrade IronForge"
+        ))
+    };
     match &error {
         ifg_client::Error::Api {
             status: 404 | 405,
             code: None,
             ..
-        } => AppError::Other(format!(
-            "server does not support {capability}; it is older than this ifg — upgrade IronForge"
-        )),
+        } => unsupported(capability),
+        // Older servers without the API route answer with the SPA HTML page
+        // (often HTTP 200), so JSON decoding fails instead of a 404 error.
+        ifg_client::Error::Decode { body_snippet, .. } => {
+            let lower = body_snippet.to_ascii_lowercase();
+            if lower.trim_start().starts_with("<!doctype") || lower.contains("<html") {
+                unsupported(capability)
+            } else {
+                AppError::Client(error)
+            }
+        }
         _ => AppError::Client(error),
     }
 }
@@ -347,7 +424,7 @@ struct CreateArgs {
     clone: bool,
 }
 
-fn resolve_target(
+pub(crate) fn resolve_target(
     cli: &Cli,
     ctx: &CommandContext,
     arg: Option<String>,
@@ -374,6 +451,7 @@ pub(crate) async fn account_name(ctx: &CommandContext) -> Result<String, AppErro
     Ok(ctx.client.users().me().await?.username)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn list(
     ctx: &CommandContext,
     cli: &Cli,
@@ -382,6 +460,7 @@ async fn list(
     visibility_filter: Option<&str>,
     archived: Option<bool>,
     fork: Option<bool>,
+    topic: Option<&str>,
 ) -> Result<(), AppError> {
     let owner = match owner {
         Some(owner) => owner,
@@ -391,10 +470,18 @@ async fn list(
     };
 
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if let Some(topic) = topic {
+        if topic.trim().is_empty() || topic.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(AppError::Usage(
+                "provide a non-empty topic without whitespace".into(),
+            ));
+        }
+    }
     let filter = ifg_client::RepoListFilter {
         visibility: visibility_filter.map(str::to_string),
         archived,
         fork,
+        topic: topic.map(str::to_string),
     };
     let repos: Vec<ifg_client::Repo> = if filter.is_empty() {
         if cli.structured() {
@@ -685,27 +772,65 @@ async fn fork(
     ctx: &CommandContext,
     cli: &Cli,
     source: &RepoContext,
+    org: Option<&str>,
     remote: Option<&str>,
 ) -> Result<(), AppError> {
+    if let Some(org) = org {
+        if org.trim().is_empty()
+            || org.trim() != org
+            || org.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(AppError::Usage("provide a valid organization name".into()));
+        }
+    }
     let remote_account = if let Some(remote) = remote {
         validate_new_remote(remote)?;
-        Some(ctx.client.users().me().await?)
+        if org.is_none() {
+            Some(ctx.client.users().me().await?)
+        } else {
+            None
+        }
     } else {
         None
     };
-    let value = ctx.client.repos().fork(&source.owner, &source.name).await?;
+    let value = match org {
+        Some(org) => {
+            ctx.client
+                .repos()
+                .fork_into(&source.owner, &source.name, org)
+                .await?
+        }
+        None => ctx.client.repos().fork(&source.owner, &source.name).await?,
+    };
     let name = value["name"].as_str().ok_or_else(|| {
         AppError::Other("fork was accepted, but its response lacks a name".into())
     })?;
-
-    if let Some((remote, account)) = remote.zip(remote_account) {
-        if value["owner_id"].as_i64() != Some(account.id) {
-            return Err(AppError::Other(
-                "fork was accepted, but its response does not identify the authenticated account"
-                    .into(),
-            ));
+    // An older server ignores the `org` body field and silently forks into the
+    // caller's account. Never report that as an organization fork.
+    if let Some(org) = org {
+        if value["org_id"].as_i64().is_none() {
+            return Err(AppError::Other(format!(
+                "server did not place the fork in organization '{}' (org_id missing; older IronForge ignores --org); check where the fork landed and delete it if needed",
+                output::sanitize(org)
+            )));
         }
-        let target = resolve_repo(Some(&format!("{}/{name}", account.username)), &ctx.host)?;
+    }
+
+    if let Some(remote) = remote {
+        let target = if let Some(org) = org {
+            resolve_repo(Some(&format!("{org}/{name}")), &ctx.host)?
+        } else {
+            let account = remote_account.ok_or_else(|| {
+                AppError::Other("authenticated account was not resolved for the fork".into())
+            })?;
+            if value["owner_id"].as_i64() != Some(account.id) {
+                return Err(AppError::Other(
+                    "fork was accepted, but its response does not identify the authenticated account"
+                        .into(),
+                ));
+            }
+            resolve_repo(Some(&format!("{}/{name}", account.username)), &ctx.host)?
+        };
         let url = http_clone_url(&ctx.host.url, &target);
         let status = crate::git::command()
             .args(["remote", "add", "--", remote, &url])
@@ -729,14 +854,22 @@ async fn fork(
             );
         }
     } else if !cli.structured() {
-        match display_owner(ctx, None).await {
-            Owner::Known(owner) => output::line!(
+        if let Some(org) = org {
+            output::line!(
                 "Created fork {}/{}.",
-                output::sanitize(&owner),
+                output::sanitize(org),
                 output::sanitize(name)
-            ),
-            Owner::Unknown => {
-                output::line!("Created fork {} in your account.", output::sanitize(name))
+            );
+        } else {
+            match display_owner(ctx, None).await {
+                Owner::Known(owner) => output::line!(
+                    "Created fork {}/{}.",
+                    output::sanitize(&owner),
+                    output::sanitize(name)
+                ),
+                Owner::Unknown => {
+                    output::line!("Created fork {} in your account.", output::sanitize(name))
+                }
             }
         }
     }
@@ -775,7 +908,7 @@ fn validate_new_remote(name: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn http_clone_url(host: &str, repo: &RepoContext) -> String {
+pub(crate) fn http_clone_url(host: &str, repo: &RepoContext) -> String {
     format!("{host}/git/{repo}.git")
 }
 
@@ -1124,6 +1257,61 @@ async fn fork_sync(ctx: &CommandContext, cli: &Cli, branch: Option<&str>) -> Res
         ),
     }
     Ok(())
+}
+
+/// Validate the topic names given on the command line before any request.
+fn validate_topic_input(raw: &str, flag: &str) -> Result<String, AppError> {
+    let topic = raw.trim().to_ascii_lowercase();
+    if topic.is_empty() || topic.len() > 50 {
+        return Err(AppError::Usage(format!(
+            "{flag} topics must be 1-50 characters long"
+        )));
+    }
+    if !topic
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(AppError::Usage(format!(
+            "{flag} topics may contain only ASCII letters, digits, '-', '_' or '.'"
+        )));
+    }
+    Ok(topic)
+}
+
+fn plan_topic_changes(
+    add: &[String],
+    remove: &[String],
+) -> Result<(Vec<String>, Vec<String>), AppError> {
+    let add: Vec<String> = add
+        .iter()
+        .map(|topic| validate_topic_input(topic, "--add-topic"))
+        .collect::<Result<_, _>>()?;
+    let remove: Vec<String> = remove
+        .iter()
+        .map(|topic| validate_topic_input(topic, "--remove-topic"))
+        .collect::<Result<_, _>>()?;
+    if let Some(conflict) = add.iter().find(|topic| remove.contains(topic)) {
+        return Err(AppError::Usage(format!(
+            "topic '{conflict}' cannot be added and removed in the same command"
+        )));
+    }
+    Ok((add, remove))
+}
+
+fn apply_topic_changes(current: Vec<String>, add: &[String], remove: &[String]) -> Vec<String> {
+    let mut topics: Vec<String> = current
+        .into_iter()
+        .filter(|topic| !remove.iter().any(|r| r.eq_ignore_ascii_case(topic.trim())))
+        .collect();
+    for topic in add {
+        if !topics
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(topic))
+        {
+            topics.push(topic.clone());
+        }
+    }
+    topics
 }
 
 fn visibility(is_private: bool) -> String {

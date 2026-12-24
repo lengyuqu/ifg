@@ -70,7 +70,7 @@ pub use ci::{
 /// user-supplied segment goes through the same encoder as collaboration IDs.
 pub use collab::segment as path_segment;
 pub use collab::{segment as collab_segment, Collaboration, SessionCredentials, StartedSession};
-pub use commits::{Branches, Commits, PickKind, PickRequest};
+pub use commits::{Branches, Commits, PickKind, PickRequest, Tags};
 pub use contract::USED_PATHS;
 pub use drafts::Drafts;
 pub use environments::Environments;

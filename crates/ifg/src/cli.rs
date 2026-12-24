@@ -2152,6 +2152,9 @@ pub enum RepoCommand {
             value_parser = clap::value_parser!(bool)
         )]
         fork: Option<bool>,
+        /// Only repositories with this topic (applied by the server before pagination)
+        #[arg(long, value_name = "TOPIC")]
+        topic: Option<String>,
     },
     /// Read a directory from a repository ref (default branch when --ref is omitted)
     ReadDir {
@@ -2212,6 +2215,12 @@ pub enum RepoCommand {
         /// Settings version captured earlier from `repo view --json`.
         #[arg(long)]
         expected_version: Option<String>,
+        /// Add a repository topic (repeatable; validated before any write)
+        #[arg(long = "add-topic", value_name = "TOPIC", action = ArgAction::Append)]
+        add_topic: Vec<String>,
+        /// Remove a repository topic (repeatable; validated before any write)
+        #[arg(long = "remove-topic", value_name = "TOPIC", action = ArgAction::Append)]
+        remove_topic: Vec<String>,
     },
     /// Create a repository under your account (or an organization)
     Create {
@@ -2260,14 +2269,90 @@ pub enum RepoCommand {
         #[arg(long)]
         clone: bool,
     },
-    /// Fork a repository into the authenticated account
+    /// Fork a repository into the authenticated account or an organization
     Fork {
         /// OWNER/NAME; defaults to the current repository context
         #[arg(value_name = "OWNER/NAME")]
         target: Option<String>,
+        /// Fork into this organization instead of your personal account
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
         /// Add the fork URL as a new Git remote in the current checkout
         #[arg(long, value_name = "NAME")]
         remote: Option<String>,
+    },
+    /// Star a repository (idempotent)
+    Star {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// Remove your star from a repository (idempotent)
+    Unstar {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// Watch a repository for notifications (idempotent)
+    Watch {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Watch state to store (`watching` receives notifications; `ignoring` suppresses them)
+        #[arg(long, value_parser = ["watching", "ignoring"], default_value = "watching")]
+        state: String,
+    },
+    /// Stop watching a repository
+    Unwatch {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// List users who starred a repository
+    Stargazers {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Stop after N users
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List users watching a repository
+    Watchers {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Stop after N users
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Transfer a repository to another owner you control
+    ///
+    /// The target is an organization you belong to or your own account.
+    /// Requires repository administrator access (or organization admin for an
+    /// organization repository). Confirms with the full target name unless
+    /// --yes is given, and prints how to update existing local remotes.
+    Transfer {
+        /// Destination owner (organization name or your username)
+        new_owner: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Manage the pull mirror (import from an external repository)
+    Mirror {
+        #[command(subcommand)]
+        command: RepoMirrorCommand,
+    },
+    /// Manage the push mirror (forward refs to an external repository)
+    PushMirror {
+        #[command(subcommand)]
+        command: RepoPushMirrorCommand,
+    },
+    /// Manage repository autolink rules
+    Autolink {
+        #[command(subcommand)]
+        command: RepoAutolinkCommand,
     },
     /// Import repositories and retry failed CNB items
     Import {
@@ -2341,6 +2426,136 @@ pub enum RepoCommand {
     DeployKey {
         #[command(subcommand)]
         command: RepoDeployKeyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoMirrorCommand {
+    /// Show the configured pull mirror and its last sync status
+    Status,
+    /// Create or update the pull mirror configuration
+    Set {
+        /// Upstream repository URL (http/https; credentials are not allowed in the URL)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Username for upstream authentication
+        #[arg(long, value_name = "USER")]
+        username: Option<String>,
+        /// Read the upstream password/token from FILE or stdin (-)
+        #[arg(long, value_name = "FILE|-")]
+        password_file: Option<String>,
+        /// Read the upstream password/token from stdin
+        #[arg(long, conflicts_with = "password_file")]
+        password_stdin: bool,
+        /// Seconds between automatic syncs
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
+        interval: Option<u64>,
+        /// Mirror status (`active` or `paused`)
+        #[arg(long, value_parser = ["active", "paused"])]
+        status: Option<String>,
+    },
+    /// Trigger one pull-mirror sync now
+    Sync,
+    /// Delete the pull mirror configuration (asks for confirmation unless --yes)
+    Delete {
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoPushMirrorCommand {
+    /// Show the push mirror configuration and last push status
+    Status,
+    /// Configure or update the push mirror target
+    Set {
+        /// Destination repository URL (http/https; credentials are not allowed in the URL)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Push tags as well as branches
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        push_tags: Option<bool>,
+        /// When to push: `on_push` or `manual`
+        #[arg(long, value_parser = ["on_push", "manual"])]
+        trigger_mode: Option<String>,
+        /// Target status (`active` or `paused`)
+        #[arg(long, value_parser = ["active", "paused"])]
+        status: Option<String>,
+    },
+    /// Trigger one push now
+    Sync,
+    /// Delete the push mirror configuration (asks for confirmation unless --yes)
+    Delete {
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoAutolinkCommand {
+    /// List autolink rules
+    List,
+    /// Show one autolink rule
+    View {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Add an autolink rule (preview with --dry-run)
+    Add {
+        /// Short prefix such as `TN-` (letters, digits, `-`, `_`)
+        key_prefix: String,
+        /// Absolute http(s) URL template containing `{number}`
+        url_template: String,
+        /// Require the prefix to be preceded by a non-alphanumeric character
+        #[arg(long)]
+        alphanumeric: bool,
+        /// Preview without writing
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Update an autolink rule (preview with --dry-run)
+    Edit {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_name = "PREFIX")]
+        key_prefix: Option<String>,
+        #[arg(long, value_name = "URL")]
+        url_template: Option<String>,
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        alphanumeric: Option<bool>,
+        /// Preview without writing
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete an autolink rule (asks for confirmation unless --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Preview without deleting
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 
@@ -3641,12 +3856,51 @@ pub enum CommitCommand {
         #[arg(short = 'm', long)]
         message: Option<String>,
     },
+    /// Show the bounded file diff of one commit
+    Diff {
+        /// Commit ID (full or unambiguous abbreviation)
+        sha: String,
+        /// 1-based parent number to diff against (default: first parent)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        parent: Option<u32>,
+    },
+    /// Show the signature verification status of one commit
+    Signature {
+        /// Commit ID (full or unambiguous abbreviation)
+        sha: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum BranchCommand {
     /// List repository branches
     List,
+    /// Create a branch from a branch, tag, short name or full commit ID
+    Create {
+        /// New branch name (may contain slashes)
+        name: String,
+        /// Source branch/tag short name, full ref (`refs/heads/...`/`refs/tags/...`) or full commit ID (default: default branch)
+        #[arg(long = "from", value_name = "SOURCE")]
+        source: Option<String>,
+    },
+    /// Rename a branch after previewing the current target SHA
+    ///
+    /// The server refuses the default branch, protected destinations and open
+    /// pull requests on the source; a moved branch is refused with REF_ADVANCED.
+    Rename {
+        /// Current branch name
+        name: String,
+        /// New branch name
+        new_name: String,
+        /// Rename only while the branch is still at this full 40-character SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_sha: Option<String>,
+        /// Preview only (no confirmation, no write)
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Delete a branch (asks for confirmation unless --yes)
     ///
     /// The server refuses the default branch, a protected branch and a branch
@@ -3672,6 +3926,27 @@ pub enum BranchCommand {
 pub enum TagCommand {
     /// List repository tags
     List,
+    /// Create a tag from a branch, tag, short name or full commit ID
+    Create {
+        /// New tag name (may contain slashes)
+        name: String,
+        /// Source branch/tag short name, full ref or full commit ID (default: default branch)
+        #[arg(long = "from", value_name = "SOURCE")]
+        source: Option<String>,
+    },
+    /// Delete a tag after previewing its target SHA (asks for confirmation unless --yes)
+    Delete {
+        /// Tag name (may contain slashes)
+        name: String,
+        /// Delete only while the tag still points at this full SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_sha: Option<String>,
+        /// Preview only (no confirmation, no write)
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

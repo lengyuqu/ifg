@@ -11,3 +11,9 @@ POST /repos/{owner}/{name}/pulls/{number}/assignees
 DELETE /repos/{owner}/{name}/pulls/{number}/assignees/{username}
 DELETE /repos/{owner}/{name}/pipelines/{id}
 GET /repos/{owner}/{name}/actions/retention/expired
+DELETE /repos/{owner}/{name}/star
+GET /repos/{owner}/{name}/autolinks
+POST /repos/{owner}/{name}/autolinks
+GET /repos/{owner}/{name}/autolinks/{id}
+PATCH /repos/{owner}/{name}/autolinks/{id}
+DELETE /repos/{owner}/{name}/autolinks/{id}

@@ -44,6 +44,7 @@ pub mod release_download;
 pub mod release_verify;
 pub mod repo;
 pub mod repo_content;
+pub mod repo_ops;
 pub mod repo_publish;
 pub mod ruleset;
 pub mod schema;
@@ -143,6 +144,16 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "repo license",
     "repo import",
     "repo deploy-key",
+    "repo star",
+    "repo unstar",
+    "repo watch",
+    "repo unwatch",
+    "repo stargazers",
+    "repo watchers",
+    "repo transfer",
+    "repo mirror",
+    "repo push-mirror",
+    "repo autolink",
     "ruleset",
     "issue list",
     "issue status",

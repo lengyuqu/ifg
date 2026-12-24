@@ -56,6 +56,7 @@ bash scripts/e2e-docker.sh --repo-policy
 bash scripts/e2e-docker.sh --release-assets
 bash scripts/e2e-docker.sh --extension-skill
 bash scripts/e2e-docker.sh --pr-workflow   # requires IFG_E2E_IMAGE with P1 A server changes
+bash scripts/e2e-docker.sh --repo-ops
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -70,6 +71,7 @@ bash scripts/e2e-docker.sh --pr-workflow   # requires IFG_E2E_IMAGE with P1 A se
 - `--release-assets` 在隔离实例创建稳定版与更新的预发布、私有仓库草稿、含斜杠的标签和附件，验证最新正式版选择、精确标签、过滤排序、源码归档对应目标提交、下载校验/幂等重试，以及 verify/verify-asset 的完整性报告与篡改检测。另测同名重试、条件替换、改名后按 ID 下载校验和远端核验不增加下载计数。
 - `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
 - `--pr-workflow` 验证 PR 编辑（里程碑三态、`--body-file`、base、标签/指派增量）、评论归属与普通评论/审查线程区分、列表筛选分页、fork 与同名分支、绑定预期 SHA 的自动合并/合并队列、合并冲突、普通合并与 squash/rebase 的回退差异及权限撤销。该套件依赖 P1 A 服务端接口，需用 `IFG_E2E_IMAGE` 显式指向含这些改动的临时镜像；固定基线镜像（0.7.0）尚未包含。
+- `--repo-ops` 在隔离实例和临时账号/组织中验证分支与标签（`git ls-remote` 比对、预期 SHA、同名分支/标签歧义、权限撤销与归档）、提交 diff/签名、星标/关注、主题分页前筛选、组织 fork、仓库改名/转移后 P0 Release 制品可读及旧路径复用不串仓、同实例测试凭据下的拉取/推送镜像（含失败同步不损坏原数据）以及 autolink 预览/确认/CRUD。该场景仅在一次性容器内启用 `IRONFORGE_ALLOW_LOCAL_OUTBOUND=1`，让镜像访问容器自身的 HTTP Git 端点；不接触任何外部托管平台。
 
 只有 `--workflows`、`--ci-triage` 与 `--ci-events` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 

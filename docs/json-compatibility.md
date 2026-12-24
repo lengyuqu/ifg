@@ -80,7 +80,22 @@
 | `api --json` | 非分页响应解析为 JSON；空响应为 `null`，非 JSON 报错。`api --paginate --json` 合并分页数据为数组；`api --paginate --slurp --json` 输出按页分组的数组 `[[…],[…]]`（单页数组输出 `[[…]]`）。`--slurp` 与 `--jq`/`--template` 互斥；`--silent` 不写 stdout。`api` 不带 `--json`、`--template`、`--jq` 或 `--paginate` 时原样输出响应字节，不添加换行；`--include` 在同一原始输出前加 HTTP 状态行、响应头与空行，且不能与 `--json`/`--template`/`--jq`/`--paginate`/`--slurp`/`--cache` 同用。`--jq` 只支持 GET，且优于 `--json`。缓存命中也遵循同一输出转换，缓存只影响是否发出网络请求。 |
 | `branch list`、`tag list` | 服务端返回的名称字符串数组。 |
 | `auth status` | 返回各主机的凭据和权限检查结果，令牌以脱敏形式显示。存在备用账户时，`inactive_users` 列出其用户名。通过仓库验证登录的主机条目包含 `validated_repo`（`OWNER/NAME`），此时 `repo_scope` 表示对该仓库的认证读取检查结果。 |
-| `repo fork` | 服务端创建的 fork 对象。`--remote` 成功添加本地 remote 后输出同一对象。 |
+| `repo fork` | 服务端创建的 fork 对象。`--org` 在请求体发送 `{"org":...}`（不带 `--org` 时保持无请求体调用）；旧服务端忽略 `org` 字段导致响应缺少 `org_id` 时命令失败，不报告组织 fork 成功；`--remote` 成功添加本地 remote 后输出同一对象。 |
+| `branch create`、`tag create` | 对应创建接口响应对象原样保留（`name`、`sha`、`dry_run:false`）。`--from` 可为短分支/标签名、完整引用或完整提交 SHA。 |
+| `branch rename`、`tag delete` | 对应写接口响应对象原样保留；`--dry-run` 输出服务端预览对象（`dry_run:true`）。真实写入锁定预览得到的 SHA，对不上返回 409 `REF_ADVANCED`。 |
+| `commit diff` | `GET …/commits/{sha}/diff` 响应对象原样保留（`commit_sha`、`parent_sha`、`files_changed`、`stats`、`files_truncated`）；`--parent N` 作为查询参数发送。 |
+| `commit signature` | `GET …/commits/{sha}/signature` 响应对象原样保留；`status` 为 `unknown` 时表示存在签名但验证信息不可用，不会被当作已验证。 |
+| `repo star`、`repo unstar`、`repo watch`、`repo unwatch` | 客户端对象 `{"starred": <bool>}` 或 `{"watch_state": <string>}`；无需写入时复用服务端读到的状态对象。`--no-input` 与 `--json` 等结构化选项遵循通用规则。 |
+| `repo stargazers`、`repo watchers` | 服务端分页 `data` 合并后按 `--limit` 截断为数组，每项保留服务端字段（`user_id`、`username`、`created_at` 等）；`watchers` 只包含 `watching` 状态。 |
+| `repo transfer` | 服务端转移响应仓库对象原样保留；确认提示包含完整 `NEW_OWNER/REPO` 目标，非交互需 `--yes`。 |
+| `repo mirror status`、`repo mirror set` | 服务端 mirror 对象（已移除 `password_encrypted`，增加布尔 `has_password`）。`set` 对已有配置发 PATCH、不存在时发 POST；密码只从安全输入读取。 |
+| `repo mirror sync`、`repo mirror delete` | `sync` 输出服务端响应 `{"status":"sync_triggered"}`；`delete` 输出 `{"deleted":true}`。 |
+| `repo push-mirror status`、`repo push-mirror set`、`repo push-mirror sync` | 服务端 push-mirror 对象/同步响应原样保留；`set` 同时给出状态时在保存配置后通过 PATCH 应用状态，若后一步失败错误会说明配置已保存。 |
+| `repo push-mirror delete` | 输出 `{"deleted":true}`。 |
+| `repo autolink list`、`repo autolink view` | 服务端 autolink 数组或单个对象原样保留（`id`、`key_prefix`、`url_template`、`is_alphanumeric`）。 |
+| `repo autolink add`、`repo autolink edit`、`repo autolink delete` | 真实写操作输出服务端创建/更新对象或 `{"id":<id>,"deleted":true}`；`--dry-run` 输出服务端预览对象（`dry_run:true` 与 `would_create`/`would_update`/`would_delete`）。`--no-input` 无 `--yes` 在写入前以退出码 2 拒绝。 |
+| `repo edit` | `PATCH` 仓库对象原样保留（含 `topics` 与新的 `settings_version`）；`--add-topic`/`--remove-topic` 先读取当前主题并随 `expected_version` 发送完整 `topics` 数组，版本过期返回 409。 |
+| `repo list` | `--topic` 作为查询参数发送并由服务端分页前过滤，响应必须在 `applied_filters` 中确认 `topic`，否则命令失败且不输出未过滤行。 |
 | `repo rename`、`repo archive`、`repo unarchive` | 对应写接口的仓库对象，原样保留（含 `archived` 与新的 `settings_version`）；`repo rename` 的 `--expected-version` 过期返回 409，不自动重试。 |
 | `repo template list`、`repo template options`、`repo template set` | `list` 与单类 `options` 返回服务端 `{data: [...]}` 对象原样保留；不带 `--kind` 的 `options` 返回按 `gitignores`、`licenses`、`readmes`、`labels` 组合的对象，值为各类 `data` 数组。`set` 返回服务端 `{id, is_template}` 对象。 |
 | `repo read-dir` | `--json` 输出服务端 `entries` 数组原样保留（每项含 `name`、`path`、`kind`、`size`、`sha` 及未知字段）；`--template`/`--fields`/`--jq` 作用于该数组。服务端 `truncated`/`is_truncated` 为真、`complete` 为假或缺少 `entries` 数组时失败，不输出部分目录。 |
@@ -181,4 +196,4 @@
 
 ## 验证
 
-`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`api_ext_headers.rs`、`api_ext_fields.rs`、`api_ext_paginate.rs`、`api_ext_cache.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；`p1_dashboard_output.rs` 覆盖跨仓查询、结构化输出与事件监听，`p1_issue_collab.rs` 覆盖 Issue 协作、附件与标签克隆，`p1_issue_search.rs` 覆盖 `@me` 身份、Issue 关系/模板/附件、搜索条件、`--items`/嵌套字段/字段发现/严格校验与旧服务端检测，`p2_repo_policy.rs` 覆盖部署密钥、分支/标签保护与只读预检；`p1_pr_workflow.rs` 覆盖 PR 编辑、标签/指派、评论归属、筛选分页、绑定预期 SHA 与回退；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。
+`bash scripts/check.sh` 包含格式、Clippy、手册和工作区测试。重点回归位于 `crates/ifg/tests/`：`cli.rs`（PR 评论聚合）、`issue_view_comments.rs`、`release_create.rs`、`release_view_json.rs`、`search_raw.rs`、`status.rs`、`notifications.rs`、`api_raw.rs`、`api_ext_headers.rs`、`api_ext_fields.rs`、`api_ext_paginate.rs`、`api_ext_cache.rs`、`output_errors.rs`、`structured_commands.rs` 和 `error_json.rs`（失败时的错误对象）。这些本地模拟测试验证 ifg 的转换；`p1_dashboard_output.rs` 覆盖跨仓查询、结构化输出与事件监听，`p1_issue_collab.rs` 覆盖 Issue 协作、附件与标签克隆，`p1_issue_search.rs` 覆盖 `@me` 身份、Issue 关系/模板/附件、搜索条件、`--items`/嵌套字段/字段发现/严格校验与旧服务端检测，`p1_repo_ops.rs` 覆盖分支/标签写操作、提交 diff/签名、星标/关注、转移、主题、镜像与 autolink，`p2_repo_policy.rs` 覆盖部署密钥、分支/标签保护与只读预检；`p1_pr_workflow.rs` 覆盖 PR 编辑、标签/指派、评论归属、筛选分页、绑定预期 SHA 与回退；OpenAPI 快照测试仅检查登记的路径和部分字段，不能证明所有服务端版本兼容。发布验收还须按发布清单检查指定服务端和真实环境。
