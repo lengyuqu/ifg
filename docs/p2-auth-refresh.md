@@ -93,7 +93,7 @@ ifg auth refresh --host forge --user agent --with-token
    旧配置无记录且无法实时读取时**失败关闭**，提示改用 `auth login` 显式替换。
 2. **新凭据**：调用目标实例的 `GET /users/me/credential`，要求 `state=active`、
    `kind=personal_access_token`、未过期。
-3. **同一账号**：新凭据用户名必须等于旧账号；不同立即拒绝。
+3. **同一账号**：新旧凭据的用户名和实例内用户 ID 必须一致。旧凭据无法在线核对且没有记录用户 ID 时，请显式重新登录。
 4. **权限不扩散**：scope 集合必须与旧凭据一致；仓库 allow-list 的有无及集合、
    分支 allow-list 的有无及集合必须一致。仓库受限 PAT 改为无限制、scope 多出
    或减少、限制列表变化都拒绝。
@@ -188,9 +188,6 @@ JSON 字段：`host`、`url`、`org`、`status`（`ok` / `denied` / `rejected` /
 - 旧 IronForge 没有这两个路由：`auth status` 报告 unknown（依据
   `http-probe`/`local-config`）；`auth refresh` 无法验证约束时失败关闭且不改
   本地凭据；`auth status --org` 回退旧组织读取并明确标注 `unsupported`。
-- OpenAPI：两个新路由已由服务端 `openapi.rs` 输出；`ifg` 固定快照尚未同步，
-  暂在 `fixtures/openapi/uncovered.txt` 追加精确条目，待快照同步后移除。
-
 ## 5. 后续协议设计：组织级授权与可变 scope（未实现）
 
 本轮不实现、不模拟可变 scope，不改 GPG/SSO/认证策略；当前固定
@@ -226,34 +223,4 @@ JSON 字段：`host`、`url`、`org`、`status`（`ok` / `denied` / `rejected` /
 
 ## 6. 测试与接入
 
-- CLI 单元/集成：`cargo test --locked -p ifg --test p2_auth_refresh`
-  （14 个用例：状态、过期/撤销/拒绝/断网/旧服务端、refresh 成功/拒绝/超时/
-  设备流/多实例多账号/写入失败/旧配置）。
-- ifg-client：`cargo test --locked -p ifg-client --test auth_metadata`（3 个）。
-- IronForge：`cargo test --locked -p rg-http --test p2_auth_refresh_tests`（3 个）。
-- 真实 E2E：`tests/e2e/tests/p2_auth_refresh.rs`（2 个 `#[ignore]` 用例）。在
-  一次性隔离实例上显式设置：
-
-```sh
-export IFG_E2E_URL=http://127.0.0.1:<port>        # 主实例（必需）
-export IFG_E2E_URL_2=http://127.0.0.1:<port2>     # 第二实例（可选，验证跨实例隔离）
-export CARGO_BIN_EXE_ifg=/path/to/ifg-worktree/target/debug/ifg
-unset IRONFORGE_PAT IRONFORGE_URL
-cargo test --locked -p ifg-e2e --test p2_auth_refresh -- --ignored --nocapture
-```
-
-本地快速起隔离实例（无 Docker 时）：
-
-```sh
-tmp=$(mktemp -d)
-mkdir -p "$tmp/repos"
-target/debug/ironforge serve --repo-root "$tmp/repos" \
-  --http-addr 127.0.0.1:<port> --ssh-addr 127.0.0.1:<other-port> \
-  --db-url "sqlite://$tmp/if.db?mode=rwc" \
-  --jwt-secret "$(openssl rand -hex 32)"
-```
-
-E2E 覆盖：真实注册/创建 PAT、真实登录、status 元数据、PAT stdin 重新授权且
-旧 token 服务端仍有效、受限 PAT 登录与同限制刷新、拒绝放宽、组织访问诊断
-（成员/非成员可见性）、真实设备授权成功与拒绝、旧配置无记录仍可读实时元数据、
-断网状态。第二实例可选跳过并打印跳过原因。
+运行 `bash scripts/e2e-docker.sh --auth-refresh` 会创建两个独立实例。测试覆盖受限凭据、设备授权、组织诊断和多账号隔离。可用 `cargo test -p ifg --test p2_auth_refresh` 单独验证失败时的配置保护。

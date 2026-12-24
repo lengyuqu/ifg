@@ -32,6 +32,7 @@ struct Target {
 
 #[derive(Debug)]
 struct Profile {
+    user_id: i64,
     username: String,
     scopes: Vec<String>,
     repo_restricted: bool,
@@ -210,6 +211,7 @@ fn profile_from_info(info: &CredentialInfo, expected: &str) -> Result<Profile, S
         ));
     }
     Ok(Profile {
+        user_id: info.user_id,
         username: info.username.clone(),
         scopes: token.scopes.clone(),
         repo_restricted: token.repos.is_some(),
@@ -244,6 +246,7 @@ fn profile_from_record(record: &CredentialRecord, expected: &str) -> Result<Prof
         .ref_restricted
         .ok_or_else(|| "recorded credential has no branch restriction".to_string())?;
     Ok(Profile {
+        user_id: record.user_id.ok_or_else(|| "stored metadata lacks a stable account ID. Sign in again with ifg auth login --with-token".to_string())?,
         username,
         scopes,
         repo_restricted,
@@ -368,6 +371,11 @@ async fn validate_new(url: &str, token: &str, profile: &Profile) -> Result<NewIn
             "refusing to switch accounts: existing credential belongs to '{}' but the new credential belongs to '{}'",
             profile.username, info.username
         )));
+    }
+    if info.user_id != profile.user_id {
+        return Err(auth_error(
+            "refusing to switch accounts: the username matches but the account ID changed",
+        ));
     }
     if !credential::same_set(&token_info.scopes, &profile.scopes) {
         return Err(auth_error(format!(

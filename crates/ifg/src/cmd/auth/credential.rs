@@ -549,6 +549,7 @@ pub fn record_from_info(info: &CredentialInfo, token: &str) -> Option<Credential
     Some(CredentialRecord {
         kind: info.kind.clone(),
         token_id: Some(token_info.id),
+        user_id: Some(info.user_id),
         username: Some(info.username.clone()),
         scopes: Some(token_info.scopes.clone()),
         repo_restricted: Some(token_info.repos.is_some()),

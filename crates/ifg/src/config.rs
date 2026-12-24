@@ -95,6 +95,9 @@ pub struct CredentialRecord {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_id: Option<i64>,
+    /// Stable account identity within the configured instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

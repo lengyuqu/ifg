@@ -126,6 +126,7 @@ impl HostFile {
     fn with_credential(mut self, credential: &Credential, token: &str) -> Self {
         let mut lines = vec![
             format!("kind = \"{}\"", credential.kind),
+            "user_id = 1".to_string(),
             format!("username = \"{}\"", self.user),
             "observed_at = \"2026-12-01T00:00:00Z\"".to_string(),
             format!("token_sha256 = \"{}\"", fingerprint(token)),
@@ -619,6 +620,12 @@ async fn refresh_refuses_account_scope_and_restriction_changes_without_writing()
     // (name, old credential, new credential, extra setup flag)
     let cases: Vec<(&str, Credential, Credential, &str)> = vec![
         (
+            "reused username",
+            Credential::active(&["repo", "user"]),
+            Credential::active(&["repo", "user"]),
+            "reused",
+        ),
+        (
             "account switch",
             Credential::active(&["repo", "user"]),
             Credential::active(&["repo", "user"]),
@@ -672,7 +679,11 @@ async fn refresh_refuses_account_scope_and_restriction_changes_without_writing()
         let before = std::fs::read(&file).unwrap();
         mount_metadata(&server, OLD, old_cred.json("alice")).await;
         let username = if mode == "bob" { "bob" } else { "alice" };
-        mount_metadata(&server, NEW, new_cred.json(username)).await;
+        let mut new_info = new_cred.json(username);
+        if mode == "reused" {
+            new_info["user_id"] = json!(99);
+        }
+        mount_metadata(&server, NEW, new_info).await;
         if mode == "deny-repo" {
             Mock::given(method("GET"))
                 .and(path("/api/v1/repos/alice/demo/starred"))
@@ -696,7 +707,7 @@ async fn refresh_refuses_account_scope_and_restriction_changes_without_writing()
         assert_eq!(result.get_output().stdout.len(), 0, "{name}: {stdout}");
         assert_no_token(&format!("{stdout}{stderr}"), &[OLD, NEW]);
         match name {
-            "account switch" => assert!(
+            "account switch" | "reused username" => assert!(
                 stderr.contains("refusing to switch accounts"),
                 "{name}: {stderr}"
             ),
@@ -1054,6 +1065,7 @@ async fn refresh_selects_instance_and_saved_account_without_touching_others() {
 fn credential_toml(cred: &Credential, username: &str, token: &str) -> String {
     let mut lines = vec![
         format!("kind = \"{}\"", cred.kind),
+        "user_id = 1".to_string(),
         format!("username = \"{username}\""),
         "observed_at = \"2026-12-01T00:00:00Z\"".into(),
         format!("token_sha256 = \"{}\"", fingerprint(token)),
