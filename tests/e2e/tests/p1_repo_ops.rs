@@ -792,6 +792,27 @@ async fn repo_ops_end_to_end() {
         asset_file.to_str().unwrap(),
     ]);
     assert_eq!(release["assets"].as_array().unwrap().len(), 1);
+    let issue = owner.json(&[
+        "--json",
+        "-R",
+        &moving,
+        "issue",
+        "create",
+        "-t",
+        "Moving issue",
+        "-b",
+        "issue body",
+    ]);
+    assert_eq!(issue["number"], 1);
+    owner.ok(&[
+        "-R",
+        &moving,
+        "wiki",
+        "create",
+        "Home",
+        "--body",
+        "wiki body",
+    ]);
 
     let renamed = owner.json(&["--json", "-R", &moving, "repo", "rename", "moved", "--yes"]);
     assert_eq!(renamed["name"], "moved");
@@ -810,6 +831,13 @@ async fn repo_ops_end_to_end() {
         std::fs::read(dl.path().join("after-rename.txt")).unwrap(),
         b"moving asset\n"
     );
+    assert_eq!(
+        owner.json(&["--json", "-R", &moved, "issue", "view", "1"])["title"],
+        "Moving issue"
+    );
+    assert!(owner
+        .ok(&["-R", &moved, "wiki", "view", "Home"])
+        .contains("wiki body"));
     owner.fail(
         &[
             "-R",
@@ -848,6 +876,13 @@ async fn repo_ops_end_to_end() {
         std::fs::read(dl.path().join("after-transfer.txt")).unwrap(),
         b"moving asset\n"
     );
+    assert_eq!(
+        owner.json(&["--json", "-R", &org_moved, "issue", "view", "1"])["title"],
+        "Moving issue"
+    );
+    assert!(owner
+        .ok(&["-R", &org_moved, "wiki", "view", "Home"])
+        .contains("wiki body"));
     owner.fail(
         &[
             "-R",
