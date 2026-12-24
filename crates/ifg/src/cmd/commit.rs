@@ -29,6 +29,25 @@ pub async fn run(command: &CommitCommand, cli: &Cli) -> Result<(), AppError> {
         }
         _ => None,
     };
+    // Read-only views do not need the local files prepared above.
+    if let CommitCommand::Diff { sha, parent } = command {
+        if input.is_some() {
+            unreachable!("diff reads no local input");
+        }
+        let ctx = bootstrap(cli)?;
+        let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+        let commits = ctx.client.commits(&repo.owner, &repo.name);
+        return diff_view(cli, &commits, sha, *parent).await;
+    }
+    if let CommitCommand::Signature { sha } = command {
+        if input.is_some() {
+            unreachable!("signature reads no local input");
+        }
+        let ctx = bootstrap(cli)?;
+        let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+        let commits = ctx.client.commits(&repo.owner, &repo.name);
+        return signature_view(cli, &commits, sha).await;
+    }
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let commits = ctx.client.commits(&repo.owner, &repo.name);
@@ -251,6 +270,104 @@ fn check_files(value: &Value) -> Result<(), AppError> {
         return Err(AppError::Usage(format!(
             "operation {index} of the files input is not a JSON object"
         )));
+    }
+    Ok(())
+}
+
+fn validate_commit_sha(sha: &str, min_len: usize) -> Result<(), AppError> {
+    if !(min_len..=64).contains(&sha.len()) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(AppError::Usage(format!(
+            "provide a hexadecimal commit ID ({min_len}-64 characters)"
+        )));
+    }
+    Ok(())
+}
+
+async fn diff_view(
+    cli: &Cli,
+    commits: &ifg_client::Commits<'_>,
+    sha: &str,
+    parent: Option<u32>,
+) -> Result<(), AppError> {
+    validate_commit_sha(sha, 4)?;
+    let value = commits
+        .diff_raw(sha, parent)
+        .await
+        .map_err(|error| super::repo::capability_hint(error, "commit diff"))?;
+    if cli.structured() {
+        super::show(cli, &value);
+        return Ok(());
+    }
+    let commit = text(&value, "commit_sha", sha);
+    let parent_sha = value["parent_sha"]
+        .as_str()
+        .map(output::sanitize)
+        .unwrap_or_else(|| "(none)".into());
+    output::line!("Commit {commit} (parent {parent_sha})");
+    let stats = &value["stats"];
+    output::line!(
+        "{} file(s) changed, +{} -{}",
+        stats["files_changed"].as_i64().unwrap_or_default(),
+        stats["total_additions"].as_i64().unwrap_or_default(),
+        stats["total_deletions"].as_i64().unwrap_or_default(),
+    );
+    for file in value["files_changed"].as_array().into_iter().flatten() {
+        let status = text(file, "status", "?");
+        let path = text(file, "path", "?");
+        let omitted = if file["patch_omitted"].as_bool().unwrap_or(false) {
+            " (patch omitted)"
+        } else {
+            ""
+        };
+        output::line!(
+            "  {status}  {path}  (+{} -{}){omitted}",
+            file["additions"].as_i64().unwrap_or_default(),
+            file["deletions"].as_i64().unwrap_or_default(),
+        );
+    }
+    if value["files_truncated"].as_bool().unwrap_or(false) {
+        output::line!("Diff truncated: more changed files were not listed.");
+    }
+    Ok(())
+}
+
+async fn signature_view(
+    cli: &Cli,
+    commits: &ifg_client::Commits<'_>,
+    sha: &str,
+) -> Result<(), AppError> {
+    validate_commit_sha(sha, 7)?;
+    let value = commits
+        .signature_raw(sha)
+        .await
+        .map_err(|error| super::repo::capability_hint(error, "commit signature"))?;
+    if cli.structured() {
+        super::show(cli, &value);
+        return Ok(());
+    }
+    let status = value["status"].as_str().unwrap_or("unknown");
+    let verified = value["verified"].as_bool().unwrap_or(false);
+    let description = match status {
+        "valid" if verified => "verified (valid)",
+        "valid" => "not verified (valid status without trust)",
+        "no_signature" => "no signature (the commit is unsigned)",
+        "unknown" => "unknown (the commit is signed but verification information is unavailable)",
+        "bad_signature" => "not verified (bad signature)",
+        "untrusted" => "not verified (untrusted signer)",
+        "expired" => "not verified (expired signature)",
+        "expired_key" => "not verified (expired key)",
+        "revoked_key" => "not verified (revoked key)",
+        other => other,
+    };
+    output::line!("Signature status for {sha}: {description}");
+    if let Some(signer) = value["signer_name"].as_str() {
+        output::line!("  signer: {}", output::sanitize(signer));
+    }
+    if let Some(email) = value["signer_email"].as_str() {
+        output::line!("  email: {}", output::sanitize(email));
+    }
+    if let Some(key) = value["signer_key"].as_str() {
+        output::line!("  key: {}", output::sanitize(key));
     }
     Ok(())
 }

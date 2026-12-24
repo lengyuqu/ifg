@@ -18,41 +18,84 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
     let structured = cli.structured();
     let caches = ctx.client.caches(&repo.owner, &repo.name);
     match command {
-        CacheCommand::List { limit } => {
-            if structured {
-                let mut value = caches
-                    .list_raw()
-                    .await
-                    .map_err(|error| map_ci_not_found(error, "`ifg cache`", "CI caches"))?;
-                if let (Some(limit), Some(items)) = (limit, value.as_array_mut()) {
-                    let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
-                    items.truncate(limit);
-                }
-                show(cli, &value);
-                return Ok(());
+        CacheCommand::List {
+            name,
+            branch,
+            created,
+            limit,
+        } => {
+            if name.is_some() {
+                return Err(AppError::Other(
+                    "cache entries are stored by SHA-256 key hash only; IronForge does not retain the cache key name, so --name/--key cannot be filtered. Omit the flag or filter by id/time."
+                        .into(),
+                ));
             }
-            let mut items = caches
-                .list()
+            if branch.is_some() {
+                return Err(AppError::Other(
+                    "cache entries do not record the branch or ref that created them; --branch/--ref cannot be filtered. Omit the flag or filter by id/time."
+                        .into(),
+                ));
+            }
+            let range = match created {
+                Some(raw) => Some(crate::time::parse_date_filter(raw).map_err(AppError::Usage)?),
+                None => None,
+            };
+            let mut value = caches
+                .list_raw()
                 .await
                 .map_err(|error| map_ci_not_found(error, "`ifg cache`", "CI caches"))?;
+            let Some(items) = value.as_array_mut() else {
+                return Err(AppError::Other(
+                    "cache list response is not an array".into(),
+                ));
+            };
+            if let Some((after, before)) = range {
+                let mut kept = Vec::new();
+                for item in items.drain(..) {
+                    let Some(iso) = item.get("created_at").and_then(|value| value.as_str()) else {
+                        return Err(AppError::Other(
+                            "--created needs cache created_at metadata, but an entry has none; the server may predate timestamped cache entries"
+                                .into(),
+                        ));
+                    };
+                    match crate::time::in_range(iso, after, before) {
+                        Some(true) => kept.push(item),
+                        Some(false) => {}
+                        None => {
+                            return Err(AppError::Other(format!(
+                                "--created could not parse cache created_at '{iso}'"
+                            )))
+                        }
+                    }
+                }
+                *items = kept;
+            }
             if let Some(limit) = limit {
                 let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
                 items.truncate(limit);
             }
+            if structured {
+                show(cli, &value);
+                return Ok(());
+            }
             if items.is_empty() {
-                output::line!("No CI caches in {repo}.");
+                if range.is_some() {
+                    output::line!("No CI caches match that filter in {repo}.");
+                } else {
+                    output::line!("No CI caches in {repo}.");
+                }
                 return Ok(());
             }
             let rows: Vec<Vec<String>> = items
                 .iter()
                 .map(|entry| {
                     vec![
-                        entry.id.to_string(),
-                        entry.size.to_string(),
-                        entry.key_hash.clone(),
-                        short_date(entry.created_at.as_deref()),
-                        short_date(entry.last_accessed_at.as_deref()),
-                        short_date(entry.expires_at.as_deref()),
+                        entry["id"].to_string(),
+                        entry["size"].to_string(),
+                        entry["key_hash"].as_str().unwrap_or("").to_string(),
+                        short_date(entry["created_at"].as_str()),
+                        short_date(entry["last_accessed_at"].as_str()),
+                        short_date(entry["expires_at"].as_str()),
                     ]
                 })
                 .collect();

@@ -117,11 +117,19 @@ async fn a_subcommand_sends_its_own_type_and_filters() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     Mock::given(method("GET"))
+        .and(path("/api/v1/users/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 10, "username": "alice", "email": null, "display_name": null,
+            "avatar_url": null, "is_admin": false, "created_at": "2026-01-01T00:00:00Z"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
         .and(path("/api/v1/search"))
         .and(query_param("type", "issues"))
         .and(query_param("q", "bug"))
         .and(query_param("repo", "alice/demo"))
-        .and(query_param("author", "@me"))
+        .and(query_param("author", "alice"))
         .and(query_param("state", "open"))
         .and(query_param("label", "bug"))
         .respond_with(empty_page())

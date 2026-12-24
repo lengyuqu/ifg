@@ -172,6 +172,7 @@ async fn filtered_repo_list_sends_filters_before_pagination_and_requires_confirm
         visibility: Some("private".into()),
         archived: Some(true),
         fork: Some(false),
+        ..Default::default()
     };
     let items = api
         .repos()

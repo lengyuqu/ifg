@@ -4768,6 +4768,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "Only repositories with this topic (case-insensitive)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5258,6 +5267,58 @@
       }
     },
     "/repos/{owner}/{name}/actions/retention/expired": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "summary": "GET /api/v1/repos/:owner/:name/actions/retention/expired\nPreview expired artifacts and caches without deleting anything.",
+        "operationId": "preview_expired",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPreviewResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "CI/CD"
@@ -6125,6 +6186,279 @@
           },
           "404": {
             "description": "Repository not found"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/autolinks": {
+      "get": {
+        "tags": [
+          "Repository Content"
+        ],
+        "operationId": "list_autolinks",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autolink rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Autolink"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Repository not found"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Repository Content"
+        ],
+        "operationId": "create_autolink",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAutolinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run preview"
+          },
+          "201": {
+            "description": "Autolink created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autolink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "403": {
+            "description": "Repository admin required"
+          },
+          "409": {
+            "description": "Prefix already in use"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/autolinks/{id}": {
+      "get": {
+        "tags": [
+          "Repository Content"
+        ],
+        "operationId": "get_autolink",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autolink rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autolink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Autolink not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Repository Content"
+        ],
+        "operationId": "delete_autolink",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Autolink deleted or previewed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Autolink not found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Repository Content"
+        ],
+        "operationId": "update_autolink",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAutolinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Autolink updated or previewed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Autolink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "404": {
+            "description": "Autolink not found"
+          },
+          "409": {
+            "description": "Prefix already in use"
           }
         }
       }
@@ -14015,9 +14349,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "201": {
-            "description": "Created",
+          "202": {
+            "description": "Fork created",
             "content": {
               "application/json": {
                 "schema": {}
@@ -14034,6 +14378,22 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Repository already exists at destination",
             "content": {
               "application/json": {
                 "schema": {}
@@ -14906,6 +15266,51 @@
             }
           },
           {
+            "name": "state",
+            "in": "query",
+            "description": "open, closed or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "Comma-separated label names",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "description": "Assignee username, or @me for the authenticated caller",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "description": "Author username, or @me for the authenticated caller",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "Milestone id, none or *",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Search issue titles and bodies",
@@ -14971,7 +15376,9 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "$ref": "#/components/schemas/CreateIssueRequest"
+              }
             }
           },
           "required": true
@@ -15511,7 +15918,9 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIssueRequest"
+              }
             }
           },
           "required": true
@@ -19784,6 +20193,33 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Triggering username (login)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_after",
+            "in": "query",
+            "description": "Inclusive lower bound on created_at (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "description": "Exclusive upper bound on created_at (RFC 3339)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19916,7 +20352,7 @@
         "tags": [
           "CI/CD"
         ],
-        "summary": "GET /api/v1/repos/:owner/:name/pipelines/:id\nGet pipeline detail with stages and jobs.",
+        "summary": "GET /api/v1/repos/:owner/:name/pipelines/:id\nGet pipeline detail with stages and jobs. An explicit `?attempt=N` returns\nthe frozen snapshot of that attempt instead of the current row.",
         "operationId": "get_pipeline",
         "parameters": [
           {
@@ -19946,6 +20382,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "1-based attempt number; omit for the current attempt",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -19962,6 +20408,101 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline or attempt not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "CI/CD"
+        ],
+        "summary": "DELETE /api/v1/repos/:owner/:name/pipelines/:id\nDelete a finished pipeline together with its stages, jobs, approvals and\nartifacts. Active pipelines are refused until canceled; repository write\naccess is required. This differs from `ci artifact delete`, which removes\none artifact and keeps the run and its history.",
+        "operationId": "delete_pipeline",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Repository owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Pipeline id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline deleted",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Write access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Pipeline is still active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           }
@@ -21228,6 +21769,213 @@
         }
       }
     },
+    "/repos/{owner}/{name}/pulls/{number}/assignees": {
+      "get": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "list_pr_assignees",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assignee usernames",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssigneesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pull request not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "add_pr_assignees",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssigneesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Assignees after adding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssigneesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown assignee or no access",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/assignees/{username}": {
+      "delete": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "remove_pr_assignee",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "username",
+            "in": "path",
+            "description": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assignees after removing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssigneesResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown assignee",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/pulls/{number}/auto-merge": {
       "put": {
         "tags": [
@@ -21790,6 +22538,205 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/labels": {
+      "get": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "list_pr_labels",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Labels applied to the pull request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pull request not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "add_pr_labels",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Labels after adding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown or invalid label",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/labels/{label}": {
+      "delete": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "remove_pr_label",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "label",
+            "in": "path",
+            "description": "label name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Labels after removing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelsResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": {}
@@ -22476,6 +23423,171 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Reviews"
+        ],
+        "operationId": "delete_pr_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "review/comment id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted general comment"
+          },
+          "403": {
+            "description": "Only the author may delete",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Comment not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Not a general comment",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Reviews"
+        ],
+        "operationId": "update_pr_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "review/comment id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePrCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated general comment",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Only the author may edit",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Comment not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Not a general comment",
             "content": {
               "application/json": {
                 "schema": {}
@@ -25145,11 +26257,66 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "starred",
+            "in": "query",
+            "description": "Set a specific state. Omit to toggle.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Repositories"
+        ],
+        "summary": "DELETE /api/v1/repos/:owner/:name/star",
+        "description": "Remove the caller's star (idempotent: an unstarred repository stays\nunstarred). The older `PUT` route toggles the star for the web UI.",
+        "operationId": "unstar_repo",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Star removed",
             "content": {
               "application/json": {
                 "schema": {}
@@ -27699,6 +28866,54 @@
             }
           },
           {
+            "name": "milestone",
+            "in": "query",
+            "description": "Issues/PRs: milestone title, none or *",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mentions",
+            "in": "query",
+            "description": "Issues/PRs: username (or @me) mentioned in the title, body or comments",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "participant",
+            "in": "query",
+            "description": "Issues/PRs: username (or @me) who authored, was assigned/reviewer or commented",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "description": "Repository namespace scope (user or organization); repeat for several",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Repository archived state (true/false) applied to repositories, issues and pull requests",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "description": "Sort key: created, updated, stars, forks, name or path",
@@ -29593,9 +30808,15 @@
           "name",
           "file_path",
           "size",
-          "created_at"
+          "created_at",
+          "attempt"
         ],
         "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pipeline attempt that produced this artifact (1-based)."
+          },
           "created_at": {
             "type": "string"
           },
@@ -29622,6 +30843,35 @@
           "size": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "AssigneesRequest": {
+        "type": "object",
+        "required": [
+          "assignees"
+        ],
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Usernames to assign; each must be an active user with read access."
+          }
+        }
+      },
+      "AssigneesResponse": {
+        "type": "object",
+        "required": [
+          "assignees"
+        ],
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -29783,6 +31033,30 @@
             "format": "int64"
           },
           "username": {
+            "type": "string"
+          }
+        }
+      },
+      "Autolink": {
+        "type": "object",
+        "description": "One configured autolink rule.",
+        "required": [
+          "id",
+          "key_prefix",
+          "url_template"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_alphanumeric": {
+            "type": "boolean"
+          },
+          "key_prefix": {
+            "type": "string"
+          },
+          "url_template": {
             "type": "string"
           }
         }
@@ -30467,6 +31741,34 @@
         },
         "additionalProperties": false
       },
+      "CreateAutolinkRequest": {
+        "type": "object",
+        "description": "Request body for creating an autolink.",
+        "required": [
+          "key_prefix",
+          "url_template"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_alphanumeric": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "key_prefix": {
+            "type": "string"
+          },
+          "url_template": {
+            "type": "string"
+          }
+        }
+      },
       "CreateBoardRequest": {
         "type": "object",
         "required": [
@@ -30707,6 +32009,90 @@
           }
         },
         "additionalProperties": false
+      },
+      "CreateIssueRequest": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "assignees": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Usernames to assign (ISSUE-105). Requires write access."
+          },
+          "blocked_by": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Issues that block the new issue."
+          },
+          "blocks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Issues blocked by the new issue."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "children": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Issues whose parent becomes the new issue."
+          },
+          "labels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "milestone_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Parent issue number in the same repository."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "CreateMirrorRequest": {
         "type": "object",
@@ -31737,6 +33123,63 @@
         },
         "additionalProperties": false
       },
+      "ExpiredArtifactPreview": {
+        "type": "object",
+        "required": [
+          "id",
+          "job_id",
+          "name",
+          "size"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ExpiredCachePreview": {
+        "type": "object",
+        "required": [
+          "id",
+          "key_hash",
+          "size",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key_hash": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ExtendDraftRequest": {
         "type": "object",
         "required": [
@@ -32173,6 +33616,35 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "LabelsRequest": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Label names to add; each must exist in this repository."
+          }
+        }
+      },
+      "LabelsResponse": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -33724,6 +35196,20 @@
             "type": "integer",
             "format": "int64"
           },
+          "supports_issue_relation_writes": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Issue creation and updates accept relationship changes atomically."
+          },
+          "supports_org_fork": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set on repository detail responses that support targeted organization forks."
+          },
           "topics": {
             "type": [
               "array",
@@ -33871,6 +35357,58 @@
           "cache_retention_days": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "RetentionPreviewResponse": {
+        "type": "object",
+        "description": "Read-only preview of what retention cleanup would delete for one repo.",
+        "required": [
+          "artifact_retention_days",
+          "cache_retention_days",
+          "artifacts",
+          "caches",
+          "artifact_count",
+          "cache_count",
+          "artifact_bytes",
+          "cache_bytes"
+        ],
+        "properties": {
+          "artifact_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "artifact_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "artifact_retention_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpiredArtifactPreview"
+            }
+          },
+          "cache_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cache_retention_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "caches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpiredCachePreview"
+            }
           }
         }
       },
@@ -34646,6 +36184,36 @@
         },
         "additionalProperties": false
       },
+      "UpdateAutolinkRequest": {
+        "type": "object",
+        "description": "Request body for updating an autolink. Unset fields keep their value.",
+        "properties": {
+          "dry_run": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_alphanumeric": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "key_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url_template": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateBoardRequest": {
         "type": "object",
         "properties": {
@@ -34719,6 +36287,184 @@
           }
         }
       },
+      "UpdateIssueRequest": {
+        "type": "object",
+        "properties": {
+          "add_assignees": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Incrementally add assignees by username."
+          },
+          "add_blocked_by": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Add issues that block this issue."
+          },
+          "add_blocks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Add issues blocked by this issue."
+          },
+          "add_children": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Add child issues (their parent becomes this issue)."
+          },
+          "add_labels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Incrementally add labels by name."
+          },
+          "assignee_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "assignees": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace the full assignee set by username; empty clears all assignees."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optimistic concurrency token: the issue's `updated_at` from a previous\nresponse. A mismatch returns 409 VERSION_CONFLICT."
+          },
+          "labels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace the label set; an empty array clears all labels."
+          },
+          "milestone_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set/replace (`number`) or clear (`null`) the parent; absent leaves it unchanged."
+          },
+          "remove_assignees": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Incrementally remove assignees by username."
+          },
+          "remove_blocked_by": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Remove blockers of this issue."
+          },
+          "remove_blocks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Remove issues blocked by this issue."
+          },
+          "remove_children": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Remove child issues whose parent is this issue."
+          },
+          "remove_labels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Incrementally remove labels by name."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateMirrorRequest": {
         "type": "object",
         "description": "Request body for updating a mirror.",
@@ -34756,9 +36502,27 @@
           }
         }
       },
+      "UpdatePrCommentRequest": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        }
+      },
       "UpdatePrRequest": {
         "type": "object",
         "properties": {
+          "base_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New base branch of an open pull request; absent leaves it unchanged."
+          },
           "body": {
             "type": [
               "string",
@@ -34883,6 +36647,16 @@
               "boolean",
               "null"
             ]
+          },
+          "topics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace the repository topics (normalized to lowercase, deduplicated)."
           }
         },
         "additionalProperties": false
@@ -35030,6 +36804,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "auto_merge_expected_head_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "auto_merge_strategy": {
             "type": [

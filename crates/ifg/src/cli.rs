@@ -122,6 +122,27 @@ pub struct Cli {
     /// --jq or --template.
     #[arg(long, global = true)]
     pub jsonl: bool,
+    /// For search listings: output the `results` array itself (one record per item)
+    ///
+    /// Explicit per-item mode. Without it `--json` keeps the paginated search
+    /// envelope and `--jsonl` prints that envelope on one line. With it,
+    /// `--json`, `--jsonl`, `--fields` and `--jq` operate on the merged
+    /// `results` array: each result can be projected and printed as one JSONL
+    /// line. Rejected for commands other than search listings.
+    #[arg(long, global = true)]
+    pub items: bool,
+    /// Discover and print the field paths available in the structured output
+    ///
+    /// Prints a JSON array of dot-separated paths (for an array response, paths
+    /// are relative to each object item). Works with --jsonl (one path per line)
+    /// and --jq. Cannot be combined with --template or --fields.
+    #[arg(long = "list-fields", global = true)]
+    pub list_fields: bool,
+    /// Fail instead of printing null when a --fields path is missing
+    ///
+    /// Applies to nested paths as well; requires --fields (not "?" / --list-fields).
+    #[arg(long = "strict-fields", global = true)]
+    pub strict_fields: bool,
 
     /// Disable colored output (also honors NO_COLOR)
     #[arg(long, global = true)]
@@ -174,13 +195,22 @@ impl Cli {
             || self.output_fields.is_some()
             || self.jq.is_some()
             || self.jsonl
+            || self.items
+            || self.list_fields
+            || self.strict_fields
     }
 
     /// Whether failures should append the single-line JSON error object to
     /// stderr. `--template` keeps its historical behavior (no error object).
     #[allow(dead_code)]
     pub fn machine_error_json(&self) -> bool {
-        self.json || self.output_fields.is_some() || self.jq.is_some() || self.jsonl
+        self.json
+            || self.output_fields.is_some()
+            || self.jq.is_some()
+            || self.jsonl
+            || self.items
+            || self.list_fields
+            || self.strict_fields
     }
 }
 
@@ -697,6 +727,21 @@ pub enum SearchCommand {
         /// Only issues without any label
         #[arg(long, conflicts_with = "label")]
         no_label: bool,
+        /// Milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long, value_name = "NAME")]
+        milestone: Option<String>,
+        /// Only issues mentioning this user as @name (`@me` = yourself)
+        #[arg(long, value_name = "USER")]
+        mentions: Option<String>,
+        /// Only issues this user participated in: author, assignee or commenter (`@me` = yourself)
+        #[arg(long, alias = "involves", value_name = "USER")]
+        participant: Option<String>,
+        /// Restrict to archived (true) or active (false) repositories
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        archived: Option<String>,
+        /// Restrict to repositories under this owner or organization (repeatable)
+        #[arg(long, value_name = "OWNER")]
+        owner: Vec<String>,
         /// open / closed
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -748,6 +793,21 @@ pub enum SearchCommand {
         /// Only PRs without any label
         #[arg(long, conflicts_with = "label")]
         no_label: bool,
+        /// Milestone title, `none` (no milestone) or `*` (any milestone)
+        #[arg(long, value_name = "NAME")]
+        milestone: Option<String>,
+        /// Only PRs mentioning this user as @name (`@me` = yourself)
+        #[arg(long, value_name = "USER")]
+        mentions: Option<String>,
+        /// Only PRs this user participated in: author, reviewer or commenter (`@me` = yourself)
+        #[arg(long, alias = "involves", value_name = "USER")]
+        participant: Option<String>,
+        /// Restrict to archived (true) or active (false) repositories
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        archived: Option<String>,
+        /// Restrict to repositories under this owner or organization (repeatable)
+        #[arg(long, value_name = "OWNER")]
+        owner: Vec<String>,
         /// Base branch
         #[arg(long, value_name = "BRANCH")]
         base: Option<String>,
@@ -2092,6 +2152,9 @@ pub enum RepoCommand {
             value_parser = clap::value_parser!(bool)
         )]
         fork: Option<bool>,
+        /// Only repositories with this topic (applied by the server before pagination)
+        #[arg(long, value_name = "TOPIC")]
+        topic: Option<String>,
     },
     /// Read a directory from a repository ref (default branch when --ref is omitted)
     ReadDir {
@@ -2152,6 +2215,12 @@ pub enum RepoCommand {
         /// Settings version captured earlier from `repo view --json`.
         #[arg(long)]
         expected_version: Option<String>,
+        /// Add a repository topic (repeatable; validated before any write)
+        #[arg(long = "add-topic", value_name = "TOPIC", action = ArgAction::Append)]
+        add_topic: Vec<String>,
+        /// Remove a repository topic (repeatable; validated before any write)
+        #[arg(long = "remove-topic", value_name = "TOPIC", action = ArgAction::Append)]
+        remove_topic: Vec<String>,
     },
     /// Create a repository under your account (or an organization)
     Create {
@@ -2200,14 +2269,90 @@ pub enum RepoCommand {
         #[arg(long)]
         clone: bool,
     },
-    /// Fork a repository into the authenticated account
+    /// Fork a repository into the authenticated account or an organization
     Fork {
         /// OWNER/NAME; defaults to the current repository context
         #[arg(value_name = "OWNER/NAME")]
         target: Option<String>,
+        /// Fork into this organization instead of your personal account
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
         /// Add the fork URL as a new Git remote in the current checkout
         #[arg(long, value_name = "NAME")]
         remote: Option<String>,
+    },
+    /// Star a repository (idempotent)
+    Star {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// Remove your star from a repository (idempotent)
+    Unstar {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// Watch a repository for notifications (idempotent)
+    Watch {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Watch state to store (`watching` receives notifications; `ignoring` suppresses them)
+        #[arg(long, value_parser = ["watching", "ignoring"], default_value = "watching")]
+        state: String,
+    },
+    /// Stop watching a repository
+    Unwatch {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+    },
+    /// List users who starred a repository
+    Stargazers {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Stop after N users
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List users watching a repository
+    Watchers {
+        /// OWNER/NAME; defaults to the current repository context
+        #[arg(value_name = "OWNER/NAME")]
+        target: Option<String>,
+        /// Stop after N users
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Transfer a repository to another owner you control
+    ///
+    /// The target is an organization you belong to or your own account.
+    /// Requires repository administrator access (or organization admin for an
+    /// organization repository). Confirms with the full target name unless
+    /// --yes is given, and prints how to update existing local remotes.
+    Transfer {
+        /// Destination owner (organization name or your username)
+        new_owner: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Manage the pull mirror (import from an external repository)
+    Mirror {
+        #[command(subcommand)]
+        command: RepoMirrorCommand,
+    },
+    /// Manage the push mirror (forward refs to an external repository)
+    PushMirror {
+        #[command(subcommand)]
+        command: RepoPushMirrorCommand,
+    },
+    /// Manage repository autolink rules
+    Autolink {
+        #[command(subcommand)]
+        command: RepoAutolinkCommand,
     },
     /// Import repositories and retry failed CNB items
     Import {
@@ -2281,6 +2426,136 @@ pub enum RepoCommand {
     DeployKey {
         #[command(subcommand)]
         command: RepoDeployKeyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoMirrorCommand {
+    /// Show the configured pull mirror and its last sync status
+    Status,
+    /// Create or update the pull mirror configuration
+    Set {
+        /// Upstream repository URL (http/https; credentials are not allowed in the URL)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Username for upstream authentication
+        #[arg(long, value_name = "USER")]
+        username: Option<String>,
+        /// Read the upstream password/token from FILE or stdin (-)
+        #[arg(long, value_name = "FILE|-")]
+        password_file: Option<String>,
+        /// Read the upstream password/token from stdin
+        #[arg(long, conflicts_with = "password_file")]
+        password_stdin: bool,
+        /// Seconds between automatic syncs
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
+        interval: Option<u64>,
+        /// Mirror status (`active` or `paused`)
+        #[arg(long, value_parser = ["active", "paused"])]
+        status: Option<String>,
+    },
+    /// Trigger one pull-mirror sync now
+    Sync,
+    /// Delete the pull mirror configuration (asks for confirmation unless --yes)
+    Delete {
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoPushMirrorCommand {
+    /// Show the push mirror configuration and last push status
+    Status,
+    /// Configure or update the push mirror target
+    Set {
+        /// Destination repository URL (http/https; credentials are not allowed in the URL)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Push tags as well as branches
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        push_tags: Option<bool>,
+        /// When to push: `on_push` or `manual`
+        #[arg(long, value_parser = ["on_push", "manual"])]
+        trigger_mode: Option<String>,
+        /// Target status (`active` or `paused`)
+        #[arg(long, value_parser = ["active", "paused"])]
+        status: Option<String>,
+    },
+    /// Trigger one push now
+    Sync,
+    /// Delete the push mirror configuration (asks for confirmation unless --yes)
+    Delete {
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RepoAutolinkCommand {
+    /// List autolink rules
+    List,
+    /// Show one autolink rule
+    View {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+    },
+    /// Add an autolink rule (preview with --dry-run)
+    Add {
+        /// Short prefix such as `TN-` (letters, digits, `-`, `_`)
+        key_prefix: String,
+        /// Absolute http(s) URL template containing `{number}`
+        url_template: String,
+        /// Require the prefix to be preceded by a non-alphanumeric character
+        #[arg(long)]
+        alphanumeric: bool,
+        /// Preview without writing
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Update an autolink rule (preview with --dry-run)
+    Edit {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_name = "PREFIX")]
+        key_prefix: Option<String>,
+        #[arg(long, value_name = "URL")]
+        url_template: Option<String>,
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            default_missing_value = "true",
+            require_equals = true,
+            value_parser = clap::value_parser!(bool)
+        )]
+        alphanumeric: Option<bool>,
+        /// Preview without writing
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Delete an autolink rule (asks for confirmation unless --yes)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        /// Preview without deleting
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 
@@ -2695,6 +2970,11 @@ pub enum IssueRelationCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum IssueCommand {
+    /// Discover issue templates defined on the repository default branch
+    Template {
+        #[command(subcommand)]
+        command: IssueTemplateCommand,
+    },
     /// Show or change same-repository parent and blocking links
     #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Relation {
@@ -2765,6 +3045,24 @@ pub enum IssueCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
+        /// Use a discovered issue template by name (prefills title, body, labels, assignees)
+        #[arg(long = "issue-template", value_name = "NAME")]
+        issue_template: Option<String>,
+        /// Attach a local file to the new issue (repeatable; all validated first)
+        #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
+        attachments: Vec<String>,
+        /// Parent issue number in this repository
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        parent: Option<i64>,
+        /// Issue whose parent becomes the new issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        child: Vec<i64>,
+        /// Issue that blocks the new issue (repeatable)
+        #[arg(long = "blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        blocked_by: Vec<i64>,
+        /// Issue blocked by the new issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        blocks: Vec<i64>,
     },
     /// Comment on an issue
     ///
@@ -2784,6 +3082,12 @@ pub enum IssueCommand {
         /// Delete your latest comment on this issue
         #[arg(long)]
         delete_last: bool,
+        /// With --edit-last: create a new comment when you have none on this issue
+        #[arg(long)]
+        create_if_none: bool,
+        /// Attach a local file to the comment (repeatable; all validated first)
+        #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
+        attachments: Vec<String>,
         /// Skip the delete confirmation
         #[arg(short = 'y', long)]
         yes: bool,
@@ -2836,6 +3140,30 @@ pub enum IssueCommand {
         /// Clear the milestone
         #[arg(long)]
         remove_milestone: bool,
+        /// Set or replace the parent issue number
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        parent: Option<i64>,
+        /// Clear the parent link
+        #[arg(long)]
+        remove_parent: bool,
+        /// Add a child issue: its parent becomes this issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        add_child: Vec<i64>,
+        /// Remove a child issue whose parent is this issue (repeatable)
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        remove_child: Vec<i64>,
+        /// Add an issue that blocks this issue (repeatable)
+        #[arg(long = "add-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        add_blocked_by: Vec<i64>,
+        /// Remove a blocker of this issue (repeatable)
+        #[arg(long = "remove-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
+        remove_blocked_by: Vec<i64>,
+        /// Add an issue blocked by this issue (repeatable)
+        #[arg(long = "add-blocks", value_parser = clap::value_parser!(i64).range(1..))]
+        add_blocks: Vec<i64>,
+        /// Remove an issue blocked by this issue (repeatable)
+        #[arg(long = "remove-blocks", value_parser = clap::value_parser!(i64).range(1..))]
+        remove_blocks: Vec<i64>,
         /// Print the planned per-issue changes without writing
         #[arg(long)]
         dry_run: bool,
@@ -2892,11 +3220,22 @@ pub enum IssueCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum IssueTemplateCommand {
+    /// List issue templates discovered on the repository default branch
+    List,
+}
+
 /// Attachments on an issue or pull request.
 #[derive(Debug, Subcommand)]
 pub enum AttachmentCommand {
     /// List attachments
-    List { number: i64 },
+    List {
+        number: i64,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
+    },
     /// Upload a file (repeatable flags are not accepted; one file per call)
     Upload {
         number: i64,
@@ -2905,9 +3244,18 @@ pub enum AttachmentCommand {
         /// Override the attachment filename
         #[arg(long)]
         name: Option<String>,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
     },
     /// Show one attachment's metadata
-    View { number: i64, attachment_id: i64 },
+    View {
+        number: i64,
+        attachment_id: i64,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
+    },
     /// Download an attachment to a file
     Download {
         number: i64,
@@ -2918,6 +3266,9 @@ pub enum AttachmentCommand {
         /// Overwrite an existing output file
         #[arg(long)]
         clobber: bool,
+        /// NUMBER is an issue comment id (comment attachments)
+        #[arg(long)]
+        comment: bool,
     },
 }
 
@@ -2969,6 +3320,11 @@ pub enum PrQueueCommand {
         squash: bool,
         #[arg(long, group = "strategy")]
         rebase: bool,
+        /// Bind the queue entry to the head commit you reviewed (full 40-char
+        /// SHA). A later push fails the entry with a reason instead of merging
+        /// the new commit.
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_head: Option<String>,
     },
     /// Remove a pull request from the merge queue
     Remove {
@@ -3073,6 +3429,12 @@ pub enum PrCommand {
         /// Request a reviewer by username (repeatable)
         #[arg(short = 'r', long = "reviewer", value_name = "USER")]
         reviewer: Vec<String>,
+        /// Add a label by name after creation (repeatable)
+        #[arg(short = 'l', long = "label", value_name = "LABEL")]
+        label: Vec<String>,
+        /// Assign a user by username after creation (repeatable; `@me` is your account)
+        #[arg(short = 'a', long = "assignee", value_name = "USER")]
+        assignee: Vec<String>,
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
@@ -3080,18 +3442,95 @@ pub enum PrCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Update the PR title, body or draft state
+    /// Update a PR's title, body, base, milestone, labels, assignees or draft state
+    ///
+    /// Label and assignee flags are incremental: `--add-label` / `--remove-label`
+    /// and `--add-assignee` / `--remove-assignee` change only the named entries.
+    /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// New base branch of an open PR
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
+        /// Attach a milestone by title
+        #[arg(long, value_name = "TITLE", conflicts_with = "remove_milestone")]
+        milestone: Option<String>,
+        /// Clear the milestone
+        #[arg(long, conflicts_with = "milestone")]
+        remove_milestone: bool,
+        /// Add a label by name without touching other labels (repeatable)
+        #[arg(long = "add-label", value_name = "LABEL")]
+        add_label: Vec<String>,
+        /// Remove a label by name if present (repeatable)
+        #[arg(long = "remove-label", value_name = "LABEL")]
+        remove_label: Vec<String>,
+        /// Add an assignee by username (repeatable; `@me` is your account)
+        #[arg(long = "add-assignee", value_name = "USER")]
+        add_assignee: Vec<String>,
+        /// Remove an assignee by username (repeatable)
+        #[arg(long = "remove-assignee", value_name = "USER")]
+        remove_assignee: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
         #[arg(long, conflicts_with = "draft")]
         ready: bool,
+    },
+    /// Show a pull request's timeline (paginated, includes fork source)
+    Timeline {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Stop after N events (default: all)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List a pull request's commits (paginated, includes fork source)
+    Commits {
+        /// PR number, URL or branch
+        target: Option<String>,
+        /// Stop after N commits (default: all)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Revert a merged pull request on a new branch and open a revert PR
+    ///
+    /// Never writes to the base branch: it creates a revert branch at the base
+    /// tip, applies `commit revert` (same preview, expected-SHA check and
+    /// mainline rule) and opens a pull request from that branch. A merge commit
+    /// needs `--mainline`; a rebase-merged PR with several commits needs an
+    /// explicit `--commit` for each commit to revert.
+    Revert {
+        /// PR number, URL or branch
+        target: String,
+        /// Parent number to treat as the mainline when reverting a merge commit
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        mainline: Option<u32>,
+        /// Commit on the base branch to revert (repeatable; overrides the
+        /// commit derived from the merged PR)
+        #[arg(long = "commit", value_name = "SHA")]
+        commits: Vec<String>,
+        /// Revert branch to create (default: revert-pr-<number>)
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Title of the revert pull request
+        #[arg(short = 't', long)]
+        title: Option<String>,
+        /// Body of the revert pull request
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read the revert PR body from FILE (`-` reads stdin)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// Check everything and print what would happen without writing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Close an open PR
     Close {
@@ -3103,17 +3542,35 @@ pub enum PrCommand {
         /// PR number, URL or branch
         target: String,
     },
-    /// Add a general or line review comment, or reply to an inline comment
+    /// Add, edit or delete a general PR comment, or post an inline review comment
     ///
-    /// Without `--path` this posts a general review comment (the historical
-    /// behavior). With `--path` and `--line` it posts an inline diff comment;
+    /// Without `--path` this posts a general PR comment (the historical
+    /// behavior). `--edit-last` / `--delete-last` act on your latest general
+    /// comment only (never on someone else's comment and never on an inline
+    /// review thread); `--create-if-none` posts only when the PR has no general
+    /// comment yet. With `--path` and `--line` it posts an inline diff comment;
     /// `--reply-to` answers an existing inline comment thread, and
     /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
         /// PR number, URL or branch
         target: Option<String>,
-        #[arg(short = 'b', long)]
-        body: String,
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read the comment body from FILE (`-` reads standard input)
+        #[arg(long, value_name = "FILE", conflicts_with = "body")]
+        body_file: Option<String>,
+        /// Edit your latest general comment on this PR
+        #[arg(long, conflicts_with_all = ["delete_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        edit_last: bool,
+        /// Delete your latest general comment on this PR
+        #[arg(long, conflicts_with_all = ["edit_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        delete_last: bool,
+        /// Post the comment only when the PR has no general comment yet
+        #[arg(long, conflicts_with_all = ["edit_last", "delete_last", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
+        create_if_none: bool,
+        /// Skip the delete confirmation (with --delete-last)
+        #[arg(short = 'y', long)]
+        yes: bool,
         /// File path for an inline comment
         #[arg(
             long,
@@ -3176,9 +3633,9 @@ pub enum PrCommand {
         squash: bool,
         #[arg(long, group = "strategy")]
         rebase: bool,
-        /// Enable auto-merge instead of merging now. The auto-merge endpoint
-        /// does not take an expected head, so this cannot be combined with
-        /// --expected-head.
+        /// Enable auto-merge instead of merging now. With --expected-head the
+        /// auto-merge is bound to that commit: a later push cancels it instead
+        /// of merging the new commit.
         #[arg(long)]
         auto: bool,
         /// Turn auto-merge off instead of merging
@@ -3190,9 +3647,10 @@ pub enum PrCommand {
         /// Merge only if the head branch still points at this commit: the
         /// full 40-character SHA you reviewed (case-insensitive). The server
         /// refuses the merge with REF_ADVANCED when the head has moved; re-read
-        /// the PR with `ifg pr checks` and retry with the current SHA. Not
-        /// accepted with --auto.
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha, conflicts_with = "auto")]
+        /// the PR with `ifg pr checks` and retry with the current SHA. With
+        /// --auto the auto-merge is bound to this commit: a later push cancels
+        /// it instead of merging the new commit.
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
     },
     /// Show what stands between a pull request and a merge
@@ -3316,6 +3774,9 @@ pub struct PrFilters {
     /// Match a literal substring in the title or body
     #[arg(short = 'S', long)]
     pub search: Option<String>,
+    /// Filter by assignee username or @me
+    #[arg(short = 'a', long)]
+    pub assignee: Option<String>,
     #[arg(short='d',long,num_args=0..=1,default_missing_value="true",require_equals=true)]
     pub draft: Option<bool>,
 }
@@ -3395,12 +3856,51 @@ pub enum CommitCommand {
         #[arg(short = 'm', long)]
         message: Option<String>,
     },
+    /// Show the bounded file diff of one commit
+    Diff {
+        /// Commit ID (full or unambiguous abbreviation)
+        sha: String,
+        /// 1-based parent number to diff against (default: first parent)
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        parent: Option<u32>,
+    },
+    /// Show the signature verification status of one commit
+    Signature {
+        /// Commit ID (full or unambiguous abbreviation)
+        sha: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum BranchCommand {
     /// List repository branches
     List,
+    /// Create a branch from a branch, tag, short name or full commit ID
+    Create {
+        /// New branch name (may contain slashes)
+        name: String,
+        /// Source branch/tag short name, full ref (`refs/heads/...`/`refs/tags/...`) or full commit ID (default: default branch)
+        #[arg(long = "from", value_name = "SOURCE")]
+        source: Option<String>,
+    },
+    /// Rename a branch after previewing the current target SHA
+    ///
+    /// The server refuses the default branch, protected destinations and open
+    /// pull requests on the source; a moved branch is refused with REF_ADVANCED.
+    Rename {
+        /// Current branch name
+        name: String,
+        /// New branch name
+        new_name: String,
+        /// Rename only while the branch is still at this full 40-character SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_sha: Option<String>,
+        /// Preview only (no confirmation, no write)
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Delete a branch (asks for confirmation unless --yes)
     ///
     /// The server refuses the default branch, a protected branch and a branch
@@ -3426,6 +3926,27 @@ pub enum BranchCommand {
 pub enum TagCommand {
     /// List repository tags
     List,
+    /// Create a tag from a branch, tag, short name or full commit ID
+    Create {
+        /// New tag name (may contain slashes)
+        name: String,
+        /// Source branch/tag short name, full ref or full commit ID (default: default branch)
+        #[arg(long = "from", value_name = "SOURCE")]
+        source: Option<String>,
+    },
+    /// Delete a tag after previewing its target SHA (asks for confirmation unless --yes)
+    Delete {
+        /// Tag name (may contain slashes)
+        name: String,
+        /// Delete only while the tag still points at this full SHA
+        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        expected_sha: Option<String>,
+        /// Preview only (no confirmation, no write)
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3455,6 +3976,9 @@ pub enum WorkflowCommand {
         /// Git ref or commit SHA to read the definition from
         #[arg(long = "ref")]
         ref_name: Option<String>,
+        /// Print the workflow source file exactly as stored at the parsed commit
+        #[arg(short = 'y', long)]
+        yaml: bool,
     },
     /// Run a workflow by hand and print its pipeline number
     ///
@@ -3566,16 +4090,40 @@ pub enum CiCommand {
         /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
         #[arg(long, value_name = "EVENT")]
         event: Option<String>,
+        /// Filter by the username that triggered the run
+        #[arg(long, value_name = "LOGIN")]
+        user: Option<String>,
+        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+        #[arg(long, value_name = "DATE|FILTER")]
+        created: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
     },
     /// Show a pipeline with its stages and jobs
+    ///
+    /// `--job` narrows human output to one job; `--log` prints that job's full
+    /// sanitized log with the same selection rules as `ci logs`; `--attempt N`
+    /// shows a recorded historical attempt (whole-run retry or single-job
+    /// rerun) without mixing logs or artifacts from other attempts. `--web`
+    /// opens the run in the browser.
     View {
         id: i64,
         /// Print a bounded failure summary for each failed job
-        #[arg(long)]
+        #[arg(long, conflicts_with = "web")]
         log_failed: bool,
+        /// Show only this job (id or unique name)
+        #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
+        job: Option<String>,
+        /// Print the full sanitized log of the selected job
+        #[arg(long, conflicts_with_all = ["log_failed", "web"])]
+        log: bool,
+        /// Open the pipeline in the browser
+        #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
+        web: bool,
+        /// View a specific historical attempt (1-based)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+        attempt: Option<i64>,
     },
     /// Print a job log; --follow polls until the job finishes
     Logs {
@@ -3639,6 +4187,30 @@ pub enum CiCommand {
         /// Job id or unique name
         job: String,
     },
+    /// Delete a finished pipeline and its artifacts (asks for confirmation)
+    ///
+    /// Refuses a pipeline that is still active; cancel it first. Removes the
+    /// pipeline's stages, jobs, approvals and every artifact it produced, and
+    /// writes an audit entry. This deletes the whole run; `ci artifact delete`
+    /// removes one artifact and keeps the pipeline.
+    Delete {
+        id: i64,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Configure deployment environment approval gates
+    #[command(alias = "env", alias = "environments")]
+    Environment {
+        #[command(subcommand)]
+        command: CiEnvironmentCommand,
+    },
+    /// Read, edit and preview the repository CI retention policy
+    #[command(alias = "retentions")]
+    Retention {
+        #[command(subcommand)]
+        command: CiRetentionCommand,
+    },
     /// List artifacts produced by a pipeline
     Artifacts { id: i64 },
     /// Download one pipeline artifact (by id or name) into a directory
@@ -3693,6 +4265,81 @@ pub enum CiArtifactCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum CiEnvironmentCommand {
+    /// List deployment environments and their approval rules
+    #[command(alias = "ls")]
+    List,
+    /// Create a deployment environment
+    Create {
+        /// Environment name
+        name: String,
+        /// Require approvals before jobs targeting this environment run
+        #[arg(long)]
+        protected: bool,
+        /// Number of approvals required (1-10)
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(i32).range(1..=10))]
+        required_approvals: i32,
+        /// Restrict approvers to this user id; repeat for several
+        #[arg(long = "approver", value_name = "USER_ID", value_parser = clap::value_parser!(i64).range(1..))]
+        approvers: Vec<i64>,
+    },
+    /// Change an environment's approval configuration
+    #[command(alias = "edit")]
+    Update {
+        /// Environment id or exact name
+        selector: String,
+        /// Rename the environment
+        #[arg(long)]
+        name: Option<String>,
+        /// Whether the environment requires approval (omit value for true)
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool))]
+        protected: Option<bool>,
+        /// Number of approvals required (1-10)
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..=10))]
+        required_approvals: Option<i32>,
+        /// Replace the approver list with these user ids; repeat for several
+        #[arg(long = "approver", value_name = "USER_ID", value_parser = clap::value_parser!(i64).range(1..))]
+        approvers: Vec<i64>,
+        /// Clear the approver list (any repository admin may approve)
+        #[arg(long, conflicts_with = "approvers")]
+        clear_approvers: bool,
+    },
+    /// Delete a deployment environment (asks for confirmation unless --yes)
+    Delete {
+        /// Environment id or exact name
+        selector: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiRetentionCommand {
+    /// Show the repository's artifact and cache retention policy
+    #[command(alias = "get")]
+    Show,
+    /// Edit the retention windows (days, 1-3650)
+    #[command(alias = "edit")]
+    Set {
+        /// Days to keep artifacts
+        #[arg(long = "artifact-days", alias = "artifact-retention-days", value_parser = clap::value_parser!(i32).range(1..=3650))]
+        artifact_days: Option<i32>,
+        /// Days to keep caches
+        #[arg(long = "cache-days", alias = "cache-retention-days", value_parser = clap::value_parser!(i32).range(1..=3650))]
+        cache_days: Option<i32>,
+    },
+    /// Preview expired artifacts and caches without deleting them
+    Preview,
+    /// Delete expired artifacts and caches (asks for confirmation unless --yes)
+    Cleanup {
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SecretCommand {
     /// List CI secret names and timestamps (values are never returned)
     List,
@@ -3702,13 +4349,39 @@ pub enum SecretCommand {
     /// or from a hidden prompt on a terminal.
     Set {
         /// Secret name: [A-Z_][A-Z0-9_]*, at most 100 characters
-        name: String,
-        /// Read the value from FILE; '-' reads stdin
-        #[arg(long, value_name = "FILE|-", conflicts_with = "stdin")]
+        ///
+        /// Omit the name to import a dotenv file (use --file or --stdin).
+        name: Option<String>,
+        /// Read the value from FILE; '-' reads stdin (with no NAME: dotenv import)
+        #[arg(
+            short = 'f',
+            long,
+            alias = "env-file",
+            value_name = "FILE|-",
+            conflicts_with = "stdin"
+        )]
         file: Option<String>,
-        /// Read the value from stdin
+        /// Read the value from stdin (with no NAME: dotenv import)
         #[arg(long, conflicts_with = "file")]
         stdin: bool,
+    },
+    /// Import several repository secrets from a dotenv file
+    ///
+    /// The entire file is parsed and validated before any write; values never
+    /// appear in stdout, stderr, errors, URLs or logs.
+    Import {
+        /// Dotenv file to import; '-' reads stdin
+        #[arg(
+            short = 'f',
+            long,
+            alias = "env-file",
+            value_name = "FILE|-",
+            conflicts_with = "path"
+        )]
+        file: Option<String>,
+        /// Dotenv file to import (positional form)
+        #[arg(value_name = "FILE", conflicts_with = "file")]
+        path: Option<String>,
     },
     /// Delete a CI secret (asks for confirmation unless --yes)
     Delete {
@@ -3759,7 +4432,21 @@ pub enum VariableCommand {
 #[derive(Debug, Subcommand)]
 pub enum CacheCommand {
     /// List CI cache entries for the repository (repository admin)
+    ///
+    /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
+    /// prefixed with >=, >, <= or <). Cache metadata on IronForge stores only
+    /// the SHA-256 key hash and no branch/ref, so `--name`/`--branch` are
+    /// refused explicitly instead of returning misleading unfiltered rows.
     List {
+        /// Filter by cache key name (not stored by the server; refused)
+        #[arg(long = "name", alias = "key", value_name = "KEY")]
+        name: Option<String>,
+        /// Filter by branch/ref (not stored by the server; refused)
+        #[arg(long = "branch", alias = "ref", value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+        #[arg(long, value_name = "DATE|FILTER")]
+        created: Option<String>,
         /// Stop after N entries
         #[arg(long)]
         limit: Option<u64>,
@@ -4225,6 +4912,34 @@ pub enum EventsCommand {
         /// Stop after printing this many events
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
         max_events: Option<u64>,
+    },
+    /// Wait for a PR, pipeline run or release to reach a terminal state
+    ///
+    /// Takes the starting cursor first, then checks the resource's current
+    /// state, so an event between the two is still observed. Events only wake
+    /// the wait; the final decision always comes from re-reading the resource.
+    /// Exit codes: 0 target reached successfully (PR merged, run success,
+    /// release published); 1 target ended unsuccessfully or timed out;
+    /// 2 usage; 4 authentication/permission revoked; 8 resource not found;
+    /// 130 interrupted by Ctrl-C. `--json` emits one structured result object.
+    #[command(group(clap::ArgGroup::new("wait_target").required(true).multiple(false).args(["pr", "run", "release"])))]
+    Wait {
+        /// Pull request number to wait for
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        pr: Option<i64>,
+        /// Pipeline run id to wait for (alias: --pipeline)
+        #[arg(long, alias = "pipeline", value_name = "ID", value_parser = clap::value_parser!(i64).range(1..))]
+        run: Option<i64>,
+        /// Release tag to wait for
+        #[arg(long, value_name = "TAG")]
+        release: Option<String>,
+        /// Event name to subscribe to; repeat for several (default: the
+        /// resource's terminal event types)
+        #[arg(long = "type", alias = "kind", value_name = "EVENT")]
+        types: Vec<String>,
+        /// Maximum wait in seconds
+        #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
     },
 }
 

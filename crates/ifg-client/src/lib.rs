@@ -20,6 +20,7 @@ mod commits;
 mod contract;
 mod dashboard;
 mod drafts;
+mod environments;
 mod error;
 mod events;
 mod http;
@@ -33,6 +34,7 @@ mod pagination;
 mod pulls;
 mod releases;
 mod repos;
+mod retention;
 mod search;
 mod secret;
 mod secrets;
@@ -68,9 +70,10 @@ pub use ci::{
 /// user-supplied segment goes through the same encoder as collaboration IDs.
 pub use collab::segment as path_segment;
 pub use collab::{segment as collab_segment, Collaboration, SessionCredentials, StartedSession};
-pub use commits::{Branches, Commits, PickKind, PickRequest};
+pub use commits::{Branches, Commits, PickKind, PickRequest, Tags};
 pub use contract::USED_PATHS;
 pub use drafts::Drafts;
+pub use environments::Environments;
 pub use error::Error;
 pub use events::Events;
 pub use http::{Client, ClientBuilder, DEFAULT_BACKOFF, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT};
@@ -85,8 +88,8 @@ pub use notifications::{Notification, Notifications};
 pub use orgs::{CreateOrgOptions, OrgMember, Organization, Orgs};
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
 pub use pulls::{
-    CreatePrOptions, CreateReviewCommentOptions, MergeOutcome, MergeStrategy, PullRequest, Pulls,
-    ReviewAction, ReviewComment, UpdatePrOptions,
+    CreatePrOptions, CreateReviewCommentOptions, MergeOutcome, MergeStrategy, PullListFilter,
+    PullRequest, Pulls, ReviewAction, ReviewComment, UpdatePrOptions,
 };
 pub use releases::{
     Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
@@ -99,6 +102,7 @@ pub use repos::{
 pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
 pub use reqwest::Version;
+pub use retention::Retention;
 pub use search::{CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};

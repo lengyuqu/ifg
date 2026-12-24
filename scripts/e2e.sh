@@ -11,12 +11,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Fork-mirror recovery needs a newer server than the canonical baseline.
+# Fork-mirror recovery runs separately from the default suite.
 # Select it explicitly so a baseline pass never claims this extra coverage.
 case "${1:-}" in
-    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy) unset IFG_E2E_FORK_MIRROR ;;
+    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow) unset IFG_E2E_FORK_MIRROR ;;
     --fork-mirror) export IFG_E2E_FORK_MIRROR=1 ;;
-    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow]' >&2; exit 2 ;;
 esac
 
 # The self-hosted checkout can be inside a user's home directory. Cargo
@@ -53,11 +53,17 @@ fi
 if [[ "${1:-}" == --ci-triage ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test ci_triage --locked -- --ignored --nocapture
 fi
+if [[ "${1:-}" == --ci-events ]]; then
+    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p1_ci_events --locked -- --ignored --nocapture
+fi
 if [[ "${1:-}" == --dashboard-output ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test dashboard_output --locked -- --ignored --nocapture
 fi
 if [[ "${1:-}" == --issue-collab ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p1_issue_collab --locked -- --ignored --nocapture
+fi
+if [[ "${1:-}" == --issue-search ]]; then
+    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p1_issue_search --locked -- --ignored --nocapture
 fi
 if [[ "${1:-}" == --repo-files ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p2_repo_files --locked -- --ignored --nocapture
@@ -70,6 +76,12 @@ if [[ "${1:-}" == --release-assets ]]; then
 fi
 if [[ "${1:-}" == --extension-skill ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p2_extension_skill --locked -- --ignored --nocapture
+fi
+if [[ "${1:-}" == --pr-workflow ]]; then
+    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p1_pr_workflow --locked -- --ignored --nocapture
+fi
+if [[ "${1:-}" == --repo-ops ]]; then
+    exec cargo test --manifest-path "$manifest" -p ifg-e2e --test p1_repo_ops --locked -- --ignored --nocapture
 fi
 if [[ "${IFG_E2E_FORK_MIRROR:-}" == 1 ]]; then
     exec cargo test --manifest-path "$manifest" -p ifg-e2e --test e2e --locked fork_pull_request_checkout_and_update -- --ignored --nocapture

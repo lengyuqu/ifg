@@ -11,6 +11,7 @@
 //! picking one.
 
 use std::collections::BTreeMap;
+use std::io::IsTerminal;
 
 use ifg_client::Workflow;
 use serde_json::Value;
@@ -29,9 +30,11 @@ pub async fn run(command: &WorkflowCommand, cli: &Cli) -> Result<(), AppError> {
         WorkflowCommand::List { ref_name, enabled } => {
             list(&ctx, cli, &repo, ref_name.as_deref(), *enabled).await
         }
-        WorkflowCommand::View { selector, ref_name } => {
-            view(&ctx, cli, &repo, selector, ref_name.as_deref()).await
-        }
+        WorkflowCommand::View {
+            selector,
+            ref_name,
+            yaml,
+        } => view(&ctx, cli, &repo, selector, ref_name.as_deref(), *yaml).await,
         WorkflowCommand::Run {
             selector,
             ref_name,
@@ -209,7 +212,11 @@ async fn view(
     repo: &RepoContext,
     selector: &str,
     git_ref: Option<&str>,
+    yaml: bool,
 ) -> Result<(), AppError> {
+    if yaml {
+        return view_yaml(ctx, cli, repo, selector, git_ref).await;
+    }
     let workflow = resolve_selector(ctx, repo, selector, git_ref).await?;
     if cli.structured() {
         let value = ctx
@@ -271,6 +278,95 @@ async fn view(
     if let Some(error) = workflow.error.as_deref() {
         output::line!();
         eprintln!("This workflow cannot run: {error}");
+    }
+    Ok(())
+}
+
+/// Print the workflow source bytes from the exact commit the selector was
+/// resolved against. The list call returns both the definitions and the
+/// commit they were parsed from; reading the blob at that commit keeps a
+/// branch that moves between the two requests from changing the answer.
+async fn view_yaml(
+    ctx: &CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    selector: &str,
+    git_ref: Option<&str>,
+) -> Result<(), AppError> {
+    if cli.structured() {
+        return Err(AppError::Usage(
+            "workflow view --yaml prints the raw source bytes and cannot be combined with --json, --jsonl, --fields, --jq or --template".into(),
+        ));
+    }
+    let (workflow, commit) = resolve_selector_with_commit(ctx, repo, selector, git_ref).await?;
+    let commit = commit.trim();
+    if commit.is_empty() {
+        return Err(AppError::Other(format!(
+            "server response for workflow '{}' lacks the parsed commit SHA; cannot pin the source file",
+            workflow.id
+        )));
+    }
+    let path = workflow
+        .path
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    validate_workflow_path(path)?;
+    let blob = ctx
+        .client
+        .repos()
+        .blob_raw(&repo.owner, &repo.name, path, Some(commit))
+        .await
+        .map_err(|error| {
+            if error.is_not_found() || error.status() == Some(405) {
+                AppError::NotFound(format!(
+                    "{repo}: workflow source '{path}' is unavailable at commit {commit}; it may have been deleted, or the server predates repository file reading"
+                ))
+            } else {
+                AppError::Client(error)
+            }
+        })?;
+    let decoded = ifg_client::decode_repo_blob(&blob).map_err(|message| {
+        AppError::Other(format!("cannot read workflow source '{path}': {message}"))
+    })?;
+    if decoded
+        .commit_sha
+        .as_deref()
+        .is_some_and(|returned| returned != commit)
+    {
+        return Err(AppError::Other(format!(
+            "server returned workflow source from commit {}, expected pinned commit {commit}",
+            decoded.commit_sha.as_deref().unwrap_or("?")
+        )));
+    }
+    if decoded.is_binary {
+        return Err(AppError::Other(format!(
+            "workflow source '{path}' is not text ({} bytes, binary); refusing to print it",
+            decoded.size
+        )));
+    }
+    if std::io::stdout().is_terminal() {
+        let text = String::from_utf8(decoded.bytes).map_err(|_| {
+            AppError::Other(format!(
+                "workflow source '{path}' was reported as text but is not valid UTF-8"
+            ))
+        })?;
+        let clean = output::sanitize(&text);
+        output::print_bytes(clean.as_bytes());
+    } else {
+        output::print_bytes(&decoded.bytes);
+    }
+    Ok(())
+}
+
+fn validate_workflow_path(path: &str) -> Result<(), AppError> {
+    if path.is_empty()
+        || path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err(AppError::Other(format!(
+            "workflow path '{path}' is not a safe repository-relative path"
+        )));
     }
     Ok(())
 }
@@ -492,6 +588,19 @@ pub(crate) async fn resolve_selector(
     selector: &str,
     git_ref: Option<&str>,
 ) -> Result<Workflow, AppError> {
+    resolve_selector_with_commit(ctx, repo, selector, git_ref)
+        .await
+        .map(|(workflow, _)| workflow)
+}
+
+/// Resolve a selector and return the commit SHA the definitions were read
+/// from, so callers that also read a blob can pin it to the same commit.
+pub(crate) async fn resolve_selector_with_commit(
+    ctx: &CommandContext,
+    repo: &RepoContext,
+    selector: &str,
+    git_ref: Option<&str>,
+) -> Result<(Workflow, String), AppError> {
     let workflows = ctx.client.workflows(&repo.owner, &repo.name);
     let listed = workflows
         .list(git_ref)
@@ -500,7 +609,7 @@ pub(crate) async fn resolve_selector(
 
     // An exact id wins outright: it is unique by construction.
     if let Some(found) = listed.workflows.iter().find(|item| item.id == selector) {
-        return Ok(found.clone());
+        return Ok((found.clone(), listed.commit_sha));
     }
     let normalised = selector.trim_start_matches("./").trim_end_matches('/');
     let by_path: Vec<&Workflow> = listed
@@ -509,7 +618,7 @@ pub(crate) async fn resolve_selector(
         .filter(|item| item.path.trim_start_matches("./").trim_end_matches('/') == normalised)
         .collect();
     if by_path.len() == 1 {
-        return Ok(by_path[0].clone());
+        return Ok((by_path[0].clone(), listed.commit_sha));
     }
     let by_name: Vec<&Workflow> = listed
         .workflows
@@ -517,7 +626,7 @@ pub(crate) async fn resolve_selector(
         .filter(|item| item.name == selector)
         .collect();
     match by_name.len() {
-        1 => Ok(by_name[0].clone()),
+        1 => Ok((by_name[0].clone(), listed.commit_sha)),
         0 => {
             let ids: Vec<&str> = listed
                 .workflows

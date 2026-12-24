@@ -454,9 +454,17 @@ async fn search_new_conditions_are_sent_to_the_server() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     Mock::given(method("GET"))
+        .and(path("/api/v1/users/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 10, "username": "alice", "email": null, "display_name": null,
+            "avatar_url": null, "is_admin": false, "created_at": "2026-01-01T00:00:00Z"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
         .and(path("/api/v1/search"))
         .and(query_param("type", "prs"))
-        .and(query_param("review_requested", "@me"))
+        .and(query_param("review_requested", "alice"))
         .and(query_param("checks", "pending"))
         .and(query_param("no_label", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

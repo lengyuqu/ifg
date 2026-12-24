@@ -32,6 +32,13 @@ pub async fn run(command: &EventsCommand, cli: &Cli) -> Result<(), AppError> {
             limit,
             max_events,
         } => watch(*since, kinds, *interval, *limit, *max_events, cli).await,
+        EventsCommand::Wait {
+            pr,
+            run,
+            release,
+            types,
+            timeout,
+        } => super::events_wait::wait(*pr, *run, release.as_deref(), types, *timeout, cli).await,
     }
 }
 
@@ -265,7 +272,7 @@ async fn watch(
 
 /// Each `--kind` becomes one entry of the server's comma-separated `types`,
 /// so an entry containing a comma (or an empty one) would change the filter.
-fn validate_kinds(kinds: &[String]) -> Result<(), AppError> {
+pub(crate) fn validate_kinds(kinds: &[String]) -> Result<(), AppError> {
     for kind in kinds {
         if kind.is_empty() || kind.contains(',') {
             return Err(AppError::Usage(format!(

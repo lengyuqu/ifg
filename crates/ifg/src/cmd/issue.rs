@@ -7,7 +7,7 @@ use ifg_client::{
 use serde_json::{json, Map, Value};
 
 use super::bootstrap;
-use crate::cli::{Cli, IssueCommand};
+use crate::cli::{Cli, IssueCommand, IssueTemplateCommand};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
@@ -28,6 +28,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
     }
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
+        IssueCommand::Template { command } => template_command(&ctx, cli, &repo, command).await,
         IssueCommand::Relation { number, command } => {
             super::issue_relation::run(&ctx, cli, &repo, *number, command.as_ref()).await
         }
@@ -73,6 +74,12 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             assignee,
             milestone,
             editor,
+            issue_template,
+            attachments,
+            parent,
+            child,
+            blocked_by,
+            blocks,
         } => {
             create(
                 &ctx,
@@ -86,6 +93,12 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                     assignees: assignee.clone(),
                     milestone: milestone.clone(),
                     editor: *editor,
+                    issue_template: issue_template.clone(),
+                    attachments: attachments.clone(),
+                    parent: *parent,
+                    children: child.clone(),
+                    blocked_by: blocked_by.clone(),
+                    blocks: blocks.clone(),
                 },
             )
             .await
@@ -96,6 +109,8 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             body_file,
             edit_last,
             delete_last,
+            create_if_none,
+            attachments,
             yes,
         } => {
             comment(
@@ -107,6 +122,8 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 body_file.clone(),
                 *edit_last,
                 *delete_last,
+                *create_if_none,
+                attachments.clone(),
                 *yes,
             )
             .await
@@ -127,6 +144,14 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             clear_assignees,
             milestone,
             remove_milestone,
+            parent,
+            remove_parent,
+            add_child,
+            remove_child,
+            add_blocked_by,
+            remove_blocked_by,
+            add_blocks,
+            remove_blocks,
             dry_run,
         } => {
             let spec = EditSpec {
@@ -143,6 +168,14 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 clear_assignees: *clear_assignees,
                 milestone: milestone.clone(),
                 remove_milestone: *remove_milestone,
+                parent: *parent,
+                remove_parent: *remove_parent,
+                add_child: add_child.clone(),
+                remove_child: remove_child.clone(),
+                add_blocked_by: add_blocked_by.clone(),
+                remove_blocked_by: remove_blocked_by.clone(),
+                add_blocks: add_blocks.clone(),
+                remove_blocks: remove_blocks.clone(),
                 dry_run: *dry_run,
             };
             edit(&ctx, cli, &repo, spec).await
@@ -302,6 +335,71 @@ async fn resolve_milestone_filter(
     )))
 }
 
+async fn template_command(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    command: &IssueTemplateCommand,
+) -> Result<(), AppError> {
+    match command {
+        IssueTemplateCommand::List => {
+            let issues = ctx.client.issues(&repo.owner, &repo.name);
+            let value = issues
+                .templates_raw()
+                .await
+                .map_err(|error| endpoint_error("issue template list", error))?;
+            let templates = value.as_array().ok_or_else(|| {
+                AppError::Other("invalid issue template response: expected an array".into())
+            })?;
+            if cli.structured() {
+                match &cli.template {
+                    Some(template) => output::print_template(templates, template),
+                    None => output::print_json(&value),
+                }
+                return Ok(());
+            }
+            if templates.is_empty() {
+                output::line!("No issue templates in {repo}.");
+                return Ok(());
+            }
+            let rows: Vec<Vec<String>> = templates
+                .iter()
+                .map(|item| {
+                    let labels = item["labels"]
+                        .as_array()
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|value| value.as_str())
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        })
+                        .unwrap_or_default();
+                    let assignees = item["assignees"]
+                        .as_array()
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|value| value.as_str())
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        })
+                        .unwrap_or_default();
+                    vec![
+                        output::sanitize(item["name"].as_str().unwrap_or("")),
+                        output::sanitize(item["title"].as_str().unwrap_or("")),
+                        output::sanitize(&labels),
+                        output::sanitize(&assignees),
+                        output::sanitize(item["file_name"].as_str().unwrap_or("")),
+                    ]
+                })
+                .collect();
+            output::print_table(&["NAME", "TITLE", "LABELS", "ASSIGNEES", "FILE"], &rows);
+            Ok(())
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn list(
     ctx: &super::CommandContext,
@@ -315,6 +413,14 @@ async fn list(
     search: Option<String>,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
+    let assignee = match assignee {
+        Some(raw) => Some(crate::cmd::resolve_username(ctx, &raw).await?),
+        None => None,
+    };
+    let author = match author {
+        Some(raw) => Some(crate::cmd::resolve_username(ctx, &raw).await?),
+        None => None,
+    };
     let milestone = resolve_milestone_filter(ctx, repo, &milestone).await?;
     let filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
@@ -444,31 +550,57 @@ struct CreateArgs {
     assignees: Vec<String>,
     milestone: Option<String>,
     editor: bool,
+    issue_template: Option<String>,
+    attachments: Vec<String>,
+    parent: Option<i64>,
+    children: Vec<i64>,
+    blocked_by: Vec<i64>,
+    blocks: Vec<i64>,
 }
 
-/// Expand `@me` to the authenticated username. `me` is fetched at most once
-/// and only when the placeholder is actually used.
+fn duplicate_relation(kind: &str, numbers: &[i64]) -> Result<(), AppError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for number in numbers {
+        if !seen.insert(*number) {
+            return Err(AppError::Usage(format!("duplicate {kind} issue #{number}")));
+        }
+    }
+    Ok(())
+}
+
+fn validate_create_relations(
+    parent: Option<i64>,
+    children: &[i64],
+    blocks: &[i64],
+    blocked_by: &[i64],
+) -> Result<(), AppError> {
+    duplicate_relation("child", children)?;
+    duplicate_relation("blocks", blocks)?;
+    duplicate_relation("blocked-by", blocked_by)?;
+    if let Some(parent) = parent {
+        if children.contains(&parent) {
+            return Err(AppError::Usage(format!(
+                "issue #{parent} cannot be both the parent and a child of the same issue"
+            )));
+        }
+    }
+    if let Some(common) = blocks.iter().find(|number| blocked_by.contains(number)) {
+        return Err(AppError::Usage(format!(
+            "issue #{common} cannot both block and be blocked by the same issue"
+        )));
+    }
+    Ok(())
+}
+
+/// Expand `@me` to the authenticated username. The shared context caches the
+/// current user, so several lists in one invocation still make one request.
 async fn expand_me(
     ctx: &super::CommandContext,
     values: &[String],
 ) -> Result<Vec<String>, AppError> {
-    let needs_me = values.iter().any(|value| value.trim() == "@me");
-    let me = if needs_me {
-        Some(ctx.client.users().me().await?.username)
-    } else {
-        None
-    };
     let mut out = Vec::with_capacity(values.len());
     for value in values {
-        let name = value.trim();
-        if name.is_empty() {
-            return Err(AppError::Usage("username cannot be empty".into()));
-        }
-        out.push(if name == "@me" {
-            me.clone().expect("me fetched")
-        } else {
-            name.to_string()
-        });
+        out.push(crate::cmd::resolve_username(ctx, value).await?);
     }
     Ok(out)
 }
@@ -520,6 +652,135 @@ async fn resolve_milestone_id(
     )))
 }
 
+fn string_list(value: &Value, key: &str) -> Vec<String> {
+    value[key]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Load a named issue template from the repository. Markdown templates fill
+/// title, body, labels and assignees; interactive form templates can only be
+/// used when they also carry static content (or the caller supplied a body).
+async fn select_issue_template(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+    name: &str,
+) -> Result<Value, AppError> {
+    let wanted = name.trim();
+    if wanted.is_empty() {
+        return Err(AppError::Usage(
+            "issue template name cannot be empty".into(),
+        ));
+    }
+    let value = ctx
+        .client
+        .issues(&repo.owner, &repo.name)
+        .templates_raw()
+        .await
+        .map_err(|error| endpoint_error("issue template list", error))?;
+    let templates = value.as_array().ok_or_else(|| {
+        AppError::Other("invalid issue template response: expected an array".into())
+    })?;
+    if let Some(found) = templates.iter().find(|item| {
+        item["name"].as_str() == Some(wanted) || item["file_name"].as_str() == Some(wanted)
+    }) {
+        return Ok(found.clone());
+    }
+    let names: Vec<String> = templates
+        .iter()
+        .filter_map(|item| {
+            item["name"]
+                .as_str()
+                .or_else(|| item["file_name"].as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    let available = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    Err(AppError::NotFound(format!(
+        "no issue template '{wanted}' in {repo}; available: {available}"
+    )))
+}
+
+/// Apply a selected template to the caller's explicit values. Explicit flags
+/// always win; template values fill what was not passed.
+type TemplateFields = (Option<String>, Option<String>, Vec<String>, Vec<String>);
+
+fn apply_issue_template(
+    template: &Value,
+    title: Option<String>,
+    body: Option<String>,
+    labels: Vec<String>,
+    assignees: Vec<String>,
+) -> Result<TemplateFields, AppError> {
+    let template_name = template["name"].as_str().unwrap_or("template");
+    let template_title = template["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let template_body = template["content"]
+        .as_str()
+        .map(str::to_string)
+        .filter(|value| !value.is_empty());
+    let is_form = template.get("form").is_some_and(|value| !value.is_null());
+    let title = title.or(template_title);
+    let body = match (body, template_body) {
+        (Some(body), _) => Some(body),
+        (None, Some(content)) => Some(content),
+        (None, None) if is_form => {
+            return Err(AppError::Usage(format!(
+                "issue template '{template_name}' is an interactive form with no static body; fill it in the web UI or pass -b/--body-file"
+            )))
+        }
+        (None, None) => None,
+    };
+    let labels = if labels.is_empty() {
+        string_list(template, "labels")
+    } else {
+        labels
+    };
+    let assignees = if assignees.is_empty() {
+        string_list(template, "assignees")
+    } else {
+        assignees
+    };
+    Ok((title, body, labels, assignees))
+}
+
+fn recovery_quote(path: &str) -> String {
+    if !path.is_empty()
+        && path
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | ':'))
+    {
+        return path.to_string();
+    }
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+// Older servers ignore unknown JSON fields and may silently apply only part
+// of a create or edit. Check support before any write, including attachments.
+async fn require_relation_writes(
+    ctx: &super::CommandContext,
+    repo: &RepoContext,
+) -> Result<(), AppError> {
+    let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+    if capabilities["supports_issue_relation_writes"] != true {
+        return Err(AppError::Other("server does not advertise issue relationship writes. Upgrade IronForge before changing relationships".into()));
+    }
+    Ok(())
+}
+
 async fn create(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -527,26 +788,26 @@ async fn create(
     args: CreateArgs,
 ) -> Result<(), AppError> {
     let CreateArgs {
-        title,
-        body,
+        mut title,
+        mut body,
         body_file,
-        labels,
-        assignees,
+        mut labels,
+        mut assignees,
         milestone,
         editor,
+        issue_template,
+        attachments,
+        parent,
+        children,
+        blocked_by,
+        blocks,
     } = args;
-    // `--editor` replaces -t/-b: the file is the single source of truth.
-    let (title, body) = if editor {
-        let (composed_title, composed_body) = super::compose_in_editor(
-            title.as_deref().unwrap_or(""),
-            body.as_deref().unwrap_or(""),
-        )?;
-        (Some(composed_title), Some(composed_body))
-    } else {
-        (title, body)
-    };
-    let title = title.ok_or_else(|| AppError::Usage("issue title required (-t)".into()))?;
-    let body = match (body, body_file) {
+    // ── Local validation before any network access ──
+    validate_create_relations(parent, &children, &blocks, &blocked_by)?;
+    if editor {
+        super::validate_editor()?;
+    }
+    body = match (body.take(), body_file) {
         (Some(_), Some(_)) => {
             return Err(AppError::Usage(
                 "-b and --body-file are mutually exclusive".into(),
@@ -558,6 +819,31 @@ async fn create(
         }
         (None, None) => None,
     };
+    let uploads = super::attachment::prepare_uploads(&attachments).await?;
+
+    // Template discovery/selection is read-only and happens before identity or
+    // milestone lookups so a bad name fails without writing anything.
+    if let Some(name) = issue_template.as_deref() {
+        let template = select_issue_template(ctx, repo, name).await?;
+        let (next_title, next_body, next_labels, next_assignees) =
+            apply_issue_template(&template, title, body, labels, assignees)?;
+        title = next_title;
+        body = next_body;
+        labels = next_labels;
+        assignees = next_assignees;
+    }
+
+    // `--editor` replaces -t/-b: the file is the single source of truth.
+    let (title, body) = if editor {
+        let (composed_title, composed_body) = super::compose_in_editor(
+            title.as_deref().unwrap_or(""),
+            body.as_deref().unwrap_or(""),
+        )?;
+        (Some(composed_title), Some(composed_body))
+    } else {
+        (title, body)
+    };
+    let title = title.ok_or_else(|| AppError::Usage("issue title required (-t)".into()))?;
     // Validate duplicate assignee names locally before any network write.
     let assignees = if assignees.is_empty() {
         None
@@ -568,35 +854,141 @@ async fn create(
         Some(raw) => Some(resolve_milestone_id(ctx, repo, &raw).await?),
         None => None,
     };
+    if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty() {
+        require_relation_writes(ctx, repo).await?;
+    }
     let options = CreateIssueOptions {
         title,
         body,
         labels: (!labels.is_empty()).then_some(labels),
         assignees,
         milestone_id,
+        parent,
+        children: (!children.is_empty()).then_some(children),
+        blocks: (!blocks.is_empty()).then_some(blocks),
+        blocked_by: (!blocked_by.is_empty()).then_some(blocked_by),
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
-    if cli.structured() {
-        let value = issues.create_raw(&options).await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+    if uploads.is_empty() {
+        if cli.structured() {
+            let value = issues.create_raw(&options).await?;
+            match &cli.template {
+                Some(template) => output::print_template(std::slice::from_ref(&value), template),
+                None => output::print_json(&value),
+            }
+            return Ok(());
         }
+        let issue = issues.create(&options).await?;
+        output::line!("Created {repo}#{}: {}", issue.number, issue.title);
         return Ok(());
     }
-    let issue = issues.create(&options).await?;
-    output::line!("Created {repo}#{}: {}", issue.number, issue.title);
+
+    // Multi-step write: create the issue once, then upload each attachment.
+    // The issue response is kept even when a later upload fails; every step is
+    // reported as completed or incomplete.
+    let issue_value = issues.create_raw(&options).await?;
+    let number = issue_value["number"].as_i64().ok_or_else(|| {
+        AppError::Other("created issue response lacks number; cannot attach files".into())
+    })?;
+    let assets = ctx.client.attachments(&repo.owner, &repo.name);
+    let mut success_values: Vec<Value> = Vec::new();
+    let mut completed: Vec<String> = vec!["issue".into()];
+    let mut incomplete: Vec<Value> = Vec::new();
+    for upload in &uploads {
+        match assets
+            .upload_file_raw(
+                ifg_client::AttachmentTarget::Issue,
+                number,
+                &upload.path,
+                &upload.filename,
+                upload.content_type,
+            )
+            .await
+        {
+            Ok(value) => {
+                success_values.push(value);
+                completed.push(format!("attachment:{}", upload.filename));
+            }
+            Err(error) => {
+                let error = AppError::Client(error);
+                incomplete.push(json!({
+                    "file": upload.path.display().to_string(),
+                    "name": upload.filename,
+                    "error": item_error(&error),
+                }));
+            }
+        }
+    }
+    let recovery: Vec<String> = incomplete
+        .iter()
+        .map(|item| {
+            format!(
+                "ifg -R {repo} issue attachment upload {number} {}",
+                recovery_quote(item["file"].as_str().unwrap_or(""))
+            )
+        })
+        .collect();
+    let failed = incomplete.len();
+    let report = json!({
+        "ok": incomplete.is_empty(),
+        "issue": issue_value,
+        "attachments": success_values,
+        "completed": completed,
+        "incomplete": incomplete,
+        "partial": !incomplete.is_empty(),
+        "recovery": recovery,
+    });
+    if cli.structured() {
+        match &cli.template {
+            Some(template) => output::print_template(std::slice::from_ref(&report), template),
+            None => output::print_json(&report),
+        }
+    } else {
+        output::line!(
+            "Created {repo}#{number}: {}",
+            report["issue"]["title"].as_str().unwrap_or("")
+        );
+        for item in report["attachments"].as_array().into_iter().flatten() {
+            output::line!(
+                "Attached {} (id {}, {} bytes, {})",
+                output::sanitize(item["name"].as_str().unwrap_or("")),
+                item["id"],
+                item["size"],
+                output::sanitize(item["content_type"].as_str().unwrap_or(""))
+            );
+        }
+        for item in report["incomplete"].as_array().into_iter().flatten() {
+            output::line!(
+                "Incomplete attachment {}: {}",
+                output::sanitize(item["name"].as_str().unwrap_or("")),
+                output::sanitize(item["error"]["message"].as_str().unwrap_or("upload failed"))
+            );
+        }
+        for command in report["recovery"].as_array().into_iter().flatten() {
+            output::line!(
+                "Recover: {}",
+                output::sanitize(command.as_str().unwrap_or(""))
+            );
+        }
+    }
+    if failed > 0 {
+        return Err(AppError::Other(format!(
+            "{failed} of {} attachment(s) failed; the issue and successful attachments were kept",
+            uploads.len()
+        )));
+    }
     Ok(())
 }
 
 /// Locate the current user's latest comment on an issue by `author_id`.
-/// Comments from other users after it are never considered.
+/// Comments from other users after it are never considered. Returns `None`
+/// when the caller has not commented yet; other failures propagate.
 async fn find_own_last_comment(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     number: i64,
-) -> Result<(i64, Value), AppError> {
-    let me = ctx.client.users().me().await?;
+) -> Result<(ifg_client::UserProfile, Option<(i64, Value)>), AppError> {
+    let me = ctx.current_user().await?.clone();
     let comments = ctx
         .client
         .issues(&repo.owner, &repo.name)
@@ -608,14 +1000,119 @@ async fn find_own_last_comment(
     let own = list
         .iter()
         .rev()
-        .find(|comment| comment["author_id"].as_i64() == Some(me.id))
-        .ok_or_else(|| {
-            AppError::NotFound(format!("no comment by {} on {repo}#{number}", me.username))
-        })?;
-    let id = own["id"]
+        .find(|comment| comment["author_id"].as_i64() == Some(me.id));
+    match own {
+        Some(own) => {
+            let id = own["id"]
+                .as_i64()
+                .ok_or_else(|| AppError::Other("comment response lacks id".into()))?;
+            Ok((me, Some((id, own.clone()))))
+        }
+        None => Ok((me, None)),
+    }
+}
+
+/// Upload already validated files to a comment and report each step. The
+/// comment response is kept regardless; partial failures list completed and
+/// incomplete items and retry commands, then exit non-zero.
+async fn attach_comment_files(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    action: &str,
+    human_message: &str,
+    comment_value: Value,
+    uploads: &[super::attachment::PreparedUpload],
+) -> Result<(), AppError> {
+    let comment_id = comment_value["id"]
         .as_i64()
-        .ok_or_else(|| AppError::Other("comment response lacks id".into()))?;
-    Ok((id, own.clone()))
+        .ok_or_else(|| AppError::Other("comment response lacks id; cannot attach files".into()))?;
+    let assets = ctx.client.attachments(&repo.owner, &repo.name);
+    let mut success_values: Vec<Value> = Vec::new();
+    let mut completed: Vec<String> = vec![format!("comment:{action}")];
+    let mut incomplete: Vec<Value> = Vec::new();
+    for upload in uploads {
+        match assets
+            .upload_file_raw(
+                ifg_client::AttachmentTarget::IssueComment,
+                comment_id,
+                &upload.path,
+                &upload.filename,
+                upload.content_type,
+            )
+            .await
+        {
+            Ok(value) => {
+                success_values.push(value);
+                completed.push(format!("attachment:{}", upload.filename));
+            }
+            Err(error) => {
+                let error = AppError::Client(error);
+                incomplete.push(json!({
+                    "file": upload.path.display().to_string(),
+                    "name": upload.filename,
+                    "error": item_error(&error),
+                }));
+            }
+        }
+    }
+    let recovery: Vec<String> = incomplete
+        .iter()
+        .map(|item| {
+            format!(
+                "ifg -R {repo} issue attachment upload {comment_id} {} --comment",
+                recovery_quote(item["file"].as_str().unwrap_or(""))
+            )
+        })
+        .collect();
+    let failed = incomplete.len();
+    let report = json!({
+        "ok": incomplete.is_empty(),
+        "action": action,
+        "comment": comment_value,
+        "attachments": success_values,
+        "completed": completed,
+        "incomplete": incomplete,
+        "partial": !incomplete.is_empty(),
+        "recovery": recovery,
+    });
+    if cli.structured() {
+        match &cli.template {
+            Some(template) => output::print_template(std::slice::from_ref(&report), template),
+            None => output::print_json(&report),
+        }
+    } else {
+        output::line!("{human_message}");
+        for item in report["attachments"].as_array().into_iter().flatten() {
+            output::line!(
+                "Attached {} (id {}, {} bytes, {})",
+                output::sanitize(item["name"].as_str().unwrap_or("")),
+                item["id"],
+                item["size"],
+                output::sanitize(item["content_type"].as_str().unwrap_or(""))
+            );
+        }
+        for item in report["incomplete"].as_array().into_iter().flatten() {
+            output::line!(
+                "Incomplete attachment {}: {}",
+                output::sanitize(item["name"].as_str().unwrap_or("")),
+                output::sanitize(item["error"]["message"].as_str().unwrap_or("upload failed"))
+            );
+        }
+        for command in report["recovery"].as_array().into_iter().flatten() {
+            output::line!(
+                "Recover: {}",
+                output::sanitize(command.as_str().unwrap_or(""))
+            );
+        }
+    }
+    if failed > 0 {
+        return Err(AppError::Other(format!(
+            "{failed} of {} attachment(s) failed; the comment and successful attachments were kept",
+            uploads.len()
+        )));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -628,6 +1125,8 @@ async fn comment(
     body_file: Option<String>,
     edit_last: bool,
     delete_last: bool,
+    create_if_none: bool,
+    attachments: Vec<String>,
     yes: bool,
 ) -> Result<(), AppError> {
     if edit_last && delete_last {
@@ -635,9 +1134,20 @@ async fn comment(
             "--edit-last and --delete-last are mutually exclusive".into(),
         ));
     }
+    if create_if_none && !edit_last {
+        return Err(AppError::Usage(
+            "--create-if-none only applies with --edit-last".into(),
+        ));
+    }
     if delete_last && (body.is_some() || body_file.is_some()) {
         return Err(AppError::Usage(
             "--delete-last does not take a comment body".into(),
+        ));
+    }
+    let uploads = super::attachment::prepare_uploads(&attachments).await?;
+    if delete_last && !uploads.is_empty() {
+        return Err(AppError::Usage(
+            "--delete-last does not take --attach".into(),
         ));
     }
     let body = match (body, body_file) {
@@ -665,23 +1175,69 @@ async fn comment(
 
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if edit_last {
-        let (id, _) = find_own_last_comment(ctx, repo, number).await?;
-        let value = issues
-            .update_comment_raw(id, body.as_deref().unwrap_or_default())
-            .await
-            .map_err(|error| comment_endpoint_error("issue comment --edit-last", error))?;
-        if cli.structured() {
-            match &cli.template {
-                Some(template) => output::print_template(std::slice::from_ref(&value), template),
-                None => output::print_json(&value),
+        let (me, own) = find_own_last_comment(ctx, repo, number).await?;
+        let body = body.as_deref().unwrap_or_default();
+        let (action, value, human_message, id) = match own {
+            Some((id, _)) => {
+                let value = issues
+                    .update_comment_raw(id, body)
+                    .await
+                    .map_err(|error| comment_endpoint_error("issue comment --edit-last", error))?;
+                (
+                    "updated",
+                    value,
+                    format!("Updated comment {id} on {repo}#{number}."),
+                    id,
+                )
             }
-        } else {
-            output::line!("Updated comment {id} on {repo}#{number}.");
+            None if create_if_none => {
+                let value = issues
+                    .add_comment_raw(number, body)
+                    .await
+                    .map_err(|error| {
+                        comment_endpoint_error("issue comment --create-if-none", error)
+                    })?;
+                let id = value["id"]
+                    .as_i64()
+                    .ok_or_else(|| AppError::Other("created comment response lacks id".into()))?;
+                (
+                    "created",
+                    value,
+                    format!("Commented on {repo}#{number} (created; no earlier comment to edit)."),
+                    id,
+                )
+            }
+            None => {
+                return Err(AppError::NotFound(format!(
+                    "no comment by {} on {repo}#{number}",
+                    me.username
+                )))
+            }
+        };
+        let _ = id;
+        if uploads.is_empty() {
+            if cli.structured() {
+                match &cli.template {
+                    Some(template) => {
+                        output::print_template(std::slice::from_ref(&value), template)
+                    }
+                    None => output::print_json(&value),
+                }
+            } else {
+                output::line!("{human_message}");
+            }
+            return Ok(());
         }
-        return Ok(());
+        return attach_comment_files(ctx, cli, repo, action, &human_message, value, &uploads).await;
     }
     if delete_last {
-        let (id, _) = find_own_last_comment(ctx, repo, number).await?;
+        let (me, own) = find_own_last_comment(ctx, repo, number).await?;
+        let Some((id, _)) = own else {
+            return Err(AppError::NotFound(format!(
+                "no comment by {} on {repo}#{number}",
+                me.username
+            )));
+        };
         if !yes && !super::confirm(&format!("Delete your comment {id} on {repo}#{number}?"))? {
             output::line!("Aborted.");
             return Ok(());
@@ -703,17 +1259,30 @@ async fn comment(
     }
 
     let body = body.expect("validated body");
-    if cli.structured() {
-        let value = issues.add_comment_raw(number, &body).await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+    if uploads.is_empty() {
+        if cli.structured() {
+            let value = issues.add_comment_raw(number, &body).await?;
+            match &cli.template {
+                Some(template) => output::print_template(std::slice::from_ref(&value), template),
+                None => output::print_json(&value),
+            }
+            return Ok(());
         }
+        issues.add_comment(number, &body).await?;
+        output::line!("Commented on {repo}#{number}.");
         return Ok(());
     }
-    issues.add_comment(number, &body).await?;
-    output::line!("Commented on {repo}#{number}.");
-    Ok(())
+    let value = issues.add_comment_raw(number, &body).await?;
+    attach_comment_files(
+        ctx,
+        cli,
+        repo,
+        "created",
+        &format!("Commented on {repo}#{number}."),
+        value,
+        &uploads,
+    )
+    .await
 }
 
 async fn set_state(
@@ -756,6 +1325,14 @@ struct EditSpec {
     clear_assignees: bool,
     milestone: Option<String>,
     remove_milestone: bool,
+    parent: Option<i64>,
+    remove_parent: bool,
+    add_child: Vec<i64>,
+    remove_child: Vec<i64>,
+    add_blocked_by: Vec<i64>,
+    remove_blocked_by: Vec<i64>,
+    add_blocks: Vec<i64>,
+    remove_blocks: Vec<i64>,
     dry_run: bool,
 }
 
@@ -774,6 +1351,13 @@ struct ResolvedEditSpec {
     remove_assignees: Option<Vec<String>>,
     milestone_id: Option<Option<i64>>,
     milestone_label: Option<String>,
+    parent: Option<Option<i64>>,
+    add_children: Option<Vec<i64>>,
+    remove_children: Option<Vec<i64>>,
+    add_blocked_by: Option<Vec<i64>>,
+    remove_blocked_by: Option<Vec<i64>>,
+    add_blocks: Option<Vec<i64>>,
+    remove_blocks: Option<Vec<i64>>,
     dry_run: bool,
 }
 
@@ -901,6 +1485,30 @@ fn preview_issue_changes(current: &Value, spec: &ResolvedEditSpec) -> Value {
             }
             _ => {}
         }
+    }
+    if let Some(parent) = spec.parent {
+        changes.insert(
+            "parent".into(),
+            parent.map(|value| json!(value)).unwrap_or(Value::Null),
+        );
+    }
+    if let Some(values) = &spec.add_children {
+        changes.insert("add_children".into(), json!(values));
+    }
+    if let Some(values) = &spec.remove_children {
+        changes.insert("remove_children".into(), json!(values));
+    }
+    if let Some(values) = &spec.add_blocked_by {
+        changes.insert("add_blocked_by".into(), json!(values));
+    }
+    if let Some(values) = &spec.remove_blocked_by {
+        changes.insert("remove_blocked_by".into(), json!(values));
+    }
+    if let Some(values) = &spec.add_blocks {
+        changes.insert("add_blocks".into(), json!(values));
+    }
+    if let Some(values) = &spec.remove_blocks {
+        changes.insert("remove_blocks".into(), json!(values));
     }
     Value::Object(changes)
 }
@@ -1093,6 +1701,84 @@ async fn edit(
             "--milestone and --remove-milestone are mutually exclusive".into(),
         ));
     }
+    if spec.parent.is_some() && spec.remove_parent {
+        return Err(AppError::Usage(
+            "--parent and --remove-parent are mutually exclusive".into(),
+        ));
+    }
+    duplicate_relation("child", &spec.add_child)?;
+    duplicate_relation("child", &spec.remove_child)?;
+    duplicate_relation("blocked-by", &spec.add_blocked_by)?;
+    duplicate_relation("blocked-by", &spec.remove_blocked_by)?;
+    duplicate_relation("blocks", &spec.add_blocks)?;
+    duplicate_relation("blocks", &spec.remove_blocks)?;
+    if let Some(common) = spec
+        .add_child
+        .iter()
+        .find(|number| spec.remove_child.contains(number))
+    {
+        return Err(AppError::Usage(format!(
+            "child #{common} cannot be both added and removed"
+        )));
+    }
+    if let Some(common) = spec
+        .add_blocked_by
+        .iter()
+        .find(|number| spec.remove_blocked_by.contains(number))
+    {
+        return Err(AppError::Usage(format!(
+            "blocked-by #{common} cannot be both added and removed"
+        )));
+    }
+    if let Some(common) = spec
+        .add_blocks
+        .iter()
+        .find(|number| spec.remove_blocks.contains(number))
+    {
+        return Err(AppError::Usage(format!(
+            "blocks #{common} cannot be both added and removed"
+        )));
+    }
+    for target in spec
+        .parent
+        .into_iter()
+        .chain(spec.add_child.iter().copied())
+        .chain(spec.remove_child.iter().copied())
+        .chain(spec.add_blocked_by.iter().copied())
+        .chain(spec.remove_blocked_by.iter().copied())
+        .chain(spec.add_blocks.iter().copied())
+        .chain(spec.remove_blocks.iter().copied())
+    {
+        if spec.numbers.contains(&target) {
+            return Err(AppError::Usage(format!(
+                "issue #{target} cannot link to itself"
+            )));
+        }
+    }
+    if let Some(parent) = spec.parent {
+        if spec.add_child.contains(&parent) {
+            return Err(AppError::Usage(format!(
+                "issue #{parent} cannot be both the parent and a child of the same issue"
+            )));
+        }
+    }
+    if let Some(common) = spec
+        .add_blocks
+        .iter()
+        .find(|number| spec.add_blocked_by.contains(number))
+    {
+        return Err(AppError::Usage(format!(
+            "issue #{common} cannot both block and be blocked by the same issue"
+        )));
+    }
+    let no_relation_change = spec.parent.is_none()
+        && !spec.remove_parent
+        && spec.add_child.is_empty()
+        && spec.remove_child.is_empty()
+        && spec.add_blocked_by.is_empty()
+        && spec.remove_blocked_by.is_empty()
+        && spec.add_blocks.is_empty()
+        && spec.remove_blocks.is_empty();
     let no_body_change = spec.title.is_none()
         && spec.body.is_none()
         && spec.label.is_empty()
@@ -1104,10 +1790,11 @@ async fn edit(
         && spec.remove_assignee.is_empty()
         && !spec.clear_assignees
         && spec.milestone.is_none()
-        && !spec.remove_milestone;
+        && !spec.remove_milestone
+        && no_relation_change;
     if no_body_change {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone or --remove-milestone"
+            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
                 .into(),
         ));
     }
@@ -1127,16 +1814,15 @@ async fn edit(
         check_intersection("assignee", add, remove)?;
     }
 
-    let (assignee_id, assignee_name) = match &spec.assignee {
+    let (assignee_id, assignee_name, assignee_replace) = match &spec.assignee {
         Some(raw) => {
             let names = resolve_unique_usernames(ctx, std::slice::from_ref(raw)).await?;
-            let username = names[0].clone();
-            let user = ctx.client.users().get(&username).await.map_err(|error| {
-                AppError::Usage(format!("unknown assignee '{username}': {error}"))
-            })?;
-            (Some(Some(user.id)), Some(username))
+            // Replace by username so the server resolves it (and a
+            // repository-restricted token does not need the user-scope
+            // `/users/{username}` lookup).
+            (None, None, Some(names))
         }
-        None => (None, None),
+        None => (None, None, None),
     };
 
     let milestone_id = match (&spec.milestone, spec.remove_milestone) {
@@ -1149,6 +1835,9 @@ async fn edit(
         _ => None,
     };
 
+    if !no_relation_change && !spec.dry_run {
+        require_relation_writes(ctx, repo).await?;
+    }
     let resolved = ResolvedEditSpec {
         numbers: spec.numbers.clone(),
         title: spec.title.clone(),
@@ -1164,11 +1853,22 @@ async fn edit(
         remove_labels: (!spec.remove_label.is_empty()).then(|| spec.remove_label.clone()),
         assignee_id,
         assignee_name,
-        assignees: spec.clear_assignees.then(Vec::new),
+        assignees: assignee_replace.or_else(|| spec.clear_assignees.then(Vec::new)),
         add_assignees,
         remove_assignees,
         milestone_id,
         milestone_label,
+        parent: spec
+            .parent
+            .map(Some)
+            .or_else(|| spec.remove_parent.then_some(None)),
+        add_children: (!spec.add_child.is_empty()).then(|| spec.add_child.clone()),
+        remove_children: (!spec.remove_child.is_empty()).then(|| spec.remove_child.clone()),
+        add_blocked_by: (!spec.add_blocked_by.is_empty()).then(|| spec.add_blocked_by.clone()),
+        remove_blocked_by: (!spec.remove_blocked_by.is_empty())
+            .then(|| spec.remove_blocked_by.clone()),
+        add_blocks: (!spec.add_blocks.is_empty()).then(|| spec.add_blocks.clone()),
+        remove_blocks: (!spec.remove_blocks.is_empty()).then(|| spec.remove_blocks.clone()),
         dry_run: spec.dry_run,
     };
 
@@ -1227,6 +1927,13 @@ async fn edit(
             assignee_id: resolved.assignee_id,
             milestone_id: resolved.milestone_id,
             expected_updated_at,
+            parent: resolved.parent,
+            add_children: resolved.add_children.clone(),
+            remove_children: resolved.remove_children.clone(),
+            add_blocked_by: resolved.add_blocked_by.clone(),
+            remove_blocked_by: resolved.remove_blocked_by.clone(),
+            add_blocks: resolved.add_blocks.clone(),
+            remove_blocks: resolved.remove_blocks.clone(),
         };
         match issues.update_raw(number, &options).await {
             Ok(value) => {
