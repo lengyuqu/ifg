@@ -97,13 +97,17 @@ ifg project list -R alice/demo --json    # == ifg board list
 
 ## 旧服务端行为
 
-旧 IronForge 没有 `/api/v1/projects*`，请求返回 404。`ifg projects` 在遇到 404 时检查 `GET /api/v1/collaboration/capabilities` 的 `api_capabilities` 是否包含 `projects.v1`：缺失时报告
+旧 IronForge 没有 `/api/v1/projects*`，请求返回 404。`ifg projects` 在遇到 404 时检查 `GET /api/v1/collaboration/capabilities` 的 `api_capabilities` 是否包含 `projects.v1`（该接口在 PAT scope 表中属于 `admin`，普通 `repo,user` 令牌会得到 403，因此 403 视为“无法判断”而不是“不支持”）：
+
+- `projects list` / `projects create` 的 404 只可能来自缺失路由，直接报告不支持并退出码 1；能力接口明确缺少 `projects.v1` 时其它命令同样报告该错误：
 
 ```
 ifg projects ...: this server does not support cross-repository projects (HTTP 404 and no `projects.v1` capability); upgrade IronForge. `ifg project` and `ifg board` only manage repository boards: API error (HTTP 404): ...
 ```
 
-并以退出码 1 结束；**不会**回退到创建仓库看板或调用 `/repos/.../boards`。服务端新能力在 `api_capabilities` 追加 `projects.v1`。
+- 能力接口不可读（403/401）且是带 id 的命令（`view`/`items`/`item ...`）时保留不存在语义（退出码 8），消息提示“not found, or the server predates cross-repository projects (upgrade IronForge if the project exists)”。
+
+任何情况下都**不会**回退到创建仓库看板或调用 `/repos/.../boards`。服务端新能力在 `api_capabilities` 追加 `projects.v1`。
 
 ## OpenAPI 与契约
 

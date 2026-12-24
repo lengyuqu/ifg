@@ -55,6 +55,7 @@ fn pat_client(pat: &str) -> Client {
 struct Account {
     name: String,
     pat: String,
+    jwt: String,
     id: i64,
 }
 
@@ -103,6 +104,7 @@ async fn register(prefix: &str, tag: &str) -> Account {
     Account {
         name: username,
         pat,
+        jwt,
         id: me["id"].as_i64().expect("user id"),
     }
 }
@@ -193,7 +195,13 @@ fn git(dir: &Path, args: &[&str], pat: &str) -> String {
 }
 
 /// Clone `owner/repo`, push a `feature` commit and open PR #1 via the API.
-async fn seed_pr_number_one(client: &Client, pat: &str, owner: &str, repo: &str) -> Value {
+async fn seed_pr_number_one(
+    client: &Client,
+    pat: &str,
+    owner: &str,
+    repo: &str,
+    title: &str,
+) -> Value {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("work");
     let url = format!("{}/git/{owner}/{repo}.git", e2e_url());
@@ -211,7 +219,7 @@ async fn seed_pr_number_one(client: &Client, pat: &str, owner: &str, repo: &str)
         client,
         Method::POST,
         &format!("repos/{owner}/{repo}/pulls"),
-        Some(json!({"title": "First PR", "head": "feature", "base": "main"})),
+        Some(json!({"title": title, "head": "feature", "base": "main"})),
     )
     .await;
     assert_eq!(status, 201, "create PR in {owner}/{repo}: {body}");
@@ -275,8 +283,10 @@ async fn cross_repo_projects_visibility_versions_and_legacy_board_parity() {
     let bob_cli = Harness::new(&bob.pat);
 
     // The server advertises the projects capability (probe for old servers).
+    // The capability document is readable with the login session JWT (a
+    // repository-scoped PAT would be refused by the PAT scope table).
     let (status, caps) = api(
-        &anonymous(),
+        &pat_client(&alice.jwt),
         Method::GET,
         "collaboration/capabilities",
         None,
@@ -336,8 +346,10 @@ async fn cross_repo_projects_visibility_versions_and_legacy_board_parity() {
     assert_eq!(alpha_issue["number"], 1);
     assert_eq!(beta_issue["number"], 1);
     assert_eq!(gamma_issue["number"], 1);
-    let alpha_pr = seed_pr_number_one(&alice_api, &alice.pat, &alice.name, &alpha).await;
-    let beta_pr = seed_pr_number_one(&alice_api, &alice.pat, &alice.name, &beta).await;
+    let alpha_pr =
+        seed_pr_number_one(&alice_api, &alice.pat, &alice.name, &alpha, "Alpha PR one").await;
+    let beta_pr =
+        seed_pr_number_one(&alice_api, &alice.pat, &alice.name, &beta, "Beta PR one").await;
 
     // ── Create a project without a checkout / -R, add same-number objects ──
     let project = alice_cli.json(&[
@@ -912,7 +924,7 @@ async fn cross_repo_projects_visibility_versions_and_legacy_board_parity() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|item| item["title"] != "Alpha issue one" && item["title"] != "First PR"));
+        .all(|item| item["title"] != "Alpha issue one" && item["title"] != "Alpha PR one"));
 
     // ── Repository-limited PAT: per-item filtering and write denials ──
     let limited = expect_status(

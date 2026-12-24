@@ -77,25 +77,42 @@ fn projects(ctx: &CommandContext) -> Projects<'_> {
 /// `projects.v1` is advertised; when it is not, tell the user to upgrade
 /// instead of letting the command look like a missing object (and never fall
 /// back to repository boards).
-async fn endpoint_error(ctx: &CommandContext, operation: &str, error: ClientError) -> AppError {
-    if error.is_not_found() {
-        let advertised = match ctx.client.capabilities().await {
-            Ok(value) => value["api_capabilities"].as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|item| item.as_str() == Some("projects.v1"))
-            }),
-            Err(_) => false,
-        };
-        if !advertised {
-            return AppError::Other(format!(
-                "{operation}: this server does not support cross-repository projects \
-                 (HTTP 404 and no `projects.v1` capability); upgrade IronForge. \
-                 `ifg project` and `ifg board` only manage repository boards: {error}"
-            ));
-        }
+async fn endpoint_error(
+    ctx: &CommandContext,
+    operation: &str,
+    error: ClientError,
+    route_missing: bool,
+) -> AppError {
+    if !error.is_not_found() {
+        return AppError::Client(error);
     }
-    AppError::Client(error)
+    // Ask the capability document whether the server knows projects.v1. The
+    // endpoint needs an admin-scoped token, so an ordinary token may get 403;
+    // that is "unknown", not "unsupported".
+    let advertised: Option<bool> = match ctx.client.capabilities().await {
+        Ok(value) => Some(value["api_capabilities"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.as_str() == Some("projects.v1"))
+        })),
+        Err(_) => None,
+    };
+    let upgrade = || {
+        AppError::Other(format!(
+            "{operation}: this server does not support cross-repository projects \
+             (HTTP 404 and no `projects.v1` capability); upgrade IronForge. \
+             `ifg project` and `ifg board` only manage repository boards: {error}"
+        ))
+    };
+    match advertised {
+        Some(true) => AppError::Client(error),
+        Some(false) => upgrade(),
+        None if route_missing => upgrade(),
+        None => AppError::NotFound(format!(
+            "{operation}: not found, or the server predates cross-repository projects \
+             (HTTP 404; upgrade IronForge if the project exists): {error}"
+        )),
+    }
 }
 
 async fn mapped<T>(
@@ -105,7 +122,18 @@ async fn mapped<T>(
 ) -> Result<T, AppError> {
     match result {
         Ok(value) => Ok(value),
-        Err(error) => Err(endpoint_error(ctx, operation, error).await),
+        Err(error) => Err(endpoint_error(ctx, operation, error, false).await),
+    }
+}
+
+async fn mapped_route<T>(
+    ctx: &CommandContext,
+    operation: &str,
+    result: Result<T, ClientError>,
+) -> Result<T, AppError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(endpoint_error(ctx, operation, error, true).await),
     }
 }
 
@@ -242,7 +270,7 @@ async fn list_projects(
                 page: Some(next_page),
                 per_page: Some(MAX_LIMIT),
             };
-            let value = mapped(
+            let value = mapped_route(
                 ctx,
                 "ifg projects list",
                 projects(ctx).list_raw(&opts).await,
@@ -285,7 +313,7 @@ async fn list_projects(
         page: Some(page.unwrap_or(1)),
         per_page: Some(per_page),
     };
-    let value = mapped(
+    let value = mapped_route(
         ctx,
         "ifg projects list",
         projects(ctx).list_raw(&opts).await,
@@ -351,7 +379,7 @@ async fn create_project(
     name: &str,
     description: Option<&str>,
 ) -> Result<(), AppError> {
-    let value = mapped(
+    let value = mapped_route(
         ctx,
         "ifg projects create",
         projects(ctx).create_raw(name, description).await,
