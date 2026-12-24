@@ -320,7 +320,6 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "DELETE",
         "/repos/{owner}/{name}/pulls/{number}/assignees/{username}",
     ),
-    ("POST", "/repos/{owner}/{name}/refs/branches"),
     ("GET", "/repos/{owner}/{name}/commits/{sha}/status"),
     // ci (M3)
     ("GET", "/repos/{owner}/{name}/pipelines"),

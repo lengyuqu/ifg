@@ -1383,6 +1383,18 @@ struct MergeArgs<'a> {
     expected_head: Option<&'a str>,
 }
 
+// Legacy servers ignore an unknown expected_head_sha field and can merge
+// immediately, before any compensating request could possibly run.
+async fn require_head_binding(pulls: &ifg_client::Pulls<'_>, number: i64) -> Result<(), AppError> {
+    let pr = pulls.get_raw(number).await?;
+    if pr["supports_expected_head_binding"] != true {
+        return Err(AppError::Other(
+            "server does not advertise expected-head binding; upgrade IronForge before scheduling a pinned merge (nothing was changed)".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn merge(
     ctx: &super::CommandContext,
     cli: &Cli,
@@ -1406,6 +1418,9 @@ async fn merge(
     };
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     if auto {
+        if expected_head.is_some() {
+            require_head_binding(&pulls, number).await?;
+        }
         let value = pulls
             .enable_auto_merge_with_expected_head(number, strategy, expected_head)
             .await?;
@@ -1891,6 +1906,9 @@ async fn queue(
             } else {
                 MergeStrategy::Merge
             };
+            if expected_head.is_some() {
+                require_head_binding(&pulls, number).await?;
+            }
             let value = pulls
                 .enqueue_merge_queue_with_expected_head_raw(
                     number,

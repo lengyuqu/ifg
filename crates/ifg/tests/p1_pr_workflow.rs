@@ -905,8 +905,45 @@ async fn commits_merges_pages_with_snapshot_and_shows_fork_source() {
 // ── bound auto-merge / merge queue ───────────────────────────────────────
 
 #[tokio::test]
+async fn bound_merge_operations_never_write_to_a_server_without_support() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r/pulls/5",
+        200,
+        pr_json(json!({})),
+    )
+    .await;
+    for args in [
+        ["pr", "merge", "5", "--auto", "--expected-head", NEW_SHA],
+        ["pr", "queue", "add", "5", "--expected-head", NEW_SHA],
+    ] {
+        let result = run(&server.uri(), &home, &args);
+        assert_ne!(result.code, 0);
+        assert!(
+            result.stderr.contains("expected-head binding"),
+            "{}",
+            result.stderr
+        );
+    }
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|req| req.method.as_str() == "GET"));
+}
+
+#[tokio::test]
 async fn auto_merge_binds_expected_head_and_rolls_back_when_ignored() {
     let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r/pulls/5",
+        200,
+        pr_json(json!({"supports_expected_head_binding":true})),
+    )
+    .await;
     let home = TempDir::new().unwrap();
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
@@ -935,9 +972,17 @@ async fn auto_merge_binds_expected_head_and_rolls_back_when_ignored() {
     assert_eq!(ok.code, 0, "stderr: {}", ok.stderr);
     assert_eq!(stdout_json(&ok)["expected_head_sha"], NEW_SHA);
 
-    // Old server ignores expected_head_sha and does not echo it: CLI turns
+    // An inconsistent server advertises support but fails to echo the binding. Turn
     // auto-merge off again and fails.
     let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r/pulls/5",
+        200,
+        pr_json(json!({"supports_expected_head_binding":true})),
+    )
+    .await;
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -970,6 +1015,14 @@ async fn auto_merge_binds_expected_head_and_rolls_back_when_ignored() {
 #[tokio::test]
 async fn queue_add_binds_expected_head_and_rolls_back_when_ignored() {
     let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r/pulls/5",
+        200,
+        pr_json(json!({"supports_expected_head_binding":true})),
+    )
+    .await;
     let home = TempDir::new().unwrap();
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/merge-queue"))
@@ -1001,6 +1054,14 @@ async fn queue_add_binds_expected_head_and_rolls_back_when_ignored() {
     assert_eq!(stdout_json(&ok)["entry"]["expected_head_sha"], NEW_SHA);
 
     let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/api/v1/repos/a/r/pulls/5",
+        200,
+        pr_json(json!({"supports_expected_head_binding":true})),
+    )
+    .await;
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/merge-queue"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

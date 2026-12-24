@@ -156,6 +156,15 @@ async fn invalid_shas_are_usage_errors_with_no_request() {
 async fn expected_head_with_auto_binds_the_auto_merge() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/a/r/pulls/5"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"supports_expected_head_binding":true})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
         .and(body_json(
