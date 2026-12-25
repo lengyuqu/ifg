@@ -414,10 +414,13 @@ pub async fn wait(
                     continue;
                 }
             }
-            let outcome = bounded!(
-                check_target(&ctx, &repo, &target, &mut release_seen),
-                cursor
-            );
+            let outcome = tokio::select! {
+                _ = &mut cancel => return cancelled(cli, &target, &kinds, cursor, cursor_expired, started, last_event.as_ref(), Some(event)),
+                result = tokio::time::timeout_at(deadline, check_target(&ctx, &repo, &target, &mut release_seen)) => match result {
+                    Ok(result) => result,
+                    Err(_) => return timed_out(cli, &target, &kinds, cursor, cursor_expired, started, last_event.as_ref()),
+                }
+            };
             match outcome {
                 Ok((verdict, detail)) => {
                     if let Some(identity) = identity {

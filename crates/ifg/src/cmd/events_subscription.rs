@@ -105,7 +105,23 @@ fn safe_host(host: &str) -> Result<String, AppError> {
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 async fn id(ctx: &super::CommandContext, repo: &Repository) -> Result<i64, AppError> {
-    let value = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+    let value = ctx
+        .client
+        .repos()
+        .get_raw(&repo.owner, &repo.name)
+        .await
+        .map_err(|error| {
+            if error.is_unauthorized() || error.is_forbidden() {
+                AppError::Auth("repository access denied or revoked; subscription stopped".into())
+            } else if error.is_not_found() {
+                AppError::NotFound(
+                    "repository unavailable, renamed, or access revoked; subscription stopped"
+                        .into(),
+                )
+            } else {
+                AppError::Client(error)
+            }
+        })?;
     value
         .get("id")
         .and_then(Value::as_i64)

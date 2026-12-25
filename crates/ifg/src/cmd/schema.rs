@@ -25,7 +25,6 @@ pub const SCHEMA_VERSION: u32 = 1;
 const WRITE: &[&str] = &[
     "events subscription create",
     "events subscription run",
-    "events subscription delete",
     "api",
     "context index",
     "auth login",
@@ -214,6 +213,7 @@ const WRITE: &[&str] = &[
 
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
+    "events subscription delete",
     "issue relation clear-parent",
     "issue relation remove-dependency",
     "repo delete",

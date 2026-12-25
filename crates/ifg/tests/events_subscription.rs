@@ -217,3 +217,25 @@ async fn transient_disconnect_retries_the_saved_cursor() {
         1
     );
 }
+
+#[tokio::test]
+async fn revoked_access_stops_with_auth_exit_and_does_not_advance_cursor() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
+    let path_to_sub = home.path().join("event-subscriptions/x.json");
+    let original = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10}]}).to_string();
+    std::fs::write(&path_to_sub, &original).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let output = ifg(&server, &home)
+        .args(["events", "subscription", "run", "x"])
+        .assert()
+        .code(4);
+    assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("revoked"));
+    assert_eq!(std::fs::read_to_string(path_to_sub).unwrap(), original);
+}
