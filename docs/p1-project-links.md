@@ -29,3 +29,5 @@ For the restart check, set `IFG_E2E_CONTAINER` to the name of the disposable con
 Project-link variants of `issue create`, `issue edit`, `pr create` and `pr edit` reject `--idempotency-key` and `IRONFORGE_IDEMPOTENCY_KEY` before any request, because one key cannot safely cover their multiple writes. The existing single-write variants retain their prior behavior.
 
 Local preflight rejects a closed project or an existing link with exit 1, a missing link selected for removal with exit 8, and duplicate selectors or invalid inputs with exit 2. A local state conflict has JSON error kind `other`; an actual HTTP 409 retains the server's conflict kind and reason. Server authorization and not-found responses keep the existing exit-code mapping.
+
+When enabling the restart check, bind the disposable container to an explicit available loopback host port and keep that port in `IFG_E2E_URL`. Docker's automatically assigned host port can change across a container restart.
