@@ -812,6 +812,13 @@ async fn list_items(
     limit: Option<u64>,
     all: bool,
 ) -> Result<(), AppError> {
+    if assignee.is_some_and(|value| value.trim().is_empty())
+        || label.is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(AppError::Usage(
+            "assignee and label filters cannot be empty".into(),
+        ));
+    }
     let project = resolve_project(ctx, project_selector).await?;
     if assignee.is_some() || label.is_some() || object_state.is_some() || archived.is_some() {
         let capabilities = mapped(

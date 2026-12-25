@@ -686,6 +686,13 @@ async fn advanced_item_filters_require_server_capability() {
     )
     .code(1);
     assert!(stderr(&old).contains("upgrade IronForge"));
+    let empty = ifg(
+        &server,
+        &home,
+        &["projects", "item", "list", "5", "--label", " "],
+    )
+    .code(2);
+    assert!(stderr(&empty).contains("cannot be empty"));
 
     let supported = MockServer::start().await;
     let mut p = project(5, "New");
