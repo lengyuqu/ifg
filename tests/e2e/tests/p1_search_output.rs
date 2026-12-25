@@ -315,6 +315,51 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .iter()
         .any(|row| row["number"] == first_number
             && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
+    let agent = api(
+        &user,
+        Method::POST,
+        "agents",
+        Some(json!({"name":run_id("bot")})),
+    )
+    .await;
+    let agent_name = agent["username"].as_str().unwrap();
+    api(
+        &user,
+        Method::POST,
+        &format!("repos/{}/collaborators", scopes[0]),
+        Some(json!({"username":agent_name,"permission":"write"})),
+    )
+    .await;
+    let agent_token = api(
+        &user,
+        Method::POST,
+        &format!("agents/{agent_name}/tokens"),
+        Some(json!({"name":"search-review", "scopes":"repo"})),
+    )
+    .await;
+    pat_client(agent_token["token"].as_str().unwrap())
+        .raw(
+            Method::POST,
+            &format!("repos/{}/pulls/{first_number}/reviews", scopes[0]),
+            Some(&json!({"action":"request_changes","body":"agent review"})),
+        )
+        .await
+        .expect("agent review");
+    let reviewed = user.json(&["search", "prs", "--reviewed-by", agent_name, "--json"]);
+    assert_eq!(reviewed["total"], 1);
+    let needs_review = user.json(&[
+        "search",
+        "prs",
+        "--review-status",
+        "review_required",
+        "--json",
+    ]);
+    assert!(needs_review["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["number"] == first_number
+            && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
     let started = std::time::Instant::now();
     let code = user.json(&[
         "search",
