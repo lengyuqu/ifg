@@ -230,3 +230,171 @@ async fn clone_and_debug_retry() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&shallow.stdout).trim(), "true");
 }
+
+#[tokio::test]
+#[ignore = "needs an isolated IronForge with host execution confined to its container"]
+async fn ref_scoped_cache_keeps_shared_entries() {
+    use std::time::Duration;
+    let url = std::env::var("IFG_E2E_URL").unwrap();
+    let bin = std::env::var("CARGO_BIN_EXE_ifg").unwrap();
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let user = format!("cache{id}");
+    let client = Client::builder(&url).build().unwrap();
+    let registered: Value = serde_json::from_slice(&client.raw(Method::POST, "users/register", Some(&json!({"username":user,"email":format!("{user}@ifg.invalid"),"password":format!("T9!pw{id}")}))).await.unwrap()).unwrap();
+    let auth = Client::builder(&url)
+        .token(Secret::new(
+            registered["token"].as_str().unwrap().to_owned(),
+        ))
+        .build()
+        .unwrap();
+    let token: Value = serde_json::from_slice(
+        &auth
+            .raw(
+                Method::POST,
+                "users/tokens",
+                Some(&json!({"name":"cache", "scopes":"repo,user"})),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let pat = token["token"].as_str().unwrap();
+    let temp = TempDir::new().unwrap();
+    let repo = format!("{user}/demo");
+    let invoke = |args: &[&str]| {
+        Command::new(&bin)
+            .args(args)
+            .env("IRONFORGE_URL", &url)
+            .env("IRONFORGE_PAT", pat)
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
+            .env_remove("IFG_E2E_PAT")
+            .output()
+            .unwrap()
+    };
+    let created = invoke(&[
+        "--no-input",
+        "repo",
+        "create",
+        "demo",
+        "--init",
+        "--private",
+    ]);
+    assert!(created.status.success(), "create failed");
+    let source = temp.path().join("source");
+    let remote = format!("{url}/git/{repo}.git");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", format!("http.{url}/git/.extraheader"))
+            .env("GIT_CONFIG_VALUE_0", format!("Authorization: Bearer {pat}"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "ifg-e2e")
+            .env("GIT_AUTHOR_EMAIL", "ifg-e2e@example.invalid")
+            .env("GIT_COMMITTER_NAME", "ifg-e2e")
+            .env("GIT_COMMITTER_EMAIL", "ifg-e2e@example.invalid")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["clone", &remote, source.to_str().unwrap()]);
+    let config = |key: &str| {
+        format!("build:\n  script:\n    - mkdir -p cache && echo data > cache/file\n  cache:\n    key: {key}\n    paths: [cache]\n")
+    };
+    std::fs::write(source.join(".ironforge-ci.yml"), config("shared")).unwrap();
+    let path = source.to_str().unwrap();
+    git(&["-C", path, "add", "-A"]);
+    git(&["-C", path, "commit", "-m", "cache config"]);
+    git(&["-C", path, "push", "origin", "main"]);
+    async fn wait_for(mut f: impl FnMut() -> Option<Value>) -> Value {
+        for _ in 0..120 {
+            if let Some(value) = f() {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        panic!("cache did not reach expected state");
+    }
+    let preview = || -> Option<Value> {
+        let out = invoke(&[
+            "--no-input",
+            "--json",
+            "-R",
+            &repo,
+            "cache",
+            "delete",
+            "--ref",
+            "main",
+            "--dry-run",
+        ]);
+        if !out.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&out.stdout).ok()
+    };
+    let exclusive =
+        wait_for(|| preview().filter(|v| v["planned"].as_array().is_some_and(|a| !a.is_empty())))
+            .await;
+    let shared_id = exclusive["planned"][0].as_i64().unwrap();
+    git(&["-C", path, "checkout", "-b", "feature"]);
+    git(&["-C", path, "push", "origin", "feature"]);
+    wait_for(|| {
+        preview().filter(|v| {
+            v["shared"]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!(shared_id)))
+        })
+    })
+    .await;
+    git(&["-C", path, "checkout", "main"]);
+    std::fs::write(source.join(".ironforge-ci.yml"), config("exclusive")).unwrap();
+    git(&["-C", path, "add", "-A"]);
+    git(&["-C", path, "commit", "-m", "exclusive cache"]);
+    git(&["-C", path, "push", "origin", "main"]);
+    let ready =
+        wait_for(|| preview().filter(|v| v["planned"].as_array().is_some_and(|a| !a.is_empty())))
+            .await;
+    let exclusive_id = ready["planned"][0].as_i64().unwrap();
+    assert_ne!(shared_id, exclusive_id);
+    let deleted = invoke(&[
+        "--no-input",
+        "--json",
+        "-R",
+        &repo,
+        "cache",
+        "delete",
+        "--ref",
+        "main",
+        "--yes",
+    ]);
+    assert!(
+        deleted.status.success(),
+        "conditional deletion failed: {}",
+        String::from_utf8_lossy(&deleted.stderr)
+    );
+    let result: Value = serde_json::from_slice(&deleted.stdout).unwrap();
+    assert_eq!(result["deleted"], json!([exclusive_id]));
+    assert_eq!(result["shared"], json!([shared_id]));
+    let after = preview().unwrap();
+    assert_eq!(after["shared"], json!([shared_id]));
+    let authed = Client::builder(&url)
+        .token(Secret::new(pat.to_owned()))
+        .build()
+        .unwrap();
+    authed
+        .raw(Method::DELETE, &format!("repos/{repo}"), None)
+        .await
+        .unwrap();
+}
