@@ -711,7 +711,7 @@ async fn search_multi(
                     .as_str()
                     .and_then(crate::time::parse_rfc3339)
                     .cmp(&b["date"].as_str().and_then(crate::time::parse_rfc3339));
-                let cmp = if *order == Some("asc") {
+                let cmp = if order.is_some_and(|value| value.eq_ignore_ascii_case("asc")) {
                     cmp
                 } else {
                     cmp.reverse()

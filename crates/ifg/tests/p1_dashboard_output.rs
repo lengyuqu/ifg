@@ -728,6 +728,48 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
     assert_eq!(value[0]["sha"], "bob-sha");
 }
 
+#[tokio::test]
+async fn multi_commit_order_accepts_case_insensitive_direction() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for (owner, date) in [
+        ("alice", "2026-02-01T00:00:00Z"),
+        ("bob", "2026-01-01T00:00:00Z"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"commits":[{"sha":owner,"date":date}],"total":1,"truncated":false}),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
+    }
+    let output = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "commits",
+            "--scope-repo",
+            "alice/same",
+            "--scope-repo",
+            "bob/same",
+            "--order",
+            "ASC",
+            "--limit",
+            "1",
+            "--items",
+            "--json",
+        ],
+    )
+    .assert()
+    .success();
+    let value: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(value[0]["repository"], "bob/same");
+}
+
 fn events_path() -> &'static str {
     "/api/v1/repos/alice/demo/events"
 }
