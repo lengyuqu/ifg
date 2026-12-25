@@ -19,9 +19,31 @@ watch. The server's expiry indication is conservative. Events are retained for
 seven days. The existing watch command does not persist cursor or repository
 identity and cannot safely recover across a repository rename or name reuse.
 
-Cache metadata does not include a ref, so ref-scoped deletion cannot be
-implemented safely against this server. Bulk deletion and persistent,
-cross-repository subscriptions are not implemented by this change.
+`events subscription create NAME --repository OWNER/NAME [--repository ...]
+[--kind TYPE ...] [--pr NUMBER | --run ID]` stores one cursor and stable
+repository ID per repository, plus the selected host and filters, in the local
+configuration directory. `list`, `view`, `delete` and `run NAME --jsonl` manage
+and resume it. It is polling, not a server subscription. Only one process can
+hold a subscription lock at a time. Credentials are not saved. Each repository
+is checked before and after polling; identity changes, revoked access, missing
+identity envelopes and potentially expired cursors stop the run. Transient
+transport, 429 and server failures retry from the saved cursor. Delivery is
+at least once: a crash after output but before saving the cursor may replay an
+event; consumers should deduplicate by repository ID and event ID. PR filters
+require a number in a PR event payload and run filters require a pipeline ID.
+The updated server emits `pull_request.review` and `commit_status.changed` in
+the same database transaction as their respective writes. These event contracts
+are available to the PR group; older servers do not emit them. Polling cannot
+recover events the server never wrote, and cursor expiry requires a state check.
+
+`cache delete --all --dry-run` previews a complete versioned server inventory;
+`--yes` confirms deletion without a prompt. The fixed ID list is captured before
+the first deletion, and output reports planned, deleted, failed and unattempted
+IDs. On interruption the current ID can have an unknown outcome. The server
+requires repository admin for both inventory and deletion; an older server
+without inventory support is refused before deletion. An empty inventory exits 8
+unless `--succeed-on-no-caches` is supplied. Cache metadata does not include a
+ref, so `--ref` is refused before any deletion.
 
 For integration, wire an `--automation-git` scenario to the existing isolated
 container harness and invoke `cargo test --locked -p ifg-e2e --test

@@ -42,16 +42,39 @@ async fn clone_and_debug_retry() {
             .args(args)
             .env("IRONFORGE_URL", &url)
             .env("IRONFORGE_PAT", pat)
-            .env("XDG_CONFIG_HOME", temp.path())
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
             .env_remove("IFG_E2E_PAT")
             .output()
             .unwrap()
     };
-    let create = invoke(&["--no-input", "repo", "create", "demo", "--init"]);
+    let create = invoke(&[
+        "--no-input",
+        "repo",
+        "create",
+        "demo",
+        "--init",
+        "--private",
+    ]);
     assert!(
         create.status.success(),
         "create: {}",
         String::from_utf8_lossy(&create.stderr)
+    );
+    let subscription = invoke(&[
+        "--no-input",
+        "events",
+        "subscription",
+        "create",
+        "watch",
+        "--repository",
+        &target,
+        "--kind",
+        "push",
+    ]);
+    assert!(
+        subscription.status.success(),
+        "subscription: {}",
+        String::from_utf8_lossy(&subscription.stderr)
     );
     let source = temp.path().join("source");
     let remote = format!("{url}/git/{target}.git");
@@ -66,6 +89,11 @@ async fn clone_and_debug_retry() {
             .env("GIT_COMMITTER_NAME", "ifg-e2e")
             .env("GIT_COMMITTER_EMAIL", "ifg-e2e@example.invalid")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
             .output()
             .unwrap();
         assert!(
@@ -79,6 +107,61 @@ async fn clone_and_debug_retry() {
     git(&["-C", source.to_str().unwrap(), "add", "second"]);
     git(&["-C", source.to_str().unwrap(), "commit", "-m", "second"]);
     git(&["-C", source.to_str().unwrap(), "push", "origin", "main"]);
+    let mut event_process = Command::new(&bin)
+        .args([
+            "--no-input",
+            "--jsonl",
+            "events",
+            "subscription",
+            "run",
+            "watch",
+            "--interval",
+            "1",
+            "--max-events",
+            "1",
+        ])
+        .env("IRONFORGE_URL", &url)
+        .env("IRONFORGE_PAT", pat)
+        .env("IRONFORGE_CONFIG_DIR", temp.path())
+        .env_remove("IFG_E2E_PAT")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while event_process.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            event_process.kill().unwrap();
+            panic!("subscription did not emit within 30 seconds");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let event = event_process.wait_with_output().unwrap();
+    assert!(
+        event.status.success(),
+        "subscription run: {}",
+        String::from_utf8_lossy(&event.stderr)
+    );
+    let event: Value = serde_json::from_slice(&event.stdout).unwrap();
+    assert_eq!(event["repository"], target);
+    assert_eq!(event["event"]["type"], "push");
+    let cache = invoke(&[
+        "--no-input",
+        "--json",
+        "-R",
+        &target,
+        "cache",
+        "delete",
+        "--all",
+        "--dry-run",
+    ]);
+    assert!(
+        cache.status.success(),
+        "cache preview: {}",
+        String::from_utf8_lossy(&cache.stderr)
+    );
+    let cache: Value = serde_json::from_slice(&cache.stdout).unwrap();
+    assert_eq!(cache["planned"], json!([]));
     let cloned = temp.path().join("clone");
     let clone = Command::new(&bin)
         .args([
@@ -94,10 +177,15 @@ async fn clone_and_debug_retry() {
         ])
         .env("IRONFORGE_URL", &url)
         .env("IRONFORGE_PAT", pat)
-        .env("XDG_CONFIG_HOME", temp.path())
+        .env("IRONFORGE_CONFIG_DIR", temp.path())
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", format!("http.{url}/git/.extraheader"))
         .env("GIT_CONFIG_VALUE_0", format!("Authorization: Bearer {pat}"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .env_remove("IFG_E2E_PAT")
         .output()
         .unwrap();
