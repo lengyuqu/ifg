@@ -4509,6 +4509,9 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
+        /// Request debug logging (currently unsupported by the runner)
+        #[arg(long)]
+        debug: bool,
     },
     /// Start a manual job (not an environment approval)
     ///

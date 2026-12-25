@@ -110,7 +110,15 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             timeout,
         } => watch(&ctx, cli, &repo, *id, *compact, *timeout).await,
         CiCommand::Cancel { id } => act(&ctx, cli, &repo, *id, "cancel").await,
-        CiCommand::Retry { id, job, failed } => {
+        CiCommand::Retry {
+            id,
+            job,
+            failed,
+            debug,
+        } => {
+            if *debug {
+                return Err(AppError::Usage("debug reruns are not supported by the current IronForge runner; no retry was requested".into()));
+            }
             retry(&ctx, cli, &repo, *id, job.as_deref(), *failed).await
         }
         CiCommand::Play { id, job } => play(&ctx, cli, &repo, *id, job).await,
