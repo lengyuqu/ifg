@@ -3,7 +3,7 @@
 本组把 IronForge 已有的协作与 MCP 注册表 HTTP 能力接入 `ifg`，并补齐
 `extension upgrade` / `skill update` 预览的结构化诊断。只使用现有服务端接口，
 不新增服务端 API、迁移或依赖；`ifg-client` 的契约测试已覆盖本组用到的全部
-路径（均在 `fixtures/openapi/openapi-v0.7.0.json` 中，无需 `uncovered.txt` 豁免）。
+路径（均在 `fixtures/openapi/openapi-v0.8.0.json` 中，无需 `uncovered.txt` 豁免）。
 
 ---
 
