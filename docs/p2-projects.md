@@ -1,6 +1,6 @@
 # P2 A 组 · 跨仓项目（`ifg projects` / IronForge `/projects`）
 
-状态：已实现（0.12.0 + IronForge 服务端变更）｜可信度：确认｜来源：`crates/ifg/src/cmd/projects.rs`、`crates/ifg-client/src/projects.rs`、IronForge `docs/design/projects.md`、`crates/rg-http/src/api/projects.rs`
+状态：已实现（ifg 0.13.0 + IronForge 0.8.0）｜可信度：确认｜来源：`crates/ifg/src/cmd/projects.rs`、`crates/ifg-client/src/projects.rs`、IronForge `docs/design/projects.md`、`crates/rg-http/src/api/projects.rs`
 
 ## 是什么
 
