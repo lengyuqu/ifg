@@ -243,3 +243,64 @@ async fn pr_create_refuses_old_server_before_any_write() {
     .code(1);
     assert!(String::from_utf8_lossy(&result.get_output().stderr).contains("upgrade IronForge"));
 }
+#[tokio::test]
+async fn failed_pr_followup_reports_completed_project_and_recovery() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, true)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/pulls"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(
+            json!({"id":207,"number":7,"title":"test","head_branch":"x","base_branch":"main"}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/projects/5/items"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":9})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/pulls/7/reviewers"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(json!({"error":{"code":"CONFLICT","message":"failed"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = run(
+        &server,
+        &home,
+        &[
+            "pr",
+            "create",
+            "-R",
+            "alice/demo",
+            "--head",
+            "x",
+            "--base",
+            "main",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+            "--reviewer",
+            "bob",
+        ],
+    )
+    .code(1);
+    let text = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(
+        text.contains("project IDs [5]")
+            && text.contains("stable ID 207")
+            && text.contains("reviewers add"),
+        "{text}"
+    );
+}

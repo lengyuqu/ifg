@@ -967,6 +967,10 @@ async fn create(
     } else {
         Some(super::project_links::preflight(ctx, &args.projects, &[], "pr", None).await?)
     };
+    let linked_project_ids = project_plan
+        .as_ref()
+        .map(|plan| plan.add_ids())
+        .unwrap_or_default();
     if head_is_local && !args.dry_run {
         ensure_branch_pushed(ctx, repo, &head)?;
     }
@@ -1048,8 +1052,8 @@ async fn create(
                 error
             } else {
                 AppError::Other(format!(
-                    "project links were completed for PR #{number} (stable ID {}); {error}",
-                    value["id"]
+                    "project IDs {:?} were linked to PR #{number} (stable ID {}); {error}",
+                    linked_project_ids, value["id"]
                 ))
             });
         }
@@ -1078,8 +1082,8 @@ async fn create(
             error
         } else {
             AppError::Other(format!(
-                "project links were completed for PR #{number} (stable ID {}); {error}",
-                value["id"]
+                "project IDs {:?} were linked to PR #{number} (stable ID {}); {error}",
+                linked_project_ids, value["id"]
             ))
         });
     }
