@@ -479,7 +479,7 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .saturating_sub(before_requests)
         .saturating_sub(1);
     println!("cross-repo code fixture: repositories=2, files>=104, requests={observed_requests}, elapsed_ms={}", elapsed.as_millis());
-    assert_eq!(observed_requests, 4);
+    assert_eq!(observed_requests, 6);
     assert_eq!(code["total"], 2, "{code}");
     assert!(code["results"]
         .as_array()

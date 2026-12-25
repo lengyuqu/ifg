@@ -686,7 +686,17 @@ async fn search_multi_inner(
     let mut rows = Vec::<Value>::new();
     let mut total = 0u64;
     let mut truncated = false;
+    let mut repo_ids = Vec::with_capacity(repos.len());
     for repo in &repos {
+        let identity = ctx
+            .client
+            .repos()
+            .check_read_scoped(&repo.owner, &repo.name, 8 * 1024 * 1024)
+            .await
+            .map_err(multi_error)?;
+        repo_ids.push(identity.id);
+    }
+    for (repo, repo_id) in repos.iter().zip(&repo_ids) {
         match &query {
             MultiSearch::Code {
                 query,
@@ -720,6 +730,9 @@ async fn search_multi_inner(
                     )
                     .await
                     .map_err(multi_error)?;
+                if !result.scope_guarded || result.repository_id != Some(*repo_id) {
+                    return Err(AppError::Other("server did not confirm the scoped repository identity; retry or upgrade IronForge".into()));
+                }
                 let sha = result
                     .commit_sha
                     .filter(|sha| {
@@ -745,6 +758,11 @@ async fn search_multi_inner(
                 total = total.saturating_add(count);
                 truncated |= count > 100;
                 for mut hit in hits.iter().cloned() {
+                    if hit["repo_id"].as_i64() != Some(*repo_id) {
+                        return Err(AppError::Other(
+                            "repository identity changed during scoped search".into(),
+                        ));
+                    }
                     let object = hit
                         .as_object_mut()
                         .ok_or_else(|| AppError::Other("invalid code search hit".into()))?;
@@ -783,6 +801,14 @@ async fn search_multi_inner(
                         "server did not confirm the commit scan budget; upgrade IronForge".into(),
                     ));
                 }
+                if result["scope_guarded"].as_bool() != Some(true) {
+                    return Err(AppError::Other(
+                        "server did not confirm guarded scoped search; upgrade IronForge".into(),
+                    ));
+                }
+                if result["repository_id"].as_i64() != Some(*repo_id) {
+                    return Err(AppError::Other("server did not confirm the scoped repository identity; retry or upgrade IronForge".into()));
+                }
                 let count = result["total"]
                     .as_u64()
                     .ok_or_else(|| AppError::Other("invalid commit search total".into()))?;
@@ -807,17 +833,24 @@ async fn search_multi_inner(
                     hit.as_object_mut()
                         .ok_or_else(|| AppError::Other("invalid commit search hit".into()))?
                         .insert("repository".into(), Value::String(repo.to_string()));
+                    hit["repository_id"] = Value::from(*repo_id);
                     rows.push(hit);
                 }
             }
         }
     }
-    for repo in &repos {
-        ctx.client
+    for (repo, repo_id) in repos.iter().zip(&repo_ids) {
+        let identity = ctx
+            .client
             .repos()
-            .get(&repo.owner, &repo.name)
+            .check_read_scoped(&repo.owner, &repo.name, 8 * 1024 * 1024)
             .await
             .map_err(multi_error)?;
+        if identity.id != *repo_id {
+            return Err(AppError::Other(
+                "repository identity changed during scoped search".into(),
+            ));
+        }
     }
     if matches!(query, MultiSearch::Commits { .. })
         && rows

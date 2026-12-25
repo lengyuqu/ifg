@@ -2,10 +2,12 @@
 
 use assert_cmd::Command;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 use wiremock::{
     matchers::{method, path, query_param},
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request, ResponseTemplate,
 };
 
 fn command(server: &MockServer, home: &TempDir, args: &[&str]) -> Command {
@@ -16,6 +18,29 @@ fn command(server: &MockServer, home: &TempDir, args: &[&str]) -> Command {
         .env("XDG_CONFIG_HOME", home.path())
         .args(args);
     cmd
+}
+
+fn repo_response(name: &str, id: i64) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"id":id,"owner_id":1,"name":name,"is_private":true,"default_branch":"main","stars_count":0,"forks_count":0}))
+}
+
+async fn mount_repo(server: &MockServer, owner: &str, name: &str) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/repos/{owner}/{name}")))
+        .respond_with(repo_response(name, 1))
+        .mount(server)
+        .await;
+}
+
+struct Replies(Arc<Mutex<VecDeque<ResponseTemplate>>>);
+impl wiremock::Respond for Replies {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| ResponseTemplate::new(500))
+    }
 }
 
 #[tokio::test]
@@ -79,19 +104,23 @@ async fn multi_code_search_buffers_until_all_repositories_are_rechecked() {
             .respond_with(
                 ResponseTemplate::new(200)
                     .insert_header("x-code-search-source", "git")
+                    .insert_header("x-code-search-repo-id", "1")
+                    .insert_header("x-code-search-scoped", "true")
                     .insert_header(
                         "x-code-search-commit",
                         "0123456789012345678901234567890123456789",
                     )
                     .insert_header("x-total-count", "1")
-                    .set_body_json(json!([{"file_path": format!("{name}.rs"), "snippet":"hit"}])),
+                    .set_body_json(
+                        json!([{"repo_id":1, "file_path": format!("{name}.rs"), "snippet":"hit"}]),
+                    ),
             )
             .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/alice/{name}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1, "owner_id": 1, "name": name, "is_private":true, "default_branch":"main", "stars_count":0, "forks_count":0})))
-            .expect(1).mount(&server).await;
+            .expect(2).mount(&server).await;
     }
     let out = command(
         &server,
@@ -127,18 +156,23 @@ async fn multi_code_search_does_not_print_hits_when_access_is_revoked() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
                 .insert_header(
                     "x-code-search-commit",
                     "0123456789012345678901234567890123456789",
                 )
                 .insert_header("x-total-count", "1")
-                .set_body_json(json!([{"file_path":"secret.rs", "snippet":"secret"}])),
+                .set_body_json(json!([{"repo_id":1, "file_path":"secret.rs", "snippet":"secret"}])),
         )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/private"))
-        .respond_with(ResponseTemplate::new(404))
+        .respond_with(Replies(Arc::new(Mutex::new(VecDeque::from([
+            repo_response("private", 1),
+            ResponseTemplate::new(404),
+        ])))))
         .mount(&server)
         .await;
     command(
@@ -159,7 +193,7 @@ async fn multi_code_search_does_not_print_hits_when_access_is_revoked() {
 }
 
 #[tokio::test]
-async fn multi_code_search_hides_invalid_response_snippets_on_failure() {
+async fn multi_code_search_rejects_html_on_access_recheck() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     Mock::given(method("GET"))
@@ -167,6 +201,169 @@ async fn multi_code_search_hides_invalid_response_snippets_on_failure() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "1")
+                .set_body_json(
+                    json!([{"repo_id":1, "file_path":"private.rs","snippet":"private"}]),
+                ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/private"))
+        .respond_with(Replies(Arc::new(Mutex::new(VecDeque::from([
+            repo_response("private", 1),
+            ResponseTemplate::new(200).set_body_raw("<html>login</html>", "text/html"),
+        ])))))
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+}
+
+#[tokio::test]
+async fn multi_code_search_rejects_a_same_name_repository_replacement() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/private"))
+        .respond_with(Replies(Arc::new(Mutex::new(VecDeque::from([
+            repo_response("private", 1),
+            repo_response("private", 2),
+        ])))))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "1")
+                .set_body_json(json!([{"repo_id":1,"file_path":"private.rs","snippet":"private"}])),
+        )
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+}
+
+#[tokio::test]
+async fn multi_code_search_rejects_a_different_repository_even_without_hits() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "private").await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "2")
+                .insert_header("x-code-search-scoped", "true")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "0")
+                .set_body_json(json!([])),
+        )
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+}
+
+#[tokio::test]
+async fn multi_search_bounds_error_bodies_and_keeps_status() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "private").await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_raw(vec![b'x'; 8 * 1024 * 1024 + 1], "text/plain"),
+        )
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .code(4)
+    .stdout("");
+}
+
+#[tokio::test]
+async fn multi_code_search_hides_invalid_response_snippets_on_failure() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "private").await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
                 .set_body_raw("private/path sensitive excerpt", "application/json"),
         )
         .mount(&server)
@@ -195,6 +392,7 @@ async fn multi_code_search_hides_invalid_response_snippets_on_failure() {
 async fn multi_search_sanitizes_server_errors_but_keeps_http_status() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "private").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/ai/repos/alice/private/search/code"))
         .respond_with(ResponseTemplate::new(403).set_body_json(
@@ -229,6 +427,7 @@ async fn multi_search_sanitizes_server_errors_but_keeps_http_status() {
 async fn multi_commit_reports_safe_qualifier_conflicts() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "demo").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/demo/search/commits"))
         .respond_with(ResponseTemplate::new(400).set_body_json(
@@ -260,11 +459,14 @@ async fn multi_commit_reports_safe_qualifier_conflicts() {
 async fn multi_code_search_rejects_oversized_response_without_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "busy").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/ai/repos/alice/busy/search/code"))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
                 .set_body_raw(vec![b'x'; 8 * 1024 * 1024 + 1], "application/json"),
         )
         .mount(&server)
@@ -291,17 +493,20 @@ async fn multi_code_search_rejects_oversized_response_without_output() {
 async fn multi_code_search_rejects_a_server_ignoring_page_size() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "busy").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/ai/repos/alice/busy/search/code"))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
                 .insert_header(
                     "x-code-search-commit",
                     "0123456789012345678901234567890123456789",
                 )
                 .insert_header("x-total-count", "101")
-                .set_body_json(json!(vec![json!({"file_path":"x"}); 101])),
+                .set_body_json(json!(vec![json!({"repo_id":1,"file_path":"x"}); 101])),
         )
         .mount(&server)
         .await;
@@ -331,6 +536,8 @@ async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("x-code-search-source", "git")
+                .insert_header("x-code-search-repo-id", "1")
+                .insert_header("x-code-search-scoped", "true")
                 .insert_header(
                     "x-code-search-commit",
                     "0123456789012345678901234567890123456789",
@@ -406,18 +613,25 @@ async fn multi_code_search_timeout_has_no_partial_stdout() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     for name in ["a", "b", "c"] {
+        mount_repo(&server, "alice", name).await;
+    }
+    for name in ["a", "b", "c"] {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/ai/repos/alice/{name}/search/code")))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_delay(std::time::Duration::from_secs(22))
                     .insert_header("x-code-search-source", "git")
+                    .insert_header("x-code-search-repo-id", "1")
+                    .insert_header("x-code-search-scoped", "true")
                     .insert_header(
                         "x-code-search-commit",
                         "0123456789012345678901234567890123456789",
                     )
                     .insert_header("x-total-count", "1")
-                    .set_body_json(json!([{"file_path":"private.rs","snippet":"private"}])),
+                    .set_body_json(
+                        json!([{"repo_id":1, "file_path":"private.rs","snippet":"private"}]),
+                    ),
             )
             .mount(&server)
             .await;
@@ -456,7 +670,7 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)}, "date":"2026-01-01T12:00:00Z", "message":"hit"}],
-                "total":1, "truncated":false, "scan_bounded":true
+                "total":1, "truncated":false, "scan_bounded":true,"repository_id":1,"scope_guarded":true
             }))).mount(&server).await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
@@ -501,7 +715,7 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],"total":1,"truncated":false,"scan_bounded":true}),
+                json!({"commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],"total":1,"truncated":false,"scan_bounded":true,"repository_id":1,"scope_guarded":true}),
             ))
             .mount(&server)
             .await;
@@ -536,6 +750,7 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
 async fn multi_commit_rejects_oversized_response_before_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "busy").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/busy/search/commits"))
         .respond_with(
@@ -559,6 +774,7 @@ async fn multi_commit_rejects_oversized_response_before_output() {
 async fn multi_commit_rejects_server_without_scan_budget_acknowledgment() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "old").await;
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/old/search/commits"))
         .and(query_param("bounded", "true"))
@@ -583,8 +799,9 @@ async fn multi_commit_rejects_server_without_scan_budget_acknowledgment() {
 async fn multi_commit_requires_a_valid_commit_identity() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "demo").await;
     Mock::given(method("GET")).and(path("/api/v1/repos/alice/demo/search/commits"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"commits":[{"message":"hidden"}], "total":1, "truncated":false, "scan_bounded":true}))).mount(&server).await;
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"commits":[{"message":"hidden"}], "total":1, "truncated":false, "scan_bounded":true,"repository_id":1,"scope_guarded":true}))).mount(&server).await;
     let out = command(
         &server,
         &home,

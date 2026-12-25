@@ -57,6 +57,10 @@ pub struct CodeSearchPage {
     pub total: Option<u64>,
     /// Exact commit used for Git-tree search, if acknowledged by the server.
     pub commit_sha: Option<String>,
+    /// Stable repository identity for Git-tree search.
+    pub repository_id: Option<i64>,
+    /// Server confirmed lifecycle protection and a final permission recheck.
+    pub scope_guarded: bool,
 }
 
 /// Query for `ai/repos/{owner}/{name}/issues` and `ai/repos/{owner}/{name}/prs`.
@@ -199,6 +203,7 @@ impl Ai<'_> {
             &[
                 ("q", Some(query.q.clone())),
                 ("source", source.map(str::to_owned)),
+                ("scoped", max_bytes.map(|_| "true".to_owned())),
                 ("filename", filters.filename.map(str::to_owned)),
                 ("path", filters.path.map(str::to_owned)),
                 ("language", filters.language.map(str::to_owned)),
@@ -209,10 +214,13 @@ impl Ai<'_> {
         );
         // The total travels in a header, so read the response rather than
         // the body-only helpers.
-        let mut response = self
-            .client
-            .raw_response(crate::Method::GET, &path, None)
-            .await?;
+        let mut response = if let Some(max_bytes) = max_bytes {
+            self.client.scoped_response(&path, max_bytes).await?
+        } else {
+            self.client
+                .raw_response(crate::Method::GET, &path, None)
+                .await?
+        };
         if let Some(expected) = source {
             if response
                 .headers()
@@ -235,6 +243,16 @@ impl Ai<'_> {
             .get("x-code-search-commit")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let repository_id = response
+            .headers()
+            .get("x-code-search-repo-id")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<i64>().ok());
+        let scope_guarded = response
+            .headers()
+            .get("x-code-search-scoped")
+            .and_then(|value| value.to_str().ok())
+            == Some("true");
         let bytes = if let Some(max_bytes) = max_bytes {
             if response
                 .content_length()
@@ -265,6 +283,8 @@ impl Ai<'_> {
             results,
             total,
             commit_sha,
+            repository_id,
+            scope_guarded,
         })
     }
 

@@ -323,10 +323,7 @@ impl Search<'_> {
         } else {
             format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
         };
-        let mut response = self
-            .client
-            .raw_response(crate::Method::GET, &path, None)
-            .await?;
+        let mut response = self.client.scoped_response(&path, max_bytes).await?;
         if response
             .content_length()
             .is_some_and(|n| n > max_bytes as u64)
