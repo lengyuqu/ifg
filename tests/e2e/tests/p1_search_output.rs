@@ -308,6 +308,50 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         keep.push(temp);
         scopes.push(repo);
     }
+    user.ok(&["-R", &scopes[0], "repo", "edit", "--add-topic", "p1csearch"]);
+    let repositories = user.json(&[
+        "-R",
+        &scopes[0],
+        "search",
+        "repos",
+        "--topic",
+        "p1csearch",
+        "--stars",
+        "0",
+        "--json",
+    ]);
+    assert_eq!(repositories["total"], 1, "{repositories}");
+    api(
+        &user,
+        Method::POST,
+        &format!("ai/repos/{}/index", scopes[0]),
+        Some(json!({})),
+    )
+    .await;
+    let language = user.json(&[
+        "-R",
+        &scopes[0],
+        "search",
+        "repos",
+        "--language",
+        "Markdown",
+        "--json",
+    ]);
+    assert_eq!(language["total"], 1, "{language}");
+    user.ifg()
+        .args([
+            "-R",
+            &scopes[0],
+            "search",
+            "repos",
+            "topic:p1csearch",
+            "--topic",
+            "another",
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stdout("");
     let assigned = user.json(&["search", "prs", "--assignee", "@me", "--json"]);
     assert!(assigned["results"]
         .as_array()
@@ -315,6 +359,8 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .iter()
         .any(|row| row["number"] == first_number
             && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
+    let unassigned = user.json(&["-R", &scopes[1], "search", "prs", "--no-assignee", "--json"]);
+    assert_eq!(unassigned["total"], 1);
     let agent = api(
         &user,
         Method::POST,
@@ -433,6 +479,23 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         Some(json!({"username":reader.name,"permission":"read"})),
     )
     .await;
+    api(
+        &user,
+        Method::POST,
+        &format!("repos/{}/pulls/{first_number}/reviewers", scopes[0]),
+        Some(json!({"username": reader.name})),
+    )
+    .await;
+    let requested = user.json(&[
+        "-R",
+        &scopes[0],
+        "search",
+        "prs",
+        "--review-requested",
+        &reader.name,
+        "--json",
+    ]);
+    assert_eq!(requested["total"], 1, "{requested}");
     let visible = reader.json(&[
         "search",
         "code",
