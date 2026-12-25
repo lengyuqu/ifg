@@ -508,6 +508,30 @@ async fn search_new_conditions_are_sent_to_the_server() {
 }
 
 #[tokio::test]
+async fn pr_assignee_search_requires_and_accepts_acknowledgment() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/search"))
+        .and(query_param("type", "prs"))
+        .and(query_param("assignee", "alice"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "applied_filters": ["pr_assignee"], "results": [], "total": 0,
+            "page": 1, "per_page": 30
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &["search", "prs", "--assignee", "alice", "--json"],
+    )
+    .assert()
+    .success();
+}
+
+#[tokio::test]
 async fn search_rejects_legacy_success_without_filter_acknowledgment() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
@@ -520,6 +544,7 @@ async fn search_rejects_legacy_success_without_filter_acknowledgment() {
     for args in [
         vec!["search", "issues", "work", "--no-assignee", "--json"],
         vec!["search", "prs", "work", "--checks", "success", "--json"],
+        vec!["search", "prs", "work", "--assignee", "alice", "--json"],
     ] {
         let out = command(&server, &home, &args).assert().failure().stdout("");
         assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("did not confirm"));

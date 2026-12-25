@@ -791,6 +791,12 @@ pub enum SearchCommand {
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
+        /// Only PRs assigned to this user, or @me
+        #[arg(long, value_name = "USER", conflicts_with = "no_assignee")]
+        assignee: Option<String>,
+        /// Only PRs without any assignee
+        #[arg(long, conflicts_with = "assignee")]
+        no_assignee: bool,
         /// open / closed / merged
         #[arg(long, value_name = "STATE")]
         state: Option<String>,

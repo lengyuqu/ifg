@@ -100,6 +100,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         Some(SearchCommand::Prs {
             query,
             author,
+            assignee,
+            no_assignee,
             state,
             label,
             draft,
@@ -124,6 +126,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 q: query.clone().unwrap_or_default(),
                 kind: Some("prs".to_string()),
                 author: author.clone(),
+                assignee: assignee.clone(),
+                no_assignee: *no_assignee,
                 state: state.clone(),
                 label: label.clone(),
                 draft: draft.clone(),
@@ -333,6 +337,10 @@ async fn search_global(
         // Never print unfiltered or partially filtered results as a match.
         let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
         for (name, requested) in [
+            (
+                "pr_assignee",
+                filters.kind.as_deref() == Some("prs") && filters.assignee.is_some(),
+            ),
             ("no_assignee", filters.no_assignee),
             ("no_label", filters.no_label),
             ("review_requested", filters.review_requested.is_some()),

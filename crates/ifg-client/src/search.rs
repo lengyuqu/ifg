@@ -74,7 +74,7 @@ pub struct SearchQuery {
     pub repo: Option<String>,
     /// Author filter: a username, or `@me` for the caller.
     pub author: Option<String>,
-    /// Issue assignee filter: a username, or `@me` for the caller.
+    /// Issue or PR assignee filter: a username, or `@me` for the caller.
     pub assignee: Option<String>,
     /// Issue/PR state: `open`, `closed` or `merged`.
     pub state: Option<String>,
@@ -96,7 +96,7 @@ pub struct SearchQuery {
     pub base: Option<String>,
     /// Head branch (pull requests only).
     pub head: Option<String>,
-    /// Issues: only issues with no assignee.
+    /// Issues/PRs: only items with no assignee.
     pub no_assignee: bool,
     /// Issues/PRs: only items with no label.
     pub no_label: bool,
