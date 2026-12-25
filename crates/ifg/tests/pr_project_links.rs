@@ -14,6 +14,7 @@ fn run(server: &MockServer, home: &TempDir, args: &[&str]) -> assert_cmd::assert
         .env("IRONFORGE_URL", server.uri())
         .env("IRONFORGE_PAT", "ifp_test")
         .env("XDG_CONFIG_HOME", home.path())
+        .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
         .env_remove("IFG_NO_INPUT")
         .timeout(Duration::from_secs(30))
         .args(args)

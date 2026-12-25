@@ -15,6 +15,7 @@ fn run(server: &MockServer, home: &TempDir, args: &[&str]) -> assert_cmd::assert
         .env("IRONFORGE_URL", server.uri())
         .env("IRONFORGE_PAT", "ifp_test")
         .env("XDG_CONFIG_HOME", home.path())
+        .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
         .env_remove("IFG_NO_INPUT")
         .timeout(Duration::from_secs(30))
         .args(args)
@@ -392,4 +393,93 @@ async fn attachment_failure_reports_completed_link_and_stable_id() {
             && out.contains("Recover:"),
         "{out}"
     );
+}
+#[tokio::test]
+async fn project_link_writes_refuse_idempotency_keys_before_any_request() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for args in [
+        vec![
+            "--idempotency-key",
+            "key-1",
+            "-R",
+            "alice/demo",
+            "issue",
+            "create",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+        ],
+        vec![
+            "--idempotency-key",
+            "key-1",
+            "-R",
+            "alice/demo",
+            "issue",
+            "edit",
+            "7",
+            "--add-project",
+            "id:5",
+        ],
+        vec![
+            "--idempotency-key",
+            "key-1",
+            "-R",
+            "alice/demo",
+            "pr",
+            "create",
+            "--head",
+            "x",
+            "--base",
+            "main",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+        ],
+        vec![
+            "--idempotency-key",
+            "key-1",
+            "-R",
+            "alice/demo",
+            "pr",
+            "edit",
+            "7",
+            "--remove-project",
+            "id:5",
+        ],
+    ] {
+        let result = run(&server, &home, &args).code(2);
+        assert!(String::from_utf8_lossy(&result.get_output().stderr)
+            .contains("omit the idempotency key"));
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .is_empty());
+    let mut cmd = Command::cargo_bin("ifg").unwrap();
+    cmd.current_dir(home.path())
+        .env("IRONFORGE_URL", server.uri())
+        .env("IRONFORGE_PAT", "ifp_test")
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("IRONFORGE_IDEMPOTENCY_KEY", "key-env")
+        .args([
+            "-R",
+            "alice/demo",
+            "issue",
+            "create",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+        ])
+        .assert()
+        .code(2);
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .is_empty());
 }

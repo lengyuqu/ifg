@@ -394,13 +394,15 @@ pub(crate) fn validate_idempotency(
                 reviewer,
                 label,
                 assignee,
+                projects,
                 ..
             },
     } = &cli.command
     {
-        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() {
+        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() || !projects.is_empty()
+        {
             return Err(AppError::Usage(
-                "pr create with --reviewer/--label/--assignee performs follow-up requests; omit the idempotency key"
+                "pr create with --reviewer/--label/--assignee/--project performs follow-up requests; omit the idempotency key"
                     .into(),
             ));
         }
@@ -412,6 +414,8 @@ pub(crate) fn validate_idempotency(
                 remove_label,
                 add_assignee,
                 remove_assignee,
+                add_project,
+                remove_project,
                 ..
             },
     } = &cli.command
@@ -420,9 +424,11 @@ pub(crate) fn validate_idempotency(
             || !remove_label.is_empty()
             || !add_assignee.is_empty()
             || !remove_assignee.is_empty()
+            || !add_project.is_empty()
+            || !remove_project.is_empty()
         {
             return Err(AppError::Usage(
-                "pr edit with label or assignee changes performs several writes; omit the idempotency key"
+                "pr edit with label, assignee or project changes performs several writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -475,12 +481,17 @@ pub(crate) fn validate_idempotency(
         ));
     }
     if let crate::cli::Command::Issue {
-        command: crate::cli::IssueCommand::Create { attachments, .. },
+        command:
+            crate::cli::IssueCommand::Create {
+                attachments,
+                projects,
+                ..
+            },
     } = &cli.command
     {
-        if !attachments.is_empty() {
+        if !attachments.is_empty() || !projects.is_empty() {
             return Err(AppError::Usage(
-                "issue create with --attach performs follow-up attachment uploads; omit the idempotency key"
+                "issue create with --attach or --project performs follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -497,12 +508,18 @@ pub(crate) fn validate_idempotency(
         }
     }
     if let crate::cli::Command::Issue {
-        command: crate::cli::IssueCommand::Edit { numbers, .. },
+        command:
+            crate::cli::IssueCommand::Edit {
+                numbers,
+                add_project,
+                remove_project,
+                ..
+            },
     } = &cli.command
     {
-        if numbers.len() > 1 {
+        if numbers.len() > 1 || !add_project.is_empty() || !remove_project.is_empty() {
             return Err(AppError::Usage(
-                "editing multiple issues performs one write per issue; omit the idempotency key"
+                "editing multiple issues or project links performs multiple writes; omit the idempotency key"
                     .into(),
             ));
         }
