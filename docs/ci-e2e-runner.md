@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-含 PR 协作、Issue 关系与搜索、流水线重跑历史和仓库管理接口的 IronForge 0.7.0 开发基线使用 [IronForge 提交 `972f46af1d3a`](https://github.com/lengyuqu/ironforge/commit/972f46af1d3a8c7176a97aaf11c8e31680452078) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:6120d8406d865acffab959819e410044ea5f1dec9adf7e4a0582370ced91e5e6`，服务端版本为 `0.7.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.7.0.json`。
+含跨仓项目、发布证明和凭据诊断接口的 IronForge 0.7.0 开发基线使用 [IronForge 提交 `944c2862fa32`](https://github.com/lengyuqu/ironforge/commit/944c2862fa32531b2665003a4e9c050a6ddd5db5) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:da38d14f7e62e0a001a9f2f195eefd3474991e082b445f540a35028a2798d879`，服务端版本为 `0.7.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.7.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=972f46af1d3a8c7176a97aaf11c8e31680452078
+sha=944c2862fa32531b2665003a4e9c050a6ddd5db5
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-p1-972f46af1d3a -
+  -t ironforge:ifg-p2-944c2862fa32 -
 ```
 
 ## 2. 注册与开关
@@ -55,6 +55,10 @@ bash scripts/e2e-docker.sh --release-assets
 bash scripts/e2e-docker.sh --extension-skill
 bash scripts/e2e-docker.sh --pr-workflow
 bash scripts/e2e-docker.sh --repo-ops
+bash scripts/e2e-docker.sh --projects
+bash scripts/e2e-docker.sh --release-trust
+bash scripts/e2e-docker.sh --auth-refresh
+bash scripts/e2e-docker.sh --collab-registry
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -70,6 +74,11 @@ bash scripts/e2e-docker.sh --repo-ops
 - `--extension-skill` 在隔离实例上验证扩展发现（搜索/浏览/Release 兼容性判断）与完整 Skill 生命周期（从 Git ref 发布、搜索、预览、按摘要安装、升级/回滚、移除、组织与受限 PAT 权限）。
 - `--pr-workflow` 验证 PR 编辑（里程碑三态、`--body-file`、base、标签/指派增量）、评论归属与普通评论/审查线程区分、列表筛选分页、fork 与同名分支、绑定预期 SHA 的自动合并/合并队列、合并冲突、普通合并与 squash/rebase 的回退差异及权限撤销。
 - `--repo-ops` 在隔离实例和临时账号/组织中验证分支与标签（`git ls-remote` 比对、预期 SHA、同名分支/标签歧义、权限撤销与归档）、提交 diff/签名、星标/关注、主题分页前筛选、组织 fork、仓库改名/转移后 P0 Release 制品可读及旧路径复用不串仓、同实例测试凭据下的拉取/推送镜像（含失败同步不损坏原数据）以及 autolink 预览/确认/CRUD。该场景仅在一次性容器内启用 `IRONFORGE_ALLOW_LOCAL_OUTBOUND=1`，让镜像访问容器自身的 HTTP Git 端点；不接触任何外部托管平台。
+
+- `--projects` 验证个人跨仓项目、状态和版本冲突、可见性、仓库生命周期与旧看板兼容性。
+- `--release-trust` 验证显式默认版本、并发更新、清单签名、信任与仓库改名转移。
+- `--auth-refresh` 自动启动两个独立实例，验证凭据诊断、重新授权、组织权限和跨实例隔离。
+- `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。
 
 只有 `--workflows`、`--ci-triage` 与 `--ci-events` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 

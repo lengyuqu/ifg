@@ -192,6 +192,8 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ),
     // users
     ("GET", "/users/me"),
+    ("GET", "/users/me/credential"),
+    ("GET", "/orgs/{name}/access"),
     ("GET", "/users/me/work"),
     ("GET", "/users/me/work-items"),
     ("GET", "/users/{username}"),
@@ -406,6 +408,14 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("DELETE", "/repos/{owner}/{name}/releases/{id}"),
     ("GET", "/repos/{owner}/{name}/releases/{id}"),
     ("GET", "/repos/{owner}/{name}/releases/{release_id}/assets"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/releases/{release_id}/attestations",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/releases/{release_id}/attestations",
+    ),
     ("POST", "/repos/{owner}/{name}/releases/{release_id}/assets"),
     ("PUT", "/repos/{owner}/{name}/releases/{release_id}/assets"),
     ("GET", "/repos/{owner}/{name}/releases/assets/{asset_id}"),
@@ -414,6 +424,18 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "GET",
         "/repos/{owner}/{name}/releases/assets/{asset_id}/download",
     ),
+    // personal cross-repository projects (p2-projects)
+    ("POST", "/projects"),
+    ("GET", "/projects"),
+    ("GET", "/projects/{id}"),
+    ("PATCH", "/projects/{id}"),
+    ("POST", "/projects/{id}/close"),
+    ("POST", "/projects/{id}/reopen"),
+    ("GET", "/projects/{id}/items"),
+    ("POST", "/projects/{id}/items"),
+    ("GET", "/projects/{id}/items/{item_id}"),
+    ("PATCH", "/projects/{id}/items/{item_id}"),
+    ("DELETE", "/projects/{id}/items/{item_id}"),
     // repository boards (Kanban): the 13 existing server operations
     ("GET", "/repos/{owner}/{name}/boards"),
     ("POST", "/repos/{owner}/{name}/boards"),
@@ -517,4 +539,61 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/api/v1/ai/repos/{owner}/{name}/map"),
     ("GET", "/api/v1/ai/repos/{owner}/{name}/symbols"),
     ("GET", "/ai/repos/{owner}/{name}/pulls/{number}/context"),
+    // Collaboration templates, groups, health and live search.
+    ("GET", "/repos/{owner}/{name}/collaboration/templates"),
+    ("POST", "/repos/{owner}/{name}/collaboration/templates"),
+    ("GET", "/repos/{owner}/{name}/collaboration/templates/{id}"),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/templates/{id}/versions",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/tasks/from-template",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/tasks/{id}/template",
+    ),
+    ("POST", "/repos/{owner}/{name}/collaboration/groups"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/collaboration/groups/{group_id}/links/{link_id}",
+    ),
+    ("GET", "/repos/{owner}/{name}/collaboration/health"),
+    ("GET", "/repos/{owner}/{name}/collaboration/health/tasks"),
+    (
+        "POST",
+        "/repos/{owner}/{name}/collaboration/health/baseline",
+    ),
+    ("GET", "/repos/{owner}/{name}/collaboration/search"),
+    // MCP server manifest registry: cross-repository discovery and
+    // per-repository catalog.
+    ("GET", "/mcp-servers"),
+    ("GET", "/repos/{owner}/{name}/mcp-servers"),
+    ("POST", "/repos/{owner}/{name}/mcp-servers"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}/resolve",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/mcp-servers/{namespace}/{server}/versions/{version}",
+    ),
 ];

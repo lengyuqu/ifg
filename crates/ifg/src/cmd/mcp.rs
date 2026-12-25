@@ -47,6 +47,7 @@ pub async fn run(command: &McpCommand, cli: &Cli) -> Result<(), AppError> {
             server_command,
         } => config(*client, name, server_command, cli),
         McpCommand::Doctor { server_command } => doctor(server_command.as_deref(), cli).await,
+        McpCommand::Registry { command } => super::mcp_registry::run(command, cli).await,
     }
 }
 

@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-projects 1  "ifg-projects 0.12.0"
+.SH NAME
+ifg\-projects \- Manage personal cross\-repository projects of issues and pull requests
+.SH SYNOPSIS
+\fBifg projects\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Manage personal cross\-repository projects of issues and pull requests
+.PP
+Projects belong to your account and need no Git checkout; `\-R` is not used. Add items with an explicit OWNER/REPO, `\-\-type issue|pr` and `\-\-number`; the repository must be on the same IronForge instance and currently readable by you (and by your token\*(Aqs repository allow\-list). Built\-in statuses are todo, in_progress and done; changing them never writes back to the linked issue or pull request. Item and project updates are versioned: when `\-\-expected\-version` is omitted the command reads the current version first, and a concurrent change is reported as a version conflict. Closing a project refuses item writes until it is reopened. `ifg project` (singular) remains the repository\-board alias.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-projects\-list(1)
+List your projects with visible item counts and status totals
+.TP
+ifg\-projects\-view(1)
+Show one project with its visible totals
+.TP
+ifg\-projects\-create(1)
+Create a personal project
+.TP
+ifg\-projects\-edit(1)
+Change a project\*(Aqs name or description
+.TP
+ifg\-projects\-close(1)
+Close a project; item add/edit/remove is refused until reopened
+.TP
+ifg\-projects\-reopen(1)
+Reopen a closed project so item writes are accepted again
+.TP
+ifg\-projects\-item(1)
+Work with the items of a project
+.TP
+ifg\-projects\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.12.0

@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -17,7 +17,9 @@ fi
 
 tmp=$(mktemp -d)
 container=''
+second=''
 cleanup() {
+    if [[ -n "$second" ]]; then docker rm -f "$second" >/dev/null 2>&1 || true; fi
     if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
     rm -rf "$tmp"
 }
@@ -70,6 +72,19 @@ if [[ -z "${health:-}" ]]; then
     exit 1
 fi
 echo "IronForge health: $health"
+# A second instance has a distinct signing secret, port, and data directory.
+unset IFG_E2E_URL_2 IRONFORGE_PAT
+if [[ "$scenario" == --auth-refresh ]]; then
+    printf 'IRONFORGE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" > "$tmp/second.env"
+    second=$(docker run -d -p 127.0.0.1::8080 --env-file "$tmp/second.env" \
+        --tmpfs /data:rw,exec,mode=1777 "$image")
+    second_port=$(docker port "$second" 8080/tcp | sed -n 's/^127\.0\.0\.1://p')
+    [[ "$second_port" =~ ^[0-9]+$ && "$second_port" != "$port" ]] || exit 1
+    export IFG_E2E_URL_2="http://127.0.0.1:$second_port"
+    curl -fsS --max-time 3 --retry 12 --retry-delay 1 --retry-connrefused \
+        "$IFG_E2E_URL_2/health" > /dev/null
+    echo 'Second isolated IronForge instance ready'
+fi
 # Never reuse a PAT intended for an existing installation.
 if [[ "$scenario" == --repo-ops ]]; then
     env -u IFG_E2E_PAT IFG_E2E_URL="$url" IFG_E2E_INTERNAL_URL="http://127.0.0.1:8080" bash scripts/e2e.sh "$scenario"

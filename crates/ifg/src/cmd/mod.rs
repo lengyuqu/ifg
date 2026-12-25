@@ -17,9 +17,11 @@ pub mod ci;
 pub mod ci_environments;
 pub mod ci_retention;
 pub mod collab;
+pub mod collab_registry;
 pub mod commit;
 pub mod dashboard;
 pub mod deploy_key;
+pub mod distribution;
 pub mod doctor;
 pub mod draft;
 pub mod events;
@@ -34,13 +36,17 @@ mod issue_relation;
 pub mod label;
 mod local_checkout;
 pub mod mcp;
+pub mod mcp_registry;
 pub mod milestone;
 pub mod notifications;
 pub mod org;
 pub mod pr;
 pub mod preferences;
+pub mod projects;
 pub mod release;
+pub mod release_attestation;
 pub mod release_download;
+pub mod release_manifest;
 pub mod release_verify;
 pub mod repo;
 pub mod repo_content;
@@ -113,6 +119,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "api",
     "mcp config",
     "mcp doctor",
+    "mcp registry",
     "status",
     "search",
     "context",
@@ -183,6 +190,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "extension list",
     "extension search",
     "extension browse",
+    "extension upgrade",
     "skill search",
     "skill list",
     "skill preview",
@@ -243,6 +251,9 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release delete-asset",
     "release verify",
     "release verify-asset",
+    "release manifest",
+    "release attest",
+    "release attestations",
     "label list",
     "label create",
     "label edit",
@@ -252,6 +263,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "milestone edit",
     "board",
     "project",
+    "projects",
 ];
 
 /// Whether the leaf or group at `path` (clap names, outermost first) accepts

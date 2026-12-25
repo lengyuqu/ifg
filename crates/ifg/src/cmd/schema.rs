@@ -26,6 +26,7 @@ const WRITE: &[&str] = &[
     "api",
     "context index",
     "auth login",
+    "auth refresh",
     "auth switch",
     "auth setup-git",
     "config set",
@@ -134,6 +135,7 @@ const WRITE: &[&str] = &[
     "release edit",
     "release upload",
     "release download",
+    "release attest",
     "label create",
     "label edit",
     "label clone",
@@ -155,6 +157,12 @@ const WRITE: &[&str] = &[
     "project card edit",
     "project card move",
     "project card reorder",
+    "projects create",
+    "projects edit",
+    "projects close",
+    "projects reopen",
+    "projects item add",
+    "projects item edit",
     "wiki create",
     "wiki edit",
     "org create",
@@ -191,6 +199,14 @@ const WRITE: &[&str] = &[
     "collab condition set",
     "collab condition confirm",
     "collab usage report",
+    "collab template create",
+    "collab template publish",
+    "collab template create-task",
+    "collab group create",
+    "collab group add-link",
+    "collab group remove-link",
+    "collab health baseline",
+    "mcp registry publish",
 ];
 
 /// Leaf commands that delete data.
@@ -233,6 +249,7 @@ const DESTRUCTIVE: &[&str] = &[
     "project delete",
     "project column delete",
     "project card delete",
+    "projects item remove",
 ];
 
 /// Print the document for `command_path` (empty: every command) to stdout.

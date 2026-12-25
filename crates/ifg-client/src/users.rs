@@ -31,6 +31,47 @@ pub struct TokenInfo {
     pub scopes: String,
 }
 
+/// Metadata of the credential that made the request
+/// (`GET /users/me/credential`). This route is reachable with any valid
+/// personal access token, including a repository-scoped one that cannot read
+/// `/users/me`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CredentialInfo {
+    /// `personal_access_token` or `session`
+    pub kind: String,
+    /// `active` or `expired`
+    pub state: String,
+    pub user_id: i64,
+    pub username: String,
+    /// Present for `personal_access_token`, `null` for a login session.
+    #[serde(default)]
+    pub token: Option<CredentialToken>,
+}
+
+/// Metadata of the personal access token behind the current request.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CredentialToken {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// `null` means no repository limit; `Some([])` would mean limited to
+    /// nothing (a damaged stored list).
+    #[serde(default)]
+    pub repos: Option<Vec<String>>,
+    /// `null` means no branch limit.
+    #[serde(default)]
+    pub refs: Option<Vec<String>>,
+    /// `null` means the token does not expire.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+}
+
 /// Whether a stored scope list grants `required`, mirroring the server's
 /// semantics (`admin` implies everything).
 pub fn has_scope(granted: &str, required: &str) -> bool {
@@ -75,6 +116,15 @@ impl Users<'_> {
     pub async fn tokens(&self) -> Result<Vec<TokenInfo>, Error> {
         self.client
             .send(reqwest::Method::GET, "users/tokens", None)
+            .await
+    }
+
+    /// `GET /users/me/credential` — metadata of the credential that made
+    /// this request. Servers older than the endpoint answer 404; callers
+    /// report that as unknown metadata instead of guessing.
+    pub async fn credential(&self) -> Result<CredentialInfo, Error> {
+        self.client
+            .send(reqwest::Method::GET, "users/me/credential", None)
             .await
     }
 }

@@ -5,13 +5,17 @@
 use std::io::IsTerminal;
 
 use ifg_client::{Client, Secret};
-use serde_json::json;
 
 use crate::cli::{AuthCommand, Cli};
 use crate::config::{self, Config, HostEntry};
 use crate::context;
 use crate::error::AppError;
 use crate::output;
+
+mod credential;
+mod org_status;
+mod refresh;
+mod status;
 
 pub async fn run(command: &AuthCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
@@ -22,7 +26,13 @@ pub async fn run(command: &AuthCommand, cli: &Cli) -> Result<(), AppError> {
         } => login(cli, *with_token, *web, *no_browser).await,
         AuthCommand::Switch { user } => switch(cli, user.as_deref()),
         AuthCommand::SetupGit { local } => setup_git(cli, *local),
-        AuthCommand::Status => status(cli).await,
+        AuthCommand::Status { org } => status::run(cli, org.as_deref()).await,
+        AuthCommand::Refresh {
+            with_token,
+            web,
+            no_browser,
+            user,
+        } => refresh::run(cli, *with_token, *web, *no_browser, user.as_deref()).await,
         AuthCommand::Logout => logout(cli),
         AuthCommand::Token => token(cli),
         AuthCommand::GitCredential { action } => git_credential(action),
@@ -31,7 +41,7 @@ pub async fn run(command: &AuthCommand, cli: &Cli) -> Result<(), AppError> {
 
 /// Read the PAT: all of stdin with `--with-token` (pipes), a no-echo prompt
 /// on a terminal, or stdin when it is redirected without the flag.
-fn read_token(with_token: bool) -> Result<String, AppError> {
+pub(super) fn read_token(with_token: bool) -> Result<String, AppError> {
     // Without --with-token the token comes from a no-echo prompt or from an
     // implicit read of stdin; --no-input forbids both, so the flag is required.
     if !with_token && crate::input::enabled() {
@@ -123,10 +133,28 @@ async fn login(cli: &Cli, with_token: bool, web: bool, no_browser: bool) -> Resu
         Err(error) => return Err(error.into()),
     };
 
+    // Capture the server's own description of this token (kind, scopes,
+    // expiry, restrictions). Old servers lack the route; login still works and
+    // the metadata stays unknown.
+    let metadata = match credential::fetch(&client).await {
+        credential::MetadataProbe::Ready(info) if info.state == "active" => Some(info),
+        _ => None,
+    };
+    let credential_record = metadata
+        .as_ref()
+        .and_then(|info| credential::record_from_info(info, &token));
+    let resolved_username = username
+        .clone()
+        .or_else(|| metadata.as_ref().map(|info| info.username.clone()));
+
     // The keychain write happens outside the config lock: it can block on a
     // system prompt and must not hold up other `ifg auth` runs.
     let uses_keyring = config.uses_keyring();
-    let slot = format!("{}#{}", key, username.as_deref().unwrap_or("@repository"));
+    let slot = format!(
+        "{}#{}",
+        key,
+        resolved_username.as_deref().unwrap_or("@repository")
+    );
     let keyring_error = if uses_keyring {
         crate::keyring::store(&slot, &token).err()
     } else {
@@ -136,7 +164,7 @@ async fn login(cli: &Cli, with_token: bool, web: bool, no_browser: bool) -> Resu
 
     let write_key = key.clone();
     let write_url = url.clone();
-    let write_user = username.clone();
+    let write_user = resolved_username;
     let write_repo = validated_repo.clone();
     config::update(move |config| {
         let protocol = config
@@ -162,6 +190,7 @@ async fn login(cli: &Cli, with_token: bool, web: bool, no_browser: bool) -> Resu
             entry.git_protocol = protocol;
             entry.user = write_user;
             entry.validated_repo = write_repo;
+            entry.credential = credential_record;
         }
         if stored_in_keyring {
             config.clear_token(&write_key);
@@ -230,218 +259,6 @@ fn login_host(host_arg: &Option<String>, config: &Config) -> Result<(String, Str
          the config."
             .into(),
     ))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Ok,
-    Denied,
-    Unreachable,
-}
-
-impl Scope {
-    fn glyph(self) -> &'static str {
-        match self {
-            Scope::Ok => "✓",
-            Scope::Denied => "✗",
-            Scope::Unreachable => "?",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Scope::Ok => "ok",
-            Scope::Denied => "denied",
-            Scope::Unreachable => "unreachable",
-        }
-    }
-}
-
-/// One host row for `auth status`, from the environment or the stored config.
-struct ListedHost {
-    inactive: Vec<String>,
-    name: String,
-    url: String,
-    user: Option<String>,
-    validated_repo: Option<String>,
-    token: Option<String>,
-}
-
-/// The hosts `auth status` lists. With env-only credentials that is the one
-/// environment host; the stored config is not read.
-fn listed_hosts() -> Result<Vec<ListedHost>, AppError> {
-    if context::env_credentials_active() {
-        let url = context::env_url()
-            .unwrap_or_default()
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
-        let name = config::host_key_for_url(&url).unwrap_or_else(|| url.clone());
-        return Ok(vec![ListedHost {
-            inactive: Vec::new(),
-            name,
-            url,
-            user: None,
-            validated_repo: None,
-            token: context::env_pat(),
-        }]);
-    }
-    let config = config::load()?;
-    Ok(config
-        .hosts
-        .iter()
-        .map(|(name, entry)| ListedHost {
-            inactive: config
-                .accounts
-                .get(name)
-                .map(|a| a.keys().cloned().collect())
-                .unwrap_or_default(),
-            name: name.clone(),
-            url: entry.url.clone(),
-            user: entry.user.clone(),
-            validated_repo: entry.validated_repo.clone(),
-            token: entry.token.clone(),
-        })
-        .collect())
-}
-
-async fn status(cli: &Cli) -> Result<(), AppError> {
-    let hosts = listed_hosts()?;
-    if hosts.is_empty() {
-        if cli.structured() {
-            super::show(cli, &json!([]));
-            return Ok(());
-        }
-        eprintln!("No hosts configured. Run `ifg auth login --host <url>`.");
-        return Ok(());
-    }
-    let (source, dir) = context::credential_source();
-    let dir_text = dir.as_ref().map(|dir| dir.display().to_string());
-
-    let mut rows = Vec::new();
-    let mut json_rows = Vec::new();
-    for host in &hosts {
-        // Build a client with the host's token. A PAT in the environment has
-        // already been chosen as this host's token by `listed_hosts`.
-        let mut builder = Client::builder(&host.url)
-            .user_agent(super::user_agent())
-            .max_retries(0);
-        if let Some(token) = &host.token {
-            builder = builder.token(Secret::new(token.clone()));
-        }
-        let client = builder.build()?;
-
-        // Recheck scoped credentials on their saved repository. The general
-        // probe relies on the scope middleware on /repos/explore.
-        let repo_scope = if let Some(repo) = &host.validated_repo {
-            let resolved = context::ResolvedHost {
-                name: Some(host.name.clone()),
-                url: host.url.clone(),
-                token: None,
-            };
-            match context::resolve_repo(Some(repo), &resolved) {
-                Ok(repo) => match client.repos().starred(&repo.owner, &repo.name).await {
-                    Err(error) if error.is_not_found() => Scope::Denied,
-                    result => probe(result),
-                },
-                Err(_) => Scope::Denied,
-            }
-        } else {
-            probe(
-                client
-                    .raw(ifg_client::Method::GET, "repos/explore?per_page=1", None)
-                    .await,
-            )
-        };
-        let user_probe = client.users().me().await;
-        let user_scope = match &user_probe {
-            Ok(_) => Scope::Ok,
-            Err(err) if err.is_unauthorized() || err.is_forbidden() => Scope::Denied,
-            Err(_) => Scope::Unreachable,
-        };
-
-        let live_username = user_probe.ok().map(|me| me.username);
-        let username = live_username
-            .or_else(|| host.user.clone())
-            .unwrap_or_else(|| "?".into());
-        let token_display = host
-            .token
-            .as_ref()
-            .map(|token| Secret::new(token.clone()).redacted())
-            .unwrap_or_else(|| "—".into());
-
-        let server = super::version::server_label(&client).await;
-        rows.push(vec![
-            host.name.clone(),
-            host.url.clone(),
-            username.clone(),
-            token_display.clone(),
-            match &host.validated_repo {
-                Some(repo) => format!("{} {repo}", repo_scope.glyph()),
-                None => repo_scope.glyph().to_string(),
-            },
-            user_scope.glyph().to_string(),
-            server.clone(),
-            source.to_string(),
-        ]);
-        let mut row = json!({
-            "host": host.name,
-            "url": host.url,
-            "user": username,
-            "token": if host.token.is_some() { Some(token_display) } else { None },
-            "repo_scope": repo_scope.label(),
-            "user_scope": user_scope.label(),
-            "server_version": server,
-            "source": source,
-            "config_dir": dir_text,
-        });
-        if !host.inactive.is_empty() {
-            row["inactive_users"] = json!(host.inactive);
-            if !cli.structured() {
-                output::line!(
-                    "{} inactive accounts: {}",
-                    host.name,
-                    output::sanitize(&host.inactive.join(", "))
-                );
-            }
-        }
-        if let Some(repo) = &host.validated_repo {
-            row["validated_repo"] = json!(repo);
-        }
-        json_rows.push(row);
-    }
-
-    if cli.structured() {
-        super::show(cli, &serde_json::Value::Array(json_rows));
-    } else {
-        output::print_table(
-            &[
-                "HOST",
-                "URL",
-                "USER",
-                "TOKEN",
-                "REPO",
-                "USER-SCOPE",
-                "SERVER",
-                "SOURCE",
-            ],
-            &rows,
-        );
-        eprintln!("(✓ scope works, ✗ scope denied, ? host unreachable)");
-        match &dir {
-            Some(dir) => eprintln!("credentials: {source} ({})", dir.display()),
-            None => eprintln!("credentials: {source}"),
-        }
-    }
-    Ok(())
-}
-
-fn probe<T>(result: Result<T, ifg_client::Error>) -> Scope {
-    match result {
-        Ok(_) => Scope::Ok,
-        Err(err) if err.is_unauthorized() || err.is_forbidden() => Scope::Denied,
-        Err(_) => Scope::Unreachable,
-    }
 }
 
 fn logout(cli: &Cli) -> Result<(), AppError> {
@@ -665,7 +482,7 @@ fn setup_git(cli: &Cli, local: bool) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn device_login(url: &str, no_browser: bool) -> Result<String, AppError> {
+pub(super) async fn device_login(url: &str, no_browser: bool) -> Result<String, AppError> {
     use std::time::Duration;
     if crate::input::enabled() {
         return Err(AppError::Usage(

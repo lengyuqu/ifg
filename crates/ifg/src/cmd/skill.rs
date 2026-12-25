@@ -1874,7 +1874,12 @@ async fn update(
 
     let root = writable_root(dir)?;
     let ctx = super::bootstrap(cli)?;
-    let _lock = lock_root(&root)?;
+    // A dry run never writes local files: it needs no lock file either.
+    let _lock = if dry_run {
+        None
+    } else {
+        Some(lock_root(&root)?)
+    };
     let mut registry = load_registry(&root)?;
     if registry.skills.is_empty() {
         if cli.structured() {
@@ -1910,7 +1915,18 @@ async fn update(
             .get(name)
             .expect("targets were checked against the registry")
             .clone();
-        let outcome: Result<(String, Option<PreparedSkill>, Option<String>), AppError> = async {
+        enum UpdateOutcome {
+            Current {
+                version: String,
+                prepared: Option<PreparedSkill>,
+                resolved: Option<ResolvedInfo>,
+            },
+            Updated {
+                prepared: Option<PreparedSkill>,
+                resolved: Option<ResolvedInfo>,
+            },
+        }
+        let outcome: Result<UpdateOutcome, AppError> = async {
             if dry_run {
                 let resolved = resolve_for(
                     &ctx,
@@ -1925,9 +1941,16 @@ async fn update(
                     && resolved.content_digest == record.content_digest
                     && resolved.archive_digest == record.archive_digest;
                 if same {
-                    Ok(("current".to_string(), None, Some(resolved.version)))
+                    Ok(UpdateOutcome::Current {
+                        version: resolved.version.clone(),
+                        prepared: None,
+                        resolved: Some(resolved),
+                    })
                 } else {
-                    Ok(("updated".to_string(), None, Some(resolved.version)))
+                    Ok(UpdateOutcome::Updated {
+                        prepared: None,
+                        resolved: Some(resolved),
+                    })
                 }
             } else {
                 let prepared = prepare_skill(
@@ -1943,33 +1966,55 @@ async fn update(
                     && prepared.content_digest == record.content_digest
                     && prepared.archive_digest == record.archive_digest;
                 if same {
-                    Ok(("current".to_string(), Some(prepared), None))
+                    Ok(UpdateOutcome::Current {
+                        version: prepared.version.clone(),
+                        prepared: Some(prepared),
+                        resolved: None,
+                    })
                 } else {
-                    Ok(("updated".to_string(), Some(prepared), None))
+                    Ok(UpdateOutcome::Updated {
+                        prepared: Some(prepared),
+                        resolved: None,
+                    })
                 }
             }
         }
         .await;
 
         match outcome {
-            Ok((action, prepared, dry_version)) => {
-                if action == "current" {
-                    let version = dry_version
-                        .or_else(|| prepared.as_ref().map(|item| item.version.clone()))
-                        .unwrap_or_else(|| record.version.clone());
-                    lines.push(format!("{name} {version} is already up to date."));
-                    results.push(json!({
-                        "name": name,
-                        "ok": true,
-                        "action": "current",
-                        "dry_run": dry_run,
-                        "from_version": record.version,
-                        "to_version": record.version,
-                        "owner": record.owner,
-                        "repo": record.repo,
-                    }));
-                } else if dry_run {
-                    let to_version = dry_version.unwrap_or_default();
+            Ok(UpdateOutcome::Current {
+                version,
+                prepared,
+                resolved,
+            }) => {
+                let verification =
+                    update_verification(dry_run, prepared.as_ref(), resolved.as_ref());
+                let target = update_target(prepared.as_ref(), resolved.as_ref());
+                let reason = "already at the resolved version with matching digests";
+                lines.push(format!("{name} {version} is already up to date."));
+                results.push(json!({
+                    "name": name,
+                    "ok": true,
+                    "action": "current",
+                    "dry_run": dry_run,
+                    "from_version": record.version,
+                    "to_version": record.version,
+                    "owner": record.owner,
+                    "repo": record.repo,
+                    "target": target,
+                    "verification": verification,
+                    "reason": reason,
+                }));
+            }
+            Ok(UpdateOutcome::Updated { prepared, resolved }) => {
+                let verification =
+                    update_verification(dry_run, prepared.as_ref(), resolved.as_ref());
+                let target = update_target(prepared.as_ref(), resolved.as_ref());
+                if dry_run {
+                    let to_version = resolved
+                        .as_ref()
+                        .map(|item| item.version.clone())
+                        .unwrap_or_default();
                     lines.push(format!(
                         "{name} {} -> {to_version} would update (--dry-run).",
                         record.version
@@ -1983,6 +2028,8 @@ async fn update(
                         "to_version": to_version,
                         "owner": record.owner,
                         "repo": record.repo,
+                        "target": target,
+                        "verification": verification,
                     }));
                 } else {
                     let prepared = prepared.expect("a real update prepared the skill");
@@ -2010,6 +2057,8 @@ async fn update(
                                 "content_digest": prepared.content_digest,
                                 "archive_digest": prepared.archive_digest,
                                 "commit": prepared.commit,
+                                "target": target,
+                                "verification": verification,
                             }));
                         }
                         Err(error) => {
@@ -2022,8 +2071,11 @@ async fn update(
                                 "action": "failed",
                                 "dry_run": false,
                                 "from_version": record.version,
+                                "to_version": null,
                                 "owner": record.owner,
                                 "repo": record.repo,
+                                "reason": error.to_string(),
+                                "verification": update_verification(false, Some(&prepared), None),
                                 "error": report["error"],
                             }));
                         }
@@ -2040,8 +2092,11 @@ async fn update(
                     "action": "failed",
                     "dry_run": dry_run,
                     "from_version": record.version,
+                    "to_version": null,
                     "owner": record.owner,
                     "repo": record.repo,
+                    "reason": error.to_string(),
+                    "verification": update_verification(dry_run, None, None),
                     "error": report["error"],
                 }));
             }
@@ -2064,6 +2119,56 @@ async fn update(
         )));
     }
     Ok(())
+}
+
+// ── update diagnostics ──────────────────────────────────────────────────────
+
+/// The resolved or verified target of one update attempt.
+fn update_target(prepared: Option<&PreparedSkill>, resolved: Option<&ResolvedInfo>) -> Value {
+    match (prepared, resolved) {
+        (Some(prepared), _) => json!({
+            "version": prepared.version,
+            "commit": prepared.commit,
+            "content_digest": prepared.content_digest,
+            "archive_digest": prepared.archive_digest,
+        }),
+        (None, Some(resolved)) => json!({
+            "version": resolved.version,
+            "commit": resolved.commit,
+            "content_digest": resolved.content_digest,
+            "archive_digest": resolved.archive_digest,
+        }),
+        (None, None) => Value::Null,
+    }
+}
+
+/// Source verification and signature availability, stated separately.
+fn update_verification(
+    dry_run: bool,
+    prepared: Option<&PreparedSkill>,
+    resolved: Option<&ResolvedInfo>,
+) -> Value {
+    let source = if let Some(_prepared) = prepared {
+        super::distribution::source_report(
+            "server_built_from_commit",
+            Some(true),
+            "manifest declared source_verified=true and the downloaded archive matched the resolved content_digest and archive_digest",
+        )
+    } else if let Some(_resolved) = resolved {
+        let detail = if dry_run {
+            "preview resolved the version and digests without downloading the manifest or archive; run without --dry-run to verify source_verified and digests"
+        } else {
+            "the update resolved the version but did not verify the downloaded source"
+        };
+        super::distribution::source_report("resolved_not_verified", None, detail)
+    } else {
+        super::distribution::source_report(
+            "not_verified",
+            Some(false),
+            "the update failed before source verification completed",
+        )
+    };
+    super::distribution::verification(source)
 }
 
 // ── remove ──────────────────────────────────────────────────────────────────

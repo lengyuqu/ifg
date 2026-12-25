@@ -499,6 +499,22 @@ pub enum Command {
         #[command(subcommand)]
         command: BoardCommand,
     },
+    /// Manage personal cross-repository projects of issues and pull requests
+    ///
+    /// Projects belong to your account and need no Git checkout; `-R` is not
+    /// used. Add items with an explicit OWNER/REPO, `--type issue|pr` and
+    /// `--number`; the repository must be on the same IronForge instance and
+    /// currently readable by you (and by your token's repository allow-list).
+    /// Built-in statuses are todo, in_progress and done; changing them never
+    /// writes back to the linked issue or pull request. Item and project
+    /// updates are versioned: when `--expected-version` is omitted the command
+    /// reads the current version first, and a concurrent change is reported as
+    /// a version conflict. Closing a project refuses item writes until it is
+    /// reopened. `ifg project` (singular) remains the repository-board alias.
+    Projects {
+        #[command(subcommand)]
+        command: ProjectsCommand,
+    },
     /// Show the current branch's pull request and recent pipeline runs, or
     /// cross-repository work with --all / --org
     ///
@@ -1416,6 +1432,205 @@ pub enum CollabCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
+    /// List, view, create and version task templates; create tasks from them
+    Template {
+        #[command(subcommand)]
+        command: CollabTemplateCommand,
+    },
+    /// Create and inspect cross-repository coordination groups and their links
+    Group {
+        #[command(subcommand)]
+        command: CollabGroupCommand,
+    },
+    /// Read repository collaboration health metrics and drill into tasks
+    Health {
+        #[command(subcommand)]
+        command: CollabHealthCommand,
+    },
+    /// Search live collaboration objects in this repository
+    Search {
+        /// Object kind: task, question, decision, handoff, message or work_package
+        kind: String,
+        /// Literal substring to search for (1-256 bytes; LIKE wildcards rejected)
+        q: String,
+        /// Maximum hits per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous search page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+}
+
+/// `ifg collab template …`: repository-admin managed immutable template
+/// versions, and tasks pinned to the version they were created from.
+#[derive(Debug, Subcommand)]
+pub enum CollabTemplateCommand {
+    /// List templates newest first, each with its latest version
+    List {
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Page size (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Show one template, its latest version by default
+    View {
+        id: String,
+        /// Show this version instead of the latest
+        #[arg(long)]
+        version: Option<i64>,
+    },
+    /// Create a template (version 1) from a JSON request file
+    ///
+    /// The JSON object is sent unchanged and needs `client_template_id`
+    /// (idempotency key), `name`, `title_pattern`, `goal`, and optional
+    /// `deliverables` and `checklist` entries. `--file -` reads stdin.
+    Create {
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Publish a new immutable version of a template from a JSON request file
+    ///
+    /// The JSON object is sent unchanged and needs `client_version_id`
+    /// (idempotency key), `expected_version` (the latest version seen), plus
+    /// the content fields. A stale `expected_version` is VERSION_CONFLICT.
+    Publish {
+        id: String,
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Create a task from a template version from a JSON request file
+    ///
+    /// Requires `--session-file`: the server records the acting session as
+    /// the task creator. The JSON object is sent unchanged and needs
+    /// `client_task_id` (idempotency key), `template_id`, optional `version`
+    /// (default latest), `params`, `notes`, `owner_session_id`, `branch`,
+    /// `paths` and `rules_ref`.
+    CreateTask {
+        /// JSON object file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
+    /// Show the template version a task was created from, and its snapshot
+    Source { task_id: String },
+}
+
+/// `ifg collab group …`: a group is owned by this repository (the anchor)
+/// and links tasks or commits of other repositories by repository id.
+#[derive(Debug, Subcommand)]
+pub enum CollabGroupCommand {
+    /// Create a coordination group owned by this repository
+    Create {
+        /// Idempotency key, unique per creating actor
+        #[arg(long)]
+        key: String,
+        /// Group title (1-200 characters)
+        #[arg(long)]
+        title: String,
+        /// Group description (at most 16 KiB)
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Show a group and the first visible page of its links
+    View {
+        id: String,
+        /// Links to embed (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// List the links of a group that you may see
+    Links {
+        id: String,
+        /// Links per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Link a task or commit of another repository into a group
+    AddLink {
+        id: String,
+        /// Idempotency key, unique per adding actor
+        #[arg(long)]
+        key: String,
+        /// Stable numeric id of the target repository (not owner/name)
+        #[arg(long)]
+        target_repo_id: i64,
+        /// A collaboration task of the target repository
+        #[arg(long)]
+        target_task: Option<String>,
+        /// Full commit id present in the target repository
+        #[arg(long)]
+        commit: Option<String>,
+        /// The group's `version` as last read
+        #[arg(long)]
+        expected_version: i64,
+    },
+    /// Remove a link from a group (soft removal)
+    RemoveLink {
+        id: String,
+        link_id: String,
+        /// Idempotency key, unique per removing actor
+        #[arg(long)]
+        key: String,
+        /// The group's `version` as last read
+        #[arg(long)]
+        expected_version: i64,
+    },
+}
+
+/// `ifg collab health …`: repository-administrator health metrics computed
+/// from the platform event log.
+#[derive(Debug, Subcommand)]
+pub enum CollabHealthCommand {
+    /// Show health metrics for a time window
+    ///
+    /// Requires repository admin access. `--from` is inclusive and defaults
+    /// to seven days before `--to`; `--to` is exclusive and not in the future.
+    Show {
+        /// Inclusive start, RFC 3339
+        #[arg(long)]
+        from: Option<String>,
+        /// Exclusive end, RFC 3339 (default now)
+        #[arg(long)]
+        to: Option<String>,
+        /// Comma-separated metrics (default all)
+        #[arg(long)]
+        metrics: Option<String>,
+    },
+    /// List the tasks behind one health metric, ordered by task id
+    Tasks {
+        /// Drill-down metric: blocked_at_to, entered_blocked, blocked_duration, handoff_waiting, open_questions or unknown_state
+        #[arg(long)]
+        metric: String,
+        /// Inclusive start, RFC 3339
+        #[arg(long)]
+        from: Option<String>,
+        /// Exclusive end, RFC 3339 (default now)
+        #[arg(long)]
+        to: Option<String>,
+        /// Tasks per page (server default 50, max 100)
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Record a health baseline for objects that have no recorded event yet
+    ///
+    /// This changes the repository's health baseline. It asks for explicit
+    /// confirmation unless `--yes` is passed; `--no-input` without `--yes`
+    /// refuses before any request.
+    Baseline {
+        /// Confirm without prompting
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1874,6 +2089,75 @@ pub enum McpCommand {
         #[arg(long = "command", value_name = "PATH")]
         server_command: Option<String>,
     },
+    /// Search and manage published MCP server manifests (metadata only)
+    ///
+    /// `search` reads the cross-repository catalog; `list`, `view`, `resolve`,
+    /// `version` and `publish` operate on the target repository (`-R` or the
+    /// checkout). Nothing here runs, installs or contacts a server named in a
+    /// manifest, and `publish` only sends the manifest as data.
+    Registry {
+        #[command(subcommand)]
+        command: McpRegistryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpRegistryCommand {
+    /// Search manifests visible across repositories
+    ///
+    /// Anonymous callers see public repositories; signed-in callers also see
+    /// private repositories they may read. Repository-limited tokens are
+    /// refused by this route; use `list` for a specific repository.
+    Search {
+        /// Case-insensitive substring of the server name or description
+        query: Option<String>,
+        /// Only manifests published in repositories of this owner
+        #[arg(long, value_name = "OWNER")]
+        owner: Option<String>,
+        /// Only manifests published in a repository with this name
+        /// (the global `-R/--repo` selects the target repository instead)
+        #[arg(long = "repo-name", value_name = "REPO")]
+        repo_name: Option<String>,
+        /// Entries per page (1-100, default 20)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Cursor returned by a previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// List manifests published in the target repository's registry
+    List,
+    /// Show one server of the target repository with its versions
+    View {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+    },
+    /// Resolve a version constraint to one exact, non-yanked version + digest
+    Resolve {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+        /// Cargo-style semantic-version requirement, e.g. ^1.2, ~1.2.3, >=1,<2
+        #[arg(long, value_name = "CONSTRAINT")]
+        constraint: Option<String>,
+    },
+    /// Show the stored manifest of one exact version
+    Version {
+        /// Server name as NAMESPACE/SERVER
+        name: String,
+        /// Exact version
+        version: String,
+    },
+    /// Publish a server.json manifest into the target repository's registry
+    ///
+    /// Requires write access to the repository. The file is sent as data as
+    /// `{"server": <manifest>}`; publishing the same version with an
+    /// identical canonical manifest is a no-op, a different manifest for an
+    /// existing version is VERSION_IMMUTABLE. `--file -` reads stdin.
+    Publish {
+        /// JSON manifest file ("-" for stdin)
+        #[arg(long = "file", value_name = "PATH|-")]
+        source: String,
+    },
 }
 
 /// MCP clients `ifg mcp config` can emit a snippet for.
@@ -1930,12 +2214,45 @@ pub enum AuthCommand {
         #[arg(long, requires = "web")]
         no_browser: bool,
     },
-    /// List configured hosts, token prefixes, usable scopes and the credential source
+    /// Re-authorize an existing host or saved account (a new login, not a token refresh)
+    ///
+    /// Validates the new credential's account, scopes and repository/branch
+    /// restrictions against the existing credential before switching
+    /// atomically. The old token is left valid (revoke it separately). Refuses
+    /// to run while IRONFORGE_PAT is set so environment credentials are never
+    /// overwritten. Use --with-token to read from stdin; --web reuses the
+    /// browser device flow. Non-interactive mode (--no-input) needs
+    /// --with-token for stdin or --web --no-browser and never prompts.
+    Refresh {
+        /// Read the new token from stdin instead of an interactive prompt
+        #[arg(long)]
+        with_token: bool,
+        /// Use the IronForge browser device flow
+        #[arg(short = 'w', long, conflicts_with = "with_token")]
+        web: bool,
+        /// Display the verification URL without launching a browser
+        #[arg(long, requires = "web")]
+        no_browser: bool,
+        /// Refresh this saved account instead of the active one
+        #[arg(short = 'u', long, value_name = "USER")]
+        user: Option<String>,
+    },
+    /// List configured hosts, token metadata, usable scopes and the credential source
     ///
     /// `source` is `env` (IRONFORGE_URL and IRONFORGE_PAT), `config-dir`
     /// (IRONFORGE_CONFIG_DIR) or `default` (XDG_CONFIG_HOME or HOME). The
-    /// token is never printed; only its redacted form is.
-    Status,
+    /// token is never printed; only its redacted form is. Credential metadata
+    /// comes from the server; old configs, environment credentials and old
+    /// servers report unknown instead of guessing.
+    ///
+    /// With --org ORG, perform a read-only organization access diagnostic for
+    /// the selected host: request authorization, membership and per-repository
+    /// access for this account are reported separately.
+    Status {
+        /// Diagnose access to an organization by the selected host's credential
+        #[arg(long, value_name = "ORG")]
+        org: Option<String>,
+    },
     /// Remove local credentials (the token stays valid server-side)
     Logout,
     /// Print the token of the resolved host (for scripts)
@@ -4506,6 +4823,9 @@ pub enum ReleaseCommand {
         draft: bool,
         #[arg(long)]
         prerelease: bool,
+        /// Make this the repository's explicit default stable release
+        #[arg(long, conflicts_with_all = ["draft", "prerelease"])]
+        latest: bool,
         /// Generate release notes from commits since the previous published release
         #[arg(long)]
         generate_notes: bool,
@@ -4547,6 +4867,10 @@ pub enum ReleaseCommand {
         /// --prerelease / --prerelease=false
         #[arg(long, num_args = 0..=1, default_missing_value = "true")]
         prerelease: Option<bool>,
+        /// --latest / --latest=false: pin as explicit default stable release,
+        /// or clear the marker and restore automatic newest-stable selection
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        latest: Option<bool>,
     },
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
@@ -4597,11 +4921,20 @@ pub enum ReleaseCommand {
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
     },
-    /// Verify a release manifest and tag source (integrity only; no publisher signature)
+    /// Verify a release manifest and tag source; optionally verify a trusted publisher proof
     Verify {
         /// Ask the server to read and hash every asset without counting downloads
         #[arg(long)]
         remote: bool,
+        /// Check stored detached publisher signatures (reports unsigned/untrusted/invalid/stale)
+        #[arg(long)]
+        attestation: bool,
+        /// Require a valid signature from a key named in --trust-file (exit non-zero otherwise)
+        #[arg(long)]
+        require_attestation: bool,
+        /// Local trust config (TOML version 1) listing trusted publisher public keys
+        #[arg(long, value_name = "FILE")]
+        trust_file: Option<String>,
         /// Release tag; omit to select the latest published stable release
         tag: Option<String>,
     },
@@ -4617,9 +4950,60 @@ pub enum ReleaseCommand {
         /// Release tag; omit to select the latest published stable release
         #[arg(long, value_name = "TAG")]
         tag: Option<String>,
+        /// Check stored detached publisher signatures (reports unsigned/untrusted/invalid/stale)
+        #[arg(long)]
+        attestation: bool,
+        /// Require a valid signature from a key named in --trust-file (exit non-zero otherwise)
+        #[arg(long)]
+        require_attestation: bool,
+        /// Local trust config (TOML version 1) listing trusted publisher public keys
+        #[arg(long, value_name = "FILE")]
+        trust_file: Option<String>,
         /// Optional TAG followed by local asset files
         #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
         args: Vec<String>,
+    },
+    /// Export the canonical v1 release manifest and exact bytes to sign
+    ///
+    /// Prints an envelope with the manifest, manifest_sha256 and
+    /// signing_input_base64. --output writes the manifest JSON; --tbs-output
+    /// writes the exact bytes a publisher signs.
+    Manifest {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
+        /// Write the canonical manifest JSON to FILE
+        #[arg(short = 'O', long, value_name = "FILE")]
+        output: Option<String>,
+        /// Write the exact signing bytes to FILE
+        #[arg(long, value_name = "FILE")]
+        tbs_output: Option<String>,
+    },
+    /// Submit a detached Ed25519 signature over an exported manifest
+    Attest {
+        /// Release tag the signed manifest names
+        tag: String,
+        /// Manifest JSON file exported by `ifg release manifest`
+        #[arg(long, value_name = "FILE")]
+        manifest: String,
+        /// Ed25519 public key as base64 text
+        #[arg(
+            long,
+            value_name = "BASE64",
+            conflicts_with = "public_key_file",
+            required_unless_present = "public_key_file"
+        )]
+        public_key: Option<String>,
+        /// File holding the raw 32-byte, base64 or hex Ed25519 public key
+        #[arg(long, value_name = "FILE", conflicts_with = "public_key")]
+        public_key_file: Option<String>,
+        /// File holding the raw 64-byte, base64 or hex detached signature
+        #[arg(long, value_name = "FILE")]
+        signature_file: String,
+    },
+    /// List stored publisher signatures for a release
+    Attestations {
+        /// Release tag; omit to select the latest published stable release
+        tag: Option<String>,
     },
 }
 
@@ -4869,6 +5253,178 @@ pub enum BoardCardCommand {
         board: String,
         /// Card id or exact note text
         card: String,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectsCommand {
+    /// List your projects with visible item counts and status totals
+    ///
+    /// Without --all one page is requested (--page, --limit). `--json` prints
+    /// the paginated envelope (`data` + `pagination`); `--jsonl`, `--template`,
+    /// `--fields` and `--jq` operate on the project items in `data`. `--all`
+    /// walks every page; its JSON output is an array of projects.
+    List {
+        /// open, closed or all (default)
+        #[arg(long, value_name = "STATE", value_parser = ["open", "closed", "all"])]
+        state: Option<String>,
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one project with its visible totals
+    View {
+        /// Project id or exact project name
+        project: String,
+    },
+    /// Create a personal project
+    Create {
+        /// Project name
+        name: String,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Change a project's name or description
+    ///
+    /// Omitted fields stay unchanged. `--clear-description` sends JSON null.
+    /// The version defaults to the one just read; pass --expected-version to
+    /// fail instead of acting on a project changed since you read it.
+    Edit {
+        /// Project id or exact project name
+        project: String,
+        /// New project name
+        #[arg(long)]
+        name: Option<String>,
+        /// New description
+        #[arg(long, conflicts_with = "clear_description")]
+        description: Option<String>,
+        /// Clear the description (sends JSON null)
+        #[arg(long)]
+        clear_description: bool,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Close a project; item add/edit/remove is refused until reopened
+    Close {
+        /// Project id or exact project name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Reopen a closed project so item writes are accepted again
+    Reopen {
+        /// Project id or exact project name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Work with the items of a project
+    Item {
+        #[command(subcommand)]
+        command: ProjectsItemCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectsItemCommand {
+    /// List visible items of a project
+    ///
+    /// Only items whose source repository and object are currently visible to
+    /// you (and to your token's repository allow-list) appear; pagination
+    /// totals and status counts are computed after that filtering. `--json`
+    /// prints the envelope with `data`, `pagination`, `item_count` and
+    /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
+    /// `data`. `--all` walks every page and prints an array.
+    List {
+        /// Project id or exact project name
+        project: String,
+        /// Filter by status: todo, in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// Filter by object type: issue or pr
+        #[arg(long = "type", value_name = "KIND")]
+        kind: Option<String>,
+        /// Filter by the current OWNER/REPO of the source repository
+        #[arg(long = "source-repo", value_name = "OWNER/REPO")]
+        source_repo: Option<String>,
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Add an issue or pull request of OWNER/REPO to a project
+    ///
+    /// The repository must be on the same instance and currently readable;
+    /// status defaults to todo. Adding the same object twice is refused with
+    /// ITEM_ALREADY_EXISTS.
+    Add {
+        /// Project id or exact project name
+        project: String,
+        /// Source repository as OWNER/REPO (same instance)
+        repo: String,
+        /// issue or pr
+        #[arg(long = "type", value_name = "KIND")]
+        kind: String,
+        /// Issue or pull-request number in that repository
+        #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Initial status: todo (default), in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// Optional note
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Change an item's status or note
+    ///
+    /// Omitted fields stay unchanged. `--status` sets the built-in status;
+    /// `--note` replaces the note and `--clear-note` sends JSON null. At least
+    /// one change is required. The version defaults to the one just read.
+    Edit {
+        /// Project id or exact project name
+        project: String,
+        /// Item id
+        item: String,
+        /// New status: todo, in_progress or done
+        #[arg(long, value_name = "STATUS")]
+        status: Option<String>,
+        /// New note text
+        #[arg(long, conflicts_with = "clear_note")]
+        note: Option<String>,
+        /// Clear the note (sends JSON null)
+        #[arg(long)]
+        clear_note: bool,
+        /// Item version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Remove an item from a project (asks for confirmation unless --yes)
+    Remove {
+        /// Project id or exact project name
+        project: String,
+        /// Item id
+        item: String,
+        /// Item version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
