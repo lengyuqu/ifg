@@ -83,4 +83,20 @@ impl Caches<'_> {
             .await?;
         crate::error::json_or_null(&bytes)
     }
+
+    /// Conditional delete; a version-2 inventory must be confirmed first.
+    pub async fn delete_for_ref_raw(&self, id: i64, reference: &str) -> Result<Value, Error> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ref", reference)
+            .finish();
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/{id}/ref-exclusive?{query}", self.base_path()),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)
+    }
 }

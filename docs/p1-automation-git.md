@@ -42,8 +42,16 @@ the first deletion, and output reports planned, deleted, failed and unattempted
 IDs. On interruption the current ID can have an unknown outcome. The server
 requires repository admin for both inventory and deletion; an older server
 without inventory support is refused before deletion. An empty inventory exits 8
-unless `--succeed-on-no-caches` is supplied. Cache metadata does not include a
-ref, so `--ref` is refused before any deletion.
+unless `--succeed-on-no-caches` is supplied. `--ref BRANCH` selects only caches
+known to be exclusive to `refs/heads/BRANCH`; pass `refs/tags/NAME` to select
+a tag. Shared and unknown entries are reported and preserved. The server
+rechecks exclusivity under the cache-key lock at the separate `ref-exclusive`
+endpoint; an older server cannot silently treat it as an unconditional delete.
+Legacy caches remain unknown. As a safeguard against untracked access during a
+binary downgrade, ref provenance from earlier server processes is considered
+unknown after restart; it is not used for deletion. Roll back by restoring a
+consistent database and cache archive backup, not by running an old binary on
+the newer database. The cache-ref migration is forward-only.
 
 For integration, wire an `--automation-git` scenario to the existing isolated
 container harness and invoke `cargo test --locked -p ifg-e2e --test
