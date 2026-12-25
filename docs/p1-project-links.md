@@ -8,7 +8,7 @@
 
 For interactive writes, a bare numeric selector that also names a different project stops before writing and identifies both the ID-selected project and matching names. Specify `id:` or `name:` to continue. Non-interactive bare numbers keep their historical ID meaning; explicit selectors are recommended for reproducible scripts.
 
-`ifg projects item archive PROJECT ITEM_ID` and `ifg projects item restore PROJECT ITEM_ID` change a single item's archive flag with optimistic concurrency. They leave the project and source Issue or PR open or closed as before. The command requires the project capability `supports_item_archive` and an item archive flag before sending a write. `--expected-version` can enforce a previously read version. Closing a project still prevents item changes until the project is reopened.
+`ifg projects item archive PROJECT ITEM_ID` and `ifg projects item restore PROJECT ITEM_ID` change a single item's archive flag with optimistic concurrency. They leave the project and source Issue or PR open or closed as before. Unfiltered lists include both archived and unarchived items; use `--archived false` to see active items. The command requires the project capability `supports_item_archive` and an item archive flag before sending a write. `--expected-version` can enforce a previously read version. Closing a project still prevents item changes until the project is reopened.
 
 ## Linking issues and pull requests
 
