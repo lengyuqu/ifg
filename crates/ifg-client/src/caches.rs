@@ -53,6 +53,17 @@ impl Caches<'_> {
             .await
     }
 
+    /// Versioned, complete metadata inventory for a bulk-delete preview.
+    pub async fn inventory_raw(&self) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}?inventory=true", self.base_path()),
+                None,
+            )
+            .await
+    }
+
     /// Typed twin of [`Caches::list_raw`].
     pub async fn list(&self) -> Result<Vec<CacheEntry>, Error> {
         self.client

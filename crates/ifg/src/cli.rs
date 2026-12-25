@@ -4794,8 +4794,20 @@ pub enum CacheCommand {
     },
     /// Delete one CI cache entry by id (repository admin; asks for --yes)
     Delete {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        id: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..), required_unless_present = "all", conflicts_with = "all")]
+        id: Option<i64>,
+        /// Delete all entries in a fixed server inventory
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+        /// Ref filter (unsupported by current cache metadata)
+        #[arg(long = "ref", requires = "all")]
+        reference: Option<String>,
+        /// Succeed when the inventory is empty
+        #[arg(long, requires = "all")]
+        succeed_on_no_caches: bool,
+        /// Preview the fixed inventory without deleting
+        #[arg(long, requires = "all")]
+        dry_run: bool,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,

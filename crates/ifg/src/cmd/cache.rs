@@ -112,7 +112,21 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
             );
             Ok(())
         }
-        CacheCommand::Delete { id, yes } => {
+        CacheCommand::Delete {
+            id,
+            yes,
+            all,
+            reference,
+            succeed_on_no_caches,
+            dry_run,
+        } => {
+            if *all {
+                if reference.is_some() {
+                    return Err(AppError::Usage("cache ref filtering is unavailable: the server does not store cache refs; no deletion was attempted".into()));
+                }
+                return delete_all(cli, &ctx, &repo, *yes, *succeed_on_no_caches, *dry_run).await;
+            }
+            let id = id.ok_or_else(|| AppError::Usage("cache id or --all is required".into()))?;
             if !yes
                 && !confirm(&format!(
                     "Delete CI cache {id} from {repo}? The next job needing it will rebuild it."
@@ -122,7 +136,7 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             caches
-                .delete_raw(*id)
+                .delete_raw(id)
                 .await
                 .map_err(|error| map_ci_not_found(error, "`ifg cache delete`", "CI cache entry"))?;
             if structured {
@@ -137,4 +151,134 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
 
 fn short_date(iso: Option<&str>) -> String {
     crate::output::human_time(iso)
+}
+
+async fn delete_all(
+    cli: &Cli,
+    ctx: &super::CommandContext,
+    repo: &crate::context::RepoContext,
+    yes: bool,
+    succeed_on_no_caches: bool,
+    dry_run: bool,
+) -> Result<(), AppError> {
+    let caches = ctx.client.caches(&repo.owner, &repo.name);
+    let inventory = caches
+        .inventory_raw()
+        .await
+        .map_err(|e| map_ci_not_found(e, "`ifg cache delete --all`", "CI cache inventory"))?;
+    if inventory
+        .get("inventory_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+    {
+        return Err(AppError::Other(
+            "server does not support complete cache inventories; no deletion was attempted".into(),
+        ));
+    }
+    let repo_id = inventory
+        .get("repo_id")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppError::Other("cache inventory has no repository id".into()))?;
+    let entries = inventory
+        .get("entries")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| AppError::Other("cache inventory has no entries array".into()))?;
+    let mut ids = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let id = entry
+            .get("id")
+            .and_then(serde_json::Value::as_i64)
+            .filter(|id| *id > 0)
+            .ok_or_else(|| {
+                AppError::Other(
+                    "cache inventory contains an invalid id; no deletion was attempted".into(),
+                )
+            })?;
+        if ids.contains(&id) {
+            return Err(AppError::Other(
+                "cache inventory contains duplicate ids; no deletion was attempted".into(),
+            ));
+        }
+        ids.push(id);
+    }
+    if dry_run {
+        let result = json!({"repository_id":repo_id,"planned":ids,"dry_run":true});
+        if cli.structured() {
+            show(cli, &result);
+        } else {
+            output::line!("{}", result);
+        }
+        return Ok(());
+    }
+    if ids.is_empty() {
+        if succeed_on_no_caches {
+            if cli.structured() {
+                show(cli, &json!({"deleted":[],"failed":[],"unattempted":[]}));
+            } else {
+                output::line!("No CI caches in {repo}.");
+            }
+            return Ok(());
+        }
+        return Err(AppError::NotFound(
+            "no CI caches; use --succeed-on-no-caches to treat this as success".into(),
+        ));
+    }
+    if !cli.structured() {
+        output::line!(
+            "Planned cache IDs in {repo}: {}",
+            ids.iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !yes && !confirm(&format!("Delete {} CI caches from {repo}?", ids.len()))? {
+        return Err(AppError::Other(
+            "cache deletion aborted; no entries were deleted".into(),
+        ));
+    }
+    let mut deleted = Vec::new();
+    let mut failed = Vec::new();
+    let mut unattempted = Vec::new();
+    let mut exit = None;
+    let mut cancel = Box::pin(tokio::signal::ctrl_c());
+    for (index, cache_id) in ids.iter().enumerate() {
+        let request = async {
+            let current = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+            if current.get("id").and_then(serde_json::Value::as_i64) != Some(repo_id) {
+                return Err(AppError::Other("repository identity changed".into()));
+            }
+            caches.delete_raw(*cache_id).await?;
+            Ok::<(), AppError>(())
+        };
+        let result = tokio::select! { _ = &mut cancel => None, result = request => Some(result) };
+        match result {
+            Some(Ok(())) => deleted.push(*cache_id),
+            other => {
+                let (code, reason) = match other {
+                    Some(Err(e)) => (e.exit_code(), format!("{} error", e.kind().as_str())),
+                    None => (
+                        130,
+                        "interrupted; outcome of current item may be unknown".into(),
+                    ),
+                    _ => unreachable!(),
+                };
+                failed.push(json!({"id":cache_id,"error":output::sanitize(&reason)}));
+                unattempted.extend_from_slice(&ids[index + 1..]);
+                exit = Some(code);
+                break;
+            }
+        }
+    }
+    let result = json!({"repository_id":repo_id,"planned":ids,"deleted":deleted,"failed":failed,"unattempted":unattempted});
+    if cli.structured() {
+        show(cli, &result);
+    } else {
+        output::line!("{}", result);
+    }
+    if let Some(code) = exit {
+        return Err(AppError::Exit(code));
+    }
+    Ok(())
 }
