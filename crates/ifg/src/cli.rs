@@ -2687,6 +2687,24 @@ pub enum RepoCommand {
         /// IRONFORGE_SSH_PORT, default 2222)
         #[arg(long)]
         ssh: bool,
+        /// Limit history to this many commits
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        depth: Option<u32>,
+        /// Check out a branch or tag (Git resolves ambiguous names)
+        #[arg(short = 'b', long, value_name = "BRANCH|TAG")]
+        branch: Option<String>,
+        /// Clone only the selected branch
+        #[arg(long)]
+        single_branch: bool,
+        /// Do not check out files after cloning
+        #[arg(long)]
+        no_checkout: bool,
+        /// Do not clone tags
+        #[arg(long)]
+        no_tags: bool,
+        /// Name of the remote (default: origin)
+        #[arg(short = 'o', long)]
+        origin: Option<String>,
     },
     /// Delete a repository (asks for confirmation unless --yes)
     Delete {
