@@ -648,6 +648,104 @@ async fn multi_code_search_does_not_print_hits_when_access_is_revoked() {
 }
 
 #[tokio::test]
+async fn multi_code_search_hides_invalid_response_snippets_on_failure() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .set_body_raw("private/path sensitive excerpt", "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(!stderr.contains("private/path"));
+    assert!(!stderr.contains("sensitive excerpt"));
+}
+
+#[tokio::test]
+async fn multi_search_sanitizes_server_errors_but_keeps_http_status() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(
+            json!({"error":{"code":"FORBIDDEN","message":"private/path sensitive excerpt"}}),
+        ))
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .code(4)
+    .stdout("");
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(!stderr.contains("private/path"));
+    let json: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+    assert_eq!(json["error"]["kind"], "auth");
+    assert_eq!(json["error"]["http_status"], 403);
+}
+
+#[tokio::test]
+async fn multi_code_search_rejects_oversized_response_without_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/busy/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .set_body_raw(vec![b'x'; 8 * 1024 * 1024 + 1], "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/busy",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("byte budget"));
+}
+
+#[tokio::test]
 async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
@@ -777,7 +875,7 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "commits":[{"sha":format!("{owner}-sha"), "date":"2026-01-01T12:00:00Z", "message":"hit"}],
-                "total":1, "truncated":false
+                "total":1, "truncated":false, "scan_bounded":true
             }))).mount(&server).await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
@@ -822,7 +920,7 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"commits":[{"sha":owner,"date":date}],"total":1,"truncated":false}),
+                json!({"commits":[{"sha":owner,"date":date}],"total":1,"truncated":false,"scan_bounded":true}),
             ))
             .mount(&server)
             .await;
@@ -851,6 +949,53 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
     .success();
     let value: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     assert_eq!(value[0]["repository"], "bob/same");
+}
+
+#[tokio::test]
+async fn multi_commit_rejects_oversized_response_before_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/busy/search/commits"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(vec![b'x'; 8 * 1024 * 1024 + 1], "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &["search", "commits", "--scope-repo", "alice/busy", "--json"],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("byte budget"));
+}
+
+#[tokio::test]
+async fn multi_commit_rejects_server_without_scan_budget_acknowledgment() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/old/search/commits"))
+        .and(query_param("bounded", "true"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"commits":[], "total":0, "truncated":false})),
+        )
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &["search", "commits", "--scope-repo", "alice/old", "--json"],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("scan budget"));
 }
 
 fn events_path() -> &'static str {

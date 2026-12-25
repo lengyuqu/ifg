@@ -548,6 +548,41 @@ enum MultiSearch<'a> {
     },
 }
 
+/// Do not echo server response bodies from an incomplete multi-repo scan:
+/// they can contain paths or excerpts after access has changed.
+fn multi_error(error: ifg_client::Error) -> AppError {
+    if let ifg_client::Error::Api { status, .. } = &error {
+        return AppError::Client(ifg_client::Error::Api {
+            status: *status,
+            code: None,
+            message: "cross-repository search failed; verify access, scope, ref and filters".into(),
+            request_id: None,
+            reason: None,
+            hint: None,
+            details: None,
+        });
+    }
+    if matches!(&error, ifg_client::Error::Transport(_)) {
+        AppError::Network(
+            "cross-repository search network failure; retry the entire request".into(),
+        )
+    } else if matches!(&error, ifg_client::Error::Config(message) if message == "commit search response exceeded its byte budget")
+    {
+        AppError::Other("commit search response exceeded its byte budget".into())
+    } else if matches!(&error, ifg_client::Error::Config(message) if message == "code search response exceeded its byte budget")
+    {
+        AppError::Other("code search response exceeded its byte budget".into())
+    } else if matches!(&error, ifg_client::Error::Config(message) if message == "code filters and explicit refs require an updated IronForge server")
+    {
+        AppError::Other("server does not support bounded Git search; upgrade IronForge".into())
+    } else {
+        AppError::Other(
+            "cross-repository search failed; verify access, scope, ref and filters before retrying"
+                .into(),
+        )
+    }
+}
+
 /// Bounded, fail-closed fan-out over explicitly named repositories. All output
 /// is buffered until every repository has been re-authorized.
 async fn search_multi(
@@ -562,7 +597,9 @@ async fn search_multi(
         search_multi_inner(cli, scope, page, limit, query),
     )
     .await
-    .map_err(|_| AppError::Other("cross-repository search exceeded its 60 second budget".into()))?
+    .map_err(|_| {
+        AppError::Network("cross-repository search exceeded its 60 second budget".into())
+    })?
 }
 
 async fn search_multi_inner(
@@ -612,7 +649,7 @@ async fn search_multi_inner(
                 let result = ctx
                     .client
                     .ai()
-                    .search_code_filtered(
+                    .search_code_filtered_bounded(
                         &repo.owner,
                         &repo.name,
                         &ifg_client::CodeSearchQuery {
@@ -627,8 +664,10 @@ async fn search_multi_inner(
                             filename: *filename,
                             git_tree: true,
                         },
+                        8 * 1024 * 1024,
                     )
-                    .await?;
+                    .await
+                    .map_err(multi_error)?;
                 let sha = result
                     .commit_sha
                     .filter(|sha| {
@@ -676,12 +715,19 @@ async fn search_multi_inner(
                     order: order.map(str::to_owned),
                     limit: Some(100),
                     offset: None,
+                    bounded: true,
                 };
                 let result = ctx
                     .client
                     .search()
-                    .commits(&repo.owner, &repo.name, &args)
-                    .await?;
+                    .commits_bounded(&repo.owner, &repo.name, &args, 8 * 1024 * 1024)
+                    .await
+                    .map_err(multi_error)?;
+                if result["scan_bounded"].as_bool() != Some(true) {
+                    return Err(AppError::Other(
+                        "server did not confirm the commit scan budget; upgrade IronForge".into(),
+                    ));
+                }
                 let count = result["total"]
                     .as_u64()
                     .ok_or_else(|| AppError::Other("invalid commit search total".into()))?;
@@ -702,7 +748,11 @@ async fn search_multi_inner(
         }
     }
     for repo in &repos {
-        ctx.client.repos().get(&repo.owner, &repo.name).await?;
+        ctx.client
+            .repos()
+            .get(&repo.owner, &repo.name)
+            .await
+            .map_err(multi_error)?;
     }
     if matches!(query, MultiSearch::Commits { .. })
         && rows.iter().any(|row| {
@@ -845,6 +895,7 @@ async fn search_commits(
         order,
         limit: Some(limit),
         offset: None,
+        bounded: false,
     };
     let page = ctx
         .client

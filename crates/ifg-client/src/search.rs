@@ -196,6 +196,8 @@ pub struct CommitSearchQuery {
     pub order: Option<String>,
     pub limit: Option<u64>,
     pub offset: Option<u64>,
+    /// Ask the server to bound path-history traversal.
+    pub bounded: bool,
 }
 
 impl CommitSearchQuery {
@@ -219,6 +221,9 @@ impl CommitSearchQuery {
             if let Some(value) = value {
                 pairs.push(format!("{key}={value}"));
             }
+        }
+        if self.bounded {
+            pairs.push("bounded=true".to_string());
         }
         pairs.join("&")
     }
@@ -302,6 +307,47 @@ impl Search<'_> {
             format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
         };
         self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Commit search with a bounded response body, for explicit multi-repo scans.
+    pub async fn commits_bounded(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CommitSearchQuery,
+        max_bytes: usize,
+    ) -> Result<Value, Error> {
+        let qs = query.to_query_string();
+        let path = if qs.is_empty() {
+            format!("repos/{}/{}/search/commits", seg(owner), seg(name))
+        } else {
+            format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
+        };
+        let mut response = self
+            .client
+            .raw_response(crate::Method::GET, &path, None)
+            .await?;
+        if response
+            .content_length()
+            .is_some_and(|n| n > max_bytes as u64)
+        {
+            return Err(Error::Config(
+                "commit search response exceeded its byte budget".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
+            if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+                return Err(Error::Config(
+                    "commit search response exceeded its byte budget".into(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
+            body_snippet: crate::error::snippet(&bytes),
+            source,
+        })
     }
 }
 
