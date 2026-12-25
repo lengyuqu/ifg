@@ -584,3 +584,335 @@ async fn cross_repo_subscription_resumes_and_stops_after_revocation() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "needs the disposable Docker instance and P1_E2E_CONTAINER_ID"]
+async fn large_cache_inventory_and_partial_failure_are_reported() {
+    let url = std::env::var("IFG_E2E_URL").unwrap();
+    let bin = std::env::var("CARGO_BIN_EXE_ifg").unwrap();
+    let container = std::env::var("P1_E2E_CONTAINER_ID").expect("disposable instance id");
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let user = format!("pages{id}");
+    let client = Client::builder(&url).build().unwrap();
+    let registered: Value = serde_json::from_slice(&client.raw(Method::POST,"users/register",Some(&json!({"username":user,"email":format!("{user}@ifg.invalid"),"password":format!("T9!pw{id}")}))).await.unwrap()).unwrap();
+    let auth = Client::builder(&url)
+        .token(Secret::new(
+            registered["token"].as_str().unwrap().to_owned(),
+        ))
+        .build()
+        .unwrap();
+    let token: Value = serde_json::from_slice(
+        &auth
+            .raw(
+                Method::POST,
+                "users/tokens",
+                Some(&json!({"name":"pages","scopes":"repo,user"})),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let pat = token["token"].as_str().unwrap();
+    let temp = TempDir::new().unwrap();
+    let repo = format!("{user}/demo");
+    let invoke = |args: &[&str]| {
+        Command::new(&bin)
+            .args(args)
+            .env("IRONFORGE_URL", &url)
+            .env("IRONFORGE_PAT", pat)
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
+            .env_remove("IFG_E2E_PAT")
+            .output()
+            .unwrap()
+    };
+    let created = invoke(&[
+        "--no-input",
+        "--json",
+        "repo",
+        "create",
+        "demo",
+        "--init",
+        "--private",
+    ]);
+    assert!(
+        created.status.success(),
+        "repo create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let repo_id = created["id"].as_i64().unwrap();
+    // The instance is disposable and has no host mounts. Insert more than two
+    // standard page sizes; a tampered path makes the second deletion fail.
+    let seed = r#"import datetime,pathlib,sqlite3,sys
+repo=int(sys.argv[1]); root=pathlib.Path('/data/repos/_ci_cache')/str(repo); root.mkdir(parents=True,exist_ok=True)
+now=datetime.datetime.now(datetime.timezone.utc); created=now.isoformat(); expires=(now+datetime.timedelta(days=7)).isoformat()
+db=sqlite3.connect('/data/ironforge.db',timeout=30)
+for i in range(205):
+ key=f'{i:064x}'; path=root/(key+'.tar'); path.write_bytes(b'x')
+ stored='/not-managed' if i==203 else str(path)
+ db.execute('INSERT INTO ci_cache_entries(repo_id,key_hash,file_path,size,created_at,last_accessed_at,expires_at) VALUES(?,?,?,?,?,?,?)',(repo,key,stored,1,created,created,expires))
+db.commit()
+"#;
+    let seeded = Command::new("docker")
+        .args([
+            "exec",
+            &container,
+            "python3",
+            "-c",
+            seed,
+            &repo_id.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        seeded.status.success(),
+        "temporary cache setup failed: {}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    let preview = invoke(&[
+        "--no-input",
+        "--json",
+        "-R",
+        &repo,
+        "cache",
+        "delete",
+        "--all",
+        "--dry-run",
+    ]);
+    assert!(
+        preview.status.success(),
+        "preview failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let planned = preview["planned"].as_array().unwrap();
+    assert_eq!(planned.len(), 205);
+    let unique: std::collections::HashSet<_> =
+        planned.iter().map(|v| v.as_i64().unwrap()).collect();
+    assert_eq!(unique.len(), 205);
+    let deleted = invoke(&[
+        "--no-input",
+        "--json",
+        "-R",
+        &repo,
+        "cache",
+        "delete",
+        "--all",
+        "--yes",
+    ]);
+    assert!(!deleted.status.success(), "tampered path must fail");
+    let result: Value = serde_json::from_slice(&deleted.stdout).unwrap();
+    assert_eq!(result["deleted"].as_array().unwrap().len(), 1);
+    assert_eq!(result["failed"].as_array().unwrap().len(), 1);
+    assert_eq!(result["unattempted"].as_array().unwrap().len(), 203);
+    assert_eq!(result["planned"], preview["planned"]);
+    let authed = Client::builder(&url)
+        .token(Secret::new(pat.to_owned()))
+        .build()
+        .unwrap();
+    authed
+        .raw(Method::DELETE, &format!("repos/{repo}"), None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable Docker instance and P1_E2E_CONTAINER_ID"]
+async fn retention_cleanup_continues_for_consumed_and_stops_for_missed_events() {
+    let url = std::env::var("IFG_E2E_URL").unwrap();
+    let bin = std::env::var("CARGO_BIN_EXE_ifg").unwrap();
+    let container = std::env::var("P1_E2E_CONTAINER_ID").expect("disposable instance id");
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let user = format!("retention{id}");
+    let client = Client::builder(&url).build().unwrap();
+    let registered: Value = serde_json::from_slice(&client.raw(Method::POST,"users/register",Some(&json!({"username":user,"email":format!("{user}@ifg.invalid"),"password":format!("T9!pw{id}")}))).await.unwrap()).unwrap();
+    let auth = Client::builder(&url)
+        .token(Secret::new(
+            registered["token"].as_str().unwrap().to_owned(),
+        ))
+        .build()
+        .unwrap();
+    let token: Value = serde_json::from_slice(
+        &auth
+            .raw(
+                Method::POST,
+                "users/tokens",
+                Some(&json!({"name":"retention","scopes":"repo,user"})),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let pat = token["token"].as_str().unwrap();
+    let temp = TempDir::new().unwrap();
+    let repo = format!("{user}/demo");
+    let invoke = |args: &[&str]| {
+        Command::new(&bin)
+            .args(args)
+            .env("IRONFORGE_URL", &url)
+            .env("IRONFORGE_PAT", pat)
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
+            .env_remove("IFG_E2E_PAT")
+            .output()
+            .unwrap()
+    };
+    let created = invoke(&[
+        "--no-input",
+        "repo",
+        "create",
+        "demo",
+        "--init",
+        "--private",
+    ]);
+    assert!(created.status.success());
+    let sub = invoke(&[
+        "--no-input",
+        "events",
+        "subscription",
+        "create",
+        "retention",
+        "--repository",
+        &repo,
+        "--kind",
+        "issue.opened",
+    ]);
+    assert!(
+        sub.status.success(),
+        "subscription create failed: {}",
+        String::from_utf8_lossy(&sub.stderr)
+    );
+    for title in ["first", "second"] {
+        let created = invoke(&[
+            "--no-input",
+            "-R",
+            &repo,
+            "issue",
+            "create",
+            "--title",
+            title,
+        ]);
+        assert!(created.status.success());
+    }
+    async fn read_one(bin: &str, url: &str, pat: &str, config: &std::path::Path) -> Value {
+        let mut child = Command::new(bin)
+            .args([
+                "--no-input",
+                "--jsonl",
+                "events",
+                "subscription",
+                "run",
+                "retention",
+                "--interval",
+                "1",
+                "--max-events",
+                "1",
+            ])
+            .env("IRONFORGE_URL", url)
+            .env("IRONFORGE_PAT", pat)
+            .env("IRONFORGE_CONFIG_DIR", config)
+            .env_remove("IFG_E2E_PAT")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                panic!("subscription did not emit within 30 seconds");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "subscription failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+    let first = read_one(&bin, &url, pat, temp.path()).await;
+    let first_id = first["event"]["id"].as_i64().unwrap();
+    let delete_event = |event_id: i64| {
+        let script = "import sqlite3,sys; db=sqlite3.connect('/data/ironforge.db',timeout=30); cur=db.execute('DELETE FROM repo_events WHERE id=?',(int(sys.argv[1]),)); assert cur.rowcount==1; db.commit()";
+        let result = Command::new("docker")
+            .args([
+                "exec",
+                &container,
+                "python3",
+                "-c",
+                script,
+                &event_id.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "temporary event cleanup failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    delete_event(first_id);
+    let second = read_one(&bin, &url, pat, temp.path()).await;
+    let second_id = second["event"]["id"].as_i64().unwrap();
+    assert!(second_id > first_id);
+    assert!(invoke(&[
+        "--no-input",
+        "-R",
+        &repo,
+        "issue",
+        "create",
+        "--title",
+        "third"
+    ])
+    .status
+    .success());
+    let events = invoke(&[
+        "--no-input",
+        "--json",
+        "-R",
+        &repo,
+        "events",
+        "list",
+        "--since",
+        &second_id.to_string(),
+        "--kind",
+        "issue.opened",
+    ]);
+    assert!(events.status.success());
+    let events: Value = serde_json::from_slice(&events.stdout).unwrap();
+    let third_id = events["events"][0]["id"].as_i64().unwrap();
+    delete_event(third_id);
+    let sub_path = temp.path().join("event-subscriptions/retention.json");
+    let before = std::fs::read(&sub_path).unwrap();
+    let stopped = invoke(&[
+        "--no-input",
+        "--jsonl",
+        "events",
+        "subscription",
+        "run",
+        "retention",
+        "--interval",
+        "1",
+        "--max-events",
+        "1",
+    ]);
+    assert!(!stopped.status.success());
+    assert!(stopped.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&stopped.stderr).contains("expired"));
+    assert_eq!(std::fs::read(sub_path).unwrap(), before);
+    let authed = Client::builder(&url)
+        .token(Secret::new(pat.to_owned()))
+        .build()
+        .unwrap();
+    authed
+        .raw(Method::DELETE, &format!("repos/{repo}"), None)
+        .await
+        .unwrap();
+}
