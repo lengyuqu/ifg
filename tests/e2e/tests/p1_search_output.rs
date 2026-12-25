@@ -251,6 +251,7 @@ async fn create_pr(user: &User, repo: &str, head: &str, base: &str, title: &str)
 fn request_count() -> u64 {
     let response = StdCommand::new("curl")
         .args([
+            "-q",
             "--fail",
             "--silent",
             "--show-error",
