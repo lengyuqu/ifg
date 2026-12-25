@@ -1,25 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-# p2-projects: personal cross-repository projects. The pinned snapshot is not
-# refreshed for this work; remove these when the snapshot is re-synced.
-POST /projects
-GET /projects
-GET /projects/{id}
-PATCH /projects/{id}
-POST /projects/{id}/close
-POST /projects/{id}/reopen
-GET /projects/{id}/items
-POST /projects/{id}/items
-GET /projects/{id}/items/{item_id}
-PATCH /projects/{id}/items/{item_id}
-DELETE /projects/{id}/items/{item_id}
-# P2 B release-trust: new IronForge routes absent from the pinned v0.7.0
-# snapshot. Remove both entries when the baseline snapshot/image is rebuilt
-# from codex/p2-release-trust.
-GET /repos/{owner}/{name}/releases/{release_id}/attestations
-POST /repos/{owner}/{name}/releases/{release_id}/attestations
-
-# P2 group C (auth): new self-introspection and organization access diagnostic
-# endpoints not yet in the pinned snapshot; remove when the snapshot is synced.
-GET /users/me/credential
-GET /orgs/{name}/access
