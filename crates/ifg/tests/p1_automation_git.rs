@@ -82,6 +82,7 @@ async fn clone_depth_and_branch_use_real_git_transport() {
     std::fs::write(source.join("file"), "first").unwrap();
     git(&["add", "file"]);
     git(&["commit", "-qm", "first"]);
+    git(&["tag", "feature"]);
     git(&["checkout", "-qb", "feature"]);
     std::fs::write(source.join("file"), "second").unwrap();
     git(&["commit", "-qam", "second"]);
