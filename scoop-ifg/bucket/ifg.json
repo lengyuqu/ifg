@@ -1,10 +1,10 @@
 {
     "$schema": "https://schema.scoop.sh/scoop-apps.json/latest",
-    "version": "0.12.0",
+    "version": "0.13.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/lengyuqu/ifg/releases/download/v0.12.0/ifg-0.12.0-x86_64-pc-windows-msvc.zip",
-            "hash": "2255e365c345d02e64e3f603ead74d3a00da956165001fd09bcc08f02b1afb98"
+            "url": "https://github.com/lengyuqu/ifg/releases/download/v0.13.0/ifg-0.13.0-x86_64-pc-windows-msvc.zip",
+            "hash": "f815ea6cc24b9fecad2998d8ab130734c0c5dada8d1325949a54529264761442"
         }
     },
     "bin": "ifg.exe",
