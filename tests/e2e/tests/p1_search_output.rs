@@ -290,15 +290,6 @@ fn temp_dir() -> (TempDir, PathBuf) {
 #[ignore = "needs a disposable IronForge built from the P1 C server commit"]
 async fn search_filters_and_explicit_cross_repository_scope() {
     let user = register("search").await;
-    let capabilities = api(&user, Method::GET, "collaboration/capabilities", None).await;
-    if let Ok(expected) = std::env::var("IFG_E2E_EXPECTED_COMMIT") {
-        assert_eq!(capabilities["build_commit"], expected);
-        assert_eq!(capabilities["build_dirty"], false);
-    }
-    println!(
-        "server provenance: build_commit={}, build_dirty={}",
-        capabilities["build_commit"], capabilities["build_dirty"]
-    );
     let mut scopes = Vec::new();
     let mut first_number = 0;
     let mut keep = Vec::new();
@@ -340,6 +331,21 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         keep.push(temp);
         scopes.push(repo);
     }
+    let capabilities = api(
+        &user,
+        Method::GET,
+        &format!("repos/{}/collaboration/capabilities", scopes[0]),
+        None,
+    )
+    .await;
+    if let Ok(expected) = std::env::var("IFG_E2E_EXPECTED_COMMIT") {
+        assert_eq!(capabilities["build_commit"], expected);
+        assert_eq!(capabilities["build_dirty"], false);
+    }
+    println!(
+        "server provenance: build_commit={}, build_dirty={}",
+        capabilities["build_commit"], capabilities["build_dirty"]
+    );
     user.ok(&["-R", &scopes[0], "repo", "edit", "--add-topic", "p1csearch"]);
     let repositories = user.json(&[
         "-R",
