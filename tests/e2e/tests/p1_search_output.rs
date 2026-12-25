@@ -465,6 +465,38 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .all(|hit| hit["commit_sha"]
             .as_str()
             .is_some_and(|sha| sha.len() == 40)));
+    let jsonl = user.ok(&[
+        "search",
+        "code",
+        "ifg-p1c-needle",
+        "--ref",
+        "feature",
+        "--scope-repo",
+        &scopes[0],
+        "--scope-repo",
+        &scopes[1],
+        "--items",
+        "--fields",
+        "repository,commit_sha",
+        "--strict-fields",
+        "--jsonl",
+    ]);
+    assert_eq!(jsonl.lines().count(), 2);
+    let jq = user.ok(&[
+        "search",
+        "code",
+        "ifg-p1c-needle",
+        "--ref",
+        "feature",
+        "--scope-repo",
+        &scopes[0],
+        "--scope-repo",
+        &scopes[1],
+        "--items",
+        "--jq",
+        "length",
+    ]);
+    assert_eq!(jq.trim(), "2");
     let commits = user.json(&[
         "search",
         "commits",
