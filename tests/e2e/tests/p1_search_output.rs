@@ -376,6 +376,22 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         "--json",
     ]);
     assert_eq!(language["total"], 1, "{language}");
+    api(
+        &user,
+        Method::POST,
+        &format!("repos/{}/archive", scopes[1]),
+        None,
+    )
+    .await;
+    let archived = user.json(&[
+        "-R",
+        &scopes[1],
+        "search",
+        "repos",
+        "--archived=true",
+        "--json",
+    ]);
+    assert_eq!(archived["total"], 1, "{archived}");
     user.ifg()
         .args([
             "-R",
