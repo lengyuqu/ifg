@@ -74,6 +74,15 @@ async fn cross_repo_cursors_resume_without_credentials_on_disk() {
     assert_eq!(events[1]["repository_id"], 2);
     let file =
         std::fs::read_to_string(home.path().join("event-subscriptions/mywatch.json")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.path().join("event-subscriptions"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
     assert!(!file.contains("ifp_test_secret"));
     let sub: Value = serde_json::from_str(&file).unwrap();
     assert_eq!(sub["repos"][0]["cursor"], 11);

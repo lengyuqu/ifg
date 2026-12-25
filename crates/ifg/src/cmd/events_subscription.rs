@@ -37,6 +37,12 @@ fn directory() -> Result<PathBuf, AppError> {
         .ok_or_else(|| AppError::Other("cannot locate config directory".into()))?
         .join("event-subscriptions");
     fs::create_dir_all(&dir).map_err(|e| AppError::Io(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| AppError::Io(format!("cannot protect subscription directory: {e}")))?;
+    }
     Ok(dir)
 }
 fn name_path(name: &str) -> Result<PathBuf, AppError> {
