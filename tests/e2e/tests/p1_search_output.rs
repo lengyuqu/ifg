@@ -254,6 +254,8 @@ fn request_count() -> u64 {
             "--fail",
             "--silent",
             "--show-error",
+            "--noproxy",
+            "*",
             "--max-time",
             "5",
             &format!("{}/metrics", e2e_url()),
