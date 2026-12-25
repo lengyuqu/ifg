@@ -398,3 +398,189 @@ async fn ref_scoped_cache_keeps_shared_entries() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "needs an isolated IronForge instance"]
+async fn cross_repo_subscription_resumes_and_stops_after_revocation() {
+    let url = std::env::var("IFG_E2E_URL").unwrap();
+    let bin = std::env::var("CARGO_BIN_EXE_ifg").unwrap();
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let user = format!("events{id}");
+    let client = Client::builder(&url).build().unwrap();
+    let registered: Value = serde_json::from_slice(&client.raw(Method::POST, "users/register", Some(&json!({"username":user,"email":format!("{user}@ifg.invalid"),"password":format!("T9!pw{id}")}))).await.unwrap()).unwrap();
+    let auth = Client::builder(&url)
+        .token(Secret::new(
+            registered["token"].as_str().unwrap().to_owned(),
+        ))
+        .build()
+        .unwrap();
+    let token: Value = serde_json::from_slice(
+        &auth
+            .raw(
+                Method::POST,
+                "users/tokens",
+                Some(&json!({"name":"events","scopes":"repo,user"})),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let pat = token["token"].as_str().unwrap();
+    let temp = TempDir::new().unwrap();
+    let repo_a = format!("{user}/a");
+    let repo_b = format!("{user}/b");
+    let invoke = |credential: &str, args: &[&str]| {
+        Command::new(&bin)
+            .args(args)
+            .env("IRONFORGE_URL", &url)
+            .env("IRONFORGE_PAT", credential)
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
+            .env_remove("IFG_E2E_PAT")
+            .output()
+            .unwrap()
+    };
+    for name in ["a", "b"] {
+        let created = invoke(
+            pat,
+            &["--no-input", "repo", "create", name, "--init", "--private"],
+        );
+        assert!(
+            created.status.success(),
+            "repository create failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+    }
+    let created = invoke(
+        pat,
+        &[
+            "--no-input",
+            "events",
+            "subscription",
+            "create",
+            "two",
+            "--repository",
+            &repo_a,
+            "--repository",
+            &repo_b,
+            "--kind",
+            "issue.opened",
+        ],
+    );
+    assert!(
+        created.status.success(),
+        "subscription create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    for repo in [&repo_a, &repo_b] {
+        let output = invoke(
+            pat,
+            &[
+                "--no-input",
+                "--json",
+                "-R",
+                repo,
+                "issue",
+                "create",
+                "--title",
+                "same number",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "issue create failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let issue: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(issue["number"], 1);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let mut child = Command::new(&bin)
+            .args([
+                "--no-input",
+                "--jsonl",
+                "events",
+                "subscription",
+                "run",
+                "two",
+                "--interval",
+                "1",
+                "--max-events",
+                "1",
+            ])
+            .env("IRONFORGE_URL", &url)
+            .env("IRONFORGE_PAT", pat)
+            .env("IRONFORGE_CONFIG_DIR", temp.path())
+            .env_remove("IFG_E2E_PAT")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                panic!("subscription did not resume within 30 seconds");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "subscription failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let event: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(event["event"]["payload"]["issue"]["number"], 1);
+        seen.push(event["repository_id"].as_i64().unwrap());
+    }
+    assert_ne!(seen[0], seen[1]);
+    let limited: Value = serde_json::from_slice(
+        &auth
+            .raw(
+                Method::POST,
+                "users/tokens",
+                Some(&json!({"name":"revoke","scopes":"repo,user"})),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let limited_pat = limited["token"].as_str().unwrap();
+    let made = invoke(
+        limited_pat,
+        &[
+            "--no-input",
+            "events",
+            "subscription",
+            "create",
+            "revoked",
+            "--repository",
+            &repo_a,
+        ],
+    );
+    assert!(made.status.success());
+    let token_id = limited["id"].as_i64().unwrap();
+    auth.raw(Method::DELETE, &format!("users/tokens/{token_id}"), None)
+        .await
+        .unwrap();
+    let stopped = invoke(
+        limited_pat,
+        &["--no-input", "events", "subscription", "run", "revoked"],
+    );
+    assert_eq!(stopped.status.code(), Some(4));
+    assert!(stopped.stdout.is_empty());
+    let authed = Client::builder(&url)
+        .token(Secret::new(pat.to_owned()))
+        .build()
+        .unwrap();
+    for repo in [&repo_a, &repo_b] {
+        authed
+            .raw(Method::DELETE, &format!("repos/{repo}"), None)
+            .await
+            .unwrap();
+    }
+}
