@@ -176,7 +176,7 @@ async fn transient_disconnect_retries_the_saved_cursor() {
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
                 ResponseTemplate::new(503)
             } else {
-                ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}}]}))
+                ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}},{"id":11,"type":"push","envelope":{"repo_id":1}}]}))
             }
         }
     }

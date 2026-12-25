@@ -323,10 +323,13 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                         let event_id = event
                             .get("id")
                             .and_then(Value::as_i64)
-                            .filter(|id| *id > previous)
-                            .ok_or_else(|| {
-                                AppError::Other("event ids are missing or out of order".into())
-                            })?;
+                            .ok_or_else(|| AppError::Other("event id is missing".into()))?;
+                        if event_id <= old_cursor || event_id == previous {
+                            continue;
+                        }
+                        if event_id < previous {
+                            return Err(AppError::Other("event ids are out of order".into()));
+                        }
                         if event.pointer("/envelope/repo_id").and_then(Value::as_i64)
                             != Some(sub.repos[index].id)
                         {
@@ -342,6 +345,12 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                             AppError::Other("event response has invalid next_cursor".into())
                         })?;
                     for event in batch {
+                        if event["id"]
+                            .as_i64()
+                            .is_some_and(|id| id <= sub.repos[index].cursor)
+                        {
+                            continue;
+                        }
                         let matches = matches_resource(event, sub.pr, sub.run)?;
                         if !matches {
                             sub.repos[index].cursor = event["id"].as_i64().unwrap();
