@@ -571,6 +571,24 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         Some(json!({"username":reader.name,"permission":"read"})),
     )
     .await;
+    let assignment = api(
+        &user,
+        Method::POST,
+        &format!("repos/{}/pulls/{first_number}/assignees", scopes[0]),
+        Some(json!({"assignees":[reader.name]})),
+    )
+    .await;
+    assert_eq!(assignment["assignees"].as_array().unwrap().len(), 2);
+    let secondary = user.json(&[
+        "-R",
+        &scopes[0],
+        "search",
+        "prs",
+        "--assignee",
+        &reader.name,
+        "--json",
+    ]);
+    assert_eq!(secondary["total"], 1, "{secondary}");
     api(
         &user,
         Method::POST,
