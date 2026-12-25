@@ -63,7 +63,7 @@ pub(super) async fn preflight(
                 )));
             }
             if project.state != "open" {
-                return Err(AppError::Usage(format!(
+                return Err(AppError::Other(format!(
                     "project '{}' (#{}) is closed",
                     output::sanitize(&project.name),
                     project.id
@@ -98,7 +98,7 @@ pub(super) async fn preflight(
                     page += 1;
                 }
                 if adding && existing.is_some() {
-                    return Err(AppError::Usage(format!(
+                    return Err(AppError::Other(format!(
                         "object #{id} already belongs to project '{}' (#{})",
                         output::sanitize(&project.name),
                         project.id
@@ -111,7 +111,7 @@ pub(super) async fn preflight(
                 removes.push((
                     project,
                     existing.ok_or_else(|| {
-                        AppError::Usage("object is not linked to the selected project".into())
+                        AppError::NotFound("object is not linked to the selected project".into())
                     })?,
                 ));
             }

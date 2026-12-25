@@ -430,7 +430,7 @@ async fn selectors_item_view_and_issue_membership() {
             "--add-project",
             &first_selector,
         ],
-        2,
+        1,
     );
     assert!(closed_error.contains("closed"));
     cli.json(&["projects", "reopen", &first_selector, "--json"]);

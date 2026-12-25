@@ -483,3 +483,96 @@ async fn project_link_writes_refuse_idempotency_keys_before_any_request() {
         .unwrap_or_default()
         .is_empty());
 }
+#[tokio::test]
+async fn preflight_conflicts_and_missing_links_keep_exit_codes() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let mut closed = project(5, true);
+    closed["state"] = json!("closed");
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(closed))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/issues"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let result = run(
+        &server,
+        &home,
+        &[
+            "issue",
+            "create",
+            "-R",
+            "alice/demo",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+        ],
+    )
+    .code(1);
+    assert!(String::from_utf8_lossy(&result.get_output().stderr).contains("closed"));
+    let other = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, true)))
+        .mount(&other)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":107,"number":7})))
+        .mount(&other)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/projects/5/items")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[],"pagination":{"page":1,"per_page":100,"total":0,"total_pages":0,"has_next":false,"has_prev":false}}))).mount(&other).await;
+    run(
+        &other,
+        &home,
+        &[
+            "issue",
+            "edit",
+            "7",
+            "-R",
+            "alice/demo",
+            "--remove-project",
+            "id:5",
+        ],
+    )
+    .code(8);
+    let existing = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, true)))
+        .mount(&existing)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":107,"number":7})))
+        .mount(&existing)
+        .await;
+    let item = json!({"id":9,"project_id":5,"source_repo_id":11,"repo_owner":"alice","repo_name":"demo","object_type":"issue","object_id":107,"number":7,"title":"test","object_state":"open","status":"todo","version":1,"created_by":1});
+    Mock::given(method("GET")).and(path("/api/v1/projects/5/items")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[item],"pagination":{"page":1,"per_page":100,"total":1,"total_pages":1,"has_next":false,"has_prev":false}}))).mount(&existing).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/projects/5/items"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&existing)
+        .await;
+    run(
+        &existing,
+        &home,
+        &[
+            "issue",
+            "edit",
+            "7",
+            "-R",
+            "alice/demo",
+            "--add-project",
+            "id:5",
+        ],
+    )
+    .code(1);
+}
