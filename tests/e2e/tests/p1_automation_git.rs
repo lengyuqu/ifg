@@ -35,6 +35,25 @@ async fn clone_and_debug_retry() {
     )
     .unwrap();
     let pat = token["token"].as_str().unwrap();
+    let authenticated = Client::builder(&url)
+        .token(Secret::new(pat.to_owned()))
+        .build()
+        .unwrap();
+    let capabilities: Value = serde_json::from_slice(
+        &authenticated
+            .raw(Method::GET, "collaboration/capabilities", None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    if let Ok(expected) = std::env::var("IFG_E2E_BUILD_COMMIT") {
+        assert_eq!(capabilities["build_commit"], expected);
+        assert_eq!(capabilities["build_dirty"], false);
+    }
+    eprintln!(
+        "server build_commit={} build_dirty={}",
+        capabilities["build_commit"], capabilities["build_dirty"]
+    );
     let temp = TempDir::new().unwrap();
     let target = format!("{user}/demo");
     let invoke = |args: &[&str]| {
