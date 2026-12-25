@@ -25433,7 +25433,7 @@
         "tags": [
           "Releases"
         ],
-        "summary": "GET /api/v1/repos/:owner/:name/releases",
+        "summary": "List releases. The response includes effective_latest_id across all pages,\nor null if no published stable release exists. Each row's is_latest flag\nrecords explicit selection only.",
         "operationId": "list_releases",
         "parameters": [
           {
@@ -27421,7 +27421,7 @@
           "Repositories"
         ],
         "summary": "DELETE /api/v1/repos/:owner/:name/star",
-        "description": "Remove the caller's star (idempotent: an unstarred repository stays\nunstarred). The older `PUT` route toggles the star for the web UI.",
+        "description": "Remove the caller's star (idempotent: an unstarred repository stays\nunstarred). A `PUT` without a target state still toggles for older clients.",
         "operationId": "unstar_repo",
         "parameters": [
           {

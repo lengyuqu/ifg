@@ -215,6 +215,50 @@ async fn mount_attestations(server: &MockServer, release_id: i64, records: Vec<V
 }
 
 #[tokio::test]
+async fn list_marks_the_actual_default_before_limiting_and_preserves_raw_json() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let pinned = release_with_latest(3, "v1", "2026-12-01T00:00:00Z", true);
+    let newer = release(9, "v2", "2026-12-10T00:00:00Z", false, false);
+    let mut draft = release(12, "draft", "2026-12-20T00:00:00Z", true, false);
+    draft["is_latest"] = json!(true);
+    mount_list(&server, vec![draft, pinned.clone(), newer.clone()]).await;
+    let listing = ifg(&server, &home)
+        .args(["release", "list"])
+        .assert()
+        .success();
+    let text = String::from_utf8_lossy(&listing.get_output().stdout);
+    assert!(
+        text.contains("DEFAULT")
+            && text
+                .lines()
+                .any(|l| l.contains("v1") && l.contains("explicit"))
+    );
+    assert_eq!(text.matches("explicit").count(), 1);
+    let short = ifg(&server, &home)
+        .args(["release", "list", "--exclude-drafts", "--limit", "1"])
+        .assert()
+        .success();
+    let text = String::from_utf8_lossy(&short.get_output().stdout);
+    assert!(text.contains("v2") && !text.contains("explicit") && !text.contains("auto"));
+    let json = ifg(&server, &home)
+        .args(["release", "list", "--exclude-drafts", "--json"])
+        .assert()
+        .success();
+    let rows: Value = serde_json::from_slice(&json.get_output().stdout).unwrap();
+    assert_eq!(rows, json!([newer, pinned]));
+    let server = MockServer::start().await;
+    mount_list(&server, vec![newer]).await;
+    let out = ifg(&server, &home)
+        .args(["release", "list"])
+        .assert()
+        .success();
+    assert!(String::from_utf8_lossy(&out.get_output().stdout)
+        .lines()
+        .any(|l| l.contains("v2") && l.contains("auto")));
+}
+
+#[tokio::test]
 async fn explicit_latest_wins_over_newer_stable_and_ignores_markers_on_draft() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();

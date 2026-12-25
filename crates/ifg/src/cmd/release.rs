@@ -275,29 +275,21 @@ pub(super) async fn all_releases_raw(
 /// Default stable release: the explicit `is_latest` marker when one is set on
 /// a published stable release; otherwise the newest published stable release
 /// across all pages with the deterministic `(created_at, id)` tie-break.
+fn default_stable(items: &[Value]) -> Option<&Value> {
+    items
+        .iter()
+        .filter(|item| is_stable_release(item))
+        .max_by_key(|item| (value_bool(item, "is_latest"), release_sort_key(item)))
+}
+
 pub(super) async fn resolve_stable_release_raw(
     ctx: &super::CommandContext,
     repo: &RepoContext,
 ) -> Result<Value, AppError> {
     let items = all_releases_raw(ctx, repo).await?;
-    let mut stable: Vec<Value> = items.into_iter().filter(is_stable_release).collect();
-    if stable.is_empty() {
-        return Err(AppError::NotFound(format!(
-            "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
-        )));
-    }
-    let explicit = stable
-        .iter()
-        .filter(|item| item.get("is_latest").and_then(Value::as_bool) == Some(true))
-        .max_by_key(|item| release_sort_key(item))
-        .cloned();
-    if let Some(explicit) = explicit {
-        return Ok(explicit);
-    }
-    stable
-        .drain(..)
-        .max_by_key(release_sort_key)
-        .ok_or_else(|| AppError::NotFound(format!("no published stable release in {repo}")))
+    default_stable(&items).cloned().ok_or_else(|| AppError::NotFound(format!(
+        "no published stable release in {repo}; only drafts or pre-releases exist (pass an explicit tag)"
+    )))
 }
 
 async fn list(
@@ -331,6 +323,13 @@ async fn list(
     if order != "asc" {
         items.reverse();
     }
+    // Compute before truncation. A hidden pin must not cause another row to
+    // appear as the default and structured output must remain server-shaped.
+    let default_id = if cli.structured() {
+        None
+    } else {
+        default_stable(&items).and_then(|release| release["id"].as_i64())
+    };
     items.truncate(limit);
     if cli.structured() {
         match &cli.template {
@@ -347,6 +346,16 @@ async fn list(
                 value_str(release, "title"),
                 yes_no(value_bool(release, "is_draft")),
                 yes_no(value_bool(release, "is_prerelease")),
+                if default_id.is_some() && release["id"].as_i64() == default_id {
+                    if value_bool(release, "is_latest") {
+                        "explicit"
+                    } else {
+                        "auto"
+                    }
+                } else {
+                    ""
+                }
+                .into(),
                 short_date(release.get("created_at").and_then(Value::as_str)),
             ]
         })
@@ -355,7 +364,10 @@ async fn list(
         output::line!("No releases in {repo}.");
         return Ok(());
     }
-    output::print_table(&["TAG", "TITLE", "DRAFT", "PRE", "CREATED"], &rows);
+    output::print_table(
+        &["TAG", "TITLE", "DRAFT", "PRE", "DEFAULT", "CREATED"],
+        &rows,
+    );
     Ok(())
 }
 
