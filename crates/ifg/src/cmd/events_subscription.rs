@@ -32,6 +32,8 @@ struct Repository {
     cursor: i64,
     #[serde(default)]
     generation: Option<i64>,
+    #[serde(default)]
+    deleted_through: Option<i64>,
 }
 
 fn directory() -> Result<PathBuf, AppError> {
@@ -256,6 +258,7 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                     id: 0,
                     cursor: 0,
                     generation: None,
+                    deleted_through: None,
                 };
                 repo.id = id(&ctx, &repo).await?;
                 if sub.repos.iter().any(|r| r.id == repo.id) {
@@ -277,6 +280,7 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                     None => return Err(AppError::Other("server does not report cursor expiry; cannot create a reliable subscription".into())),
                 }
                 repo.generation = Some(response.get("retention_generation").and_then(Value::as_i64).filter(|n| *n >= 0).ok_or_else(|| AppError::Other("server does not support retention generations; upgrade it before creating a reliable subscription".into()))?);
+                repo.deleted_through = Some(response.get("retention_deleted_through_id").and_then(Value::as_i64).filter(|n| *n >= 0 && *n <= repo.cursor).ok_or_else(|| AppError::Other("server does not provide a valid retention watermark; upgrade it before creating a subscription".into()))?);
                 check_id(repo.id, id(&ctx, &repo).await?)?;
                 sub.repos.push(repo);
             }
@@ -300,8 +304,23 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
             }
             let _lock = lock(name)?;
             let mut sub = load(name)?;
-            if sub.repos.iter().any(|repo| repo.generation.is_none()) {
-                return Err(AppError::Other("subscription lacks retention generations; recheck repository state and create a new subscription on an upgraded server".into()));
+            if sub
+                .repos
+                .iter()
+                .any(|repo| repo.generation.is_none() || repo.deleted_through.is_none())
+            {
+                return Err(AppError::Other("subscription lacks retention generations or watermarks; recheck repository state and create a new subscription on an upgraded server".into()));
+            }
+            if sub.repos.iter().any(|repo| {
+                repo.cursor < 0
+                    || repo.generation.is_some_and(|v| v < 0)
+                    || repo
+                        .deleted_through
+                        .is_some_and(|v| v < 0 || v > repo.cursor)
+            }) {
+                return Err(AppError::Other(
+                    "subscription contains invalid retention state".into(),
+                ));
             }
             let ctx = bootstrap(cli)?;
             if safe_host(&ctx.host.url)? != sub.host {
@@ -326,8 +345,17 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                         let generation = repo.generation.ok_or_else(|| {
                             AppError::Other("subscription lacks retention generation".into())
                         })?;
+                        let deleted_through = repo.deleted_through.ok_or_else(|| {
+                            AppError::Other("subscription lacks retention watermark".into())
+                        })?;
                         let response = events
-                            .list_with_generation(repo.cursor, &sub.kinds, Some(100), generation)
+                            .list_with_generation(
+                                repo.cursor,
+                                &sub.kinds,
+                                Some(100),
+                                generation,
+                                deleted_through,
+                            )
                             .await?;
                         check_id(repo.id, id(&ctx, repo).await?)?;
                         Ok::<_, AppError>(response)
@@ -349,15 +377,14 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                         Some(true) => return Err(AppError::Other("subscription cursor may have expired; recheck repository state before creating a new subscription".into())),
                         None => return Err(AppError::Other("server does not report cursor expiry; subscription stopped".into())),
                     }
-                    if let Some(generation) = sub.repos[index].generation {
-                        if response.get("retention_generation").and_then(Value::as_i64)
-                            != Some(generation)
-                            || response.get("cursor_expired").and_then(Value::as_bool)
-                                != Some(false)
-                        {
-                            return Err(AppError::Other("server did not confirm the subscription retention generation; no events were emitted".into()));
-                        }
-                    }
+                    let old_generation = sub.repos[index].generation.ok_or_else(|| {
+                        AppError::Other("subscription lacks retention generation".into())
+                    })?;
+                    let old_deleted = sub.repos[index].deleted_through.ok_or_else(|| {
+                        AppError::Other("subscription lacks retention watermark".into())
+                    })?;
+                    let generation = response.get("retention_generation").and_then(Value::as_i64).filter(|value| *value >= old_generation).ok_or_else(|| AppError::Other("server did not confirm the subscription retention generation; no events were emitted".into()))?;
+                    let deleted_through = response.get("retention_deleted_through_id").and_then(Value::as_i64).filter(|value| *value >= old_deleted && *value <= sub.repos[index].cursor && (generation != old_generation || *value == old_deleted)).ok_or_else(|| AppError::Other("server did not confirm a safe retention watermark; no events were emitted".into()))?;
                     let batch = response
                         .get("events")
                         .and_then(Value::as_array)
@@ -391,6 +418,11 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                         .ok_or_else(|| {
                             AppError::Other("event response has invalid next_cursor".into())
                         })?;
+                    if generation != old_generation || deleted_through != old_deleted {
+                        sub.repos[index].generation = Some(generation);
+                        sub.repos[index].deleted_through = Some(deleted_through);
+                        save(name, &sub, false)?;
+                    }
                     for event in batch {
                         if event["id"]
                             .as_i64()

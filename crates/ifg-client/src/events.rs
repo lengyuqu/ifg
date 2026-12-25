@@ -37,6 +37,7 @@ impl Events<'_> {
         kinds: &[String],
         limit: Option<u64>,
         generation: i64,
+        deleted_through: i64,
     ) -> Result<Value, Error> {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.append_pair("since", &since.to_string());
@@ -47,6 +48,7 @@ impl Events<'_> {
             query.append_pair("limit", &limit.to_string());
         }
         query.append_pair("generation", &generation.to_string());
+        query.append_pair("deleted_through", &deleted_through.to_string());
         self.client
             .send(
                 reqwest::Method::GET,

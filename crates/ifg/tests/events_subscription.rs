@@ -31,12 +31,12 @@ async fn cross_repo_cursors_resume_without_credentials_on_disk() {
             .and(path(events.clone()))
             .and(query_param_is_missing("since"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"next_cursor":cursor,"cursor_expired":false,"retention_generation":id}),
+                json!({"next_cursor":cursor,"cursor_expired":false,"retention_generation":id,"retention_deleted_through_id":0}),
             ))
             .expect(1)
             .mount(&server)
             .await;
-        Mock::given(method("GET")).and(path(events)).and(query_param("since", cursor.to_string())).and(query_param("generation",id.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"retention_generation":id,"next_cursor":cursor+1,"events":[{"id":cursor+1,"envelope":{"repo_id":id},"type":"pull_request.review","payload":{"number":9}}]}))).expect(1).mount(&server).await;
+        Mock::given(method("GET")).and(path(events)).and(query_param("since", cursor.to_string())).and(query_param("generation",id.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"retention_generation":id,"retention_deleted_through_id":0,"next_cursor":cursor+1,"events":[{"id":cursor+1,"envelope":{"repo_id":id},"type":"pull_request.review","payload":{"number":9}}]}))).expect(1).mount(&server).await;
     }
     ifg(&server, &home)
         .args([
@@ -108,7 +108,7 @@ async fn reused_repository_name_stops_without_polling_or_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
-    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0}]}).to_string()).unwrap();
+    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0,"deleted_through":0}]}).to_string()).unwrap();
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/a"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2})))
@@ -191,14 +191,14 @@ async fn transient_disconnect_retries_the_saved_cursor() {
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
                 ResponseTemplate::new(503)
             } else {
-                ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"retention_generation":0,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}},{"id":11,"type":"push","envelope":{"repo_id":1}}]}))
+                ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"retention_generation":0,"retention_deleted_through_id":0,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}},{"id":11,"type":"push","envelope":{"repo_id":1}}]}))
             }
         }
     }
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
-    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0}]}).to_string()).unwrap();
+    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0,"deleted_through":0}]}).to_string()).unwrap();
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/a"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1})))
@@ -239,7 +239,7 @@ async fn revoked_access_stops_with_auth_exit_and_does_not_advance_cursor() {
     let home = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
     let path_to_sub = home.path().join("event-subscriptions/x.json");
-    let original = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0}]}).to_string();
+    let original = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0,"deleted_through":0}]}).to_string();
     std::fs::write(&path_to_sub, &original).unwrap();
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/a"))
@@ -261,7 +261,7 @@ async fn expired_subscription_cursor_stops_without_advancing() {
     let home = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
     let sub_path = home.path().join("event-subscriptions/x.json");
-    let saved = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0}]}).to_string();
+    let saved = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":0,"deleted_through":0}]}).to_string();
     std::fs::write(&sub_path, &saved).unwrap();
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/a"))
@@ -284,7 +284,7 @@ async fn generation_aware_subscription_refuses_a_server_that_ignores_it() {
     let home = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
     let sub_path = home.path().join("event-subscriptions/x.json");
-    let saved = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":2}]}).to_string();
+    let saved = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":2,"deleted_through":0}]}).to_string();
     std::fs::write(&sub_path, &saved).unwrap();
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/a"))
@@ -346,4 +346,43 @@ async fn old_server_cannot_create_a_generation_safe_subscription() {
         .failure();
     assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("retention generations"));
     assert!(!home.path().join("event-subscriptions/x.json").exists());
+}
+
+#[tokio::test]
+async fn consumed_cleanup_advances_generation_and_continues() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
+    let sub_path = home.path().join("event-subscriptions/x.json");
+    std::fs::write(&sub_path, json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10,"generation":2,"deleted_through":5}]}).to_string()).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/repos/alice/a/events")).and(query_param("generation","2")).and(query_param("deleted_through","5")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"retention_generation":3,"retention_deleted_through_id":8,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}}]}))).expect(1).mount(&server).await;
+    let result = ifg(&server, &home)
+        .args([
+            "--jsonl",
+            "events",
+            "subscription",
+            "run",
+            "x",
+            "--interval",
+            "1",
+            "--max-events",
+            "1",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        String::from_utf8_lossy(&result.get_output().stdout)
+            .lines()
+            .count(),
+        1
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(sub_path).unwrap()).unwrap();
+    assert_eq!(saved["repos"][0]["generation"], 3);
+    assert_eq!(saved["repos"][0]["deleted_through"], 8);
+    assert_eq!(saved["repos"][0]["cursor"], 11);
 }

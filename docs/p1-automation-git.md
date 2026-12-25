@@ -24,12 +24,12 @@ identity and cannot safely recover across a repository rename or name reuse.
 repository ID per repository, plus the selected host and filters, in the local
 configuration directory. `list`, `view`, `delete` and `run NAME --jsonl` manage
 and resume it. Each saved cursor is paired with the repository's retention
-generation. The server increments that generation transactionally whenever an
-event is deleted, and serializes event-ID allocation per repository through
-commit so concurrent writes cannot overtake an uncommitted cursor. Any change
-stops the subscription conservatively, even if
-the deleted event was already consumed. A server without generation support,
-or an older locally saved subscription without a generation, is refused;
+generation and deletion watermark. The server updates both transactionally
+when an event is deleted, and serializes event-ID allocation per repository
+through commit so concurrent writes cannot overtake an uncommitted cursor.
+Cleanup of already consumed events advances the saved generation and continues;
+if the watermark passes the cursor, the subscription stops for review. A server
+without watermark support, or a saved subscription without one, is refused;
 recheck repository state and create a new subscription after upgrading. After
 restoring an older database backup or running an older server binary, recheck
 repository state and create new subscriptions: neither a restored generation
