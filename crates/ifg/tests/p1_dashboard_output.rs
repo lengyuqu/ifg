@@ -864,7 +864,11 @@ async fn multi_code_search_timeout_has_no_partial_stdout() {
     .assert()
     .failure()
     .stdout("");
-    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("60 second budget"));
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(stderr.contains("60 second budget"));
+    let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+    assert_eq!(error["error"]["kind"], "network");
+    assert_eq!(error["error"]["retryable"], true);
 }
 
 #[tokio::test]
