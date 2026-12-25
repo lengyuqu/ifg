@@ -456,3 +456,267 @@ async fn schema_classifies_projects_commands() {
     let edit = ifg(&server, &home, &["schema", "projects", "item", "edit"]).success();
     assert_eq!(stdout_json(&edit)["commands"][0]["effect"], "write");
 }
+
+#[tokio::test]
+async fn explicit_project_selectors_and_item_view() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let pagination = |page, has_next| json!({"page": page, "per_page": 100, "total": 5, "total_pages": 2, "has_next": has_next, "has_prev": page > 1});
+    Mock::given(method("GET")).and(path("/api/v1/projects"))
+        .and(query_param("page", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(1,"Plan"), project(2,"1"), project(3,"01")], "pagination": pagination(1,true)})))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/projects"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(4,"重复"), project(5,"重复"), project(6," A "), project(7,"id:1"), project(8,"name:1")], "pagination": pagination(2,false)})))
+        .mount(&server).await;
+    for (id, name) in [
+        (1, "Plan"),
+        (2, "1"),
+        (3, "01"),
+        (6, " A "),
+        (7, "id:1"),
+        (8, "name:1"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/projects/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(project(id, name)))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/2/items/9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(item(9, 7, 3)))
+        .mount(&server)
+        .await;
+    for (selector, expected) in [
+        ("1", 1),
+        ("01", 1),
+        ("id:1", 1),
+        ("name:1", 2),
+        ("name:01", 3),
+        ("name: A ", 6),
+        ("name:id:1", 7),
+        ("name:name:1", 8),
+    ] {
+        let result = ifg(&server, &home, &["projects", "view", selector, "--json"]).success();
+        assert_eq!(stdout_json(&result)["id"], expected, "{selector}");
+    }
+    let duplicate = ifg(&server, &home, &["projects", "view", "name:重复"]).code(2);
+    assert!(stderr(&duplicate).contains("#4") && stderr(&duplicate).contains("#5"));
+    let invalid = ifg(&server, &home, &["projects", "view", "id:0"]).code(2);
+    assert!(stderr(&invalid).contains("positive numeric ID"));
+    let missing = ifg(&server, &home, &["projects", "view", "name:"]).code(8);
+    assert!(stderr(&missing).contains("not found"));
+    let viewed = ifg(
+        &server,
+        &home,
+        &["projects", "item", "view", "id:2", "9", "--json"],
+    )
+    .success();
+    assert_eq!(stdout_json(&viewed)["object_id"], 107);
+}
+
+#[tokio::test]
+async fn issue_and_pr_view_project_memberships_use_stable_identity_and_all_pages() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for (path_value, object) in [
+        (
+            "/api/v1/repos/alice/alpha/issues/7",
+            json!({"id":107,"repo_id":11,"number":7,"title":"Issue","state":"open","author_id":7}),
+        ),
+        (
+            "/api/v1/repos/alice/alpha/pulls/7",
+            json!({"id":107,"repo_id":11,"number":7,"title":"PR","state":"open","author_id":7,"head_branch":"x","base_branch":"main"}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(path_value))
+            .respond_with(ResponseTemplate::new(200).set_body_json(object))
+            .mount(&server)
+            .await;
+    }
+    let pagination = |page, next| json!({"page":page,"per_page":100,"total":2,"total_pages":2,"has_next":next,"has_prev":page > 1});
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects"))
+        .and(query_param("page", "1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"data":[project(5,"Roadmap")],"pagination":pagination(1,false)}),
+            ),
+        )
+        .mount(&server)
+        .await;
+    let mut wrong = item(8, 7, 1);
+    wrong["object_id"] = json!(999);
+    let right = item(9, 7, 1);
+    for (page_number, entries, next) in [("1", vec![wrong], true), ("2", vec![right], false)] {
+        Mock::given(method("GET")).and(path("/api/v1/projects/5/items")).and(query_param("page", page_number))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":entries,"pagination":pagination(page_number.parse::<u64>().unwrap(),next)}))).mount(&server).await;
+    }
+    let plain = ifg(
+        &server,
+        &home,
+        &["issue", "view", "7", "-R", "alice/alpha", "--json"],
+    )
+    .success();
+    assert!(stdout_json(&plain).get("projects").is_none());
+    let issue = ifg(
+        &server,
+        &home,
+        &[
+            "issue",
+            "view",
+            "7",
+            "-R",
+            "alice/alpha",
+            "--projects",
+            "--json",
+        ],
+    )
+    .success();
+    assert_eq!(stdout_json(&issue)["projects"][0]["item_id"], 9);
+    let pr = ifg(
+        &server,
+        &home,
+        &[
+            "pr",
+            "view",
+            "7",
+            "-R",
+            "alice/alpha",
+            "--projects",
+            "--json",
+        ],
+    )
+    .success();
+    assert_eq!(stdout_json(&pr)["projects"], json!([]));
+}
+
+#[tokio::test]
+async fn archive_checks_support_before_writing_and_uses_version() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let mut supported_project = project(5, "P");
+    supported_project["supports_item_archive"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(supported_project))
+        .mount(&server)
+        .await;
+    let mut supported = item(9, 7, 3);
+    supported["archived"] = json!(false);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items/9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(supported.clone()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items/10"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(item(10, 8, 1)))
+        .mount(&server)
+        .await;
+    supported["archived"] = json!(true);
+    supported["version"] = json!(4);
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/projects/5/items/9"))
+        .and(body_json(json!({"archived":true,"expected_version":3})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(supported))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/projects/5/items/10"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let archived = ifg(
+        &server,
+        &home,
+        &["projects", "item", "archive", "5", "9", "--json"],
+    )
+    .success();
+    assert_eq!(stdout_json(&archived)["archived"], true);
+    let old = ifg(&server, &home, &["projects", "item", "archive", "5", "10"]).code(1);
+    assert!(stderr(&old).contains("upgrade IronForge"));
+
+    let legacy = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, "Old")))
+        .mount(&legacy)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items/9"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&legacy)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/projects/5/items/9"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&legacy)
+        .await;
+    let refused = ifg(&legacy, &home, &["projects", "item", "archive", "5", "9"]).code(1);
+    assert!(stderr(&refused).contains("upgrade IronForge"));
+}
+
+#[tokio::test]
+async fn advanced_item_filters_require_server_capability() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, "Old")))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let old = ifg(
+        &server,
+        &home,
+        &["projects", "item", "list", "5", "--assignee", "@me"],
+    )
+    .code(1);
+    assert!(stderr(&old).contains("upgrade IronForge"));
+
+    let supported = MockServer::start().await;
+    let mut p = project(5, "New");
+    p["supports_item_filters"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(p))
+        .mount(&supported)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/projects/5/items"))
+        .and(query_param("assignee", "@me")).and(query_param("label", "bug"))
+        .and(query_param("object_state", "closed")).and(query_param("archived", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[], "pagination":{"page":1,"per_page":30,"total":0,"total_pages":0,"has_next":false,"has_prev":false},"item_count":0,"status_counts":{"todo":0,"in_progress":0,"done":0}}))).expect(1).mount(&supported).await;
+    ifg(
+        &supported,
+        &home,
+        &[
+            "projects",
+            "item",
+            "list",
+            "5",
+            "--assignee",
+            "@me",
+            "--label",
+            "bug",
+            "--object-state",
+            "closed",
+            "--archived",
+            "true",
+            "--json",
+        ],
+    )
+    .success();
+}

@@ -3336,6 +3336,9 @@ pub enum IssueCommand {
     /// Show one issue
     View {
         number: i64,
+        /// Include your personal project memberships and item IDs
+        #[arg(long, conflicts_with = "web")]
+        projects: bool,
         /// Include the comment thread
         #[arg(long)]
         comments: bool,
@@ -3380,6 +3383,9 @@ pub enum IssueCommand {
         /// Issue blocked by the new issue (repeatable)
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         blocks: Vec<i64>,
+        /// Add the new issue to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "project", value_name = "SELECTOR")]
+        projects: Vec<String>,
     },
     /// Comment on an issue
     ///
@@ -3423,6 +3429,15 @@ pub enum IssueCommand {
     Edit {
         #[arg(required = true, value_name = "NUMBER")]
         numbers: Vec<i64>,
+        /// Add each issue to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "add-project", value_name = "SELECTOR")]
+        add_project: Vec<String>,
+        /// Remove each issue from a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "remove-project", value_name = "SELECTOR")]
+        remove_project: Vec<String>,
+        /// Refuse project writes unless this stable issue ID still matches
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_object_id: Option<i64>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -3706,6 +3721,9 @@ pub enum PrCommand {
     View {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Include your personal project memberships and item IDs
+        #[arg(long, conflicts_with = "web")]
+        projects: bool,
         /// Open the pull request page in the browser
         #[arg(long)]
         web: bool,
@@ -3758,6 +3776,9 @@ pub enum PrCommand {
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
+        /// Add the new PR to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "project", value_name = "SELECTOR")]
+        projects: Vec<String>,
         /// Preview what would be created without publishing a branch or opening a PR
         #[arg(long)]
         dry_run: bool,
@@ -3770,6 +3791,15 @@ pub enum PrCommand {
     Edit {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Add the PR to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "add-project", value_name = "SELECTOR")]
+        add_project: Vec<String>,
+        /// Remove the PR from a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "remove-project", value_name = "SELECTOR")]
+        remove_project: Vec<String>,
+        /// Refuse project writes unless this stable PR ID still matches
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_object_id: Option<i64>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
@@ -5287,7 +5317,7 @@ pub enum ProjectsCommand {
     },
     /// Show one project with its visible totals
     View {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
     },
     /// Create a personal project
@@ -5304,7 +5334,7 @@ pub enum ProjectsCommand {
     /// The version defaults to the one just read; pass --expected-version to
     /// fail instead of acting on a project changed since you read it.
     Edit {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// New project name
         #[arg(long)]
@@ -5321,7 +5351,7 @@ pub enum ProjectsCommand {
     },
     /// Close a project; item add/edit/remove is refused until reopened
     Close {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
@@ -5329,7 +5359,7 @@ pub enum ProjectsCommand {
     },
     /// Reopen a closed project so item writes are accepted again
     Reopen {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
@@ -5344,6 +5374,33 @@ pub enum ProjectsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectsItemCommand {
+    /// Archive a project item without closing the project or source object
+    Archive {
+        /// Project ID or exact name
+        project: String,
+        /// Item ID
+        item: String,
+        /// Version last read
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Restore an archived project item
+    Restore {
+        /// Project ID or exact name
+        project: String,
+        /// Item ID
+        item: String,
+        /// Version last read
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Show one visible project item
+    View {
+        /// Project ID or name (id:ID and name:NAME are explicit)
+        project: String,
+        /// Item ID
+        item: String,
+    },
     /// List visible items of a project
     ///
     /// Only items whose source repository and object are currently visible to
@@ -5353,7 +5410,7 @@ pub enum ProjectsItemCommand {
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
     List {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done
         #[arg(long, value_name = "STATUS")]
@@ -5364,6 +5421,18 @@ pub enum ProjectsItemCommand {
         /// Filter by the current OWNER/REPO of the source repository
         #[arg(long = "source-repo", value_name = "OWNER/REPO")]
         source_repo: Option<String>,
+        /// Filter by assignee username or @me
+        #[arg(long)]
+        assignee: Option<String>,
+        /// Filter by exact label name
+        #[arg(long)]
+        label: Option<String>,
+        /// Filter by source object state
+        #[arg(long, value_parser = ["open", "closed", "merged"])]
+        object_state: Option<String>,
+        /// Filter by project item archive flag
+        #[arg(long, value_name = "BOOL")]
+        archived: Option<bool>,
         /// 1-based page number (default 1)
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
         page: Option<u64>,
@@ -5380,7 +5449,7 @@ pub enum ProjectsItemCommand {
     /// status defaults to todo. Adding the same object twice is refused with
     /// ITEM_ALREADY_EXISTS.
     Add {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Source repository as OWNER/REPO (same instance)
         repo: String,
@@ -5403,7 +5472,7 @@ pub enum ProjectsItemCommand {
     /// `--note` replaces the note and `--clear-note` sends JSON null. At least
     /// one change is required. The version defaults to the one just read.
     Edit {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Item id
         item: String,
@@ -5422,7 +5491,7 @@ pub enum ProjectsItemCommand {
     },
     /// Remove an item from a project (asks for confirmation unless --yes)
     Remove {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Item id
         item: String,

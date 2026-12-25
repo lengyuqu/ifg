@@ -42,6 +42,7 @@ pub mod notifications;
 pub mod org;
 pub mod pr;
 pub mod preferences;
+mod project_links;
 pub mod projects;
 pub mod release;
 pub mod release_attestation;

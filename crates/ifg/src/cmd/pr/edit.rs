@@ -14,6 +14,9 @@ use ifg_client::UpdatePrOptions;
 
 pub(super) struct EditArgs {
     pub target: Option<String>,
+    pub add_project: Vec<String>,
+    pub remove_project: Vec<String>,
+    pub expected_object_id: Option<i64>,
     pub title: Option<String>,
     pub body: Option<String>,
     pub body_file: Option<String>,
@@ -121,6 +124,8 @@ pub(super) async fn run(
         && args.remove_assignee.is_empty()
         && !args.draft
         && !args.ready
+        && args.add_project.is_empty()
+        && args.remove_project.is_empty()
     {
         return Err(AppError::Usage(
             "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --draft or --ready"
@@ -148,6 +153,12 @@ pub(super) async fn run(
 
     let number = resolve::resolve_number(ctx, repo, args.target.as_deref()).await?;
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+    let project_changes = !args.add_project.is_empty() || !args.remove_project.is_empty();
+    if args.expected_object_id.is_some() && !project_changes {
+        return Err(AppError::Usage(
+            "--expected-object-id requires a project change".into(),
+        ));
+    }
 
     // Resolve everything that can be checked locally before the first write.
     let milestone_id = match &args.milestone {
@@ -224,9 +235,40 @@ pub(super) async fn run(
         }
     }
 
+    let (object_id, mut project_plan) = if project_changes {
+        let current = pulls.get_raw(number).await?;
+        let id = current["id"]
+            .as_i64()
+            .ok_or_else(|| AppError::Other("PR response lacks stable ID".into()))?;
+        if args
+            .expected_object_id
+            .is_some_and(|expected| expected != id)
+        {
+            return Err(AppError::Other(
+                "PR no longer has the expected stable ID; no writes attempted".into(),
+            ));
+        }
+        let plan = super::super::project_links::preflight(
+            ctx,
+            &args.add_project,
+            &args.remove_project,
+            "pr",
+            Some(id),
+        )
+        .await?;
+        (Some(id), Some(plan))
+    } else {
+        (None, None)
+    };
+    let retry_flags = project_plan
+        .as_ref()
+        .map(|plan| plan.retry_flags())
+        .unwrap_or_default();
+    let mut applied_notes: Vec<String> = Vec::new();
+    let mut project_started = false;
+    let result: Result<Value, AppError> = async {
     let mut labels_state: Option<Vec<String>> = None;
     let mut assignees_state: Option<Vec<String>> = None;
-    let mut applied_notes: Vec<String> = Vec::new();
 
     // Labels first: dedicated routes fail loudly (404) on servers without
     // them, before any PATCH could change other metadata.
@@ -358,6 +400,7 @@ pub(super) async fn run(
                     ))
                 }
             })?;
+        applied_notes.push("metadata PATCH accepted (verify fields)".into());
         let mut mismatches = Vec::new();
         if let Some(title) = &args.title {
             if value["title"].as_str() != Some(title.as_str()) {
@@ -435,8 +478,34 @@ pub(super) async fn run(
             map.insert("assignees".into(), serde_json::json!(names));
         }
     }
-    // Keep the historical output: the PR object on stdout (the PATCH response
-    // when metadata changed, otherwise the refreshed PR), not a summary line.
+    if let Some(plan) = project_plan.take() {
+        let id = object_id.expect("preflight recorded ID");
+        if value["id"].as_i64() != Some(id) { return Err(AppError::Other("PR identity changed after preflight; project writes not attempted".into())); }
+        project_started = true;
+        super::super::project_links::apply(ctx, repo, "pr", number, id, plan).await?;
+    }
+    Ok(value)
+    }.await;
+    let value = match result {
+        Ok(value) => value,
+        Err(error) if project_changes => {
+            let completed = if applied_notes.is_empty() {
+                "none confirmed".to_string()
+            } else {
+                applied_notes.join("; ")
+            };
+            let id = object_id.expect("preflight recorded ID");
+            let repo_arg = super::shell_quote(&crate::output::sanitize(&repo.to_string()));
+            if project_started {
+                return Err(AppError::Other(format!(
+                    "confirmed PR metadata steps: {completed}; {error}"
+                )));
+            }
+            return Err(AppError::Other(format!("PR stable ID {id}; confirmed metadata steps: {completed}; project changes not attempted. Inspect the PR before retrying any uncertain metadata step; retry projects only: ifg -R {repo_arg} pr edit {number} --expected-object-id {id} {retry_flags}; {error}")));
+        }
+        Err(error) => return Err(error),
+    };
+    // Preserve the existing PR object on stdout.
     super::show_value(cli, &value);
     Ok(())
 }
