@@ -1,0 +1,219 @@
+use assert_cmd::Command;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+use wiremock::{
+    matchers::{method, path, query_param, query_param_is_missing},
+    Mock, MockServer, ResponseTemplate,
+};
+
+fn ifg(server: &MockServer, home: &TempDir) -> Command {
+    let mut cmd = Command::cargo_bin("ifg").unwrap();
+    cmd.env("IRONFORGE_URL", server.uri())
+        .env("IRONFORGE_PAT", "ifp_test_secret")
+        .env("IRONFORGE_CONFIG_DIR", home.path())
+        .env("IFG_NO_INPUT", "1");
+    cmd
+}
+
+#[tokio::test]
+async fn cross_repo_cursors_resume_without_credentials_on_disk() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for (name, id, cursor) in [("a", 1, 10), ("b", 2, 20)] {
+        let repo = format!("/api/v1/repos/alice/{name}");
+        let events = format!("{repo}/events");
+        Mock::given(method("GET"))
+            .and(path(repo))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": id})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(events.clone()))
+            .and(query_param_is_missing("since"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"next_cursor":cursor})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path(events)).and(query_param("since", cursor.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":cursor+1,"events":[{"id":cursor+1,"envelope":{"repo_id":id},"type":"pull_request.reviewed"}]}))).expect(1).mount(&server).await;
+    }
+    ifg(&server, &home)
+        .args([
+            "events",
+            "subscription",
+            "create",
+            "mywatch",
+            "--repository",
+            "alice/a",
+            "--repository",
+            "alice/b",
+            "--kind",
+            "pull_request.reviewed",
+        ])
+        .assert()
+        .success();
+    let out = ifg(&server, &home)
+        .args([
+            "--jsonl",
+            "events",
+            "subscription",
+            "run",
+            "mywatch",
+            "--interval",
+            "1",
+            "--max-events",
+            "2",
+        ])
+        .assert()
+        .success();
+    let events: Vec<Value> = String::from_utf8_lossy(&out.get_output().stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["repository_id"], 1);
+    assert_eq!(events[1]["repository_id"], 2);
+    let file =
+        std::fs::read_to_string(home.path().join("event-subscriptions/mywatch.json")).unwrap();
+    assert!(!file.contains("ifp_test_secret"));
+    let sub: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(sub["repos"][0]["cursor"], 11);
+    assert_eq!(sub["repos"][1]["cursor"], 21);
+    ifg(&server, &home)
+        .args(["--json", "events", "subscription", "view", "mywatch"])
+        .assert()
+        .success();
+    ifg(&server, &home)
+        .args(["events", "subscription", "delete", "mywatch"])
+        .assert()
+        .success();
+}
+
+#[tokio::test]
+async fn reused_repository_name_stops_without_polling_or_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
+    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10}]}).to_string()).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let output = ifg(&server, &home)
+        .args(["--jsonl", "events", "subscription", "run", "x"])
+        .assert()
+        .failure();
+    assert!(output.get_output().stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("identity changed"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn events_wait_deadline_bounds_state_recheck_after_event() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    use wiremock::{Request, Respond};
+    struct PrState(AtomicUsize);
+    impl Respond for PrState {
+        fn respond(&self, _: &Request) -> ResponseTemplate {
+            let template = ResponseTemplate::new(200).set_body_json(json!({"state":"open"}));
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                template
+            } else {
+                template.set_delay(Duration::from_secs(30))
+            }
+        }
+    }
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a/pulls/5"))
+        .respond_with(PrState(AtomicUsize::new(0)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a/events"))
+        .and(query_param_is_missing("since"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"next_cursor":10})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a/events"))
+        .and(query_param("since", "10"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"events":[{"id":11}],"next_cursor":11,"cursor_expired":false}),
+            ),
+        )
+        .mount(&server)
+        .await;
+    let started = Instant::now();
+    let result = ifg(&server, &home)
+        .args([
+            "-R",
+            "alice/a",
+            "events",
+            "wait",
+            "--pr",
+            "5",
+            "--timeout",
+            "1",
+        ])
+        .assert()
+        .code(1);
+    assert!(String::from_utf8_lossy(&result.get_output().stderr).contains("timed out"));
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn transient_disconnect_retries_the_saved_cursor() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::{Request, Respond};
+    struct Disconnect(AtomicUsize);
+    impl Respond for Disconnect {
+        fn respond(&self, _: &Request) -> ResponseTemplate {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(503)
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":11,"events":[{"id":11,"type":"push","envelope":{"repo_id":1}}]}))
+            }
+        }
+    }
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
+    std::fs::write(home.path().join("event-subscriptions/x.json"), json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10}]}).to_string()).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a/events"))
+        .and(query_param("since", "10"))
+        .respond_with(Disconnect(AtomicUsize::new(0)))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let result = ifg(&server, &home)
+        .args([
+            "--jsonl",
+            "events",
+            "subscription",
+            "run",
+            "x",
+            "--interval",
+            "1",
+            "--max-events",
+            "1",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        String::from_utf8_lossy(&result.get_output().stdout)
+            .lines()
+            .count(),
+        1
+    );
+}
