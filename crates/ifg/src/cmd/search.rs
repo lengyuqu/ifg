@@ -606,6 +606,33 @@ fn multi_error(error: ifg_client::Error) -> AppError {
     }
 }
 
+/// The commit endpoint emits whole-second UTC dates. Their fixed-width UTC
+/// representation also sorts dates before the Unix epoch correctly.
+fn utc_commit_time(value: &Value) -> Option<&str> {
+    let text = value.as_str()?;
+    let stamp = text
+        .strip_suffix("+00:00")
+        .or_else(|| text.strip_suffix('Z'))?;
+    let bytes = stamp.as_bytes();
+    if bytes.len() != 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(index, byte)| !matches!(index, 4 | 7 | 10 | 13 | 16) && !byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(stamp)
+}
+
 /// Bounded, fail-closed fan-out over explicitly named repositories. All output
 /// is buffered until every repository has been re-authorized.
 async fn search_multi(
@@ -778,12 +805,9 @@ async fn search_multi_inner(
             .map_err(multi_error)?;
     }
     if matches!(query, MultiSearch::Commits { .. })
-        && rows.iter().any(|row| {
-            row["date"]
-                .as_str()
-                .and_then(crate::time::parse_rfc3339)
-                .is_none()
-        })
+        && rows
+            .iter()
+            .any(|row| utc_commit_time(&row["date"]).is_none())
     {
         return Err(AppError::Other(
             "invalid commit date in search response".into(),
@@ -795,10 +819,7 @@ async fn search_multi_inner(
             MultiSearch::Code { .. } => (key(a, "repository"), key(a, "file_path"))
                 .cmp(&(key(b, "repository"), key(b, "file_path"))),
             MultiSearch::Commits { order, .. } => {
-                let cmp = a["date"]
-                    .as_str()
-                    .and_then(crate::time::parse_rfc3339)
-                    .cmp(&b["date"].as_str().and_then(crate::time::parse_rfc3339));
+                let cmp = utc_commit_time(&a["date"]).cmp(&utc_commit_time(&b["date"]));
                 let cmp = if order.is_some_and(|value| value.eq_ignore_ascii_case("asc")) {
                     cmp
                 } else {
@@ -969,7 +990,15 @@ fn truncate(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_qualifier, multi_error, truncate};
+    use super::{join_qualifier, multi_error, truncate, utc_commit_time};
+
+    #[test]
+    fn scoped_commit_times_sort_before_and_after_epoch() {
+        let old = serde_json::json!("1969-12-31T23:59:59+00:00");
+        let new = serde_json::json!("1970-01-01T00:00:00Z");
+        assert!(utc_commit_time(&old) < utc_commit_time(&new));
+        assert!(utc_commit_time(&serde_json::json!("2026-01-01T00:00:00+02:00")).is_none());
+    }
 
     #[test]
     fn scoped_errors_keep_known_auth_codes_without_leaking_messages() {
