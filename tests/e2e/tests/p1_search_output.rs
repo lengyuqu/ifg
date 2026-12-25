@@ -248,15 +248,20 @@ async fn create_pr(user: &User, repo: &str, head: &str, base: &str, title: &str)
     value["number"].as_i64().expect("PR number")
 }
 
-async fn request_count() -> u64 {
-    let metrics = reqwest::get(format!("{}/metrics", e2e_url()))
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
+fn request_count() -> u64 {
+    let response = StdCommand::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "5",
+            &format!("{}/metrics", e2e_url()),
+        ])
+        .output()
+        .expect("curl is required for the isolated E2E");
+    assert!(response.status.success(), "metrics request failed");
+    let metrics = String::from_utf8(response.stdout).unwrap();
     metrics
         .lines()
         .filter(|line| {
@@ -430,7 +435,7 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .iter()
         .any(|row| row["number"] == first_number
             && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
-    let before_requests = request_count().await;
+    let before_requests = request_count();
     let started = std::time::Instant::now();
     let code = user.json(&[
         "search",
@@ -446,7 +451,6 @@ async fn search_filters_and_explicit_cross_repository_scope() {
     ]);
     let elapsed = started.elapsed();
     let observed_requests = request_count()
-        .await
         .saturating_sub(before_requests)
         .saturating_sub(1);
     println!("cross-repo code fixture: repositories=2, files>=104, requests={observed_requests}, elapsed_ms={}", elapsed.as_millis());

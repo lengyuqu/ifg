@@ -16,4 +16,4 @@
 
 退出码沿用全局契约：参数错误为 2，认证或授权失败为 4，目标不存在为 8，服务端不支持、超时或其他错误通常为 1。任一仓失败时先恢复权限、修正范围或 ref，再重新运行整个只读命令；`truncated` 为 true 时缩小范围或细化条件。受仓库限制的 PAT 只能访问允许列表内的单仓接口，全局搜索可能被服务端拒绝；`@me` 还要求查询用户身份的权限。
 
-主控接入 E2E 时，将 `--search-output` 映射到 `cargo test --locked -p ifg-e2e --test p1_search_output -- --ignored --nocapture`；先设置当前工作树编译的 `CARGO_BIN_EXE_ifg` 与隔离实例的 `IFG_E2E_URL`，并清除外部 `IFG_E2E_PAT` 和已有实例凭据。服务端变更需从对应干净提交的 Git 归档构建临时镜像，验证实例 `build_commit` 和 `build_dirty`。
+主控接入 E2E 时，将 `--search-output` 映射到 `cargo test --locked -p ifg-e2e --test p1_search_output -- --ignored --nocapture`；先设置当前工作树编译的 `CARGO_BIN_EXE_ifg` 与隔离实例的 `IFG_E2E_URL`，并清除外部 `IFG_E2E_PAT` 和已有实例凭据。测试使用 `curl` 读取隔离实例的请求计数。服务端变更需从对应干净提交的 Git 归档构建临时镜像，验证实例 `build_commit` 和 `build_dirty`。
