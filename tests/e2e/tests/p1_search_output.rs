@@ -274,6 +274,17 @@ async fn search_filters_and_explicit_cross_repository_scope() {
             "ifg-p1c-commit",
             &user.pat,
         );
+        std::fs::write(dir.join("binary.dat"), b"\0ifg-p1c-needle\0").unwrap();
+        for index in 0..50 {
+            std::fs::write(
+                dir.join(format!("filler-{index:02}.txt")),
+                format!("ordinary fixture {index}\n"),
+            )
+            .unwrap();
+        }
+        git(&dir, &["add", "-A"], &user.pat);
+        git(&dir, &["commit", "-q", "-m", "binary fixture"], &user.pat);
+        git(&dir, &["push", "-q", "origin", "feature"], &user.pat);
         let number = create_pr(&user, &repo, "feature", "main", "P1 search fixture").await;
         if n == 0 {
             first_number = number;
@@ -295,6 +306,7 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .iter()
         .any(|row| row["number"] == first_number
             && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
+    let started = std::time::Instant::now();
     let code = user.json(&[
         "search",
         "code",
@@ -307,6 +319,7 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         &scopes[1],
         "--json",
     ]);
+    println!("cross-repo code fixture: repositories=2, files>=104, expected_requests=4 without retries, elapsed_ms={}", started.elapsed().as_millis());
     assert_eq!(code["total"], 2, "{code}");
     assert!(code["results"]
         .as_array()
@@ -330,5 +343,74 @@ async fn search_filters_and_explicit_cross_repository_scope() {
     ]);
     assert_eq!(commits.as_array().unwrap().len(), 2, "{commits}");
     assert_ne!(commits[0]["repository"], commits[1]["repository"]);
+    let limited = api(
+        &user,
+        Method::POST,
+        "users/tokens",
+        Some(json!({"name": run_id("limited"), "scopes":"repo:read", "repos":[scopes[0]]})),
+    )
+    .await;
+    let limited_pat = limited["token"].as_str().unwrap();
+    user.ifg()
+        .env("IRONFORGE_PAT", limited_pat)
+        .args([
+            "search",
+            "code",
+            "ifg-p1c-needle",
+            "--ref",
+            "feature",
+            "--scope-repo",
+            &scopes[0],
+            "--scope-repo",
+            &scopes[1],
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stdout("");
+
+    let reader = register("reader").await;
+    let reader_info = api(&reader, Method::GET, "users/me", None).await;
+    let reader_id = reader_info["id"].as_i64().unwrap();
+    api(
+        &user,
+        Method::POST,
+        &format!("repos/{}/collaborators", scopes[0]),
+        Some(json!({"username":reader.name,"permission":"read"})),
+    )
+    .await;
+    let visible = reader.json(&[
+        "search",
+        "code",
+        "ifg-p1c-needle",
+        "--ref",
+        "feature",
+        "--scope-repo",
+        &scopes[0],
+        "--json",
+    ]);
+    assert_eq!(visible["total"], 1);
+    api(
+        &user,
+        Method::DELETE,
+        &format!("repos/{}/collaborators/{reader_id}", scopes[0]),
+        None,
+    )
+    .await;
+    reader
+        .ifg()
+        .args([
+            "search",
+            "code",
+            "ifg-p1c-needle",
+            "--ref",
+            "feature",
+            "--scope-repo",
+            &scopes[0],
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stdout("");
     drop(keep);
 }

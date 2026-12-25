@@ -575,6 +575,7 @@ async fn multi_code_search_buffers_until_all_repositories_are_rechecked() {
                     .insert_header("x-total-count", "1")
                     .set_body_json(json!([{"file_path": format!("{name}.rs"), "snippet":"hit"}])),
             )
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/alice/{name}")))
@@ -644,6 +645,45 @@ async fn multi_code_search_does_not_print_hits_when_access_is_revoked() {
     .assert()
     .failure()
     .stdout("");
+}
+
+#[tokio::test]
+async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/busy/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "101")
+                .set_body_json(json!([])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/repos/alice/busy"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"busy","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "hit",
+            "--scope-repo",
+            "alice/busy",
+            "--json",
+        ],
+    )
+    .assert()
+    .success();
+    let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(value["total"], 101);
+    assert_eq!(value["truncated"], true);
 }
 
 #[tokio::test]
