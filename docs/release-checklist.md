@@ -27,6 +27,13 @@
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.13.0 发布验收（2026-12-25）
+
+- [ifg v0.13.0](https://github.com/lengyuqu/ifg/releases/tag/v0.13.0) 指向 `0108089aeb18d6bb62dcfb9c65ecf5a993f9db80`。[主线 Linux 检查](https://github.com/lengyuqu/ifg/actions/runs/51764705231) 通过，可选自托管 E2E 跳过。配套的 [IronForge v0.8.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.8.0) 先发布，提交为 `0b1decd786120eb716df2e8aeb9c309f03953bda`。[镜像工作流](https://github.com/lengyuqu/ironforge/actions/runs/51769851736) 覆盖 Linux amd64 与 arm64。
+- [候选](https://github.com/lengyuqu/ifg/actions/runs/51764721438) 跳过发布，[正式构建](https://github.com/lengyuqu/ifg/actions/runs/51774887270) 完成发布。分别下载两个批次的五个归档，逐包核对各自的 SHA256SUMS 与 44 份 man 页。macOS ARM64 解包实测 472 个帮助入口。Linux 两种架构在隔离容器运行版本、帮助及 schema。macOS Intel 与 Windows x86_64 在 GitHub runner 解包运行。
+- PR 与候选包使用 [固定镜像](ci-e2e-runner.md)。正式包使用 GHCR 多架构摘要 `sha256:b8eb8c6b78c4cac4304a59f4880cbcc50a5a16be623f08ac483b6df3b9c933cd`。三轮各 18 组 44 项 E2E 全部通过。正式镜像认证 OpenAPI 与仓库快照一致。候选和正式包均完成设备授权、跨页默认版本选择、同名分支与标签、源码归档、签名验真和替换后旧证明失效检查。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/da9bfa8f2ebadd43b6054a242026d79986c180c1) 在隔离的 Apple Silicon 前缀安装并通过 `brew test`，二进制与正式包一致。[Scoop](https://github.com/lengyuqu/scoop-ifg/commit/b0769596ff275aadae9e7c3b30a86c58691d9d85) 清单与正式 ZIP 的 URL、SHA-256 一致。未在 Windows 桌面进行 Scoop 安装及交互验证。
+
 ## v0.12.0 发布验收（2026-12-24）
 
 - [ifg v0.12.0](https://github.com/lengyuqu/ifg/releases/tag/v0.12.0) 指向 `9abad8a10a104ba904c1529482175bcf179e970c`。[主线 CI](https://github.com/lengyuqu/ifg/actions/runs/51361302462) 的 Linux、Windows 与固定基线 E2E 全部通过。服务端为 [IronForge v0.7.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.7.0)，提交 `ad91bb170565f2a53b905451f2d4d9fd25b43db4`。
