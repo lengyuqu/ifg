@@ -551,11 +551,28 @@ enum MultiSearch<'a> {
 /// Do not echo server response bodies from an incomplete multi-repo scan:
 /// they can contain paths or excerpts after access has changed.
 fn multi_error(error: ifg_client::Error) -> AppError {
-    if let ifg_client::Error::Api { status, .. } = &error {
+    if let ifg_client::Error::Api {
+        status, message, ..
+    } = &error
+    {
+        let safe = [
+            "the path parameter conflicts with the path: qualifier",
+            "the author parameter conflicts with the author: qualifier",
+            "the sort parameter conflicts with the sort: qualifier",
+            "the order parameter conflicts with the order: qualifier",
+            "path filter cannot be empty",
+            "author filter cannot be empty",
+            "sort filter cannot be empty",
+            "order filter cannot be empty",
+        ];
         return AppError::Client(ifg_client::Error::Api {
             status: *status,
             code: None,
-            message: "cross-repository search failed; verify access, scope, ref and filters".into(),
+            message: if *status == 400 && safe.contains(&message.as_str()) {
+                message.clone()
+            } else {
+                "cross-repository search failed; verify access, scope, ref and filters".into()
+            },
             request_id: None,
             reason: None,
             hint: None,

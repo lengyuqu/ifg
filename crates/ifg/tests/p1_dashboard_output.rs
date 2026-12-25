@@ -715,6 +715,37 @@ async fn multi_search_sanitizes_server_errors_but_keeps_http_status() {
 }
 
 #[tokio::test]
+async fn multi_commit_reports_safe_qualifier_conflicts() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/search/commits"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(
+            json!({"error":{"message":"the sort parameter conflicts with the sort: qualifier"}}),
+        ))
+        .mount(&server)
+        .await;
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "commits",
+            "sort:created",
+            "--sort",
+            "updated",
+            "--scope-repo",
+            "alice/demo",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("sort parameter conflicts"));
+}
+
+#[tokio::test]
 async fn multi_code_search_rejects_oversized_response_without_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
