@@ -733,15 +733,13 @@ async fn search_multi_inner(
                 let count = result.total.ok_or_else(|| {
                     AppError::Other("server did not report code search total".into())
                 })?;
+                let hits = result.results.as_array().ok_or_else(|| AppError::Other("invalid code search response".into()))?;
+                if hits.len() > 100 || count < hits.len() as u64 {
+                    return Err(AppError::Other("server returned an invalid or oversized code search page".into()));
+                }
                 total = total.saturating_add(count);
                 truncated |= count > 100;
-                for mut hit in result
-                    .results
-                    .as_array()
-                    .ok_or_else(|| AppError::Other("invalid code search response".into()))?
-                    .iter()
-                    .cloned()
-                {
+                for mut hit in hits.iter().cloned() {
                     let object = hit
                         .as_object_mut()
                         .ok_or_else(|| AppError::Other("invalid code search hit".into()))?;
@@ -783,14 +781,20 @@ async fn search_multi_inner(
                 let count = result["total"]
                     .as_u64()
                     .ok_or_else(|| AppError::Other("invalid commit search total".into()))?;
+                let hits = result["commits"].as_array().ok_or_else(|| AppError::Other("invalid commit search response".into()))?;
+                if hits.len() > 100 || count < hits.len() as u64 {
+                    return Err(AppError::Other("server returned an invalid or oversized commit search page".into()));
+                }
                 total = total.saturating_add(count);
                 truncated |= count > 100 || result["truncated"].as_bool() != Some(false);
-                for mut hit in result["commits"]
-                    .as_array()
-                    .ok_or_else(|| AppError::Other("invalid commit search response".into()))?
-                    .iter()
-                    .cloned()
-                {
+                for mut hit in hits.iter().cloned() {
+                    if !hit["sha"].as_str().is_some_and(|sha| {
+                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                    }) {
+                        return Err(AppError::Other(
+                            "invalid commit identity in search response".into(),
+                        ));
+                    }
                     hit.as_object_mut()
                         .ok_or_else(|| AppError::Other("invalid commit search hit".into()))?
                         .insert("repository".into(), Value::String(repo.to_string()));

@@ -288,6 +288,19 @@ async fn multi_code_search_rejects_oversized_response_without_output() {
 }
 
 #[tokio::test]
+async fn multi_code_search_rejects_a_server_ignoring_page_size() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET")).and(path("/api/v1/ai/repos/alice/busy/search/code"))
+        .respond_with(ResponseTemplate::new(200).insert_header("x-code-search-source", "git")
+            .insert_header("x-code-search-commit", "0123456789012345678901234567890123456789")
+            .insert_header("x-total-count", "101")
+            .set_body_json(json!(vec![json!({"file_path":"x"}); 101])))
+        .mount(&server).await;
+    command(&server, &home, &["search", "code", "x", "--scope-repo", "alice/busy", "--json"]).assert().failure().stdout("");
+}
+
+#[tokio::test]
 async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
@@ -420,7 +433,7 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
     for owner in ["alice", "bob"] {
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "commits":[{"sha":format!("{owner}-sha"), "date":"2026-01-01T12:00:00Z", "message":"hit"}],
+                "commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)}, "date":"2026-01-01T12:00:00Z", "message":"hit"}],
                 "total":1, "truncated":false, "scan_bounded":true
             }))).mount(&server).await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
@@ -452,7 +465,7 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
     .success();
     let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(value[0]["repository"], "bob/same");
-    assert_eq!(value[0]["sha"], "bob-sha");
+    assert_eq!(value[0]["sha"], "b".repeat(40));
 }
 
 #[tokio::test]
@@ -466,7 +479,7 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"commits":[{"sha":owner,"date":date}],"total":1,"truncated":false,"scan_bounded":true}),
+                json!({"commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],"total":1,"truncated":false,"scan_bounded":true}),
             ))
             .mount(&server)
             .await;
@@ -542,4 +555,21 @@ async fn multi_commit_rejects_server_without_scan_budget_acknowledgment() {
     .failure()
     .stdout("");
     assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("scan budget"));
+}
+
+#[tokio::test]
+async fn multi_commit_requires_a_valid_commit_identity() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET")).and(path("/api/v1/repos/alice/demo/search/commits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"commits":[{"message":"hidden"}], "total":1, "truncated":false, "scan_bounded":true}))).mount(&server).await;
+    let out = command(
+        &server,
+        &home,
+        &["search", "commits", "--scope-repo", "alice/demo", "--json"],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(!String::from_utf8_lossy(&out.get_output().stderr).contains("hidden"));
 }
