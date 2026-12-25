@@ -687,6 +687,89 @@ async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
 }
 
 #[tokio::test]
+async fn multi_code_search_rejects_oversized_scope_before_requests() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "a/a",
+            "--scope-repo",
+            "a/b",
+            "--scope-repo",
+            "a/c",
+            "--scope-repo",
+            "a/d",
+            "--scope-repo",
+            "a/e",
+            "--scope-repo",
+            "a/f",
+            "--scope-repo",
+            "a/g",
+            "--scope-repo",
+            "a/h",
+            "--scope-repo",
+            "a/i",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert_eq!(out.get_output().status.code(), Some(2));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "takes 60 seconds to exercise the complete cross-repository timeout"]
+async fn multi_code_search_timeout_has_no_partial_stdout() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for name in ["a", "b", "c"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/ai/repos/alice/{name}/search/code")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(22))
+                    .insert_header("x-code-search-source", "git")
+                    .insert_header(
+                        "x-code-search-commit",
+                        "0123456789012345678901234567890123456789",
+                    )
+                    .insert_header("x-total-count", "1")
+                    .set_body_json(json!([{"file_path":"private.rs","snippet":"private"}])),
+            )
+            .mount(&server)
+            .await;
+    }
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/a",
+            "--scope-repo",
+            "alice/b",
+            "--scope-repo",
+            "alice/c",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("60 second budget"));
+}
+
+#[tokio::test]
 async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();

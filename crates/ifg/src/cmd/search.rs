@@ -557,6 +557,21 @@ async fn search_multi(
     limit: u64,
     query: MultiSearch<'_>,
 ) -> Result<(), AppError> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        search_multi_inner(cli, scope, page, limit, query),
+    )
+    .await
+    .map_err(|_| AppError::Other("cross-repository search exceeded its 60 second budget".into()))?
+}
+
+async fn search_multi_inner(
+    cli: &Cli,
+    scope: &[String],
+    page: u32,
+    limit: u64,
+    query: MultiSearch<'_>,
+) -> Result<(), AppError> {
     if cli.repo.is_some() || scope.len() > 8 {
         return Err(AppError::Usage(
             "cross-repository search needs 1–8 --scope-repo values and cannot be combined with -R"
