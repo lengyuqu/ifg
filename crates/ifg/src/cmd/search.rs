@@ -567,6 +567,8 @@ fn multi_error(error: ifg_client::Error) -> AppError {
             "author filter cannot be empty",
             "sort filter cannot be empty",
             "order filter cannot be empty",
+            "Git search exceeds 32 MiB; narrow the file filters",
+            "Git search exceeds 10000 tree entries; use the default branch index",
         ];
         return AppError::Client(ifg_client::Error::Api {
             status: *status,
@@ -1014,6 +1016,16 @@ mod tests {
         assert_eq!(error.exit_code(), 4);
         assert_eq!(error.json_report()["error"]["kind"], "auth");
         assert!(!error.to_string().contains("private path"));
+        let error = multi_error(ifg_client::Error::Api {
+            status: 400,
+            code: None,
+            message: "Git search exceeds 32 MiB; narrow the file filters".into(),
+            request_id: None,
+            reason: None,
+            hint: None,
+            details: None,
+        });
+        assert!(error.to_string().contains("32 MiB"));
     }
 
     #[test]
