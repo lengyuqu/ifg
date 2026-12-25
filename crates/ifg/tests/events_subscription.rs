@@ -248,3 +248,26 @@ async fn revoked_access_stops_with_auth_exit_and_does_not_advance_cursor() {
     assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("revoked"));
     assert_eq!(std::fs::read_to_string(path_to_sub).unwrap(), original);
 }
+
+#[tokio::test]
+async fn expired_subscription_cursor_stops_without_advancing() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join("event-subscriptions")).unwrap();
+    let sub_path = home.path().join("event-subscriptions/x.json");
+    let saved = json!({"version":1,"host":server.uri(),"kinds":[],"repos":[{"owner":"alice","name":"a","id":1,"cursor":10}]}).to_string();
+    std::fs::write(&sub_path, &saved).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/repos/alice/a/events")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":true,"next_cursor":11,"events":[{"id":11,"envelope":{"repo_id":1}}]}))).expect(1).mount(&server).await;
+    let output = ifg(&server, &home)
+        .args(["--jsonl", "events", "subscription", "run", "x"])
+        .assert()
+        .failure();
+    assert!(output.get_output().stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("expired"));
+    assert_eq!(std::fs::read_to_string(sub_path).unwrap(), saved);
+}
