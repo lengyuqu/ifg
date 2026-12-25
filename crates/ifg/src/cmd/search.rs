@@ -552,7 +552,10 @@ enum MultiSearch<'a> {
 /// they can contain paths or excerpts after access has changed.
 fn multi_error(error: ifg_client::Error) -> AppError {
     if let ifg_client::Error::Api {
-        status, message, ..
+        status,
+        code,
+        message,
+        ..
     } = &error
     {
         let safe = [
@@ -567,7 +570,10 @@ fn multi_error(error: ifg_client::Error) -> AppError {
         ];
         return AppError::Client(ifg_client::Error::Api {
             status: *status,
-            code: None,
+            code: code
+                .as_deref()
+                .filter(|code| matches!(*code, "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND"))
+                .map(str::to_owned),
             message: if *status == 400 && safe.contains(&message.as_str()) {
                 message.clone()
             } else {
@@ -963,7 +969,23 @@ fn truncate(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_qualifier, truncate};
+    use super::{join_qualifier, multi_error, truncate};
+
+    #[test]
+    fn scoped_errors_keep_known_auth_codes_without_leaking_messages() {
+        let error = multi_error(ifg_client::Error::Api {
+            status: 400,
+            code: Some("FORBIDDEN".into()),
+            message: "private path".into(),
+            request_id: None,
+            reason: None,
+            hint: None,
+            details: None,
+        });
+        assert_eq!(error.exit_code(), 4);
+        assert_eq!(error.json_report()["error"]["kind"], "auth");
+        assert!(!error.to_string().contains("private path"));
+    }
 
     #[test]
     fn qualifiers_join_without_double_spaces() {
