@@ -196,6 +196,11 @@ async fn watch(
         match polled {
             Ok(response) => {
                 backoff = delay;
+                if response.get("cursor_expired").and_then(Value::as_bool) == Some(true) {
+                    return Err(AppError::Other(format!(
+                        "event cursor {cursor} may have expired; events may have been lost. Recheck repository state before starting a new watch"
+                    )));
+                }
                 let batch = response
                     .get("events")
                     .and_then(Value::as_array)
@@ -229,7 +234,12 @@ async fn watch(
                 let next = response
                     .get("next_cursor")
                     .and_then(parse_cursor)
-                    .or_else(|| batch.iter().filter_map(parse_cursor).max());
+                    .or_else(|| {
+                        batch
+                            .iter()
+                            .filter_map(|event| event.get("id").and_then(parse_cursor))
+                            .max()
+                    });
                 if let Some(next) = next {
                     cursor = next;
                 }
