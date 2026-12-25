@@ -4780,7 +4780,7 @@ pub enum CacheCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ReleaseCommand {
-    /// List releases
+    /// List releases. DEFAULT shows the explicit pin or automatic stable selection
     List {
         /// Stop after N entries (default 30)
         #[arg(long)]
@@ -4797,7 +4797,7 @@ pub enum ReleaseCommand {
     },
     /// Show one release (by tag, default: latest published stable release) with its assets
     View {
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
         /// Open this release tag in the browser
         #[arg(long)]
@@ -4894,7 +4894,7 @@ pub enum ReleaseCommand {
     },
     /// Download release assets (SHA-256 checked when available) or the source archive
     Download {
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
         /// Download only this asset of the selected release
         #[arg(long,conflicts_with_all=["pattern","archive"],value_parser=clap::value_parser!(i64).range(1..))]
@@ -4935,19 +4935,20 @@ pub enum ReleaseCommand {
         /// Local trust config (TOML version 1) listing trusted publisher public keys
         #[arg(long, value_name = "FILE")]
         trust_file: Option<String>,
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
     },
     /// Verify local asset file(s) against a release manifest
     ///
     /// The first positional argument is treated as a tag only when it is not an
     /// existing path and more than one argument is given; pass --tag to make it
-    /// explicit. Reports integrity only, never publisher trust.
+    /// explicit. Checks file integrity by default. To require a trusted publisher
+    /// signature, pass --require-attestation and --trust-file FILE.
     VerifyAsset {
         /// Compare one local file with this release asset ID, ignoring its local basename
         #[arg(long,value_parser=clap::value_parser!(i64).range(1..))]
         asset_id: Option<i64>,
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         #[arg(long, value_name = "TAG")]
         tag: Option<String>,
         /// Check stored detached publisher signatures (reports unsigned/untrusted/invalid/stale)
@@ -4969,7 +4970,7 @@ pub enum ReleaseCommand {
     /// signing_input_base64. --output writes the manifest JSON; --tbs-output
     /// writes the exact bytes a publisher signs.
     Manifest {
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
         /// Write the canonical manifest JSON to FILE
         #[arg(short = 'O', long, value_name = "FILE")]
@@ -5002,7 +5003,7 @@ pub enum ReleaseCommand {
     },
     /// List stored publisher signatures for a release
     Attestations {
-        /// Release tag; omit to select the latest published stable release
+        /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
     },
 }

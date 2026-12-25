@@ -94,6 +94,8 @@ ifg release attestations v2.0.0 --json
 
 ## 5. 显式 latest 生命周期与并发
 
+`release list` 的 `DEFAULT` 列显示默认下载版本的选择方式。`explicit` 表示手动指定，`auto` 表示按发布时间和 ID 自动选择。被 `--limit` 隐藏的默认版本不会转移到其他行。JSON 中的 `is_latest` 只表示显式指定。
+
 - 存储：`releases.latest_repo_id BIGINT NULL`，非空即该仓库 id；唯一索引 `uq_releases_latest_repo_id` 三库均允许多个 NULL、拒绝同仓第二个非空值。
 - 事务：`create/update` 在事务内先对 `repositories` 行加写锁（SQLite 写锁 / PG/MySQL 行锁），再清旧标记并写入新标记；并发设置串行化，最终始终恰好一个标记（测试覆盖 6 并发）。
 - 拒绝：草稿/预发布设置 `is_latest:true` 返回 400；创建时 `is_latest:true` 配 draft/prerelease 返回 400。
