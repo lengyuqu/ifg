@@ -30,6 +30,31 @@ impl Client {
 }
 
 impl Events<'_> {
+    /// Read with a retention generation captured alongside the cursor.
+    pub async fn list_with_generation(
+        &self,
+        since: i64,
+        kinds: &[String],
+        limit: Option<u64>,
+        generation: i64,
+    ) -> Result<Value, Error> {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("since", &since.to_string());
+        if !kinds.is_empty() {
+            query.append_pair("types", &kinds.join(","));
+        }
+        if let Some(limit) = limit {
+            query.append_pair("limit", &limit.to_string());
+        }
+        query.append_pair("generation", &generation.to_string());
+        self.client
+            .send(
+                reqwest::Method::GET,
+                &format!("{}/events?{}", self.path, query.finish()),
+                None,
+            )
+            .await
+    }
     /// `GET …/events`, returning the server object unchanged.
     ///
     /// `since` is omitted when `None`, which asks the server for the current

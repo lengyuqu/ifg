@@ -23,7 +23,15 @@ identity and cannot safely recover across a repository rename or name reuse.
 [--kind TYPE ...] [--pr NUMBER | --run ID]` stores one cursor and stable
 repository ID per repository, plus the selected host and filters, in the local
 configuration directory. `list`, `view`, `delete` and `run NAME --jsonl` manage
-and resume it. It is polling, not a server subscription. Only one process can
+and resume it. Each saved cursor is paired with the repository's retention
+generation. The server increments that generation transactionally whenever an
+event is deleted. Any change stops the subscription conservatively, even if
+the deleted event was already consumed. A server without generation support,
+or an older locally saved subscription without a generation, is refused;
+recheck repository state and create a new subscription after upgrading. After
+restoring an older server database backup, recheck repository state and create
+new subscriptions: a restored generation cannot prove what happened after the
+backup. It is polling, not a server subscription. Only one process can
 hold a subscription lock at a time. Credentials are not saved. Each repository
 is checked before and after polling; identity changes, revoked access, missing
 identity envelopes and potentially expired cursors stop the run. Transient

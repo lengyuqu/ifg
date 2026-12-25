@@ -30,6 +30,8 @@ struct Repository {
     name: String,
     id: i64,
     cursor: i64,
+    #[serde(default)]
+    generation: Option<i64>,
 }
 
 fn directory() -> Result<PathBuf, AppError> {
@@ -253,6 +255,7 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                     name: parsed.name,
                     id: 0,
                     cursor: 0,
+                    generation: None,
                 };
                 repo.id = id(&ctx, &repo).await?;
                 if sub.repos.iter().any(|r| r.id == repo.id) {
@@ -268,6 +271,12 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                     .and_then(Value::as_i64)
                     .filter(|n| *n >= 0)
                     .ok_or_else(|| AppError::Other("server did not provide a cursor".into()))?;
+                match response.get("cursor_expired").and_then(Value::as_bool) {
+                    Some(false) => {},
+                    Some(true) => return Err(AppError::Other("event retention changed while creating the subscription; retry creation".into())),
+                    None => return Err(AppError::Other("server does not report cursor expiry; cannot create a reliable subscription".into())),
+                }
+                repo.generation = Some(response.get("retention_generation").and_then(Value::as_i64).filter(|n| *n >= 0).ok_or_else(|| AppError::Other("server does not support retention generations; upgrade it before creating a reliable subscription".into()))?);
                 check_id(repo.id, id(&ctx, &repo).await?)?;
                 sub.repos.push(repo);
             }
@@ -291,6 +300,9 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
             }
             let _lock = lock(name)?;
             let mut sub = load(name)?;
+            if sub.repos.iter().any(|repo| repo.generation.is_none()) {
+                return Err(AppError::Other("subscription lacks retention generations; recheck repository state and create a new subscription on an upgraded server".into()));
+            }
             let ctx = bootstrap(cli)?;
             if safe_host(&ctx.host.url)? != sub.host {
                 return Err(AppError::Usage(
@@ -310,10 +322,12 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                     let repo = &sub.repos[index];
                     let result = async {
                         check_id(repo.id, id(&ctx, repo).await?)?;
-                        let response = ctx
-                            .client
-                            .events(&repo.owner, &repo.name)
-                            .list(Some(repo.cursor), &sub.kinds, Some(100))
+                        let events = ctx.client.events(&repo.owner, &repo.name);
+                        let generation = repo.generation.ok_or_else(|| {
+                            AppError::Other("subscription lacks retention generation".into())
+                        })?;
+                        let response = events
+                            .list_with_generation(repo.cursor, &sub.kinds, Some(100), generation)
                             .await?;
                         check_id(repo.id, id(&ctx, repo).await?)?;
                         Ok::<_, AppError>(response)
@@ -330,8 +344,19 @@ pub async fn run(command: &EventSubscriptionCommand, cli: &Cli) -> Result<(), Ap
                         }
                         Err(error) => return Err(error),
                     };
-                    if response.get("cursor_expired").and_then(Value::as_bool) == Some(true) {
-                        return Err(AppError::Other("subscription cursor may have expired; recheck repository state before creating a new subscription".into()));
+                    match response.get("cursor_expired").and_then(Value::as_bool) {
+                        Some(false) => {},
+                        Some(true) => return Err(AppError::Other("subscription cursor may have expired; recheck repository state before creating a new subscription".into())),
+                        None => return Err(AppError::Other("server does not report cursor expiry; subscription stopped".into())),
+                    }
+                    if let Some(generation) = sub.repos[index].generation {
+                        if response.get("retention_generation").and_then(Value::as_i64)
+                            != Some(generation)
+                            || response.get("cursor_expired").and_then(Value::as_bool)
+                                != Some(false)
+                        {
+                            return Err(AppError::Other("server did not confirm the subscription retention generation; no events were emitted".into()));
+                        }
                     }
                     let batch = response
                         .get("events")
