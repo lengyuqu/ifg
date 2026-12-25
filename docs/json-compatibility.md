@@ -13,6 +13,8 @@
 
 `search prs --assignee USER` 和 `--no-assignee` 在服务端分页前匹配完整的 PR 指派列表。客户端分别要求服务端确认 `pr_assignee` 和 `no_assignee`，未确认时返回非零；两项互斥。
 
+显式 `search code` / `search commits --scope-repo OWNER/NAME` 启用跨仓模式，`--json` / `--jq` 默认接收含 `results`、`total`、`page`、`per_page` 和 `truncated` 的对象；`--items` 将输入改为 `results` 数组。代码结果带 `repository` 和 `commit_sha`，提交结果带 `repository` 和 `sha`。原有未指定 `--scope-repo` 的单仓输出形状不变。资源上限、截断和失败规则见 [P1 搜索与输出](p1-search-output.md)。
+
 | 命令 | 1.x 输出契约 |
 | --- | --- |
 | 一般资源列表 | JSON 数组，按服务端顺序合并请求到的页面，再按命令过滤和限制；分页元数据不输出，空列表为 `[]`。具体默认值及筛选含义由命令帮助定义。 |

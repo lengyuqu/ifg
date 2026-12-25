@@ -110,6 +110,8 @@ pub struct SearchQuery {
     pub owners: Vec<String>,
     /// Pull requests: reviewer username, or `@me` for the caller.
     pub review_requested: Option<String>,
+    pub reviewed_by: Option<String>,
+    pub review_status: Option<String>,
     /// Pull requests: combined CI state of the head commit (`pending`,
     /// `success` or `failure`).
     pub checks: Option<String>,
@@ -117,6 +119,10 @@ pub struct SearchQuery {
     pub visibility: Option<String>,
     /// Archived state (repositories only).
     pub archived: Option<String>,
+    /// Repository star count or inclusive range.
+    pub stars: Option<String>,
+    pub topic: Option<String>,
+    pub language: Option<String>,
 }
 
 impl SearchQuery {
@@ -142,7 +148,12 @@ impl SearchQuery {
             ("head", self.head.as_deref()),
             ("visibility", self.visibility.as_deref()),
             ("archived", self.archived.as_deref()),
+            ("stars", self.stars.as_deref()),
+            ("topic", self.topic.as_deref()),
+            ("language", self.language.as_deref()),
             ("review_requested", self.review_requested.as_deref()),
+            ("reviewed_by", self.reviewed_by.as_deref()),
+            ("review_status", self.review_status.as_deref()),
             ("checks", self.checks.as_deref()),
             ("milestone", self.milestone.as_deref()),
             ("mentions", self.mentions.as_deref()),

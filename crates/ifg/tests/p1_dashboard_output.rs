@@ -545,10 +545,147 @@ async fn search_rejects_legacy_success_without_filter_acknowledgment() {
         vec!["search", "issues", "work", "--no-assignee", "--json"],
         vec!["search", "prs", "work", "--checks", "success", "--json"],
         vec!["search", "prs", "work", "--assignee", "alice", "--json"],
+        vec!["search", "repos", "--stars", ">=10", "--json"],
+        vec!["search", "repos", "stars:>=10", "--json"],
+        vec!["search", "repos", "--topic", "rust", "--json"],
+        vec!["search", "repos", "--language", "rust", "--json"],
+        vec!["search", "prs", "--reviewed-by", "alice", "--json"],
+        vec!["search", "prs", "--review-status", "approved", "--json"],
     ] {
         let out = command(&server, &home, &args).assert().failure().stdout("");
         assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("did not confirm"));
     }
+}
+
+#[tokio::test]
+async fn multi_code_search_buffers_until_all_repositories_are_rechecked() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for name in ["one", "two"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/ai/repos/alice/{name}/search/code")))
+            .and(query_param("source", "git"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-code-search-source", "git")
+                    .insert_header(
+                        "x-code-search-commit",
+                        "0123456789012345678901234567890123456789",
+                    )
+                    .insert_header("x-total-count", "1")
+                    .set_body_json(json!([{"file_path": format!("{name}.rs"), "snippet":"hit"}])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path(format!("/api/v1/repos/alice/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1, "owner_id": 1, "name": name, "is_private":true, "default_branch":"main", "stars_count":0, "forks_count":0})))
+            .expect(1).mount(&server).await;
+    }
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "hit",
+            "--scope-repo",
+            "alice/two",
+            "--scope-repo",
+            "alice/one",
+            "--json",
+        ],
+    )
+    .assert()
+    .success();
+    let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(value["total"], 2);
+    assert_eq!(value["results"][0]["repository"], "alice/one");
+    assert_eq!(
+        value["results"][0]["commit_sha"],
+        "0123456789012345678901234567890123456789"
+    );
+}
+
+#[tokio::test]
+async fn multi_code_search_does_not_print_hits_when_access_is_revoked() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/private/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "1")
+                .set_body_json(json!([{"file_path":"secret.rs", "snippet":"secret"}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/private"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "hit",
+            "--scope-repo",
+            "alice/private",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
+}
+
+#[tokio::test]
+async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for owner in ["alice", "bob"] {
+        Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "commits":[{"sha":format!("{owner}-sha"), "date":"2026-01-01T12:00:00Z", "message":"hit"}],
+                "total":1, "truncated":false
+            }))).mount(&server).await;
+        Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
+    }
+    let out = command(
+        &server,
+        &home,
+        &[
+            "search",
+            "commits",
+            "hit",
+            "--scope-repo",
+            "bob/same",
+            "--scope-repo",
+            "alice/same",
+            "--limit",
+            "1",
+            "--page",
+            "2",
+            "--items",
+            "--fields",
+            "repository,sha",
+            "--strict-fields",
+            "--json",
+        ],
+    )
+    .assert()
+    .success();
+    let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(value[0]["repository"], "bob/same");
+    assert_eq!(value[0]["sha"], "bob-sha");
 }
 
 fn events_path() -> &'static str {

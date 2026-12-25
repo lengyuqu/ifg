@@ -34,6 +34,9 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         Some(SearchCommand::Repos {
             query,
             owner,
+            stars,
+            topic,
+            language,
             visibility,
             archived,
             sort,
@@ -51,6 +54,9 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 updated: updated.clone(),
                 visibility: visibility.clone(),
                 archived: archived.clone(),
+                stars: stars.clone(),
+                topic: topic.clone(),
+                language: language.clone(),
                 owners: owner.clone().into_iter().collect(),
                 ..Default::default()
             };
@@ -106,6 +112,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             label,
             draft,
             review_requested,
+            reviewed_by,
+            review_status,
             checks,
             no_label,
             milestone,
@@ -132,6 +140,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 label: label.clone(),
                 draft: draft.clone(),
                 review_requested: review_requested.clone(),
+                reviewed_by: reviewed_by.clone(),
+                review_status: review_status.clone(),
                 checks: checks.clone(),
                 no_label: *no_label,
                 milestone: milestone.clone(),
@@ -169,6 +179,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Code {
             query,
+            repos,
+            page,
             git_ref,
             path,
             language,
@@ -176,6 +188,27 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             limit,
         }) => {
             let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
+            if !repos.is_empty() {
+                return search_multi(
+                    cli,
+                    repos,
+                    *page,
+                    limit,
+                    MultiSearch::Code {
+                        query,
+                        git_ref: git_ref.as_deref(),
+                        path: path.as_deref(),
+                        language: language.as_deref(),
+                        filename: filename.as_deref(),
+                    },
+                )
+                .await;
+            }
+            if *page != 1 {
+                return Err(AppError::Usage(
+                    "--page needs an explicit --scope-repo scope".into(),
+                ));
+            }
             search_code(
                 cli,
                 query,
@@ -189,6 +222,8 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Commits {
             query,
+            repos,
+            page,
             git_ref,
             path,
             author,
@@ -197,6 +232,28 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             limit,
         }) => {
             let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
+            if !repos.is_empty() {
+                return search_multi(
+                    cli,
+                    repos,
+                    *page,
+                    limit,
+                    MultiSearch::Commits {
+                        query: query.as_deref().unwrap_or_default(),
+                        git_ref: git_ref.as_deref(),
+                        path: path.as_deref(),
+                        author: author.as_deref(),
+                        sort: sort.as_deref(),
+                        order: order.as_deref(),
+                    },
+                )
+                .await;
+            }
+            if *page != 1 {
+                return Err(AppError::Usage(
+                    "--page needs an explicit --scope-repo scope".into(),
+                ));
+            }
             search_commits(
                 cli,
                 query.clone().unwrap_or_default(),
@@ -262,6 +319,7 @@ async fn resolve_search_me(
     let needs_me = filters.author.as_deref() == Some("@me")
         || filters.assignee.as_deref() == Some("@me")
         || filters.review_requested.as_deref() == Some("@me")
+        || filters.reviewed_by.as_deref() == Some("@me")
         || filters.mentions.as_deref() == Some("@me")
         || filters.participant.as_deref() == Some("@me");
     if !needs_me {
@@ -272,6 +330,7 @@ async fn resolve_search_me(
         &mut filters.author,
         &mut filters.assignee,
         &mut filters.review_requested,
+        &mut filters.reviewed_by,
         &mut filters.mentions,
         &mut filters.participant,
     ] {
@@ -280,6 +339,27 @@ async fn resolve_search_me(
         }
     }
     Ok(())
+}
+
+/// Mirror the server's quote-aware token boundaries when checking whether a
+/// new qualifier needs an acknowledgement from older servers.
+fn has_qualifier(query: &str, name: &str) -> bool {
+    let mut token = String::new();
+    let mut quoted = false;
+    let prefix = format!("{name}:");
+    for ch in query.chars().chain(std::iter::once(' ')) {
+        match ch {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if token.to_ascii_lowercase().starts_with(&prefix) {
+                    return true;
+                }
+                token.clear();
+            }
+            c => token.push(c),
+        }
+    }
+    token.to_ascii_lowercase().starts_with(&prefix)
 }
 
 /// Page through the global search and render it.
@@ -293,6 +373,7 @@ async fn search_global(
         ("--author", &mut filters.author),
         ("--assignee", &mut filters.assignee),
         ("--review-requested", &mut filters.review_requested),
+        ("--reviewed-by", &mut filters.reviewed_by),
         ("--mentions", &mut filters.mentions),
         ("--participant", &mut filters.participant),
     ] {
@@ -336,7 +417,14 @@ async fn search_global(
         // A server predating the explicit P1 filters can silently ignore them.
         // Never print unfiltered or partially filtered results as a match.
         let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
+        let repo_qualifier = |name: &str| has_qualifier(&filters.q, name);
         for (name, requested) in [
+            ("topic", filters.topic.is_some() || repo_qualifier("topic")),
+            (
+                "repo_language",
+                filters.language.is_some() || repo_qualifier("language"),
+            ),
+            ("stars", filters.stars.is_some() || repo_qualifier("stars")),
             (
                 "pr_assignee",
                 filters.kind.as_deref() == Some("prs") && filters.assignee.is_some(),
@@ -344,6 +432,18 @@ async fn search_global(
             ("no_assignee", filters.no_assignee),
             ("no_label", filters.no_label),
             ("review_requested", filters.review_requested.is_some()),
+            (
+                "reviewed_by",
+                filters.reviewed_by.is_some()
+                    || repo_qualifier("reviewed-by")
+                    || repo_qualifier("reviewed_by"),
+            ),
+            (
+                "review_status",
+                filters.review_status.is_some()
+                    || repo_qualifier("review-status")
+                    || repo_qualifier("review_status"),
+            ),
             ("checks", filters.checks.is_some()),
             ("milestone", filters.milestone.is_some()),
             ("mentions", filters.mentions.is_some()),
@@ -427,6 +527,214 @@ async fn search_global(
         hits.len(),
         total.max(hits.len() as u64)
     );
+    Ok(())
+}
+
+enum MultiSearch<'a> {
+    Code {
+        query: &'a str,
+        git_ref: Option<&'a str>,
+        path: Option<&'a str>,
+        language: Option<&'a str>,
+        filename: Option<&'a str>,
+    },
+    Commits {
+        query: &'a str,
+        git_ref: Option<&'a str>,
+        path: Option<&'a str>,
+        author: Option<&'a str>,
+        sort: Option<&'a str>,
+        order: Option<&'a str>,
+    },
+}
+
+/// Bounded, fail-closed fan-out over explicitly named repositories. All output
+/// is buffered until every repository has been re-authorized.
+async fn search_multi(
+    cli: &Cli,
+    scope: &[String],
+    page: u32,
+    limit: u64,
+    query: MultiSearch<'_>,
+) -> Result<(), AppError> {
+    if cli.repo.is_some() || scope.len() > 8 {
+        return Err(AppError::Usage(
+            "cross-repository search needs 1–8 --scope-repo values and cannot be combined with -R"
+                .into(),
+        ));
+    }
+    if u64::from(page - 1).saturating_mul(limit) >= 800 {
+        return Err(AppError::Usage(
+            "page exceeds the 800-result search budget".into(),
+        ));
+    }
+    let ctx = bootstrap(cli)?;
+    let mut repos = Vec::new();
+    for name in scope {
+        let repo = resolve_repo(Some(name), &ctx.host)?;
+        if repos.iter().any(|r: &crate::context::RepoContext| {
+            r.owner.eq_ignore_ascii_case(&repo.owner) && r.name.eq_ignore_ascii_case(&repo.name)
+        }) {
+            return Err(AppError::Usage("duplicate --scope-repo scope".into()));
+        }
+        repos.push(repo);
+    }
+    let mut rows = Vec::<Value>::new();
+    let mut total = 0u64;
+    let mut truncated = false;
+    for repo in &repos {
+        match &query {
+            MultiSearch::Code {
+                query,
+                git_ref,
+                path,
+                language,
+                filename,
+            } => {
+                if query.trim().is_empty() {
+                    return Err(AppError::Usage("ifg search code needs a query".into()));
+                }
+                let result = ctx
+                    .client
+                    .ai()
+                    .search_code_filtered(
+                        &repo.owner,
+                        &repo.name,
+                        &ifg_client::CodeSearchQuery {
+                            q: (*query).to_string(),
+                            git_ref: git_ref.map(str::to_owned),
+                            limit: Some(100),
+                            offset: None,
+                        },
+                        &ifg_client::CodeSearchFilters {
+                            path: *path,
+                            language: *language,
+                            filename: *filename,
+                            git_tree: true,
+                        },
+                    )
+                    .await?;
+                let sha = result
+                    .commit_sha
+                    .filter(|sha| {
+                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                    .ok_or_else(|| {
+                        AppError::Other(
+                            "server did not confirm the searched commit; upgrade IronForge".into(),
+                        )
+                    })?;
+                let count = result.total.ok_or_else(|| {
+                    AppError::Other("server did not report code search total".into())
+                })?;
+                total = total.saturating_add(count);
+                truncated |= count > 100;
+                for mut hit in result
+                    .results
+                    .as_array()
+                    .ok_or_else(|| AppError::Other("invalid code search response".into()))?
+                    .iter()
+                    .cloned()
+                {
+                    let object = hit
+                        .as_object_mut()
+                        .ok_or_else(|| AppError::Other("invalid code search hit".into()))?;
+                    object.insert("repository".into(), Value::String(repo.to_string()));
+                    object.insert("commit_sha".into(), Value::String(sha.clone()));
+                    rows.push(hit);
+                }
+            }
+            MultiSearch::Commits {
+                query,
+                git_ref,
+                path,
+                author,
+                sort,
+                order,
+            } => {
+                let args = CommitSearchQuery {
+                    q: (*query).to_string(),
+                    git_ref: git_ref.map(str::to_owned),
+                    path: path.map(str::to_owned),
+                    author: author.map(str::to_owned),
+                    sort: sort.map(str::to_owned),
+                    order: order.map(str::to_owned),
+                    limit: Some(100),
+                    offset: None,
+                };
+                let result = ctx
+                    .client
+                    .search()
+                    .commits(&repo.owner, &repo.name, &args)
+                    .await?;
+                let count = result["total"]
+                    .as_u64()
+                    .ok_or_else(|| AppError::Other("invalid commit search total".into()))?;
+                total = total.saturating_add(count);
+                truncated |= count > 100 || result["truncated"].as_bool() != Some(false);
+                for mut hit in result["commits"]
+                    .as_array()
+                    .ok_or_else(|| AppError::Other("invalid commit search response".into()))?
+                    .iter()
+                    .cloned()
+                {
+                    hit.as_object_mut()
+                        .ok_or_else(|| AppError::Other("invalid commit search hit".into()))?
+                        .insert("repository".into(), Value::String(repo.to_string()));
+                    rows.push(hit);
+                }
+            }
+        }
+    }
+    for repo in &repos {
+        ctx.client.repos().get(&repo.owner, &repo.name).await?;
+    }
+    if matches!(query, MultiSearch::Commits { .. })
+        && rows.iter().any(|row| {
+            row["date"]
+                .as_str()
+                .and_then(crate::time::parse_rfc3339)
+                .is_none()
+        })
+    {
+        return Err(AppError::Other(
+            "invalid commit date in search response".into(),
+        ));
+    }
+    rows.sort_by(|a, b| {
+        let key = |v: &Value, field: &str| v[field].as_str().unwrap_or("").to_string();
+        match &query {
+            MultiSearch::Code { .. } => (key(a, "repository"), key(a, "file_path"))
+                .cmp(&(key(b, "repository"), key(b, "file_path"))),
+            MultiSearch::Commits { order, .. } => {
+                let cmp = a["date"]
+                    .as_str()
+                    .and_then(crate::time::parse_rfc3339)
+                    .cmp(&b["date"].as_str().and_then(crate::time::parse_rfc3339));
+                let cmp = if *order == Some("asc") {
+                    cmp
+                } else {
+                    cmp.reverse()
+                };
+                cmp.then_with(|| {
+                    (key(a, "repository"), key(a, "sha"))
+                        .cmp(&(key(b, "repository"), key(b, "sha")))
+                })
+            }
+        }
+    });
+    let offset = (u64::from(page - 1) * limit) as usize;
+    let items: Vec<_> = rows.into_iter().skip(offset).take(limit as usize).collect();
+    let value = serde_json::json!({"results": items, "total": total, "page": page, "per_page": limit, "truncated": truncated});
+    if cli.structured() {
+        if cli.items {
+            show(cli, &value["results"]);
+        } else {
+            show(cli, &value);
+        }
+    } else {
+        output::print_json(&value);
+    }
     Ok(())
 }
 

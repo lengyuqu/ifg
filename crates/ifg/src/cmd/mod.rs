@@ -596,7 +596,13 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
             || matches!(
                 path.as_slice(),
                 ["search", "issues"] | ["search", "prs"] | ["search", "repos"] | ["search", "wiki"]
-            );
+            )
+            || (matches!(path.as_slice(), ["search", "code"] | ["search", "commits"])
+                && leaf
+                    .try_get_many::<String>("repos")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|mut values| values.next().is_some()));
         if !search_listing {
             return Err(AppError::Usage(
                 "--items is only valid for search result listings (search, search issues/repos/prs/wiki)"

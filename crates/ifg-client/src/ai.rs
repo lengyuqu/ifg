@@ -55,6 +55,8 @@ pub struct CodeSearchFilters<'a> {
 pub struct CodeSearchPage {
     pub results: Value,
     pub total: Option<u64>,
+    /// Exact commit used for Git-tree search, if acknowledged by the server.
+    pub commit_sha: Option<String>,
 }
 
 /// Query for `ai/repos/{owner}/{name}/issues` and `ai/repos/{owner}/{name}/prs`.
@@ -203,12 +205,21 @@ impl Ai<'_> {
             .get("x-total-count")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
+        let commit_sha = response
+            .headers()
+            .get("x-code-search-commit")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let bytes = response.bytes().await.map_err(Error::Transport)?;
         let results = serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
             body_snippet: error::snippet(&bytes),
             source,
         })?;
-        Ok(CodeSearchPage { results, total })
+        Ok(CodeSearchPage {
+            results,
+            total,
+            commit_sha,
+        })
     }
 
     /// `GET ai/repos/{owner}/{name}/pulls/{number}/context` with the server's
