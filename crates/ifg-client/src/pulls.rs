@@ -377,6 +377,31 @@ impl Pulls<'_> {
             .await
     }
 
+    /// Lock or unlock a pull request discussion on a supporting server.
+    pub async fn set_discussion_lock_raw(&self, number: i64, locked: bool) -> Result<Value, Error> {
+        self.client
+            .send(
+                if locked {
+                    crate::Method::PUT
+                } else {
+                    crate::Method::DELETE
+                },
+                &format!("{}/lock", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    pub async fn close_with_comment_raw(
+        &self,
+        number: i64,
+        expected_updated_at: &str,
+        expected_snapshot: &Value,
+        comment: &str,
+    ) -> Result<Value, Error> {
+        self.client.send(crate::Method::POST, &format!("{}/close", self.pull_path(number)), Some(&serde_json::json!({"expected_updated_at":expected_updated_at,"expected_snapshot":expected_snapshot,"comment":comment}))).await
+    }
+
     pub async fn reviewers(&self, number: i64) -> Result<Value, Error> {
         self.client
             .send(

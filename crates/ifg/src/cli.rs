@@ -3410,7 +3410,18 @@ pub enum IssueCommand {
         yes: bool,
     },
     /// Close an issue
-    Close { number: i64 },
+    Close {
+        number: i64,
+        /// Closing comment, posted atomically with the state change
+        #[arg(long)]
+        comment: Option<String>,
+        /// completed, not-planned or duplicate
+        #[arg(long)]
+        reason: Option<String>,
+        /// Duplicate target: NUMBER or OWNER/REPO#NUMBER
+        #[arg(long)]
+        duplicate_of: Option<String>,
+    },
     /// Reopen an issue
     Reopen { number: i64 },
     /// Edit one or more issues (title, body, labels, assignees, milestone)
@@ -3859,12 +3870,25 @@ pub enum PrCommand {
     Close {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Add a comment atomically with closing
+        #[arg(long)]
+        comment: Option<String>,
+        /// Delete the source branch after closing, after separate confirmation
+        #[arg(long)]
+        delete_branch: bool,
+        /// Confirm source branch deletion without prompting
+        #[arg(short = 'y', long, requires = "delete_branch")]
+        yes: bool,
     },
     /// Reopen a closed PR
     Reopen {
         /// PR number, URL or branch
         target: String,
     },
+    /// Lock a pull request discussion
+    Lock { target: Option<String> },
+    /// Unlock a pull request discussion
+    Unlock { target: Option<String> },
     /// Add, edit or delete a general PR comment, or post an inline review comment
     ///
     /// Without `--path` this posts a general PR comment (the historical

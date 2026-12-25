@@ -205,6 +205,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr reviews",
     "pr reviewers",
@@ -310,6 +312,8 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr review",
     "pr merge",
@@ -425,6 +429,19 @@ pub(crate) fn validate_idempotency(
                     .into(),
             ));
         }
+    }
+    if matches!(
+        &cli.command,
+        crate::cli::Command::Pr {
+            command: crate::cli::PrCommand::Close {
+                delete_branch: true,
+                ..
+            }
+        }
+    ) {
+        return Err(AppError::Usage(
+            "pr close --delete-branch performs multiple writes; omit the idempotency key".into(),
+        ));
     }
     if let crate::cli::Command::Pr {
         command:

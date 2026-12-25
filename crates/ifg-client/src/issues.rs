@@ -322,6 +322,17 @@ impl Issues<'_> {
         format!("{}/issues/{number}", repo_path(&self.owner, &self.repo))
     }
 
+    /// Atomically close an issue with a reason and optional comment.
+    pub async fn close_with_metadata_raw(&self, number: i64, body: &Value) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/close", self.issue_path(number)),
+                Some(body),
+            )
+            .await
+    }
+
     fn comments_path(&self, number: i64) -> String {
         format!("{}/comments", self.issue_path(number))
     }

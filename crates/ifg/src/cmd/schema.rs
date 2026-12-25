@@ -98,6 +98,8 @@ const WRITE: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr review",
     "pr merge",
