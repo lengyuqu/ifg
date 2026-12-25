@@ -3497,7 +3497,10 @@ pub enum IssueCommand {
     ///
     /// The target is `OWNER/REPO` or a repository name under the same owner.
     /// The issue gets a new number in the target repository; the old number
-    /// redirects there. Issues on boards or collaboration tasks, with linked
+    /// redirects on reads when the destination is visible. Personal project
+    /// items follow the issue, preserving notes and status. Requires a server
+    /// that advertises safe transfers. Ambiguous old numbers are refused.
+    /// Issues on boards or collaboration tasks, with linked
     /// development branches, or whose labels or milestone do not exist in the
     /// target repository are refused rather than losing data.
     Transfer {

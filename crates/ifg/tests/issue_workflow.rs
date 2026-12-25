@@ -131,6 +131,15 @@ async fn list_sends_author_milestone_and_text_filters() {
 async fn transfer_requires_confirmation_and_supports_yes_json_and_old_server_hint() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"supports_issue_transfer_identity":true})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/api/v1/repos/alice/demo/issues/3/transfer"))
         .respond_with(ResponseTemplate::new(200).set_body_json({
@@ -198,13 +207,12 @@ async fn transfer_requires_confirmation_and_supports_yes_json_and_old_server_hin
     assert_eq!(body["new_owner"], "alice");
     assert_eq!(body["repo_name"], "sibling");
 
-    // An older server without the route: exit 8 with an explicit capability hint.
+    // An older server may expose the transfer POST without preserving identity.
     let old = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/repos/alice/demo/issues/3/transfer"))
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-            "error": {"code": "NOT_FOUND", "message": "not found"}
-        })))
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"name":"demo"})))
+        .expect(1)
         .mount(&old)
         .await;
     let hint = ifg(
@@ -213,9 +221,40 @@ async fn transfer_requires_confirmation_and_supports_yes_json_and_old_server_hin
         &["issue", "transfer", "3", "bob/other", "--yes"],
     )
     .assert()
-    .code(8);
+    .code(1);
     let stderr = String::from_utf8_lossy(&hint.get_output().stderr);
-    assert!(stderr.contains("does not support"), "{stderr}");
+    assert!(
+        stderr.contains("does not support safe issue transfers"),
+        "{stderr}"
+    );
+    assert_eq!(old.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn ambiguous_old_issue_number_returns_a_conflict_hint_without_retrying() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/issues/3"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error":{"code":"ISSUE_NUMBER_AMBIGUOUS","message":"ambiguous issue"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let output = ifg(&server, &home, &["--json", "issue", "view", "3"])
+        .assert()
+        .failure();
+    let text = String::from_utf8_lossy(&output.get_output().stderr);
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(report["error"]["kind"], "conflict");
+    assert_eq!(report["error"]["http_status"], 409);
+    assert_eq!(report["error"]["reason"], "issue_number_ambiguous");
+    assert!(report["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("issue ID"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

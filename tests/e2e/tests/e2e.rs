@@ -2097,6 +2097,24 @@ async fn transfer_and_ci_writes_follow_archive_state() {
     for op in ["pin", "unpin", "lock", "unlock"] {
         h.run_ok(&["-R", &from, "issue", op, "1"]);
     }
+    let json_run = |args: &[&str]| -> Value { serde_json::from_str(&h.run_ok(args)).unwrap() };
+    let project = json_run(&["--json", "projects", "create", &first])["id"].to_string();
+    let added = json_run(&[
+        "--json",
+        "projects",
+        "item",
+        "add",
+        &project,
+        &from,
+        "--type",
+        "issue",
+        "--number",
+        "1",
+        "--note",
+        "keep me",
+        "--status",
+        "in_progress",
+    ]);
     let transfer = ["-R", &from, "issue", "transfer", "1", &to, "--yes"];
     let variable = [
         "-R",
@@ -2126,6 +2144,45 @@ async fn transfer_and_ci_writes_follow_archive_state() {
     ]))
     .unwrap();
     assert_eq!(found[0]["title"], "P1 transfer");
+    let list = || json_run(&["--json", "projects", "item", "list", &project]);
+    let after = list();
+    assert_eq!(after["item_count"], 1);
+    assert_eq!(after["data"][0]["id"], added["id"]);
+    assert_eq!(after["data"][0]["repo_name"], second);
+    assert_eq!(after["data"][0]["version"], 2);
+    assert_eq!(after["data"][0]["note"], "keep me");
+    assert_eq!(after["data"][0]["status"], "in_progress");
+    let next = json_run(&["--json", "-R", &from, "issue", "create", "-t", "new issue"]);
+    assert_eq!(next["number"], 2);
+    let alias = || json_run(&["--json", "-R", &from, "issue", "view", "1"]);
+    assert_eq!(alias()["id"], added["object_id"]);
+    h.ifg()
+        .args(["-R", &from, "issue", "close", "1"])
+        .assert()
+        .failure();
+    assert_eq!(
+        json_run(&["--json", "-R", &from, "issue", "view", "2"])["state"],
+        "open"
+    );
+    h.run_ok(&[
+        "projects",
+        "item",
+        "edit",
+        &project,
+        &added["id"].to_string(),
+        "--status",
+        "done",
+        "--note",
+        "new note",
+    ]);
+    h.run_ok(&["-R", &to, "issue", "transfer", "1", &from, "--yes"]);
+    let returned = list();
+    assert_eq!(returned["item_count"], 1);
+    assert_eq!(returned["data"][0]["id"], added["id"]);
+    assert_eq!(returned["data"][0]["number"], 3);
+    assert_eq!(returned["data"][0]["note"], "new note");
+    assert_eq!(returned["data"][0]["status"], "done");
+    assert_eq!(alias()["number"], 3);
     h.run_ok(&variable);
     let scoped: Value = serde_json::from_str(&h.run_ok(&[
         "--json",

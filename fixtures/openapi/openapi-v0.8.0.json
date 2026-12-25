@@ -36883,6 +36883,13 @@
             ],
             "description": "Issue creation and updates accept relationship changes atomically."
           },
+          "supports_issue_transfer_identity": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Old issue URLs remain reserved and project links follow a transfer."
+          },
           "supports_org_fork": {
             "type": [
               "boolean",
