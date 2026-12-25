@@ -20,6 +20,9 @@ const SUMMARY_CHARS: usize = 120;
 
 pub async fn run(command: &EventsCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
+        EventsCommand::Subscription { command } => {
+            super::events_subscription::run(command, cli).await
+        }
         EventsCommand::List {
             since,
             kinds,

@@ -23,6 +23,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `--method` can write, and `pr checkout` / `repo clone` / `release download`
 /// because they write local files or branches.
 const WRITE: &[&str] = &[
+    "events subscription create",
+    "events subscription run",
+    "events subscription delete",
     "api",
     "context index",
     "auth login",
@@ -293,7 +296,8 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
     let children: Vec<&'a ClapCommand> = visible_subcommands(cmd).collect();
     let leaf = children.is_empty();
     let structured = structured_output_supported(&path);
-    let watch = path.as_slice() == ["events", "watch"];
+    let watch = path.as_slice() == ["events", "watch"]
+        || path.as_slice() == ["events", "subscription", "run"];
     let json_supported = leaf.then_some(structured && !watch);
     let fields_supported = leaf.then_some(structured);
     let jq_supported = leaf.then_some(structured && !watch);

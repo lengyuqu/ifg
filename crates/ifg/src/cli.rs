@@ -5470,6 +5470,11 @@ pub enum ProjectsItemCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum EventsCommand {
+    /// Manage local, polling-based cross-repository subscriptions
+    Subscription {
+        #[command(subcommand)]
+        command: EventSubscriptionCommand,
+    },
     /// List the events after a cursor (one read, no waiting)
     List {
         /// Return events after this cursor; omit for the current cursor only
@@ -5533,6 +5538,42 @@ pub enum EventsCommand {
         /// Maximum wait in seconds
         #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EventSubscriptionCommand {
+    /// Save a subscription starting at the current cursor of each repository
+    Create {
+        name: String,
+        /// Repository OWNER/NAME on the selected host; repeat for multiple repositories
+        #[arg(long = "repository", required = true)]
+        repositories: Vec<String>,
+        /// Event name to include; repeat to select multiple kinds
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+        /// Only events for this PR number in each selected repository
+        #[arg(long, conflicts_with = "run", value_parser = clap::value_parser!(i64).range(1..))]
+        pr: Option<i64>,
+        /// Only events for this pipeline id
+        #[arg(long, conflicts_with = "pr", value_parser = clap::value_parser!(i64).range(1..))]
+        run: Option<i64>,
+    },
+    /// List locally saved subscriptions
+    List,
+    /// Show a saved subscription and its cursors
+    View { name: String },
+    /// Delete a saved subscription
+    Delete { name: String },
+    /// Poll and resume a saved subscription
+    Run {
+        name: String,
+        /// Delay between polling rounds in seconds
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+        /// Stop after emitting this many events
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        max_events: Option<u64>,
     },
 }
 
