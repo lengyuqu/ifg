@@ -35,12 +35,8 @@ async fn clone_and_debug_retry() {
     )
     .unwrap();
     let pat = token["token"].as_str().unwrap();
-    let authenticated = Client::builder(&url)
-        .token(Secret::new(pat.to_owned()))
-        .build()
-        .unwrap();
     let capabilities: Value = serde_json::from_slice(
-        &authenticated
+        &auth
             .raw(Method::GET, "collaboration/capabilities", None)
             .await
             .unwrap(),
