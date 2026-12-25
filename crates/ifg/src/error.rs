@@ -132,6 +132,9 @@ impl AppError {
     /// Server `error.reason` of a failed API call, if the server sent one.
     pub fn reason(&self) -> Option<&str> {
         match self {
+            AppError::Client(err) if err.code() == Some("ISSUE_NUMBER_AMBIGUOUS") => {
+                Some("issue_number_ambiguous")
+            }
             AppError::Client(err) => err.reason(),
             _ => None,
         }
@@ -140,6 +143,7 @@ impl AppError {
     /// Server `error.hint` of a failed API call, if the server sent one.
     pub fn hint(&self) -> Option<&str> {
         match self {
+            AppError::Client(err) if err.code()==Some("ISSUE_NUMBER_AMBIGUOUS") => Some("This number has conflicting transfer history. Check the issue ID and current repository with an administrator before retrying."),
             AppError::Client(err) => err.hint(),
             _ => None,
         }

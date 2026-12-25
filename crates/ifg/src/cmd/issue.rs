@@ -2104,6 +2104,14 @@ async fn transfer(
         output::line!("Aborted.");
         return Ok(());
     }
+    // A legacy transfer can recycle an existing URL and strand private
+    // project notes. Neither outcome can be fixed by inspecting the POST.
+    let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+    if capabilities["supports_issue_transfer_identity"] != true {
+        return Err(AppError::Other(
+            "server does not support safe issue transfers. Upgrade IronForge to preserve old issue numbers and project links. No transfer was requested.".into(),
+        ));
+    }
     let options = TransferIssueOptions {
         new_owner: new_owner.clone(),
         repo_name: repo_name.clone(),

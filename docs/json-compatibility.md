@@ -14,6 +14,7 @@
 | 命令 | 1.x 输出契约 |
 | --- | --- |
 | 一般资源列表 | JSON 数组，按服务端顺序合并请求到的页面，再按命令过滤和限制；分页元数据不输出，空列表为 `[]`。具体默认值及筛选含义由命令帮助定义。 |
+| `issue transfer` | 保留服务端转移结果。写入前要求仓库详情明确声明 `supports_issue_transfer_identity: true`，旧服务端缺少该能力时拒绝发送 POST。已转移的编号只在读取时重定向。历史编号冲突返回 HTTP 409，`kind=conflict`、`reason=issue_number_ambiguous`，核实 Issue ID 后再操作。 |
 | `issue edit` | 单个编号且非 `--dry-run` 时输出服务端 PATCH 响应对象原样。多个编号或 `--dry-run` 时输出数组，每项含 `number`、`ok`；成功项含 `issue`（服务端响应对象）或 `dry_run: true` 与 `changes`（计划结果，关系参数以 `parent`/`add_children`/`remove_children`/`add_blocked_by`/`remove_blocked_by`/`add_blocks`/`remove_blocks` 出现；清空父项时 `parent` 为 null），失败项含 `error`（与失败错误对象相同字段）。部分失败仍输出完整数组，进程返回非零并在 stderr 输出错误对象。 |
 | `issue create`（不带 `--attach`） | 服务端创建响应对象原样。显式关系快捷参数由服务端原子写入，响应形状不变。 |
 | `issue create`（带 `--attach`） | 多步写入报告对象：`ok` 布尔、`issue`（服务端创建响应原样）、`attachments`（已上传成功的服务端附件对象数组）、`completed`（步骤名数组，如 `issue`、`attachment:NAME`）、`incomplete`（每项含 `file`、`name`、`error`，错误字段同失败错误对象）、`partial` 布尔（存在未完成项时为 true）与 `recovery`（不含凭据的 `ifg issue attachment upload` 重试命令数组）。任一上传失败仍先输出完整报告，退出码非零并在 stderr 输出错误对象。写入前校验文件存在、类型、大小与文件名。 |
