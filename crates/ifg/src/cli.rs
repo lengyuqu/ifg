@@ -887,11 +887,13 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search code in one repository
+    /// Search code in one or explicitly scoped repositories
     ///
     /// Use -R or a checkout. Without --ref this searches the default branch
     /// index. An explicit --ref selects a bounded case-insensitive literal
     /// search of that Git tree, without modifying the shared index.
+    /// Repeating --scope-repo opts into bounded Git-tree search across at most
+    /// eight repositories, with pagination and explicit truncation reporting.
     Code {
         /// Query text
         query: String,
@@ -917,11 +919,12 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search commits in one repository
+    /// Search commits in one or explicitly scoped repositories
     ///
     /// Commit search walks one ref's history, so `-R` (or a git checkout) is
     /// required. `--path` narrows to commits that changed a file or directory,
     /// which uses git's own history simplification.
+    /// Repeating --scope-repo opts into bounded cross-repository search.
     Commits {
         /// Query text matched against the commit subject
         query: Option<String>,
