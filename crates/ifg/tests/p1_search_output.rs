@@ -291,13 +291,35 @@ async fn multi_code_search_rejects_oversized_response_without_output() {
 async fn multi_code_search_rejects_a_server_ignoring_page_size() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
-    Mock::given(method("GET")).and(path("/api/v1/ai/repos/alice/busy/search/code"))
-        .respond_with(ResponseTemplate::new(200).insert_header("x-code-search-source", "git")
-            .insert_header("x-code-search-commit", "0123456789012345678901234567890123456789")
-            .insert_header("x-total-count", "101")
-            .set_body_json(json!(vec![json!({"file_path":"x"}); 101])))
-        .mount(&server).await;
-    command(&server, &home, &["search", "code", "x", "--scope-repo", "alice/busy", "--json"]).assert().failure().stdout("");
+    Mock::given(method("GET"))
+        .and(path("/api/v1/ai/repos/alice/busy/search/code"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-code-search-source", "git")
+                .insert_header(
+                    "x-code-search-commit",
+                    "0123456789012345678901234567890123456789",
+                )
+                .insert_header("x-total-count", "101")
+                .set_body_json(json!(vec![json!({"file_path":"x"}); 101])),
+        )
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "x",
+            "--scope-repo",
+            "alice/busy",
+            "--json",
+        ],
+    )
+    .assert()
+    .failure()
+    .stdout("");
 }
 
 #[tokio::test]

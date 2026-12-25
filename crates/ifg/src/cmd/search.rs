@@ -733,9 +733,14 @@ async fn search_multi_inner(
                 let count = result.total.ok_or_else(|| {
                     AppError::Other("server did not report code search total".into())
                 })?;
-                let hits = result.results.as_array().ok_or_else(|| AppError::Other("invalid code search response".into()))?;
+                let hits = result
+                    .results
+                    .as_array()
+                    .ok_or_else(|| AppError::Other("invalid code search response".into()))?;
                 if hits.len() > 100 || count < hits.len() as u64 {
-                    return Err(AppError::Other("server returned an invalid or oversized code search page".into()));
+                    return Err(AppError::Other(
+                        "server returned an invalid or oversized code search page".into(),
+                    ));
                 }
                 total = total.saturating_add(count);
                 truncated |= count > 100;
@@ -781,9 +786,13 @@ async fn search_multi_inner(
                 let count = result["total"]
                     .as_u64()
                     .ok_or_else(|| AppError::Other("invalid commit search total".into()))?;
-                let hits = result["commits"].as_array().ok_or_else(|| AppError::Other("invalid commit search response".into()))?;
+                let hits = result["commits"]
+                    .as_array()
+                    .ok_or_else(|| AppError::Other("invalid commit search response".into()))?;
                 if hits.len() > 100 || count < hits.len() as u64 {
-                    return Err(AppError::Other("server returned an invalid or oversized commit search page".into()));
+                    return Err(AppError::Other(
+                        "server returned an invalid or oversized commit search page".into(),
+                    ));
                 }
                 total = total.saturating_add(count);
                 truncated |= count > 100 || result["truncated"].as_bool() != Some(false);
