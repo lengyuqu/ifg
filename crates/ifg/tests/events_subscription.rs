@@ -34,7 +34,7 @@ async fn cross_repo_cursors_resume_without_credentials_on_disk() {
             .expect(1)
             .mount(&server)
             .await;
-        Mock::given(method("GET")).and(path(events)).and(query_param("since", cursor.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":cursor+1,"events":[{"id":cursor+1,"envelope":{"repo_id":id},"type":"pull_request.reviewed"}]}))).expect(1).mount(&server).await;
+        Mock::given(method("GET")).and(path(events)).and(query_param("since", cursor.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({"cursor_expired":false,"next_cursor":cursor+1,"events":[{"id":cursor+1,"envelope":{"repo_id":id},"type":"pull_request.review","payload":{"number":9}}]}))).expect(1).mount(&server).await;
     }
     ifg(&server, &home)
         .args([
@@ -47,7 +47,9 @@ async fn cross_repo_cursors_resume_without_credentials_on_disk() {
             "--repository",
             "alice/b",
             "--kind",
-            "pull_request.reviewed",
+            "pull_request.review",
+            "--pr",
+            "9",
         ])
         .assert()
         .success();
