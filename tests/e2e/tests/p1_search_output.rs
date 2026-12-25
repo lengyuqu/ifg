@@ -248,6 +248,30 @@ async fn create_pr(user: &User, repo: &str, head: &str, base: &str, title: &str)
     value["number"].as_i64().expect("PR number")
 }
 
+async fn request_count() -> u64 {
+    let metrics = reqwest::get(format!("{}/metrics", e2e_url()))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    metrics
+        .lines()
+        .filter(|line| {
+            line.starts_with("http_requests_total{") && !line.contains("route=\"/health\"")
+        })
+        .map(|line| {
+            line.split_whitespace()
+                .last()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        })
+        .sum()
+}
+
 fn temp_dir() -> (TempDir, PathBuf) {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("repo");
@@ -406,6 +430,7 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         .iter()
         .any(|row| row["number"] == first_number
             && row["repo_name"] == scopes[0].split('/').nth(1).unwrap()));
+    let before_requests = request_count().await;
     let started = std::time::Instant::now();
     let code = user.json(&[
         "search",
@@ -419,7 +444,13 @@ async fn search_filters_and_explicit_cross_repository_scope() {
         &scopes[1],
         "--json",
     ]);
-    println!("cross-repo code fixture: repositories=2, files>=104, expected_requests=4 without retries, elapsed_ms={}", started.elapsed().as_millis());
+    let elapsed = started.elapsed();
+    let observed_requests = request_count()
+        .await
+        .saturating_sub(before_requests)
+        .saturating_sub(1);
+    println!("cross-repo code fixture: repositories=2, files>=104, requests={observed_requests}, elapsed_ms={}", elapsed.as_millis());
+    assert_eq!(observed_requests, 4);
     assert_eq!(code["total"], 2, "{code}");
     assert!(code["results"]
         .as_array()
