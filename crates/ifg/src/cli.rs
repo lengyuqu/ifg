@@ -3425,8 +3425,11 @@ pub enum IssueCommand {
         numbers: Vec<i64>,
         #[arg(long)]
         title: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from a file, or standard input with `-`
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
         /// Replace the label set (repeatable)
         #[arg(long)]
         label: Vec<String>,
@@ -4017,8 +4020,11 @@ pub enum PrCommand {
         approve: bool,
         #[arg(long, group = "verdict")]
         request_changes: bool,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the review body from a file, or standard input with `-`
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
     },
     /// Fetch the PR head and check it out in this or another worktree
     ///

@@ -134,6 +134,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             numbers,
             title,
             body,
+            body_file,
             label,
             add_label,
             remove_label,
@@ -157,7 +158,12 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             let spec = EditSpec {
                 numbers: numbers.clone(),
                 title: title.clone(),
-                body: body.clone(),
+                body: match body_file {
+                    Some(file) => {
+                        Some(super::strip_bom(&super::read_input(file, "issue body")?).to_string())
+                    }
+                    None => body.clone(),
+                },
                 label: label.clone(),
                 add_label: add_label.clone(),
                 remove_label: remove_label.clone(),

@@ -1,0 +1,3 @@
+# Issue and PR body file input
+
+`ifg issue edit NUMBER... --body-file FILE` and `ifg pr review [TARGET] --body-file FILE` read UTF-8 text from a file; `-` reads standard input. An initial UTF-8 BOM is removed, and empty input is passed through as an empty body. Input is limited to 16 MiB. `--body` and `--body-file` cannot be combined. Batch issue edits read the body once and preserve the existing per-issue version checks and partial-failure reporting. Unreadable or invalid UTF-8 input fails before any write. The commands work with `--no-input`; JSON output and exit codes retain their existing behavior.

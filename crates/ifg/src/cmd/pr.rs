@@ -186,7 +186,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             approve,
             request_changes,
             body,
+            body_file,
         } => {
+            let body = match body_file {
+                Some(file) => {
+                    Some(super::strip_bom(&super::read_input(file, "review body")?).to_string())
+                }
+                None => body.clone(),
+            };
             review(
                 &ctx,
                 cli,
@@ -194,7 +201,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *approve,
                 *request_changes,
-                body.clone(),
+                body,
             )
             .await
         }
