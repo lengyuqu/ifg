@@ -298,3 +298,39 @@ async fn batch_links_report_successes_and_retry_only_failed_object() {
         "{message}"
     );
 }
+#[tokio::test]
+async fn duplicate_project_selectors_fail_before_issue_creation() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, true)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/issues"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let result = run(
+        &server,
+        &home,
+        &[
+            "issue",
+            "create",
+            "-R",
+            "alice/demo",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+            "--project",
+            "5",
+        ],
+    )
+    .code(2);
+    assert!(
+        String::from_utf8_lossy(&result.get_output().stderr).contains("selected more than once")
+    );
+}
