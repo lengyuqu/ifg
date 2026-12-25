@@ -998,11 +998,12 @@ async fn create(
             }
         }
     }
+    let repo_arg = recovery_quote(&output::sanitize(&repo.to_string()));
     let recovery: Vec<String> = incomplete
         .iter()
         .map(|item| {
             format!(
-                "ifg -R {repo} issue attachment upload {number} {}",
+                "ifg -R {repo_arg} issue attachment upload {number} {}",
                 recovery_quote(item["file"].as_str().unwrap_or(""))
             )
         })
@@ -1027,6 +1028,13 @@ async fn create(
             "Created {repo}#{number}: {}",
             report["issue"]["title"].as_str().unwrap_or("")
         );
+        if !linked_projects.is_empty() {
+            output::line!(
+                "Linked project IDs {:?} to stable issue ID {}.",
+                linked_projects,
+                report["issue"]["id"]
+            );
+        }
         for item in report["attachments"].as_array().into_iter().flatten() {
             output::line!(
                 "Attached {} (id {}, {} bytes, {})",

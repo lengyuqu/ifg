@@ -334,3 +334,62 @@ async fn duplicate_project_selectors_fail_before_issue_creation() {
         String::from_utf8_lossy(&result.get_output().stderr).contains("selected more than once")
     );
 }
+#[tokio::test]
+async fn attachment_failure_reports_completed_link_and_stable_id() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let file = home.path().join("note.txt");
+    std::fs::write(&file, "test").unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, true)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/issues"))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({"id":107,"number":7,"title":"test"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/projects/5/items"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":9})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/issues/7/assets"))
+        .respond_with(
+            ResponseTemplate::new(500)
+                .set_body_json(json!({"error":{"code":"INTERNAL","message":"failed"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = run(
+        &server,
+        &home,
+        &[
+            "issue",
+            "create",
+            "-R",
+            "alice/demo",
+            "-t",
+            "test",
+            "--project",
+            "id:5",
+            "--attach",
+            file.to_str().unwrap(),
+        ],
+    )
+    .code(1);
+    let out = String::from_utf8_lossy(&result.get_output().stdout);
+    assert!(
+        out.contains("Linked project IDs [5]")
+            && out.contains("stable issue ID 107")
+            && out.contains("Recover:"),
+        "{out}"
+    );
+}
