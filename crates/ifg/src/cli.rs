@@ -293,6 +293,11 @@ pub enum Command {
         command: RepoCommand,
     },
     /// Work with issues
+    ///
+    /// `issue view --projects` includes personal project and item IDs.
+    /// `issue create --project` and `issue edit --add-project` /
+    /// `--remove-project` manage links. Repeat the flags for multiple
+    /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     Issue {
         #[command(subcommand)]
         command: IssueCommand,
@@ -305,6 +310,11 @@ pub enum Command {
     /// named `pr-<number>`; running it again fast-forwards that branch, and
     /// it falls back to the server's `refs/pull/<n>/head` mirror when the
     /// head branch has been deleted.
+    ///
+    /// `pr view --projects` includes personal project and item IDs.
+    /// `pr create --project` and `pr edit --add-project` /
+    /// `--remove-project` manage links. Repeat the flags for multiple
+    /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -511,6 +521,12 @@ pub enum Command {
     /// reads the current version first, and a concurrent change is reported as
     /// a version conflict. Closing a project refuses item writes until it is
     /// reopened. `ifg project` (singular) remains the repository-board alias.
+    ///
+    /// Bare positive numbers select project IDs; `id:ID` and `name:NAME`
+    /// explicitly select an ID or an exact name. `projects item view` shows
+    /// one item; `item archive` / `item restore` change its archive state,
+    /// not the project's state. `item list` can filter by assignee, label,
+    /// source object state and archive state on supported servers.
     Projects {
         #[command(subcommand)]
         command: ProjectsCommand,

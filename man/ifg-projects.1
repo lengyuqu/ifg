@@ -9,6 +9,8 @@ ifg\-projects \- Manage personal cross\-repository projects of issues and pull r
 Manage personal cross\-repository projects of issues and pull requests
 .PP
 Projects belong to your account and need no Git checkout; `\-R` is not used. Add items with an explicit OWNER/REPO, `\-\-type issue|pr` and `\-\-number`; the repository must be on the same IronForge instance and currently readable by you (and by your token\*(Aqs repository allow\-list). Built\-in statuses are todo, in_progress and done; changing them never writes back to the linked issue or pull request. Item and project updates are versioned: when `\-\-expected\-version` is omitted the command reads the current version first, and a concurrent change is reported as a version conflict. Closing a project refuses item writes until it is reopened. `ifg project` (singular) remains the repository\-board alias.
+.PP
+Bare positive numbers select project IDs; `id:ID` and `name:NAME` explicitly select an ID or an exact name. `projects item view` shows one item; `item archive` / `item restore` change its archive state, not the project\*(Aqs state. `item list` can filter by assignee, label, source object state and archive state on supported servers.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
