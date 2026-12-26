@@ -316,32 +316,43 @@ async fn complete(
     }
     if !issue {
         let pulls = ctx.client.pulls(&repo.owner, &repo.name);
-        if !steps.reviewers_done && !steps.reviewers.is_empty() {
+        let reviewers = if steps.reviewers_done || steps.reviewers.is_empty() {
+            Vec::new()
+        } else {
             let existing = pulls.reviewers(object.number).await?;
-            for reviewer in missing_names(&steps.reviewers, &existing, "username")? {
-                pulls.request_reviewer(object.number, &reviewer).await?;
-            }
-            steps.reviewers_done = true;
-            journal.checkpoint_follow_ups(as_json(&steps)?)?;
-        }
-        if !steps.labels_done && !steps.labels.is_empty() {
+            missing_names(&steps.reviewers, &existing, "username")?
+        };
+        let labels = if steps.labels_done || steps.labels.is_empty() {
+            Vec::new()
+        } else {
             let existing = pulls.list_labels_raw(object.number).await?;
-            let labels = missing_names(&steps.labels, &existing["labels"], "name")?;
-            if !labels.is_empty() {
-                pulls.add_labels_raw(object.number, &labels).await?;
-            }
-            steps.labels_done = true;
-            journal.checkpoint_follow_ups(as_json(&steps)?)?;
-        }
-        if !steps.assignees_done && !steps.assignees.is_empty() {
+            missing_names(&steps.labels, &existing["labels"], "name")?
+        };
+        let assignees = if steps.assignees_done || steps.assignees.is_empty() {
+            Vec::new()
+        } else {
             let existing = pulls.list_assignees_raw(object.number).await?;
-            let assignees = missing_names(&steps.assignees, &existing["assignees"], "username")?;
-            if !assignees.is_empty() {
-                pulls.add_assignees_raw(object.number, &assignees).await?;
+            missing_names(&steps.assignees, &existing["assignees"], "username")?
+        };
+        let failures =
+            crate::cmd::pr::follow_ups(&pulls, object.number, &reviewers, &labels, &assignees)
+                .await;
+        if !failures.is_empty() {
+            if !cli.structured() {
+                let title = output::sanitize(value["title"].as_str().unwrap_or_default());
+                output::line!("Created {repo}#{}: {title}", object.number);
             }
-            steps.assignees_done = true;
-            journal.checkpoint_follow_ups(as_json(&steps)?)?;
+            return Err(crate::cmd::pr::follow_up_error(
+                ctx,
+                repo,
+                object.number,
+                &failures,
+            ));
         }
+        steps.reviewers_done = true;
+        steps.labels_done = true;
+        steps.assignees_done = true;
+        journal.checkpoint_follow_ups(as_json(&steps)?)?;
     }
     let target = if issue {
         AttachmentTarget::Issue
@@ -399,6 +410,21 @@ async fn complete(
         let title = output::sanitize(value["title"].as_str().unwrap_or_default());
         let verb = if recovering { "Recovered" } else { "Created" };
         output::line!("{verb} {repo}#{}: {title}", object.number);
+        for reviewer in &steps.reviewers {
+            output::line!("Requested review from {}.", output::sanitize(reviewer));
+        }
+        if !steps.labels.is_empty() {
+            output::line!(
+                "Added labels: {}.",
+                output::sanitize(&steps.labels.join(", "))
+            );
+        }
+        if !steps.assignees.is_empty() {
+            output::line!(
+                "Assigned: {}.",
+                output::sanitize(&steps.assignees.join(", "))
+            );
+        }
         for attachment in attachments {
             output::line!(
                 "Attached {} (id {})",

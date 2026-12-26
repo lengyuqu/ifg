@@ -1261,7 +1261,7 @@ async fn create(
 
 /// One failed follow-up after the PR was created: description, recovery
 /// command, and the server error.
-struct FollowUpFailure {
+pub(super) struct FollowUpFailure {
     description: String,
     recovery: String,
 }
@@ -1270,7 +1270,7 @@ struct FollowUpFailure {
 /// its own; labels and assignees are added in one call per kind. Nothing stops
 /// at the first failure so the report lists everything that still needs
 /// recovery.
-async fn follow_ups(
+pub(super) async fn follow_ups(
     pulls: &ifg_client::Pulls<'_>,
     number: i64,
     reviewers: &[String],
@@ -1365,7 +1365,7 @@ fn pending_follow_up_commands(
     }
 }
 
-fn follow_up_error(
+pub(super) fn follow_up_error(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     number: i64,
