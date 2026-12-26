@@ -55,4 +55,6 @@ IFG_E2E_BUILD_COMMIT="<full-server-commit>" \
 cargo test --locked -p ifg-e2e --test p1_query_filters -- --ignored --nocapture --test-threads=1
 ```
 
-测试要求服务端报告相同的完整构建提交及 `build_dirty=false`。集成 E2E 分发器时，`--query-filters` 场景应使用该测试 target，传入本地编译的 ifg 与待验镜像的完整构建提交。
+测试要求服务端报告相同的完整构建提交及 `build_dirty=false`。集成 E2E 分发器时，将 `--query-filters` 映射到 `p1_query_filters` 测试 target，并传入本地编译的 ifg 与待验镜像的完整构建提交。
+
+重启验收需要固定回环端口、独立数据卷和专用容器。在测试容器上加 `com.openai.ifg.query-filters-test=true` 标签，并将容器名传给 `IFG_QUERY_FILTERS_RESTART_CONTAINER`。测试会核对标签，重启该容器，并重新查询同一仓库的大小。未设置该变量时，大小测试仍验证首次采样和推送后的重新采样。
