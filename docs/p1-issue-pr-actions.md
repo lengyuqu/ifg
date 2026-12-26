@@ -24,12 +24,4 @@ Permission changes are not serialized with every in-flight request: a request th
 
 ## Isolated integration
 
-The dedicated test is `tests/e2e/tests/p1_issue_pr_actions.rs`. Against a disposable instance built from the reviewed IronForge source, set `CARGO_BIN_EXE_ifg` to the ifg binary built from this worktree and set `IFG_E2E_URL` to the isolated listener and `IFG_E2E_BUILD_COMMIT` to the expected source commit and `IFG_E2E_CONTAINER` to the isolated container name `ifg-p1b-actions-e2e`. Clear inherited `IFG_E2E_PAT`, `IRONFORGE_PAT`, and other external credentials, then run:
-
-```sh
-cargo test --locked -p ifg-e2e --test p1_issue_pr_actions -- --ignored --nocapture
-```
-
-The test registers temporary users, creates a private repository, exercises the close and discussion commands, verifies a restart preserves close metadata, and uses `git ls-remote` to confirm the source branch is gone while a tag with the same name survives. It also tests a same-named fork branch, source permission denial and subsequent source-only deletion. Bind a fixed loopback host port for the container: an automatically assigned port can change on restart. The orchestrator should provide an `--issue-pr-actions` selector that launches this test with its isolated image and tears down its container and data; this branch does not change the shared E2E dispatcher.
-
-The server migration creates `issue_close_metadata` and `pull_discussion_locks` without altering older migrations. A downgrade refuses while either table contains data; when both are empty it leaves the tables in place without destructive DDL, and a later upgrade reuses them. Restore a verified backup for a populated database rather than discarding close metadata or lock state.
+Run `bash scripts/e2e-docker.sh --issue-pr-actions`. The test registers temporary users, checks project links and close metadata across a restart, and verifies that only accepted reviews appear in search and events. It uses `git ls-remote` to verify that deleting a source branch preserves a same-named tag. It also checks fork permissions and source-only deletion.

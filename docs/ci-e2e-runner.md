@@ -59,6 +59,10 @@ bash scripts/e2e-docker.sh --projects
 bash scripts/e2e-docker.sh --release-trust
 bash scripts/e2e-docker.sh --auth-refresh
 bash scripts/e2e-docker.sh --collab-registry
+bash scripts/e2e-docker.sh --project-links
+bash scripts/e2e-docker.sh --issue-pr-actions
+bash scripts/e2e-docker.sh --search-output
+bash scripts/e2e-docker.sh --automation-git
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -80,7 +84,13 @@ bash scripts/e2e-docker.sh --collab-registry
 - `--auth-refresh` 自动启动两个独立实例，验证凭据诊断、重新授权、组织权限和跨实例隔离。
 - `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。
 
-只有 `--workflows`、`--ci-triage` 与 `--ci-events` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+- `--project-links`、`--issue-pr-actions` 使用 Python 3 选择回环端口和独立匿名卷，重启测试实例后复核归档及关闭数据。
+- `--search-output` 验证跨仓筛选、输出、分页及撤权。
+- `--automation-git` 验证 Git 浅克隆、持久事件订阅、清理水位和缓存范围。仅以隔离辅助容器中的 Python 写入测试夹具。辅助容器没有网络、宿主目录或 Docker 套接字，只与本次服务端共享匿名数据卷。清理时删除测试卷。
+
+这四组如需改用临时镜像，须同时设置 `IFG_E2E_IMAGE` 和对应的完整 `IFG_E2E_BUILD_COMMIT`。各组按单线程执行。
+
+只有 `--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 

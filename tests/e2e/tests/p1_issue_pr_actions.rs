@@ -78,7 +78,33 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
     let repo_name = format!("repo-{suffix}");
     let repo = format!("{user}/{repo_name}");
     run(&["repo", "create", &repo_name, "--private", "--init"]);
-    let first = run(&["-R", &repo, "issue", "create", "-t", "first"]);
+    // A + B: closing, retrying and reopening must update project filters
+    // without replacing the project item, even across a server restart.
+    let project = run(&["projects", "create", &format!("Review-{suffix}")]);
+    let selector = format!("id:{}", project["id"]);
+    let first = run(&[
+        "-R",
+        &repo,
+        "issue",
+        "create",
+        "-t",
+        "first",
+        "--project",
+        &selector,
+    ]);
+    let first_id = first["id"].clone();
+    let filtered = |state: &str| {
+        run(&[
+            "projects",
+            "item",
+            "list",
+            &selector,
+            "--object-state",
+            state,
+        ])
+    };
+    let original = filtered("open")["data"][0].clone();
+    assert_eq!(original["object_id"], first_id);
     let second = run(&["-R", &repo, "issue", "create", "-t", "second"]);
     let first = first["number"].as_i64().unwrap().to_string();
     let second = second["number"].as_i64().unwrap().to_string();
@@ -95,8 +121,8 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
     ]);
     assert_eq!(closed["close_reason"], "duplicate");
     let container = std::env::var("IFG_E2E_CONTAINER").expect("IFG_E2E_CONTAINER is required");
-    assert_eq!(
-        container, "ifg-p1b-actions-e2e",
+    assert!(
+        container.starts_with("ifg-p1-issue-pr-actions-e2e-"),
         "refusing to restart an unrelated container"
     );
     let restarted = std::process::Command::new("docker")
@@ -144,7 +170,13 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
             .or_else(|| comments.as_array().map(Vec::len)),
         Some(1)
     );
+    let closed_items = filtered("closed");
+    assert_eq!(closed_items["pagination"]["total"], 1);
+    assert_eq!(closed_items["data"][0]["id"], original["id"]);
+    assert_eq!(filtered("open")["pagination"]["total"], 0);
     run(&["-R", &repo, "issue", "reopen", &first]);
+    assert_eq!(filtered("closed")["pagination"]["total"], 0);
+    assert_eq!(filtered("open")["data"][0]["id"], original["id"]);
     let content_path = format!("repos/{repo}/contents/a.txt");
     client
         .raw(
@@ -247,6 +279,36 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
         )
         .await
         .unwrap();
+    // B + C + D: a rejected review must leave neither a searchable vote
+    // nor an event. A committed approval should be visible exactly once.
+    let cursor = run(&["-R", &repo, "events", "list"])["next_cursor"]
+        .as_i64()
+        .unwrap()
+        .to_string();
+    let review_events = || {
+        run(&[
+            "-R",
+            &repo,
+            "events",
+            "list",
+            "--since",
+            &cursor,
+            "--kind",
+            "pull_request.review",
+        ])
+    };
+    let approved = || {
+        run(&[
+            "-R",
+            &repo,
+            "search",
+            "prs",
+            "--reviewed-by",
+            &reviewer,
+            "--review-status",
+            "approved",
+        ])
+    };
     run(&["-R", &repo, "pr", "lock", &pr]);
     let denied = reviewer_client
         .raw(
@@ -257,6 +319,8 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
         .await
         .unwrap_err();
     assert_eq!(denied.status(), Some(403));
+    assert_eq!(review_events()["events"], json!([]));
+    assert_eq!(approved()["total"], 0);
     run(&["-R", &repo, "pr", "unlock", &pr]);
     reviewer_client
         .raw(
@@ -266,6 +330,10 @@ async fn issue_close_pr_lock_and_branch_cleanup() {
         )
         .await
         .unwrap();
+    let recorded = review_events();
+    assert_eq!(recorded["events"].as_array().unwrap().len(), 1);
+    assert_eq!(recorded["events"][0]["payload"]["action"], "approve");
+    assert_eq!(approved()["total"], 1);
     let result = run(&[
         "-R",
         &repo,

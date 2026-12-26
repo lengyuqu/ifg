@@ -20,14 +20,10 @@ The create/update and project changes can involve multiple requests. On failure,
 
 The server's project response advertises `supports_stable_item_write` for guarded adds. `POST /projects/{id}/items` accepts optional `expected_object_id`; a mismatch fails before insertion. Archived state is stored on the same item, and all writes retain the optimistic version and current visibility checks. Migration `m20261225_130000_project_item_archive` adds `project_items.archived` with default false; reverting its migration marker retains the column and data, and reapplying is idempotent. A full downgrade to a pre-migration schema requires restoring a pre-upgrade backup.
 
-## Isolated integration
-
-Build the ifg binary from this worktree and an IronForge image from a clean commit of the matching server branch. Run `tests/e2e/tests/p1_project_links.rs` against a disposable instance, with `CARGO_BIN_EXE_ifg` and `IFG_E2E_URL` set and external credentials removed. The test includes the P2 project regression as well as the P1 selector, association, archive and transfer scenario. The coordinating runner can add a `--project-links` option that starts its own isolated instance and invokes `cargo test --locked -p ifg-e2e --test p1_project_links -- --ignored --nocapture`; do not change the shared runner in this branch.
-
-For the restart check, set `IFG_E2E_CONTAINER` to the name of the disposable container (it must start with `ifg-p1-project-links-e2e-`) and `RUST_TEST_THREADS=1` so no other E2E test is interrupted. Set `IFG_E2E_EXPECT_BUILD_COMMIT` to the full server commit to assert the running instance reports that commit and `build_dirty=false`. Omit the container variable when the test runner cannot safely restart its isolated instance; in that case the restart is not verified.
-
 Project-link variants of `issue create`, `issue edit`, `pr create` and `pr edit` reject `--idempotency-key` and `IRONFORGE_IDEMPOTENCY_KEY` before any request, because one key cannot safely cover their multiple writes. The existing single-write variants retain their prior behavior.
 
 Local preflight rejects a closed project or an existing link with exit 1, a missing link selected for removal with exit 8, and duplicate selectors or invalid inputs with exit 2. A local state conflict has JSON error kind `other`; an actual HTTP 409 retains the server's conflict kind and reason. Server authorization and not-found responses keep the existing exit-code mapping.
 
-When enabling the restart check, bind the disposable container to an explicit available loopback host port and keep that port in `IFG_E2E_URL`. Docker's automatically assigned host port can change across a container restart.
+## Isolated integration
+
+Run `bash scripts/e2e-docker.sh --project-links`. This runs the original project regression plus selector, association, archive and transfer checks. The script binds a fixed loopback port and persists disposable data across the restart to verify project state.

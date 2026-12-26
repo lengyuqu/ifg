@@ -64,12 +64,8 @@ unknown after restart; it is not used for deletion. Roll back by restoring a
 consistent database and cache archive backup, not by running an old binary on
 the newer database. The cache-ref migration is forward-only.
 
-For integration, add an `--automation-git` scenario to the existing isolated
-container harness. Run `cargo test --locked -p ifg-e2e --test p1_automation_git
--- --ignored --nocapture --test-threads=1` with `IFG_E2E_URL`,
-`CARGO_BIN_EXE_ifg`, and `P1_E2E_CONTAINER_ID` set to the disposable instance
-and this worktree's binary. Clear external credentials and `IFG_E2E_PAT` first.
-The instance needs Python 3 and `--allow-host-execution`; it must have no host
-workspace or Docker socket mounts. The tests seed cache and event rows only in
-that disposable container. Run `p1_ci_events` separately against the same kind
-of instance for real CI failure, cancellation, attempt history and masking.
+Run `bash scripts/e2e-docker.sh --automation-git`. Only the disposable server
+is started with `--allow-host-execution`. A separate offline Python container
+seeds cache and event rows via the temporary data volume. Neither container
+mounts a host workspace or Docker socket. Use `--ci-events` separately for
+real CI failure, cancellation, attempt history and masking.
