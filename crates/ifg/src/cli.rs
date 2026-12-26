@@ -228,7 +228,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Open the repository, issue, PR, commit, file/directory or release list in a browser
+    /// Open a repository page, file, issue, pull request or commit in a browser
     Browse {
         #[arg(long, group = "page")]
         issue: Option<i64>,
@@ -236,6 +236,23 @@ pub enum Command {
         pr: Option<i64>,
         #[arg(long, group = "page")]
         releases: bool,
+        /// Open repository settings
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        settings: bool,
+        /// Open the repository wiki
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        wiki: bool,
+        /// Open the pipeline list
+        #[arg(
+            long,
+            group = "page",
+            conflicts_with = "git_ref",
+            visible_alias = "pipelines"
+        )]
+        actions: bool,
+        /// Show line attribution for a file
+        #[arg(long, requires = "file", conflicts_with = "lines")]
+        blame: bool,
         /// Open a commit page by SHA
         #[arg(long, group = "page", value_name = "SHA")]
         commit: Option<String>,

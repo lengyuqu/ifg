@@ -189,6 +189,10 @@ pub struct BrowseOptions<'a> {
     pub issue: Option<i64>,
     pub pr: Option<i64>,
     pub releases: bool,
+    pub settings: bool,
+    pub wiki: bool,
+    pub actions: bool,
+    pub blame: bool,
     pub commit: Option<&'a str>,
     pub file: Option<&'a str>,
     pub dir: Option<&'a str>,
@@ -295,6 +299,15 @@ fn build_browse_url(
         validate_selector_value(git_ref, "--ref")?;
     }
     let repo_root = web::repo_url(base, repo);
+    for (open, route) in [
+        (options.settings, "settings"),
+        (options.wiki, "wiki"),
+        (options.actions, "pipelines"),
+    ] {
+        if open {
+            return Ok(format!("{repo_root}/{route}"));
+        }
+    }
     if let Some(issue) = options.issue {
         if options.git_ref.is_some() {
             return Err(AppError::Usage(
@@ -336,6 +349,13 @@ fn build_browse_url(
             encode_repo_path(file),
             repo_query(options.git_ref, None)
         );
+        if options.blame {
+            url.push_str(if options.git_ref.is_some() {
+                "&blame=1"
+            } else {
+                "?blame=1"
+            });
+        }
         if let Some(lines) = options.lines {
             url.push_str(&parse_lines(lines)?);
         }
@@ -388,6 +408,10 @@ mod tests {
             issue: None,
             pr: None,
             releases: false,
+            settings: false,
+            wiki: false,
+            actions: false,
+            blame: false,
             commit: None,
             file: None,
             dir: None,
