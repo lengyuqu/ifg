@@ -1091,19 +1091,6 @@ async fn create(
         .as_ref()
         .map(|plan| plan.add_ids())
         .unwrap_or_default();
-    let operation = recovery::Operation::PrCreate;
-    let scope = if !args.dry_run && cli.idempotency.is_none() {
-        match capabilities {
-            Some(value) => recovery::Scope::from_repository(ctx, operation, &value)?,
-            None => recovery::Scope::resolve(ctx, repo, operation).await?,
-        }
-    } else {
-        None
-    };
-    if scope.is_none() && !uploads.is_empty() {
-        return Err(AppError::Other("server does not advertise recoverable PR attachments; upgrade IronForge before creating with --attach".into()));
-    }
-    let prepared = recovery::Upload::prepare(&uploads).await?;
     if head_is_local && !args.dry_run {
         ensure_branch_pushed(ctx, repo, &head)?;
     }
@@ -1168,6 +1155,20 @@ async fn create(
         }
         return Ok(());
     }
+
+    let operation = recovery::Operation::PrCreate;
+    let scope = if cli.idempotency.is_none() {
+        match capabilities {
+            Some(value) => recovery::Scope::from_repository(ctx, operation, &value)?,
+            None => recovery::Scope::resolve(ctx, repo, operation).await?,
+        }
+    } else {
+        None
+    };
+    if scope.is_none() && !uploads.is_empty() {
+        return Err(AppError::Other("server does not advertise recoverable PR attachments; upgrade IronForge before creating with --attach".into()));
+    }
+    let prepared = recovery::Upload::prepare(&uploads).await?;
 
     if let Some(scope) = scope {
         let request = serde_json::to_value(&options)
