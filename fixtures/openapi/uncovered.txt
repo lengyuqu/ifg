@@ -1,7 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-POST /repos/{owner}/{name}/issues/{number}/close
-POST /repos/{owner}/{name}/pulls/{number}/close
-PUT /repos/{owner}/{name}/pulls/{number}/lock
-DELETE /repos/{owner}/{name}/pulls/{number}/lock
-DELETE /repos/{owner}/{name}/actions/caches/{cache_id}/ref-exclusive

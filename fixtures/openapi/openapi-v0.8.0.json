@@ -2031,6 +2031,15 @@
             }
           },
           {
+            "name": "scoped",
+            "in": "query",
+            "description": "Guard repository identity and recheck read access for cross-repository Git search",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "path",
             "in": "query",
             "description": "Exact file or directory prefix",
@@ -2080,7 +2089,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Code search results; x-total-count carries the total match count",
+            "description": "Code search results; Git source returns commit and repository identity headers; scoped requests acknowledge lifecycle protection",
             "content": {
               "application/json": {
                 "schema": {
@@ -4866,6 +4875,42 @@
             }
           },
           {
+            "name": "assignee",
+            "in": "query",
+            "description": "Assignee username or @me",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Exact label name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "object_state",
+            "in": "query",
+            "description": "open, closed or merged",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Project item archive flag",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "description": "Page number (1-based, default 1)",
@@ -5995,17 +6040,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "inventory",
+            "in": "query",
+            "description": "Return a complete metadata inventory for bulk deletion",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
+            "description": "Cache entries; inventory=true returns the versioned metadata inventory",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CacheEntryResponse"
-                  }
+                  "$ref": "#/components/schemas/CacheListResponse"
                 }
               }
             }
@@ -6090,6 +6142,57 @@
               }
             }
           }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/actions/caches/{cache_id}/ref-exclusive": {
+      "delete": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "delete_exclusive",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cache_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {}
         }
       }
     },
@@ -8854,6 +8957,19 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          {
+            "name": "expected_repo_id",
+            "in": "path",
+            "description": "Refuse if this path now resolves to a different stable repository ID.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
             }
           },
           {
@@ -15236,6 +15352,26 @@
               "format": "int64",
               "minimum": 0
             }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "description": "Retention generation captured together with the cursor",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "deleted_through",
+            "in": "query",
+            "description": "Deletion watermark captured together with the cursor",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -17164,6 +17300,64 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/close": {
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "close_issue_with_metadata",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseIssueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Issue closed atomically",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Version or state conflict"
           }
         }
       }
@@ -23044,6 +23238,66 @@
         }
       }
     },
+    "/repos/{owner}/{name}/pulls/{number}/close": {
+      "post": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "close_with_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClosePrWithCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pull request closed with comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedPrResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version or state conflict"
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/pulls/{number}/comments": {
       "get": {
         "tags": [
@@ -23702,6 +23956,100 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/lock": {
+      "put": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "lock_discussion",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discussion locked",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Write permission required"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "unlock_discussion",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discussion unlocked",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Write permission required"
           }
         }
       }
@@ -26768,6 +27116,15 @@
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "bounded",
+            "in": "query",
+            "description": "Guard repository identity, recheck read access, and bound examined path-history commits to 2000",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -29938,6 +30295,42 @@
             }
           },
           {
+            "name": "stars",
+            "in": "query",
+            "description": "Repository star count or inclusive range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "Repository topic",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "Repository language in the code index",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "description": "Issue or pull request assignee username or @me",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "state",
             "in": "query",
             "description": "Issue/PR state: open, closed or merged",
@@ -29968,6 +30361,24 @@
             }
           },
           {
+            "name": "reviewed_by",
+            "in": "query",
+            "description": "Pull requests previously reviewed by this user, including subsequently dismissed reviews",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_status",
+            "in": "query",
+            "description": "Current human review status: approved, changes_requested or review_required",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "checks",
             "in": "query",
             "description": "Pull requests only: combined head-commit CI state: pending, success or failure",
@@ -29979,7 +30390,7 @@
           {
             "name": "no_assignee",
             "in": "query",
-            "description": "Issues only: match issues without any assignee",
+            "description": "Issues or pull requests without an assignee",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -31593,6 +32004,14 @@
           "number"
         ],
         "properties": {
+          "expected_object_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Stable object ID expected at this number; mismatch refuses the write."
+          },
           "note": {
             "type": [
               "string",
@@ -32502,6 +32921,66 @@
           }
         }
       },
+      "CacheInventoryEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CacheEntryResponse"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "refs": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Null denotes unknown history, otherwise every observed ref."
+              }
+            }
+          }
+        ]
+      },
+      "CacheInventoryResponse": {
+        "type": "object",
+        "required": [
+          "inventory_version",
+          "repo_id",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CacheInventoryEntry"
+            }
+          },
+          "inventory_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "repo_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CacheListResponse": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CacheEntryResponse"
+            }
+          },
+          {
+            "$ref": "#/components/schemas/CacheInventoryResponse"
+          }
+        ]
+      },
       "CallerAccess": {
         "type": "object",
         "required": [
@@ -32704,6 +33183,80 @@
           }
         }
       },
+      "CloseIssueRequest": {
+        "type": "object",
+        "required": [
+          "expected_updated_at",
+          "expected_snapshot",
+          "reason"
+        ],
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duplicate_of": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CloseIssueTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_snapshot": {
+            "type": "object"
+          },
+          "expected_updated_at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "CloseIssueTarget": {
+        "type": "object",
+        "required": [
+          "owner",
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          }
+        }
+      },
+      "ClosePrWithCommentRequest": {
+        "type": "object",
+        "required": [
+          "expected_updated_at",
+          "expected_snapshot",
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "expected_snapshot": {
+            "type": "object"
+          },
+          "expected_updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "CodeSearchResult": {
         "type": "object",
         "description": "Code search result for AI API",
@@ -32806,6 +33359,27 @@
           "ref": {
             "type": "string",
             "description": "The ref the walk started from, as it was resolved."
+          },
+          "repository_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Stable repository identity for opt-in bounded scans."
+          },
+          "scan_bounded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "scope_guarded": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Repository identity and read access were guarded and rechecked."
           },
           "total": {
             "type": "integer",
@@ -36134,12 +36708,16 @@
           "title",
           "object_state",
           "status",
+          "archived",
           "version",
           "created_by",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "archived": {
+            "type": "boolean"
+          },
           "created_at": {
             "type": "string"
           },
@@ -36267,7 +36845,10 @@
           "created_at",
           "updated_at",
           "item_count",
-          "status_counts"
+          "status_counts",
+          "supports_item_filters",
+          "supports_stable_item_write",
+          "supports_item_archive"
         ],
         "properties": {
           "created_at": {
@@ -36303,6 +36884,15 @@
           "status_counts": {
             "$ref": "#/components/schemas/StatusCountsDto",
             "description": "Visible item counts per built-in status."
+          },
+          "supports_item_archive": {
+            "type": "boolean"
+          },
+          "supports_item_filters": {
+            "type": "boolean"
+          },
+          "supports_stable_item_write": {
+            "type": "boolean"
           },
           "updated_at": {
             "type": "string"
@@ -36875,6 +37465,20 @@
           "stars_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "supports_branch_delete_repo_id": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Branch deletion can be pinned to a stable repository ID."
+          },
+          "supports_guarded_branch_delete": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Branch deletion enforces expected SHA, protection and open PR checks."
           },
           "supports_issue_relation_writes": {
             "type": [
@@ -38282,6 +38886,12 @@
           "expected_version"
         ],
         "properties": {
+          "archived": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "expected_version": {
             "type": "integer",
             "format": "int64"
