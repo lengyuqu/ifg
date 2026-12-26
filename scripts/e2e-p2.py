@@ -105,7 +105,7 @@ def run(image, scenario, external, stack, directory):
         options += ["--label", "ifg-p2-scopes=disposable"]
         env["IFG_E2E_SCOPES_CONTAINER"] = name
     elif scenario == "--build-provenance":
-        options += ["--label", "ifg.test=build-provenance", "-e",
+        options += ["--label", "ifg.test=build-provenance-d", "-e",
                     "IRONFORGE_BUILD_PROVENANCE_SIGNING_KEY_FILE=/data/config/build.pem"]
         env["IFG_E2E_PROVENANCE_CONTAINER"] = name
         env["IFG_E2E_PROVENANCE_RUNNER"] = "external" if external else "embedded"
