@@ -587,6 +587,28 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         &["projects", "close", &selector, "--org", &alpha],
         4,
     );
+    instance.cli(
+        &owner,
+        &[
+            "projects", "field", "create", &selector, "handoff", "--type", "text", "--org", &alpha,
+        ],
+        0,
+    );
+    instance.cli(
+        &editor,
+        &[
+            "projects",
+            "item",
+            "plan",
+            &selector,
+            &linked_id,
+            "--field",
+            "handoff=kept-on-transfer",
+            "--org",
+            &alpha,
+        ],
+        0,
+    );
     let archived = instance.cli(
         &editor,
         &[
@@ -634,6 +656,51 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
     assert_eq!(returned["archived"], true);
     assert_eq!(returned["note"], "shared-note");
     assert!(returned["version"].as_i64() > archived["version"].as_i64());
+
+    assert_eq!(returned["field_values"]["handoff"], "kept-on-transfer");
+    let item_path = format!(
+        "projects/{}/items/{linked_id}?organization_id={}",
+        id(&shared),
+        id(&alpha_org)
+    );
+    let first_change = json!({"status":"in_progress","expected_version":returned["version"]});
+    let second_change = json!({"status":"done","expected_version":returned["version"]});
+    let (first, second) = tokio::join!(
+        owner
+            .client
+            .raw_response(Method::PATCH, &item_path, Some(&first_change)),
+        editor
+            .client
+            .raw_response(Method::PATCH, &item_path, Some(&second_change)),
+    );
+    let mut statuses = [
+        first.map_or_else(
+            |error| error.status().unwrap(),
+            |response| response.status().as_u16(),
+        ),
+        second.map_or_else(
+            |error| error.status().unwrap(),
+            |response| response.status().as_u16(),
+        ),
+    ];
+    statuses.sort();
+    assert_eq!(statuses, [200, 409]);
+    let after_race = request(&editor.client, Method::GET, &item_path, None, 200).await;
+    assert_eq!(after_race["object_id"], returned["object_id"]);
+    assert_eq!(after_race["field_values"], returned["field_values"]);
+    assert_eq!(
+        after_race["version"],
+        returned["version"].as_i64().unwrap() + 1
+    );
+    if let Ok(container) = std::env::var("IFG_E2E_CONTAINER") {
+        restart(&instance, &container).await;
+        assert_eq!(
+            request(&editor.client, Method::GET, &item_path, None, 200).await,
+            after_race
+        );
+        let counts = request(&editor.client, Method::GET, &agent_project, None, 200).await;
+        assert_eq!(counts["item_count"], 2);
+    }
 
     instance.cli(
         &owner,
