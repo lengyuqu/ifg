@@ -1,5 +1,7 @@
 # P2 B 组 · Release 默认版本与签发证明
 
+本文描述 v0.13.0 的发布者证明。主线新增的[构建来源验证](p2-build-provenance.md)与发布者信任独立。
+
 > 状态：实现与本地测试完成（真实 E2E 结果见文末）｜仓库：ifg（CLI + ifg-client）+ IronForge（API/DB）
 
 ## 1. 功能范围

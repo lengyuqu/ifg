@@ -51,7 +51,7 @@ def setup_signers(directory, env, url):
     )
 
 
-def start_runner(stack, image, server, url, name):
+def start_runner(stack, image, network, url, runner_url, name):
     # The first user on the empty disposable instance is its administrator.
     admin = json.loads(request(url + "/api/v1/users/register", {
         "username": "runner_admin", "email": "admin@example.invalid",
@@ -60,13 +60,12 @@ def start_runner(stack, image, server, url, name):
     runner = json.loads(request(url + "/api/v1/runners/register", {
         "name": name, "labels": ["ubuntu-latest", "linux"],
     }, admin["token"]))
-    # Share loopback for the canonical OIDC and upload URLs, never /data.
-    cid = launch(stack, "--name", name, "--network", "container:" + server,
+    cid = launch(stack, "--name", name, "--network", network, "--no-healthcheck",
                  "--label", "ifg-p2-scopes=disposable", image, "sh", "-ec",
                  'while [ ! -s /tmp/ready ]; do sleep 0.2; done; '
                  'exec ironforge-runner run --allow-host-execution --server "$1" '
                  '--runner-id "$2" --token "$(cat /tmp/ready)"',
-                 "runner", url, str(runner["id"]))
+                 "runner", runner_url, str(runner["id"]))
     write_file(cid, "/tmp/ready", runner["token"].encode())
 
 
@@ -115,9 +114,19 @@ def run(image, scenario, external, stack, directory):
 
     if scenario in ("--ci-scopes", "--build-provenance"):
         flags.append("--external-runners" if external else "--allow-host-execution")
+    # The scopes test restarts the server while the runner stays up.
+    # A private bridge keeps its DNS name stable across that restart.
+    # Provenance uploads instead need the canonical loopback URL.
+    bridge = None
+    if external and scenario == "--ci-scopes":
+        bridge = "ifg-scopes-" + suffix
+        output("docker", "network", "create", bridge)
+        stack.callback(sp.run, ["docker", "network", "rm", bridge], stdout=sp.DEVNULL)
+        options += ["--network", bridge, "--network-alias", "forge"]
     secret_env = directory / "server.env"
     secret_env.write_text("IRONFORGE_JWT_SECRET=" + secrets.token_hex(40) + "\n")
     cid = launch(stack, "--name", name, "-p", f"127.0.0.1:{port}:{internal}",
+                 "--health-cmd", f"curl -fsS http://127.0.0.1:{internal}/health",
                  "-v", "/data", "--env-file", str(secret_env), *options, image,
                  "sh", "-ec", 'while [ ! -s /data/config/server.toml ]; do sleep 0.2; done; exec "$@"',
                  "serve", "ironforge", "serve", "--config", "/data/config/server.toml",
@@ -137,7 +146,8 @@ def run(image, scenario, external, stack, directory):
         raise RuntimeError("disposable IronForge did not become healthy")
     if external:
         runner = "ifg-p2-b-runner-" + suffix
-        start_runner(stack, image, cid, url, runner)
+        start_runner(stack, image, bridge or "container:" + cid, url,
+                     f"http://forge:{internal}" if bridge else url, runner)
         if scenario == "--ci-scopes":
             env["IFG_E2E_SCOPES_RUNNER"] = runner
     print("E2E scenario:", scenario, "external" if external else "default", flush=True)
