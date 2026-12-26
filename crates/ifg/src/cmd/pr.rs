@@ -1071,14 +1071,14 @@ async fn create(
         None => (current_branch()?, true),
     };
 
-    let base = match &args.base {
-        Some(base) => base.clone(),
+    let (base, capabilities) = match &args.base {
+        Some(base) => (base.clone(), None),
         None => {
-            ctx.client
-                .repos()
-                .get(&repo.owner, &repo.name)
-                .await?
-                .default_branch
+            let value = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+            let base = value["default_branch"].as_str().ok_or_else(|| {
+                AppError::Other("repository response lacks its default branch".into())
+            })?;
+            (base.to_owned(), Some(value))
         }
     };
 
@@ -1091,8 +1091,12 @@ async fn create(
         .as_ref()
         .map(|plan| plan.add_ids())
         .unwrap_or_default();
+    let operation = recovery::Operation::PrCreate;
     let scope = if !args.dry_run && cli.idempotency.is_none() {
-        recovery::Scope::resolve(ctx, repo, recovery::Operation::PrCreate).await?
+        match capabilities {
+            Some(value) => recovery::Scope::from_repository(ctx, operation, &value)?,
+            None => recovery::Scope::resolve(ctx, repo, operation).await?,
+        }
     } else {
         None
     };

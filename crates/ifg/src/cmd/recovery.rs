@@ -75,6 +75,14 @@ impl Scope {
             Err(error) if error.is_not_found() => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        Self::from_repository(ctx, operation, &metadata)
+    }
+
+    pub fn from_repository(
+        ctx: &CommandContext,
+        operation: Operation,
+        metadata: &Value,
+    ) -> Result<Option<Self>, AppError> {
         if metadata["supports_write_recovery"] != true {
             return Ok(None);
         }

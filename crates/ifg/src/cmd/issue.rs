@@ -869,12 +869,12 @@ fn recovery_quote(path: &str) -> String {
 async fn require_relation_writes(
     ctx: &super::CommandContext,
     repo: &RepoContext,
-) -> Result<(), AppError> {
+) -> Result<Value, AppError> {
     let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
     if capabilities["supports_issue_relation_writes"] != true {
         return Err(AppError::Other("server does not advertise issue relationship writes. Upgrade IronForge before changing relationships".into()));
     }
-    Ok(())
+    Ok(capabilities)
 }
 
 async fn create(
@@ -951,9 +951,13 @@ async fn create(
         Some(raw) => Some(resolve_milestone_id(ctx, repo, &raw).await?),
         None => None,
     };
-    if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty() {
-        require_relation_writes(ctx, repo).await?;
-    }
+    let capabilities =
+        if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty()
+        {
+            Some(require_relation_writes(ctx, repo).await?)
+        } else {
+            None
+        };
     let plan = if projects.is_empty() {
         None
     } else {
@@ -971,9 +975,12 @@ async fn create(
         blocked_by: (!blocked_by.is_empty()).then_some(blocked_by),
     };
     if cli.idempotency.is_none() {
-        if let Some(scope) =
-            recovery::Scope::resolve(ctx, repo, recovery::Operation::IssueCreate).await?
-        {
+        let operation = recovery::Operation::IssueCreate;
+        let scope = match capabilities {
+            Some(value) => recovery::Scope::from_repository(ctx, operation, &value)?,
+            None => recovery::Scope::resolve(ctx, repo, operation).await?,
+        };
+        if let Some(scope) = scope {
             let request = serde_json::to_value(&options)
                 .map_err(|_| AppError::Other("cannot serialize issue creation input".into()))?;
             let follow_ups = recovery::FollowUps {
