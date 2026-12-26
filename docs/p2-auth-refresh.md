@@ -1,5 +1,7 @@
 # P2 C 组 · 凭据有效期、重新授权与组织访问诊断
 
+组织授权的主线实现与适用范围见[组织授权](p2-org-grants.md)。下文第 5 节保留初版设计。
+
 本文档描述 `ifg` 的 `auth status` 增强、`auth refresh` 重新授权、
 `auth status --org ORG` 只读组织诊断，以及配套的 IronForge 只读接口和后续
 组织级授权/可变 scope 的协议设计。

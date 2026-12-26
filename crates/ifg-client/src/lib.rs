@@ -13,8 +13,10 @@ mod api_paginate;
 mod api_path;
 mod attachments;
 mod boards;
+pub mod build_provenance;
 mod caches;
 mod ci;
+mod ci_scopes;
 mod collab;
 mod collab_registry;
 mod commits;
@@ -31,8 +33,10 @@ mod labels;
 mod mcp_registry;
 mod milestones;
 mod notifications;
+mod org_grants;
 mod orgs;
 mod pagination;
+mod project_planning;
 mod projects;
 mod pulls;
 mod releases;
@@ -68,6 +72,7 @@ pub use ci::{
     Artifact, Ci, FailureSummary, Job, Pipeline, PipelineDetail, PipelineFilters, Stage,
     StageWithJobs,
 };
+pub use ci_scopes::CiRepositoryScope;
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
 /// Untrusted segments must never be able to change the route, so every
 /// user-supplied segment goes through the same encoder as collaboration IDs.
@@ -89,11 +94,13 @@ pub use labels::{Label, LabelOptions, LabelPatch, Labels};
 pub use mcp_registry::{split_server_name, McpDiscoveryQuery, McpRegistry};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
+pub use org_grants::{OrgGrantBounds, OrgGrantPermission, OrgGrants};
 pub use orgs::{
     CreateOrgOptions, OrgAccess, OrgAccessMembership, OrgAccessOrganization, OrgAccessRequest,
     OrgAccessSummary, OrgMember, OrgRepositoryAccess, Organization, Orgs,
 };
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
+pub use project_planning::PlanningCollection;
 pub use projects::{
     AddProjectItem, ListProjectItemsOptions, ListProjectsOptions, Project, ProjectItem,
     ProjectItemsPage, ProjectStatusCounts, Projects, ProjectsPage, UpdateProjectItemOptions,
@@ -105,7 +112,7 @@ pub use pulls::{
 };
 pub use releases::{
     Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
-    UpdateReleaseOptions,
+    TagSource, UpdateReleaseOptions,
 };
 pub use repos::{
     decode_base64, decode_repo_blob, Collaborator, CreateRepoOptions, DecodedBlob, Repo,

@@ -264,6 +264,13 @@ pub enum Command {
     /// the credential came from.
     /// `auth git-credential` implements the git credential helper protocol so
     /// `git clone`/`push` reuse the same token.
+    ///
+    /// Use `auth grant request ORG` with `--permission`, explicit `--repo-id`
+    /// values (or `--no-repositories`) and `--expires-at` to get a browser
+    /// approval URL. `auth grant list` and `auth grant view` show authorization
+    /// status and versions. `auth grant narrow` and `auth grant revoke` take
+    /// the expected `--version`. Use the approved version with
+    /// `api --org-grant ORG/ID/VERSION`.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,
@@ -401,22 +408,31 @@ pub enum Command {
         #[command(subcommand)]
         command: CiCommand,
     },
-    /// Manage repository CI secrets
+    /// Manage repository, organization, and environment CI secrets
     ///
     /// Secret values are only read from a hidden terminal prompt, `--file` or
     /// stdin; they are never accepted as arguments and never printed in
-    /// output, logs or errors. Managing secrets needs repository admin.
+    /// output, logs or errors. Managing secrets requires admin access to the scope.
     Secret {
+        /// Target an organization instead of a repository
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
+        /// Target a deployment environment in the selected repository
+        #[arg(long, global = true, value_name = "ENV")]
+        environment: Option<String>,
         #[command(subcommand)]
         command: SecretCommand,
     },
-    /// Manage repository CI variables (plain configuration)
+    /// Manage repository, organization, and environment CI variables
     ///
     /// Variables are injected as environment variables into pipeline jobs.
     /// `--environment` scopes a value to jobs that name that deployment
-    /// environment; an environment value overrides the repository value, and
-    /// a secret with the same name overrides both at job runtime.
+    /// environment. Runtime precedence is environment, repository, organization.
+    /// A secret with the same name takes precedence over a variable.
     Variable {
+        /// Target an organization instead of a repository
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
         #[command(subcommand)]
         command: VariableCommand,
     },
@@ -511,8 +527,8 @@ pub enum Command {
     },
     /// Manage personal cross-repository projects of issues and pull requests
     ///
-    /// Projects belong to your account and need no Git checkout; `-R` is not
-    /// used. Add items with an explicit OWNER/REPO, `--type issue|pr` and
+    /// Projects belong to your account by default. Use `--org` to select an
+    /// organization namespace. Add items with an explicit OWNER/REPO, `--type issue|pr` and
     /// `--number`; the repository must be on the same IronForge instance and
     /// currently readable by you (and by your token's repository allow-list).
     /// Built-in statuses are todo, in_progress and done; changing them never
@@ -526,8 +542,12 @@ pub enum Command {
     /// explicitly select an ID or an exact name. `projects item view` shows
     /// one item; `item archive` / `item restore` change its archive state,
     /// not the project's state. `item list` can filter by assignee, label,
-    /// source object state and archive state on supported servers.
+    /// source object state and archive state on supported servers. Use
+    /// `--search` to search visible projects or items before paging.
     Projects {
+        /// Select an organization by its current name
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
         #[command(subcommand)]
         command: ProjectsCommand,
     },
@@ -2240,6 +2260,11 @@ pub enum AliasCommand {
 }
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
+    /// Request, inspect, narrow or revoke organization grants
+    Grant {
+        #[command(subcommand)]
+        command: OrgGrantCommand,
+    },
     /// Activate another saved account on a host
     Switch {
         #[arg(short = 'u', long)]
@@ -2390,6 +2415,81 @@ pub enum SshKeyCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum OrgGrantPermission {
+    None,
+    Read,
+    Write,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct OrgGrantBounds {
+    /// Repository permission ceiling. Write includes read
+    #[arg(long, value_enum)]
+    pub permission: OrgGrantPermission,
+
+    /// Stable repository ID (repeatable)
+    #[arg(long = "repo-id", required_unless_present = "no_repositories", conflicts_with = "no_repositories", value_parser = clap::value_parser!(i64).range(1..))]
+    pub repository_ids: Vec<i64>,
+
+    /// Explicitly select an empty repository set
+    #[arg(long)]
+    pub no_repositories: bool,
+
+    /// Absolute grant expiration, as RFC 3339 with a timezone
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub expires_at: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OrgGrantCommand {
+    /// Create a pending request for a person to approve in their browser
+    Request {
+        org: String,
+        #[command(flatten)]
+        bounds: OrgGrantBounds,
+        /// Reuse this UUID to recover the same request after disconnection
+        #[arg(long, value_name = "UUID")]
+        request_id: Option<String>,
+    },
+    /// List the caller's grants, including their current state
+    List {
+        org: String,
+        /// Include other users' grants (organization administrator only)
+        #[arg(long)]
+        all: bool,
+    },
+    /// Read a grant, its history and effective bounds, or a single request
+    View {
+        org: String,
+        id: String,
+        /// Interpret ID as an approval request UUID
+        #[arg(long)]
+        request: bool,
+    },
+    /// Replace the active grant with a strictly narrower version
+    Narrow {
+        org: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        version: i64,
+        #[command(flatten)]
+        bounds: OrgGrantBounds,
+    },
+    /// Revoke a grant and end sessions tied to its version
+    Revoke {
+        org: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+        version: i64,
+        /// Confirm revocation without an interactive prompt
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 #[derive(Debug, clap::Args)]
 pub struct ApiArgs {
     /// Path relative to /api/v1/, e.g. "users/me"
@@ -2397,6 +2497,13 @@ pub struct ApiArgs {
     /// `{owner}`, `{repo}` and `{branch}` are replaced with the selected
     /// repository and current branch; each path segment is percent-encoded.
     pub path: String,
+
+    /// Use a short-lived session bound to one approved grant version
+    ///
+    /// Pass ORG/ID/VERSION from `ifg auth grant view`. This applies only to
+    /// this REST invocation and requires organization grant support.
+    #[arg(long, value_name = "ORG/ID/VERSION")]
+    pub org_grant: Option<String>,
 
     /// HTTP method (default GET)
     #[arg(short = 'X', long, default_value = "GET")]
@@ -3406,7 +3513,7 @@ pub enum IssueCommand {
     /// Show one issue
     View {
         number: i64,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Include the comment thread
@@ -3453,7 +3560,7 @@ pub enum IssueCommand {
         /// Issue blocked by the new issue (repeatable)
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         blocks: Vec<i64>,
-        /// Add the new issue to a project (repeatable; id:ID or name:NAME)
+        /// Add the new issue to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
     },
@@ -3805,7 +3912,7 @@ pub enum PrCommand {
     View {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Open the pull request page in the browser
@@ -3860,7 +3967,7 @@ pub enum PrCommand {
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
-        /// Add the new PR to a project (repeatable; id:ID or name:NAME)
+        /// Add the new PR to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
         /// Preview what would be created without publishing a branch or opening a PR
@@ -4696,7 +4803,7 @@ pub enum CiCommand {
         #[arg(long)]
         clobber: bool,
     },
-    /// Manage a single pipeline artifact
+    /// View build provenance or delete a pipeline artifact
     Artifact {
         #[command(subcommand)]
         command: CiArtifactCommand,
@@ -4705,6 +4812,11 @@ pub enum CiCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum CiArtifactCommand {
+    /// Look up the recorded build source of a CI artifact
+    Provenance {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+    },
     /// Delete one pipeline artifact (by id or name); asks for --yes
     Delete {
         /// Pipeline id
@@ -4792,6 +4904,16 @@ pub enum CiRetentionCommand {
     },
 }
 
+#[derive(Debug, clap::Args)]
+pub struct CiRepositoryScopeArgs {
+    /// Repository access for an organization entry (required with --org)
+    #[arg(long, value_parser = ["all", "private", "selected"], value_name = "SCOPE")]
+    pub visibility: Option<String>,
+    /// Stable repository ID (repeatable, required with --visibility selected)
+    #[arg(long, value_name = "ID", value_parser = clap::value_parser!(i64).range(1..))]
+    pub repository_id: Vec<i64>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum SecretCommand {
     /// List CI secret names and timestamps (values are never returned)
@@ -4817,8 +4939,10 @@ pub enum SecretCommand {
         /// Read the value from stdin (with no NAME: dotenv import)
         #[arg(long, conflicts_with = "file")]
         stdin: bool,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
-    /// Import several repository secrets from a dotenv file
+    /// Import several secrets into the same scope from a dotenv file
     ///
     /// The entire file is parsed and validated before any write; values never
     /// appear in stdout, stderr, errors, URLs or logs.
@@ -4835,6 +4959,8 @@ pub enum SecretCommand {
         /// Dotenv file to import (positional form)
         #[arg(value_name = "FILE", conflicts_with = "file")]
         path: Option<String>,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
     /// Delete a CI secret (asks for confirmation unless --yes)
     Delete {
@@ -4847,6 +4973,12 @@ pub enum SecretCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum VariableCommand {
+    /// Show which configuration scopes would supply values (names and scopes only)
+    Effective {
+        /// Include configuration for this deployment environment
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
     /// List CI variables in every scope or one environment scope
     List {
         /// Only show variables in this deployment environment scope
@@ -4869,6 +5001,8 @@ pub enum VariableCommand {
         /// Deployment environment scope (default: repository-wide)
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
     /// Delete a CI variable (asks for confirmation unless --yes)
     Delete {
@@ -5069,7 +5203,7 @@ pub enum ReleaseCommand {
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
     },
-    /// Verify a release manifest and tag source; optionally verify a trusted publisher proof
+    /// Verify a release manifest, tag source, and optional publisher and build proofs
     Verify {
         /// Ask the server to read and hash every asset without counting downloads
         #[arg(long)]
@@ -5083,6 +5217,12 @@ pub enum ReleaseCommand {
         /// Local trust config (TOML version 1) listing trusted publisher public keys
         #[arg(long, value_name = "FILE")]
         trust_file: Option<String>,
+        /// Require independently verified build provenance for all assets
+        #[arg(long)]
+        require_provenance: bool,
+        /// Local TOML file with trusted IronForge build signers
+        #[arg(long, value_name = "FILE")]
+        provenance_trust_file: Option<String>,
         /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
     },
@@ -5091,7 +5231,8 @@ pub enum ReleaseCommand {
     /// The first positional argument is treated as a tag only when it is not an
     /// existing path and more than one argument is given; pass --tag to make it
     /// explicit. Checks file integrity by default. To require a trusted publisher
-    /// signature, pass --require-attestation and --trust-file FILE.
+    /// signature, pass --require-attestation and --trust-file FILE. To require
+    /// build provenance, pass --require-provenance and --provenance-trust-file FILE.
     VerifyAsset {
         /// Compare one local file with this release asset ID, ignoring its local basename
         #[arg(long,value_parser=clap::value_parser!(i64).range(1..))]
@@ -5108,6 +5249,12 @@ pub enum ReleaseCommand {
         /// Local trust config (TOML version 1) listing trusted publisher public keys
         #[arg(long, value_name = "FILE")]
         trust_file: Option<String>,
+        /// Require independently verified build provenance for each local file
+        #[arg(long)]
+        require_provenance: bool,
+        /// Local TOML file with trusted IronForge build signers
+        #[arg(long, value_name = "FILE")]
+        provenance_trust_file: Option<String>,
         /// Optional TAG followed by local asset files
         #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
         args: Vec<String>,
@@ -5153,6 +5300,22 @@ pub enum ReleaseCommand {
     Attestations {
         /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
+    },
+    /// Show the build provenance of a release asset
+    Provenance {
+        /// Release tag. Defaults to the pinned or newest stable release
+        tag: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        asset_id: i64,
+    },
+    /// Bind a successful CI artifact to a release asset containing the same bytes
+    BindProvenance {
+        /// Release tag
+        tag: String,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        asset_id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
     },
 }
 
@@ -5417,6 +5580,9 @@ pub enum ProjectsCommand {
     /// `--fields` and `--jq` operate on the project items in `data`. `--all`
     /// walks every page; its JSON output is an array of projects.
     List {
+        /// Search visible project names and descriptions
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// open, closed or all (default)
         #[arg(long, value_name = "STATE", value_parser = ["open", "closed", "all"])]
         state: Option<String>,
@@ -5435,7 +5601,7 @@ pub enum ProjectsCommand {
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
     },
-    /// Create a personal project
+    /// Create a project in the selected namespace
     Create {
         /// Project name
         name: String,
@@ -5480,6 +5646,40 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
     },
+    /// View and change organization project roles (requires --org)
+    Role {
+        #[command(subcommand)]
+        command: ProjectRoleCommand,
+    },
+    /// Define text, single-select and date fields
+    Field {
+        #[command(subcommand)]
+        command: ProjectFieldCommand,
+    },
+    /// Plan work in named date ranges
+    Iteration {
+        #[command(subcommand)]
+        command: ProjectIterationCommand,
+    },
+    /// Manage project drafts and convert them to issues
+    Draft {
+        #[command(subcommand)]
+        command: ProjectDraftCommand,
+    },
+    /// Create a project with the source project's field and iteration definitions
+    Copy {
+        /// Source project ID or exact name
+        source: String,
+        /// Organization that owns the source project
+        #[arg(long)]
+        from_org: Option<String>,
+        /// Name of the new project
+        #[arg(long)]
+        name: String,
+        /// Description of the new project
+        #[arg(long)]
+        description: Option<String>,
+    },
     /// Work with the items of a project
     Item {
         #[command(subcommand)]
@@ -5488,7 +5688,230 @@ pub enum ProjectsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ProjectRoleCommand {
+    /// List assigned roles and inherited organization managers
+    List {
+        /// Project ID or exact name
+        project: String,
+    },
+    /// Grant or change a project role for a current organization member
+    Set {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Project role to grant
+        #[arg(value_parser = ["viewer", "editor", "manager"])]
+        role: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a direct project grant
+    Remove {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectFieldCommand {
+    /// List field definitions
+    List { project: String },
+    /// Define a new field with a permanent key
+    Create {
+        project: String,
+        key: String,
+        /// Text, single_select or date
+        #[arg(long = "type", value_parser = ["text", "single_select", "date"])]
+        kind: String,
+        /// Display name (defaults to the key)
+        #[arg(long)]
+        name: Option<String>,
+        /// Single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Previously read project version
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Change a field label or replace its single-select options
+    Edit {
+        project: String,
+        key: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// New single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a field and clear its values
+    Remove {
+        project: String,
+        key: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectIterationCommand {
+    /// List iteration definitions
+    List { project: String },
+    /// Create an iteration with inclusive calendar dates
+    Create {
+        project: String,
+        name: String,
+        /// Start date (YYYY-MM-DD)
+        #[arg(long)]
+        start: String,
+        /// End date (YYYY-MM-DD)
+        #[arg(long)]
+        end: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Edit an iteration's name or date range
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove an iteration and clear its assignments
+    Remove {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectDraftCommand {
+    /// List visible drafts
+    List {
+        project: String,
+        /// Include previously converted drafts
+        #[arg(long)]
+        include_converted: bool,
+    },
+    /// View a draft by ID
+    View {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+    },
+    /// Add a draft without a source repository
+    Create {
+        project: String,
+        title: String,
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Edit a draft
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, conflicts_with = "clear_body")]
+        body: Option<String>,
+        #[arg(long)]
+        clear_body: bool,
+        /// Project status: todo, in_progress or done
+        #[arg(long)]
+        status: Option<String>,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Archive a draft
+    Archive {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Restore a draft from the archive
+    Restore {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Create and link the draft's issue in OWNER/REPO
+    Convert {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(value_name = "OWNER/REPO")]
+        repo: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ProjectsItemCommand {
+    /// Set or clear custom fields and iteration assignment on an item
+    Plan {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        item: i64,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
     /// Archive a project item without closing the project or source object
     Archive {
         /// Project ID or exact name
@@ -5525,6 +5948,9 @@ pub enum ProjectsItemCommand {
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
     List {
+        /// Search visible titles, notes and custom field values
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done

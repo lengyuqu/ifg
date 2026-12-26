@@ -52,6 +52,12 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
         built.body
     };
 
+    let scoped = match args.org_grant.as_deref() {
+        Some(selector) => Some(super::auth::grants::scoped_client(&ctx.client, selector).await?),
+        None => None,
+    };
+    let client = scoped.as_ref().unwrap_or(&ctx.client);
+
     if args.paginate {
         let request = ApiRequest {
             method: Method::GET,
@@ -59,7 +65,7 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
             body: None,
             headers,
         };
-        let pagination = paginate_api(&ctx.client, &request)
+        let pagination = paginate_api(client, &request)
             .await
             .map_err(map_pagination_error)?;
         return render_paginated(args, cli, pagination);
@@ -101,11 +107,7 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
         body,
         headers,
     };
-    let response = ctx
-        .client
-        .send_api(&request)
-        .await
-        .map_err(AppError::Client)?;
+    let response = client.send_api(&request).await.map_err(AppError::Client)?;
 
     if let (Some(store), Some(key), Some(requested)) = (&cache_store, &cache_key, cache_ttl) {
         if let Some(effective) = api_cache::cacheable_response_ttl(
@@ -120,6 +122,17 @@ pub async fn run(args: &ApiArgs, cli: &Cli) -> Result<(), AppError> {
 }
 
 fn validate_combinations(args: &ApiArgs, cli: &Cli, method: &Method) -> Result<(), AppError> {
+    if args.org_grant.is_some()
+        && (args.cache.is_some()
+            || args.headers.iter().any(|raw| {
+                raw.split_once(':')
+                    .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("cookie"))
+            }))
+    {
+        return Err(AppError::Usage(
+            "--org-grant cannot be combined with --cache or a Cookie header".into(),
+        ));
+    }
     if args.jq_raw && cli.jq.is_none() {
         return Err(AppError::Usage("--jq-raw requires --jq".into()));
     }

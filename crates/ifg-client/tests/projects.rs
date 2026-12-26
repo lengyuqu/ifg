@@ -85,6 +85,7 @@ async fn list_and_view_keep_raw_fields_and_parse_typed_twins() {
 
     let client = client_for(&server);
     let opts = ListProjectsOptions {
+        search: None,
         state: Some("open".into()),
         page: Some(2),
         per_page: Some(5),

@@ -92,6 +92,8 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 
 配合[对应的 IronForge 构建](docs/ci-e2e-runner.md)，可使用[项目关联与归档](docs/p1-project-links.md)、[Issue 关闭与 PR 讨论管理](docs/p1-issue-pr-actions.md)、[跨仓搜索与输出](docs/p1-search-output.md)及[事件订阅、CI 缓存与 Git 选项](docs/p1-automation-git.md)。
 
+团队可使用[组织共享项目](docs/p2-org-projects.md)、[组织与环境级 CI 配置](docs/p2-ci-scopes.md)和[组织授权](docs/p2-org-grants.md)。[构建来源验证](docs/p2-build-provenance.md)单独核对成功工作流上传的制品与发布资产之间的关联，发布者签名仍独立验证。
+
 ## v0.13.0 新增功能
 
 本版支持[个人跨仓项目](docs/p2-projects.md)、[默认发布版本和签名证明](docs/p2-release-trust.md)、[凭据诊断与重新授权](docs/p2-auth-refresh.md)、[协作模板与 MCP 注册表](docs/p2-collab-registry.md)。使用 `ifg projects` 跟踪跨仓工作，原有 `ifg project` 仍是 `ifg board` 的别名。配套服务端提交见 [E2E 基线](docs/ci-e2e-runner.md)。

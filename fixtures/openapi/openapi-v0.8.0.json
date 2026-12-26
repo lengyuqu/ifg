@@ -2739,6 +2739,57 @@
         }
       }
     },
+    "/ci/provenance/artifacts": {
+      "post": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "upload",
+        "parameters": [
+          {
+            "name": "x-artifact-name",
+            "in": "header",
+            "description": "Artifact filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Identical upload replay"
+          },
+          "201": {
+            "description": "Artifact stored for the running job"
+          },
+          "401": {
+            "description": "Invalid workload identity"
+          },
+          "403": {
+            "description": "Execution is no longer active"
+          },
+          "409": {
+            "description": "Upload token was used for different bytes"
+          }
+        }
+      }
+    },
     "/collaboration/capabilities": {
       "get": {
         "tags": [
@@ -3341,6 +3392,25 @@
         }
       }
     },
+    "/org-grants/capabilities": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capability"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/orgs": {
       "get": {
         "tags": [
@@ -3582,6 +3652,644 @@
               }
             }
           }
+        }
+      }
+    },
+    "/orgs/{name}/actions/secrets": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "list_org_secrets",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScopedSecretResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orgs/{name}/actions/secrets/{secret_name}": {
+      "put": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "put_org_secret",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutOrgConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopedSecretResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "delete_org_secret",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/orgs/{name}/actions/variables": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "list_org_variables",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgVariableResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orgs/{name}/actions/variables/{variable_name}": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "get_org_variable",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variable_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgVariableResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "put_org_variable",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variable_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutOrgConfiguration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgVariableResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "delete_org_variable",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variable_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GrantSummary"
+                  }
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/repositories": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "repositories",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryAccess"
+                  }
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/requests": {
+      "post": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/requests/{request_id}": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "get_request",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/requests/{request_id}/decision": {
+      "post": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "decide",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Decision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/{id}": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "view",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "narrow",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Narrow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantSummary"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectedVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantSummary"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/orgs/{name}/grants/{id}/sessions": {
+      "post": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "exchange",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectedVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
         }
       }
     },
@@ -4483,9 +5191,28 @@
         "operationId": "list_projects",
         "parameters": [
           {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "state",
             "in": "query",
             "description": "open (default all), closed or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Match visible project names and descriptions",
             "required": false,
             "schema": {
               "type": "string"
@@ -4552,6 +5279,18 @@
           "Projects"
         ],
         "operationId": "create_project",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4596,6 +5335,126 @@
         }
       }
     },
+    "/projects/capabilities/organization": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "capabilities",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "query",
+            "description": "Resolve an organization name as a member",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCapabilities"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Organization membership required"
+          },
+          "404": {
+            "description": "Organization not found"
+          }
+        }
+      }
+    },
+    "/projects/copy": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "copy_structure",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyProjectStructure"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/projects/links/{kind}/{object_id}": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "object_links",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "issue or pr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectObjectLink"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects/{id}": {
       "get": {
         "tags": [
@@ -4608,6 +5467,16 @@
             "in": "path",
             "description": "Project id",
             "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -4668,6 +5537,16 @@
             "in": "path",
             "description": "Project id",
             "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -4764,6 +5643,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "requestBody": {
@@ -4830,6 +5719,481 @@
         }
       }
     },
+    "/projects/{id}/drafts": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_drafts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "include_converted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DraftResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "create_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/drafts/{draft_id}": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "get_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "update_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/drafts/{draft_id}/convert": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "convert_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftConversion"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/fields": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_fields",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldDefinition"
+                  }
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "create_field",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateField"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldDefinition"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/fields/{key}": {
+      "delete": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "remove_field",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "edit_field",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditField"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldDefinition"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
     "/projects/{id}/items": {
       "get": {
         "tags": [
@@ -4837,6 +6201,25 @@
         ],
         "operationId": "list_project_items",
         "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Match titles, notes and field values of visible items",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -5001,6 +6384,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "requestBody": {
@@ -5085,6 +6478,16 @@
         "operationId": "get_project_item",
         "parameters": [
           {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "description": "Project id",
@@ -5154,6 +6557,16 @@
         ],
         "operationId": "remove_project_item",
         "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -5247,6 +6660,16 @@
         ],
         "operationId": "update_project_item",
         "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -5342,6 +6765,274 @@
         }
       }
     },
+    "/projects/{id}/items/{item_id}/planning": {
+      "patch": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "update_planning",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateItemPlanning"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectItemResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/iterations": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_iterations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IterationDefinition"
+                  }
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "create_iteration",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditIteration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IterationDefinition"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/iterations/{iteration_id}": {
+      "delete": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "remove_iteration",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "iteration_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "edit_iteration",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "iteration_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditIteration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IterationDefinition"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
     "/projects/{id}/reopen": {
       "post": {
         "tags": [
@@ -5354,6 +7045,16 @@
             "in": "path",
             "description": "Project id",
             "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "description": "Organization namespace",
+            "required": false,
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -5421,6 +7122,162 @@
               }
             }
           }
+        }
+      }
+    },
+    "/projects/{id}/roles": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_roles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectMemberRole"
+                  }
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
+    "/projects/{id}/roles/{member}": {
+      "put": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "put_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProjectRole"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMemberRole"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "delete_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "member",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "409": {}
         }
       }
     },
@@ -6196,6 +8053,54 @@
         }
       }
     },
+    "/repos/{owner}/{name}/actions/configuration/effective": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "effective",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EffectiveSource"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/actions/environments": {
       "get": {
         "tags": [
@@ -6242,6 +8147,160 @@
               }
             }
           }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/actions/environments/by-name/{environment}/secrets": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "list_environment_secrets",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScopedSecretResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/actions/environments/by-name/{environment}/secrets/{secret_name}": {
+      "put": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "put_environment_secret",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutEnvironmentSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopedSecretResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "delete_environment_secret",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -7249,6 +9308,49 @@
           },
           "404": {
             "description": "Repository not found"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/artifacts/{artifact_id}/provenance": {
+      "get": {
+        "tags": [
+          "CI/CD"
+        ],
+        "operationId": "get_artifact",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Observed upload and eligibility for signing"
+          },
+          "404": {
+            "description": "Artifact not found in this repository"
           }
         }
       }
@@ -9025,6 +11127,40 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/build-provenance": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "capability",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Build provenance version and signing availability"
+          },
+          "403": {
+            "description": "Repository access denied"
           }
         }
       }
@@ -26066,6 +28202,106 @@
         }
       }
     },
+    "/repos/{owner}/{name}/releases/assets/{asset_id}/provenance": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "get_asset",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored build proof and current binding status"
+          },
+          "404": {
+            "description": "Release asset not found"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "bind_asset",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed CI provenance bound to this asset"
+          },
+          "403": {
+            "description": "Repository write access denied"
+          },
+          "404": {
+            "description": "Asset or artifact not found in this repository"
+          },
+          "409": {
+            "description": "Bytes, successful attempt, tag or binding did not match"
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/releases/generate-notes": {
       "post": {
         "tags": [
@@ -32884,6 +35120,49 @@
           }
         }
       },
+      "BindRequest": {
+        "type": "object",
+        "required": [
+          "release_id",
+          "artifact_id"
+        ],
+        "properties": {
+          "artifact_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "release_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Bounds": {
+        "type": "object",
+        "required": [
+          "permission",
+          "repository_ids",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          },
+          "repository_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "CacheEntryResponse": {
         "type": "object",
         "required": [
@@ -33014,6 +35293,7 @@
         "required": [
           "contract_version",
           "server_version",
+          "supports_ci_scopes",
           "api_capabilities",
           "capabilities",
           "limits",
@@ -33071,6 +35351,22 @@
           },
           "server_version": {
             "type": "string"
+          },
+          "supports_ci_scopes": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Capability": {
+        "type": "object",
+        "required": [
+          "protocol_version"
+        ],
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -33489,6 +35785,51 @@
         },
         "additionalProperties": false
       },
+      "ConvertDraft": {
+        "type": "object",
+        "required": [
+          "repo",
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo": {
+            "type": "string"
+          }
+        }
+      },
+      "CopyProjectStructure": {
+        "type": "object",
+        "required": [
+          "source_project_id",
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "source_organization_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source_project_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CreateAgentRequest": {
         "type": "object",
         "required": [
@@ -33680,6 +36021,23 @@
           }
         }
       },
+      "CreateDraft": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CreateDraftRequest": {
         "type": "object",
         "required": [
@@ -33703,6 +36061,36 @@
             "type": "integer",
             "format": "int64",
             "description": "Lifetime in seconds, 60 … 30 days."
+          }
+        }
+      },
+      "CreateField": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -34573,6 +36961,18 @@
           }
         }
       },
+      "Decision": {
+        "type": "object",
+        "required": [
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "DecisionContextBody": {
         "type": "object",
         "properties": {
@@ -34771,6 +37171,46 @@
           }
         }
       },
+      "DraftConversion": {
+        "type": "object",
+        "required": [
+          "draft_id",
+          "draft_version",
+          "item_id",
+          "issue_id",
+          "repo_owner",
+          "repo_name",
+          "number"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "draft_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issue_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo_name": {
+            "type": "string"
+          },
+          "repo_owner": {
+            "type": "string"
+          }
+        }
+      },
       "DraftNamespaceResponse": {
         "type": "object",
         "required": [
@@ -34830,6 +37270,163 @@
             "type": "integer",
             "format": "int64",
             "description": "The TTL asked for when the namespace was created."
+          }
+        }
+      },
+      "DraftResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "status",
+          "archived",
+          "field_values",
+          "version",
+          "converted",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "converted": {
+            "type": "boolean"
+          },
+          "converted_issue_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "converted_item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "field_values": {},
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "iteration_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EditField": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "EditIteration": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EffectiveSource": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "scope"
+        ],
+        "properties": {
+          "effective": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
           }
         }
       },
@@ -34990,6 +37587,59 @@
           }
         }
       },
+      "EventView": {
+        "type": "object",
+        "required": [
+          "action",
+          "actor_id",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "approval_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ip_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VisibleBounds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VisibleBounds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "EvidenceRefBody": {
         "type": "object",
         "required": [
@@ -35003,6 +37653,19 @@
           },
           "reference": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExpectedVersion": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -35126,6 +37789,40 @@
             ]
           }
         }
+      },
+      "FieldDefinition": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "key",
+          "name",
+          "kind",
+          "options"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {},
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "FieldKind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "single_select",
+          "date"
+        ]
       },
       "FileOperationResponse": {
         "type": "object",
@@ -35285,6 +37982,106 @@
           }
         },
         "additionalProperties": false
+      },
+      "GrantSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "org_id",
+          "user_id",
+          "client_id",
+          "version",
+          "state",
+          "member",
+          "effective"
+        ],
+        "properties": {
+          "approval_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bounds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VisibleBounds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "effective": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryAccess"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "member": {
+            "type": "boolean"
+          },
+          "org_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending_request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GrantView": {
+        "type": "object",
+        "required": [
+          "grant",
+          "requests",
+          "history"
+        ],
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/GrantSummary"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventView"
+            }
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestView"
+            }
+          }
+        }
       },
       "HandoffListResponse": {
         "type": "object",
@@ -35499,6 +38296,35 @@
             "type": "string"
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "IterationDefinition": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "start_date",
+          "end_date"
+        ],
+        "properties": {
+          "end_date": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_date": {
             "type": "string"
           }
         }
@@ -35884,6 +38710,23 @@
           }
         }
       },
+      "Narrow": {
+        "type": "object",
+        "required": [
+          "expected_version",
+          "bounds"
+        ],
+        "properties": {
+          "bounds": {
+            "$ref": "#/components/schemas/Bounds"
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewTemplateVersionRequest": {
         "type": "object",
         "required": [
@@ -36085,6 +38928,35 @@
           "visibility": {
             "type": "string",
             "description": "`public` or `private`"
+          }
+        }
+      },
+      "OrgVariableResponse": {
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "scope",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RepositoryScope"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "value": {
+            "type": "string"
           }
         }
       },
@@ -36420,6 +39292,14 @@
           }
         }
       },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "none",
+          "read",
+          "write"
+        ]
+      },
       "PickCommitRequest": {
         "type": "object",
         "description": "Request body for a cherry-pick or a revert.",
@@ -36694,6 +39574,40 @@
           }
         }
       },
+      "ProjectCapabilities": {
+        "type": "object",
+        "required": [
+          "organization_projects",
+          "project_planning",
+          "project_search",
+          "project_drafts",
+          "project_structure_copy"
+        ],
+        "properties": {
+          "organization_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "organization_projects": {
+            "type": "boolean"
+          },
+          "project_drafts": {
+            "type": "boolean"
+          },
+          "project_planning": {
+            "type": "boolean"
+          },
+          "project_search": {
+            "type": "boolean"
+          },
+          "project_structure_copy": {
+            "type": "boolean"
+          }
+        }
+      },
       "ProjectItemResponse": {
         "type": "object",
         "required": [
@@ -36725,8 +39639,27 @@
             "type": "integer",
             "format": "int64"
           },
+          "field_values": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "id": {
             "type": "integer",
+            "format": "int64"
+          },
+          "iteration_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           },
           "note": {
@@ -36834,6 +39767,57 @@
           }
         }
       },
+      "ProjectMemberRole": {
+        "type": "object",
+        "required": [
+          "username",
+          "role",
+          "inherited"
+        ],
+        "properties": {
+          "inherited": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectObjectLink": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "project_name",
+          "project_state",
+          "item_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "organization_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "project_state": {
+            "type": "string"
+          }
+        }
+      },
       "ProjectResponse": {
         "type": "object",
         "required": [
@@ -36851,6 +39835,12 @@
           "supports_item_archive"
         ],
         "properties": {
+          "can_edit_items": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "created_at": {
             "type": "string"
           },
@@ -36873,9 +39863,22 @@
           "name": {
             "type": "string"
           },
+          "organization_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "owner_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "project_role": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "state": {
             "type": "string",
@@ -37018,6 +40021,34 @@
               "type": "string"
             },
             "description": "Tools the session says it has, at most 50 labels of up to 128 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PutEnvironmentSecret": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PutOrgConfiguration": {
+        "type": "object",
+        "required": [
+          "value",
+          "scope"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/RepositoryScope"
+          },
+          "value": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -37473,6 +40504,13 @@
             ],
             "description": "Branch deletion can be pinned to a stable repository ID."
           },
+          "supports_ci_scopes": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Scoped CI configuration and effective source discovery are available."
+          },
           "supports_guarded_branch_delete": {
             "type": [
               "boolean",
@@ -37607,6 +40645,109 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepositoryAccess": {
+        "type": "object",
+        "required": [
+          "id",
+          "full_name",
+          "can_read",
+          "can_write"
+        ],
+        "properties": {
+          "can_read": {
+            "type": "boolean"
+          },
+          "can_write": {
+            "type": "boolean"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RepositoryScope": {
+        "type": "object",
+        "required": [
+          "visibility"
+        ],
+        "properties": {
+          "repository_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RequestView": {
+        "type": "object",
+        "required": [
+          "id",
+          "grant_id",
+          "organization",
+          "subject",
+          "client_id",
+          "state",
+          "base_version",
+          "requested",
+          "review_expires_at",
+          "may_decide"
+        ],
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VisibleBounds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grant_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "may_decide": {
+            "type": "boolean"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/VisibleBounds"
+          },
+          "review_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
       },
       "ResetPasswordRequest": {
         "type": "object",
@@ -37756,6 +40897,43 @@
           }
         }
       },
+      "ScopedSecretResponse": {
+        "type": "object",
+        "required": [
+          "name",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RepositoryScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "SecretResponse": {
         "type": "object",
         "required": [
@@ -37820,6 +40998,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "Session": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_at"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "SessionListResponse": {
         "type": "object",
@@ -37948,6 +41142,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "SetProjectRole": {
+        "type": "object",
+        "required": [
+          "role",
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
       },
       "SetTemplateRequest": {
         "type": "object",
@@ -38194,6 +41404,24 @@
             "description": "Target owner in IronForge"
           }
         }
+      },
+      "StartRequest": {
+        "type": "object",
+        "required": [
+          "bounds"
+        ],
+        "properties": {
+          "bounds": {
+            "$ref": "#/components/schemas/Bounds"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "StatusCountsDto": {
         "type": "object",
@@ -38610,6 +41838,61 @@
           }
         }
       },
+      "UpdateDraft": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "archived": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "field_values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "iteration_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateIssueRequest": {
         "type": "object",
         "properties": {
@@ -38785,6 +42068,37 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "UpdateItemPlanning": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "field_values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "iteration_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -39485,6 +42799,45 @@
           "version": {
             "type": "string",
             "description": "The Gitea version this API is compatible with."
+          }
+        }
+      },
+      "Visibility": {
+        "type": "string",
+        "enum": [
+          "all",
+          "private",
+          "selected"
+        ]
+      },
+      "VisibleBounds": {
+        "type": "object",
+        "required": [
+          "permission",
+          "repository_ids",
+          "repositories",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositoryAccess"
+            }
+          },
+          "repository_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         }
       },

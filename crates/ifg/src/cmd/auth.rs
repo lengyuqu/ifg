@@ -13,12 +13,14 @@ use crate::error::AppError;
 use crate::output;
 
 mod credential;
+pub(super) mod grants;
 mod org_status;
 mod refresh;
 mod status;
 
 pub async fn run(command: &AuthCommand, cli: &Cli) -> Result<(), AppError> {
     match command {
+        AuthCommand::Grant { command } => grants::run(cli, command).await,
         AuthCommand::Login {
             with_token,
             web,

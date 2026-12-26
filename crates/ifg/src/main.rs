@@ -390,8 +390,10 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Ruleset { command } => cmd::ruleset::run(command, &cli).await,
         Command::Webhook { command } => cmd::webhook::run(command, &cli).await,
         Command::Ci { command } => cmd::ci::run(command, &cli).await,
-        Command::Secret { command } => cmd::secret::run(command, &cli).await,
-        Command::Variable { command } => cmd::variable::run(command, &cli).await,
+        Command::Secret { command, org, environment } => {
+            cmd::secret::run(command, org.as_deref(), environment.as_deref(), &cli).await
+        }
+        Command::Variable { command, org } => cmd::variable::run(command, org.as_deref(), &cli).await,
         Command::Cache { command } => cmd::cache::run(command, &cli).await,
         Command::Workflow { command } => cmd::workflow::run(command, &cli).await,
         Command::Events { command } => cmd::events::run(command, &cli).await,
@@ -404,7 +406,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Milestone { command } => cmd::milestone::run(command, &cli).await,
         Command::Board { command } => cmd::board::run(command, &cli).await,
         Command::Project { command } => cmd::board::run(command, &cli).await,
-        Command::Projects { command } => cmd::projects::run(command, &cli).await,
+        Command::Projects { org, command } => cmd::projects::run(command, &cli, org.as_deref()).await,
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
         Command::Status { .. } => cmd::status::run(&cli).await,
         Command::Search {
