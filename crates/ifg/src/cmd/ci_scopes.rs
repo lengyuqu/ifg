@@ -10,6 +10,11 @@ pub(super) fn repository_scope(
     let mut repository_ids = args.repository_id.clone();
     repository_ids.sort_unstable();
     repository_ids.dedup();
+    if repository_ids.len() > 1000 {
+        return Err(AppError::Usage(
+            "select at most 1000 distinct repository IDs".into(),
+        ));
+    }
     match (org, args.visibility.as_deref(), repository_ids.is_empty()) {
         (None, None, true) => Ok(None),
         (None, _, _) => Err(AppError::Usage(
@@ -44,11 +49,10 @@ pub(super) fn validate_target(
             ));
         }
         if org.is_empty()
-            || org == "."
-            || org == ".."
+            || org.len() > 39
             || !org
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'.'))
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
         {
             return Err(AppError::Usage(
                 "--org requires a valid organization name".into(),

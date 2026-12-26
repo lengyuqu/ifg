@@ -24,6 +24,7 @@ pub struct SecretEntry {
 pub struct Secrets<'a> {
     client: &'a Client,
     path: String,
+    organization: bool,
 }
 
 impl Client {
@@ -32,6 +33,7 @@ impl Client {
         Secrets {
             client: self,
             path: format!("{}/actions/secrets", repo_path(owner, repo)),
+            organization: false,
         }
     }
 
@@ -40,6 +42,7 @@ impl Client {
         Secrets {
             client: self,
             path: format!("orgs/{}/actions/secrets", crate::path_segment(org)),
+            organization: true,
         }
     }
 
@@ -52,6 +55,7 @@ impl Client {
                 repo_path(owner, repo),
                 crate::path_segment(environment)
             ),
+            organization: false,
         }
     }
 }
@@ -92,6 +96,11 @@ impl Secrets<'_> {
         value: &Secret,
         scope: Option<&CiRepositoryScope>,
     ) -> Result<Value, Error> {
+        if self.organization != scope.is_some() {
+            return Err(Error::Config(
+                "an explicit repository scope is required only for organization Secrets".into(),
+            ));
+        }
         let mut body = json!({ "value": value.expose() });
         if let Some(scope) = scope {
             body["scope"] = json!(scope);

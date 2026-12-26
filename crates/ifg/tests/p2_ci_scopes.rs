@@ -257,3 +257,21 @@ async fn unconfirmed_delete_and_invalid_batch_make_no_requests() {
         .code(2);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn unicode_organization_names_use_encoded_path_segments() {
+    let home = TempDir::new().unwrap();
+    let server = MockServer::start().await;
+    let org = "%E7%A0%94%E5%8F%91";
+    advertise(&server, &format!("/api/v1/orgs/{org}"), true, 1).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/orgs/{org}/actions/variables")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    command(&server, &home)
+        .args(["variable", "list", "--org", "研发", "--json"])
+        .assert()
+        .success();
+}

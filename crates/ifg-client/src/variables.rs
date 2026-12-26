@@ -27,6 +27,7 @@ pub struct CiVariable {
 pub struct Variables<'a> {
     client: &'a Client,
     path: String,
+    organization: bool,
 }
 
 impl Client {
@@ -35,6 +36,7 @@ impl Client {
         Variables {
             client: self,
             path: format!("{}/actions/variables", repo_path(owner, repo)),
+            organization: false,
         }
     }
 
@@ -43,6 +45,7 @@ impl Client {
         Variables {
             client: self,
             path: format!("orgs/{}/actions/variables", crate::path_segment(org)),
+            organization: true,
         }
     }
 }
@@ -56,27 +59,36 @@ impl Variables<'_> {
         format!("{}/{}", self.base_path(), crate::path_segment(name))
     }
 
+    fn scoped_path(&self, path: String, environment: Option<&str>) -> Result<String, Error> {
+        if self.organization && environment.is_some() {
+            return Err(Error::Config(
+                "organization Variables cannot target an environment".into(),
+            ));
+        }
+        Ok(with_environment(path, environment))
+    }
+
     /// `GET …/actions/variables`; `environment` filters one scope when set.
     pub async fn list_raw(&self, environment: Option<&str>) -> Result<Value, Error> {
-        let path = with_environment(self.base_path(), environment);
+        let path = self.scoped_path(self.base_path(), environment)?;
         self.client.send(crate::Method::GET, &path, None).await
     }
 
     /// Typed twin of [`Variables::list_raw`].
     pub async fn list(&self, environment: Option<&str>) -> Result<Vec<CiVariable>, Error> {
-        let path = with_environment(self.base_path(), environment);
+        let path = self.scoped_path(self.base_path(), environment)?;
         self.client.send(crate::Method::GET, &path, None).await
     }
 
     /// `GET …/actions/variables/{name}`; no environment means repository scope.
     pub async fn get_raw(&self, name: &str, environment: Option<&str>) -> Result<Value, Error> {
-        let path = with_environment(self.item_path(name), environment);
+        let path = self.scoped_path(self.item_path(name), environment)?;
         self.client.send(crate::Method::GET, &path, None).await
     }
 
     /// Typed twin of [`Variables::get_raw`].
     pub async fn get(&self, name: &str, environment: Option<&str>) -> Result<CiVariable, Error> {
-        let path = with_environment(self.item_path(name), environment);
+        let path = self.scoped_path(self.item_path(name), environment)?;
         self.client.send(crate::Method::GET, &path, None).await
     }
 
@@ -98,6 +110,16 @@ impl Variables<'_> {
         environment: Option<&str>,
         scope: Option<&CiRepositoryScope>,
     ) -> Result<Value, Error> {
+        if self.organization != scope.is_some() {
+            return Err(Error::Config(
+                "an explicit repository scope is required only for organization Variables".into(),
+            ));
+        }
+        if self.organization && environment.is_some() {
+            return Err(Error::Config(
+                "organization Variables cannot target an environment".into(),
+            ));
+        }
         let mut body = json!({ "value": value });
         if let Some(scope) = scope {
             body["scope"] = json!(scope);
@@ -112,7 +134,7 @@ impl Variables<'_> {
 
     /// `DELETE …/actions/variables/{name}`; 204 becomes `null`.
     pub async fn delete_raw(&self, name: &str, environment: Option<&str>) -> Result<Value, Error> {
-        let path = with_environment(self.item_path(name), environment);
+        let path = self.scoped_path(self.item_path(name), environment)?;
         let bytes = self.client.raw(crate::Method::DELETE, &path, None).await?;
         crate::error::json_or_null(&bytes)
     }
