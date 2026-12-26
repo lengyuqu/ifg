@@ -74,6 +74,9 @@ pub struct ProjectItem {
     pub status: String,
     #[serde(default)]
     pub note: Option<String>,
+    /// Archive flag when supported by the server.
+    #[serde(default)]
+    pub archived: bool,
     pub version: i64,
     pub created_by: i64,
     #[serde(default)]
@@ -125,6 +128,10 @@ pub struct ListProjectItemsOptions {
     pub object_type: Option<String>,
     /// Current `owner/name` of a source repository.
     pub repo: Option<String>,
+    pub assignee: Option<String>,
+    pub label: Option<String>,
+    pub object_state: Option<String>,
+    pub archived: Option<bool>,
     pub page: Option<u64>,
     pub per_page: Option<u64>,
 }
@@ -144,6 +151,18 @@ impl ListProjectItemsOptions {
         }
         if let Some(repo) = self.repo.as_deref().filter(|value| !value.is_empty()) {
             query.append_pair("repo", repo);
+        }
+        if let Some(value) = &self.assignee {
+            query.append_pair("assignee", value);
+        }
+        if let Some(value) = &self.label {
+            query.append_pair("label", value);
+        }
+        if let Some(value) = &self.object_state {
+            query.append_pair("object_state", value);
+        }
+        if let Some(value) = self.archived {
+            query.append_pair("archived", if value { "true" } else { "false" });
         }
         if let Some(page) = self.page {
             query.append_pair("page", &page.to_string());
@@ -424,6 +443,26 @@ impl Projects<'_> {
     }
 
     /// `POST /projects/{id}/items`.
+    /// Add only if the supplied number still refers to the expected object.
+    /// Callers must first verify the server advertises stable item writes.
+    pub async fn add_item_with_identity_raw(
+        &self,
+        project_id: i64,
+        item: &AddProjectItem,
+        expected_object_id: i64,
+    ) -> Result<Value, Error> {
+        let mut body = to_body(item)?;
+        body["expected_object_id"] = serde_json::json!(expected_object_id);
+        self.client
+            .send(
+                crate::Method::POST,
+                &self.items_path(project_id),
+                Some(&body),
+            )
+            .await
+    }
+
+    /// `POST /projects/{id}/items`.
     pub async fn add_item_raw(
         &self,
         project_id: i64,
@@ -472,6 +511,24 @@ impl Projects<'_> {
                 crate::Method::GET,
                 &self.item_path(project_id, item_id),
                 None,
+            )
+            .await
+    }
+
+    /// `PATCH /projects/{id}/items/{item_id}`.
+    pub async fn set_item_archived_raw(
+        &self,
+        project_id: i64,
+        item_id: i64,
+        expected_version: i64,
+        archived: bool,
+    ) -> Result<Value, Error> {
+        let body = serde_json::json!({"expected_version": expected_version, "archived": archived});
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &self.item_path(project_id, item_id),
+                Some(&body),
             )
             .await
     }

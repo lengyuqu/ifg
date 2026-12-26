@@ -282,6 +282,8 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         | PrCommand::Commits { target, .. }
         | PrCommand::Edit { target, .. }
         | PrCommand::Close { target, .. }
+        | PrCommand::Lock { target }
+        | PrCommand::Unlock { target }
         | PrCommand::Comment { target, .. }
         | PrCommand::Reviews { target, .. }
         | PrCommand::Merge { target, .. }

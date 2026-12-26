@@ -23,6 +23,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `--method` can write, and `pr checkout` / `repo clone` / `release download`
 /// because they write local files or branches.
 const WRITE: &[&str] = &[
+    "events subscription create",
+    "events subscription run",
     "api",
     "context index",
     "auth login",
@@ -98,6 +100,8 @@ const WRITE: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr review",
     "pr merge",
@@ -163,6 +167,8 @@ const WRITE: &[&str] = &[
     "projects reopen",
     "projects item add",
     "projects item edit",
+    "projects item archive",
+    "projects item restore",
     "wiki create",
     "wiki edit",
     "org create",
@@ -211,6 +217,7 @@ const WRITE: &[&str] = &[
 
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
+    "events subscription delete",
     "issue relation clear-parent",
     "issue relation remove-dependency",
     "repo delete",
@@ -293,7 +300,8 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
     let children: Vec<&'a ClapCommand> = visible_subcommands(cmd).collect();
     let leaf = children.is_empty();
     let structured = structured_output_supported(&path);
-    let watch = path.as_slice() == ["events", "watch"];
+    let watch = path.as_slice() == ["events", "watch"]
+        || path.as_slice() == ["events", "subscription", "run"];
     let json_supported = leaf.then_some(structured && !watch);
     let fields_supported = leaf.then_some(structured);
     let jq_supported = leaf.then_some(structured && !watch);

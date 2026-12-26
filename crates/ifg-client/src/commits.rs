@@ -223,6 +223,19 @@ impl Branches<'_> {
         expected_sha: Option<&str>,
         dry_run: bool,
     ) -> Result<Value, Error> {
+        self.delete_with_repo_id_raw(branch, expected_sha, None, dry_run)
+            .await
+    }
+
+    /// Delete only if the path still resolves to the expected repository ID.
+    /// Callers must first verify server support for this condition.
+    pub async fn delete_with_repo_id_raw(
+        &self,
+        branch: &str,
+        expected_sha: Option<&str>,
+        expected_repo_id: Option<i64>,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
         // The branch name keeps its slashes (the route is a wildcard); every
         // segment between them is encoded like any other path segment.
         let name = branch
@@ -234,6 +247,9 @@ impl Branches<'_> {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         if let Some(sha) = expected_sha {
             query.append_pair("expected_sha", sha);
+        }
+        if let Some(id) = expected_repo_id {
+            query.append_pair("expected_repo_id", &id.to_string());
         }
         if dry_run {
             query.append_pair("dry_run", "true");

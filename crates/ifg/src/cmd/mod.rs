@@ -25,6 +25,7 @@ pub mod distribution;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+mod events_subscription;
 pub mod events_wait;
 pub mod extension;
 pub mod extension_asset;
@@ -42,6 +43,7 @@ pub mod notifications;
 pub mod org;
 pub mod pr;
 pub mod preferences;
+mod project_links;
 pub mod projects;
 pub mod release;
 pub mod release_attestation;
@@ -205,6 +207,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr reviews",
     "pr reviewers",
@@ -244,6 +248,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "events list",
     "events watch",
     "events wait",
+    "events subscription",
     "release list",
     "release view",
     "release create",
@@ -310,6 +315,8 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "pr edit",
     "pr close",
     "pr reopen",
+    "pr lock",
+    "pr unlock",
     "pr comment",
     "pr review",
     "pr merge",
@@ -393,13 +400,15 @@ pub(crate) fn validate_idempotency(
                 reviewer,
                 label,
                 assignee,
+                projects,
                 ..
             },
     } = &cli.command
     {
-        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() {
+        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() || !projects.is_empty()
+        {
             return Err(AppError::Usage(
-                "pr create with --reviewer/--label/--assignee performs follow-up requests; omit the idempotency key"
+                "pr create with --reviewer/--label/--assignee/--project performs follow-up requests; omit the idempotency key"
                     .into(),
             ));
         }
@@ -411,6 +420,8 @@ pub(crate) fn validate_idempotency(
                 remove_label,
                 add_assignee,
                 remove_assignee,
+                add_project,
+                remove_project,
                 ..
             },
     } = &cli.command
@@ -419,12 +430,27 @@ pub(crate) fn validate_idempotency(
             || !remove_label.is_empty()
             || !add_assignee.is_empty()
             || !remove_assignee.is_empty()
+            || !add_project.is_empty()
+            || !remove_project.is_empty()
         {
             return Err(AppError::Usage(
-                "pr edit with label or assignee changes performs several writes; omit the idempotency key"
+                "pr edit with label, assignee or project changes performs several writes; omit the idempotency key"
                     .into(),
             ));
         }
+    }
+    if matches!(
+        &cli.command,
+        crate::cli::Command::Pr {
+            command: crate::cli::PrCommand::Close {
+                delete_branch: true,
+                ..
+            }
+        }
+    ) {
+        return Err(AppError::Usage(
+            "pr close --delete-branch performs multiple writes; omit the idempotency key".into(),
+        ));
     }
     if let crate::cli::Command::Pr {
         command:
@@ -474,12 +500,17 @@ pub(crate) fn validate_idempotency(
         ));
     }
     if let crate::cli::Command::Issue {
-        command: crate::cli::IssueCommand::Create { attachments, .. },
+        command:
+            crate::cli::IssueCommand::Create {
+                attachments,
+                projects,
+                ..
+            },
     } = &cli.command
     {
-        if !attachments.is_empty() {
+        if !attachments.is_empty() || !projects.is_empty() {
             return Err(AppError::Usage(
-                "issue create with --attach performs follow-up attachment uploads; omit the idempotency key"
+                "issue create with --attach or --project performs follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -496,12 +527,18 @@ pub(crate) fn validate_idempotency(
         }
     }
     if let crate::cli::Command::Issue {
-        command: crate::cli::IssueCommand::Edit { numbers, .. },
+        command:
+            crate::cli::IssueCommand::Edit {
+                numbers,
+                add_project,
+                remove_project,
+                ..
+            },
     } = &cli.command
     {
-        if numbers.len() > 1 {
+        if numbers.len() > 1 || !add_project.is_empty() || !remove_project.is_empty() {
             return Err(AppError::Usage(
-                "editing multiple issues performs one write per issue; omit the idempotency key"
+                "editing multiple issues or project links performs multiple writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -596,7 +633,13 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
             || matches!(
                 path.as_slice(),
                 ["search", "issues"] | ["search", "prs"] | ["search", "repos"] | ["search", "wiki"]
-            );
+            )
+            || (matches!(path.as_slice(), ["search", "code"] | ["search", "commits"])
+                && leaf
+                    .try_get_many::<String>("repos")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|mut values| values.next().is_some()));
         if !search_listing {
             return Err(AppError::Usage(
                 "--items is only valid for search result listings (search, search issues/repos/prs/wiki)"
@@ -616,7 +659,7 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
     // `mcp doctor` prints check items like `doctor`, so it takes both.
     let template_refused = path.starts_with(&["mcp", "config"]) && cli.template.is_some();
     // `events watch` streams; only line-oriented output makes sense.
-    if path == ["events", "watch"] {
+    if path == ["events", "watch"] || path == ["events", "subscription", "run"] {
         if cli.json || cli.template.is_some() || cli.jq.is_some() {
             return Err(AppError::Usage(
                 "events watch supports --jsonl (and --fields), not --json, --template or --jq"

@@ -7,10 +7,12 @@ ifg\-issue \- Work with issues
 \fBifg issue\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Work with issues
+.PP
+`issue view \-\-projects` includes personal project and item IDs. `issue create \-\-project` and `issue edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
-Print help
+Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 \fB\-V\fR, \fB\-\-version\fR
 Print version

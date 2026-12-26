@@ -49,12 +49,13 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             web,
             comments,
+            projects,
         } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             if *web {
                 return crate::web::open(&crate::web::pr_url(&ctx.host.url, &repo, number));
             }
-            view(&ctx, cli, &repo, number, *comments).await
+            view(&ctx, cli, &repo, number, *comments, *projects).await
         }
         PrCommand::Diff {
             target,
@@ -84,6 +85,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             label,
             assignee,
             milestone,
+            projects,
             dry_run,
         } => {
             let args = CreateArgs {
@@ -99,6 +101,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 labels: label.clone(),
                 assignees: assignee.clone(),
                 milestone: milestone.clone(),
+                projects: projects.clone(),
                 dry_run: *dry_run,
             };
             create(&ctx, cli, &repo, &args).await
@@ -186,7 +189,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             approve,
             request_changes,
             body,
+            body_file,
         } => {
+            let body = match body_file {
+                Some(file) => {
+                    Some(super::strip_bom(&super::read_input(file, "review body")?).to_string())
+                }
+                None => body.clone(),
+            };
             review(
                 &ctx,
                 cli,
@@ -194,7 +204,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *approve,
                 *request_changes,
-                body.clone(),
+                body,
             )
             .await
         }
@@ -236,6 +246,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Edit {
             target,
+            add_project,
+            remove_project,
+            expected_object_id,
             title,
             body,
             body_file,
@@ -251,6 +264,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         } => {
             let args = edit::EditArgs {
                 target: target.clone(),
+                add_project: add_project.clone(),
+                remove_project: remove_project.clone(),
+                expected_object_id: *expected_object_id,
                 title: title.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
@@ -294,13 +310,42 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             };
             revert::run(&ctx, cli, &repo, args).await
         }
-        PrCommand::Close { target } => {
+        PrCommand::Close {
+            target,
+            comment,
+            delete_branch,
+            yes,
+        } => {
             let node = resolve_target(&ctx, &repo, target.as_deref()).await?;
-            set_pr_state(&ctx, cli, &repo, node, "closed").await
+            if *delete_branch {
+                workflow::close_and_delete_branch(&ctx, cli, &repo, node, *yes, comment.as_deref())
+                    .await
+            } else if let Some(comment) = comment {
+                let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+                let current = pulls.get_raw(node).await?;
+                let result = close_with_comment(&pulls, node, &current, comment).await?;
+                show_value(cli, &result);
+                Ok(())
+            } else {
+                set_pr_state(&ctx, cli, &repo, node, "closed").await
+            }
         }
         PrCommand::Reopen { target } => {
             let node = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
             set_pr_state(&ctx, cli, &repo, node, "open").await
+        }
+        PrCommand::Lock { target } | PrCommand::Unlock { target } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+            let pr = pulls.get_raw(number).await?;
+            if pr["supports_discussion_lock"] != true {
+                return Err(AppError::Other("server does not support pull request discussion locks; upgrade IronForge. No change was requested.".into()));
+            }
+            let value = pulls
+                .set_discussion_lock_raw(number, matches!(command, PrCommand::Lock { .. }))
+                .await?;
+            super::show(cli, &value);
+            Ok(())
         }
         PrCommand::Comment {
             target,
@@ -386,6 +431,26 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Queue { command } => queue(&ctx, cli, &repo, command).await,
     }
+}
+
+async fn close_with_comment(
+    pulls: &ifg_client::Pulls<'_>,
+    number: i64,
+    current: &Value,
+    comment: &str,
+) -> Result<Value, AppError> {
+    if comment.trim().is_empty() {
+        return Err(AppError::Usage("comment cannot be empty".into()));
+    }
+    if current["supports_close_with_comment"] != true {
+        return Err(AppError::Other("server does not support atomic PR closing comments; upgrade IronForge. No change was requested.".into()));
+    }
+    let version = current["updated_at"].as_str().ok_or_else(|| {
+        AppError::Other("PR response lacks version; no change was requested".into())
+    })?;
+    Ok(pulls
+        .close_with_comment_raw(number, version, current, comment)
+        .await?)
 }
 
 async fn resolve_target(
@@ -499,10 +564,17 @@ async fn view(
     repo: &RepoContext,
     number: i64,
     comments: bool,
+    projects: bool,
 ) -> Result<(), AppError> {
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     if cli.structured() {
         let mut value = pulls.get_raw(number).await?;
+        if projects {
+            let id = value["id"]
+                .as_i64()
+                .ok_or_else(|| AppError::Other("pull request response lacks stable ID".into()))?;
+            value["projects"] = super::projects::memberships(ctx, "pr", id).await?;
+        }
         if comments {
             let list = pulls.comments_raw(number).await?;
             value["comments"] = list;
@@ -514,6 +586,11 @@ async fn view(
         return Ok(());
     }
     let pr = pulls.get(number).await?;
+    let memberships = if projects {
+        Some(super::projects::memberships(ctx, "pr", pr.id).await?)
+    } else {
+        None
+    };
     let rows = vec![
         vec!["title".into(), pr.title.clone()],
         vec!["state".into(), pr.state.clone()],
@@ -532,6 +609,9 @@ async fn view(
         vec!["body".into(), pr.body.clone().unwrap_or_default()],
     ];
     output::print_table(&["FIELD", "VALUE"], &rows);
+    if let Some(memberships) = memberships {
+        output::print_json(&memberships);
+    }
 
     if comments {
         let list = pulls.comments(number).await?;
@@ -812,6 +892,7 @@ struct CreateArgs {
     labels: Vec<String>,
     assignees: Vec<String>,
     milestone: Option<String>,
+    projects: Vec<String>,
     dry_run: bool,
 }
 
@@ -937,6 +1018,15 @@ async fn create(
         }
     };
 
+    let project_plan = if args.projects.is_empty() {
+        None
+    } else {
+        Some(super::project_links::preflight(ctx, &args.projects, &[], "pr", None).await?)
+    };
+    let linked_project_ids = project_plan
+        .as_ref()
+        .map(|plan| plan.add_ids())
+        .unwrap_or_default();
     if head_is_local && !args.dry_run {
         ensure_branch_pushed(ctx, repo, &head)?;
     }
@@ -975,11 +1065,14 @@ async fn create(
     };
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     if args.dry_run {
-        let value = pulls.create_raw(&options).await?;
+        let mut value = pulls.create_raw(&options).await?;
         if value["dry_run"].as_bool() != Some(true) {
             return Err(AppError::Other(format!(
                 "the server did not honor --dry-run (response: {value}); a pull request may have been created"
             )));
+        }
+        if !args.projects.is_empty() {
+            value["projects"] = serde_json::json!(args.projects);
         }
         if cli.structured() {
             show_value(cli, &value);
@@ -993,6 +1086,9 @@ async fn create(
             &labels,
             &assignees,
         );
+        if let Some(plan) = &project_plan {
+            output::line!("Planned project changes: {}", plan.retry_flags());
+        }
         return Ok(());
     }
 
@@ -1001,9 +1097,21 @@ async fn create(
         let number = value["number"]
             .as_i64()
             .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
+        if let Some(plan) = project_plan.clone() {
+            let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("PR #{number} created but lacks stable ID; project links and follow-ups not attempted")))?;
+            super::project_links::apply(ctx, repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
+        }
         let failures = follow_ups(&pulls, number, &reviewers, &labels, &assignees).await;
         if !failures.is_empty() {
-            return Err(follow_up_error(ctx, repo, number, &failures));
+            let error = follow_up_error(ctx, repo, number, &failures);
+            return Err(if args.projects.is_empty() {
+                error
+            } else {
+                AppError::Other(format!(
+                    "project IDs {:?} were linked to PR #{number} (stable ID {}); {error}",
+                    linked_project_ids, value["id"]
+                ))
+            });
         }
         show_value(cli, &value);
         return Ok(());
@@ -1012,6 +1120,10 @@ async fn create(
     let number = value["number"]
         .as_i64()
         .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
+    if let Some(plan) = project_plan {
+        let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("PR #{number} created but lacks stable ID; project links and follow-ups not attempted")))?;
+        super::project_links::apply(ctx, repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
+    }
     output::line!(
         "Created {repo}#{}: {} ({} -> {})",
         number,
@@ -1021,7 +1133,15 @@ async fn create(
     );
     let failures = follow_ups(&pulls, number, &reviewers, &labels, &assignees).await;
     if !failures.is_empty() {
-        return Err(follow_up_error(ctx, repo, number, &failures));
+        let error = follow_up_error(ctx, repo, number, &failures);
+        return Err(if args.projects.is_empty() {
+            error
+        } else {
+            AppError::Other(format!(
+                "project IDs {:?} were linked to PR #{number} (stable ID {}); {error}",
+                linked_project_ids, value["id"]
+            ))
+        });
     }
     for reviewer in &reviewers {
         output::line!("Requested review from {reviewer}.");
@@ -1101,6 +1221,43 @@ fn shell_quote(value: &str) -> String {
         value.to_string()
     } else {
         format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+fn pending_follow_up_commands(
+    repo: &RepoContext,
+    number: i64,
+    reviewers: &[String],
+    labels: &[String],
+    assignees: &[String],
+) -> String {
+    let repo = shell_quote(&output::sanitize(&repo.to_string()));
+    let mut commands: Vec<String> = reviewers
+        .iter()
+        .map(|name| {
+            format!(
+                "ifg -R {repo} pr reviewers add {number} {}",
+                shell_quote(name)
+            )
+        })
+        .collect();
+    if !labels.is_empty() || !assignees.is_empty() {
+        let flags = labels
+            .iter()
+            .map(|value| format!("--add-label {}", shell_quote(value)))
+            .chain(
+                assignees
+                    .iter()
+                    .map(|value| format!("--add-assignee {}", shell_quote(value))),
+            )
+            .collect::<Vec<_>>()
+            .join(" ");
+        commands.push(format!("ifg -R {repo} pr edit {number} {flags}"));
+    }
+    if commands.is_empty() {
+        "none".into()
+    } else {
+        commands.join("; ")
     }
 }
 

@@ -88,6 +88,10 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## On main since v0.13.0
+
+Use the [matching IronForge build](docs/ci-e2e-runner.md) for [project links and archives](docs/p1-project-links.md), [issue closure and PR discussion controls](docs/p1-issue-pr-actions.md), [cross-repository search and output](docs/p1-search-output.md), and [event subscriptions, CI caches and Git options](docs/p1-automation-git.md).
+
 ## New in v0.13.0
 
 This release adds [personal cross-repository projects](docs/p2-projects.md), [default releases and trusted signatures](docs/p2-release-trust.md), [credential diagnostics and reauthorization](docs/p2-auth-refresh.md), and [collaboration templates and the MCP registry](docs/p2-collab-registry.md). The guides are in Chinese. Use `ifg projects` for cross-repository tracking. The singular `ifg project` remains an alias for `ifg board`. See the [E2E baseline](docs/ci-e2e-runner.md) for the matching IronForge build.

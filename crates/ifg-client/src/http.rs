@@ -65,6 +65,8 @@ pub struct Client {
 enum Transfer {
     /// Total timeout for the whole exchange, body included.
     Api,
+    /// Scoped read with bounded error bodies and no URL or header logging.
+    Scoped(usize),
     /// No total timeout; fails when the response body stalls.
     Download,
     Collab,
@@ -493,6 +495,21 @@ impl Client {
             .await
     }
 
+    pub(crate) async fn scoped_response(
+        &self,
+        path: &str,
+        max_error_bytes: usize,
+    ) -> Result<reqwest::Response, Error> {
+        self.send_with_retry(
+            reqwest::Method::GET,
+            path,
+            None,
+            Transfer::Scoped(max_error_bytes),
+            None,
+        )
+        .await
+    }
+
     /// `GET` a large body (release asset download) without a total timeout;
     /// reading fails only if the body stalls for one timeout period.
     pub(crate) async fn download_response(&self, path: &str) -> Result<reqwest::Response, Error> {
@@ -533,7 +550,7 @@ impl Client {
         loop {
             let started = std::time::Instant::now();
             let mut request = match transfer {
-                Transfer::Api => self
+                Transfer::Api | Transfer::Scoped(_) => self
                     .http
                     .request(method.clone(), url.clone())
                     .timeout(self.timeout),
@@ -562,13 +579,11 @@ impl Client {
             match response {
                 Ok(response) => {
                     let status = response.status();
-                    tracing::info!(
-                        method = %method,
-                        url = %url,
-                        status = status.as_u16(),
-                        elapsed = ?started.elapsed(),
-                        "request"
-                    );
+                    if matches!(transfer, Transfer::Scoped(_)) {
+                        tracing::info!(method = %method, status = status.as_u16(), elapsed = ?started.elapsed(), "scoped request");
+                    } else {
+                        tracing::info!(method = %method, url = %url, status = status.as_u16(), elapsed = ?started.elapsed(), "request");
+                    }
                     let retry_status = if keyed.is_some() {
                         is_retryable_write(status)
                     } else {
@@ -588,9 +603,35 @@ impl Client {
                         attempt += 1;
                         continue;
                     }
-                    tracing::debug!(headers = ?masked(response.headers()), "response headers");
+                    if !matches!(transfer, Transfer::Scoped(_)) {
+                        tracing::debug!(headers = ?masked(response.headers()), "response headers");
+                    }
                     if !status.is_success() {
-                        let bytes = response.bytes().await.map_err(Error::Transport)?;
+                        let bytes = if let Transfer::Scoped(max) = transfer {
+                            let mut response = response;
+                            let mut bytes = Vec::new();
+                            while let Some(chunk) =
+                                response.chunk().await.map_err(Error::Transport)?
+                            {
+                                if chunk.len() > max.saturating_sub(bytes.len()) {
+                                    return Err(Error::Api {
+                                        status: status.as_u16(),
+                                        code: None,
+                                        message:
+                                            "scoped request failed with an oversized error response"
+                                                .into(),
+                                        request_id: None,
+                                        reason: None,
+                                        hint: None,
+                                        details: None,
+                                    });
+                                }
+                                bytes.extend_from_slice(&chunk);
+                            }
+                            bytes
+                        } else {
+                            response.bytes().await.map_err(Error::Transport)?.to_vec()
+                        };
                         let mut err = error::api_error(status.as_u16(), &bytes);
                         if matches!(transfer, Transfer::Collab) {
                             if let Error::Api {
@@ -636,12 +677,11 @@ impl Client {
                     };
                     if retry_connection && attempt < self.retry.max_retries {
                         let delay = self.retry.delay(attempt, None);
-                        tracing::info!(
-                            error = %e,
-                            attempt,
-                            ?delay,
-                            "retrying connection error"
-                        );
+                        if matches!(transfer, Transfer::Scoped(_)) {
+                            tracing::info!(attempt, ?delay, "retrying scoped connection error");
+                        } else {
+                            tracing::info!(error = %e, attempt, ?delay, "retrying connection error");
+                        }
                         tokio::time::sleep(delay).await;
                         attempt += 1;
                         continue;

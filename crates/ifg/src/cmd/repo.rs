@@ -251,7 +251,28 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
         }
         RepoCommand::Autolink { command } => super::repo_ops::autolink(&ctx, cli, command).await,
         RepoCommand::Import { command } => super::imports::run(&ctx, command, cli).await,
-        RepoCommand::Clone { target, dir, ssh } => clone(&ctx, target, dir.clone(), *ssh),
+        RepoCommand::Clone {
+            target,
+            dir,
+            ssh,
+            depth,
+            branch,
+            single_branch,
+            no_checkout,
+            no_tags,
+            origin,
+        } => clone(
+            &ctx,
+            target,
+            dir.as_deref(),
+            *ssh,
+            *depth,
+            branch.as_deref(),
+            *single_branch,
+            *no_checkout,
+            *no_tags,
+            origin.as_deref(),
+        ),
         RepoCommand::Delete { target, yes } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
             delete(&ctx, &repo, *yes).await
@@ -924,11 +945,18 @@ pub(crate) fn http_clone_url(host: &str, repo: &RepoContext) -> String {
     format!("{host}/git/{repo}.git")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn clone(
     ctx: &CommandContext,
     target: &str,
-    dir: Option<String>,
+    dir: Option<&str>,
     ssh: bool,
+    depth: Option<u32>,
+    branch: Option<&str>,
+    single_branch: bool,
+    no_checkout: bool,
+    no_tags: bool,
+    origin: Option<&str>,
 ) -> Result<(), AppError> {
     let repo = resolve_repo(Some(target), &ctx.host)?;
     let use_ssh = ctx
@@ -945,7 +973,26 @@ fn clone(
     };
     output::line!("Cloning {url}");
     let mut command = crate::git::command();
-    command.arg("clone").arg("--").arg(&url);
+    command.arg("clone");
+    if let Some(depth) = depth {
+        command.arg(format!("--depth={depth}"));
+    }
+    if let Some(branch) = branch {
+        command.arg(format!("--branch={branch}"));
+    }
+    if single_branch {
+        command.arg("--single-branch");
+    }
+    if no_checkout {
+        command.arg("--no-checkout");
+    }
+    if no_tags {
+        command.arg("--no-tags");
+    }
+    if let Some(origin) = origin {
+        command.arg(format!("--origin={origin}"));
+    }
+    command.arg("--").arg(&url);
     if let Some(dir) = dir {
         command.arg(dir);
     }

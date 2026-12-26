@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-包含 Issue 转移编号保留和个人项目关联修复的 IronForge 0.8.0 开发基线使用 [IronForge 提交 `648306c1a400`](https://github.com/lengyuqu/ironforge/commit/648306c1a40013fae4e55fc874d170e65279474e) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:8c21294fc67ca41be6e6673780234a8fafca8d300537a2ff5e78388cd18a750b`，服务端版本为 `0.8.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.8.0.json`。
+包含项目归档、Issue 与 PR 操作、跨仓搜索和 CI 缓存来源的 IronForge 0.8.0 开发基线使用 [IronForge 提交 `5339eb4799e1`](https://github.com/lengyuqu/ironforge/commit/5339eb4799e1e9d2f5987afb512d3d12663fa568) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:444834868e7ace5c9ccb17a6678a2e5013624a10ac237816c6ec0fcc05fa1b28`，服务端版本为 `0.8.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.8.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=648306c1a40013fae4e55fc874d170e65279474e
+sha=5339eb4799e1e9d2f5987afb512d3d12663fa568
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-transfer-648306c1a400 -
+  -t ironforge:ifg-p1-next-5339eb4799e1 -
 ```
 
 ## 2. 注册与开关
@@ -59,6 +59,10 @@ bash scripts/e2e-docker.sh --projects
 bash scripts/e2e-docker.sh --release-trust
 bash scripts/e2e-docker.sh --auth-refresh
 bash scripts/e2e-docker.sh --collab-registry
+bash scripts/e2e-docker.sh --project-links
+bash scripts/e2e-docker.sh --issue-pr-actions
+bash scripts/e2e-docker.sh --search-output
+bash scripts/e2e-docker.sh --automation-git
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -80,7 +84,13 @@ bash scripts/e2e-docker.sh --collab-registry
 - `--auth-refresh` 自动启动两个独立实例，验证凭据诊断、重新授权、组织权限和跨实例隔离。
 - `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。
 
-只有 `--workflows`、`--ci-triage` 与 `--ci-events` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+- `--project-links`、`--issue-pr-actions` 使用 Python 3 选择回环端口和独立匿名卷，重启测试实例后复核归档及关闭数据。
+- `--search-output` 验证跨仓筛选、输出、分页及撤权。
+- `--automation-git` 验证 Git 浅克隆、持久事件订阅、清理水位和缓存范围。仅以隔离辅助容器中的 Python 写入测试夹具。辅助容器没有网络、宿主目录或 Docker 套接字，只与本次服务端共享匿名数据卷。清理时删除测试卷。
+
+这四组如需改用临时镜像，须同时设置 `IFG_E2E_IMAGE` 和对应的完整 `IFG_E2E_BUILD_COMMIT`。各组按单线程执行。
+
+只有 `--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 ## 4. 安全边界
 

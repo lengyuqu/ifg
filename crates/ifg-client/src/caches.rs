@@ -53,6 +53,17 @@ impl Caches<'_> {
             .await
     }
 
+    /// Versioned, complete metadata inventory for a bulk-delete preview.
+    pub async fn inventory_raw(&self) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}?inventory=true", self.base_path()),
+                None,
+            )
+            .await
+    }
+
     /// Typed twin of [`Caches::list_raw`].
     pub async fn list(&self) -> Result<Vec<CacheEntry>, Error> {
         self.client
@@ -67,6 +78,22 @@ impl Caches<'_> {
             .raw(
                 crate::Method::DELETE,
                 &format!("{}/{}", self.base_path(), id),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)
+    }
+
+    /// Conditional delete; a version-2 inventory must be confirmed first.
+    pub async fn delete_for_ref_raw(&self, id: i64, reference: &str) -> Result<Value, Error> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ref", reference)
+            .finish();
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!("{}/{id}/ref-exclusive?{query}", self.base_path()),
                 None,
             )
             .await?;

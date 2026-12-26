@@ -74,7 +74,7 @@ pub struct SearchQuery {
     pub repo: Option<String>,
     /// Author filter: a username, or `@me` for the caller.
     pub author: Option<String>,
-    /// Issue assignee filter: a username, or `@me` for the caller.
+    /// Issue or PR assignee filter: a username, or `@me` for the caller.
     pub assignee: Option<String>,
     /// Issue/PR state: `open`, `closed` or `merged`.
     pub state: Option<String>,
@@ -96,7 +96,7 @@ pub struct SearchQuery {
     pub base: Option<String>,
     /// Head branch (pull requests only).
     pub head: Option<String>,
-    /// Issues: only issues with no assignee.
+    /// Issues/PRs: only items with no assignee.
     pub no_assignee: bool,
     /// Issues/PRs: only items with no label.
     pub no_label: bool,
@@ -110,6 +110,8 @@ pub struct SearchQuery {
     pub owners: Vec<String>,
     /// Pull requests: reviewer username, or `@me` for the caller.
     pub review_requested: Option<String>,
+    pub reviewed_by: Option<String>,
+    pub review_status: Option<String>,
     /// Pull requests: combined CI state of the head commit (`pending`,
     /// `success` or `failure`).
     pub checks: Option<String>,
@@ -117,6 +119,10 @@ pub struct SearchQuery {
     pub visibility: Option<String>,
     /// Archived state (repositories only).
     pub archived: Option<String>,
+    /// Repository star count or inclusive range.
+    pub stars: Option<String>,
+    pub topic: Option<String>,
+    pub language: Option<String>,
 }
 
 impl SearchQuery {
@@ -142,7 +148,12 @@ impl SearchQuery {
             ("head", self.head.as_deref()),
             ("visibility", self.visibility.as_deref()),
             ("archived", self.archived.as_deref()),
+            ("stars", self.stars.as_deref()),
+            ("topic", self.topic.as_deref()),
+            ("language", self.language.as_deref()),
             ("review_requested", self.review_requested.as_deref()),
+            ("reviewed_by", self.reviewed_by.as_deref()),
+            ("review_status", self.review_status.as_deref()),
             ("checks", self.checks.as_deref()),
             ("milestone", self.milestone.as_deref()),
             ("mentions", self.mentions.as_deref()),
@@ -185,6 +196,8 @@ pub struct CommitSearchQuery {
     pub order: Option<String>,
     pub limit: Option<u64>,
     pub offset: Option<u64>,
+    /// Ask the server to bound path-history traversal.
+    pub bounded: bool,
 }
 
 impl CommitSearchQuery {
@@ -208,6 +221,9 @@ impl CommitSearchQuery {
             if let Some(value) = value {
                 pairs.push(format!("{key}={value}"));
             }
+        }
+        if self.bounded {
+            pairs.push("bounded=true".to_string());
         }
         pairs.join("&")
     }
@@ -291,6 +307,44 @@ impl Search<'_> {
             format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
         };
         self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Commit search with a bounded response body, for explicit multi-repo scans.
+    pub async fn commits_bounded(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CommitSearchQuery,
+        max_bytes: usize,
+    ) -> Result<Value, Error> {
+        let qs = query.to_query_string();
+        let path = if qs.is_empty() {
+            format!("repos/{}/{}/search/commits", seg(owner), seg(name))
+        } else {
+            format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
+        };
+        let mut response = self.client.scoped_response(&path, max_bytes).await?;
+        if response
+            .content_length()
+            .is_some_and(|n| n > max_bytes as u64)
+        {
+            return Err(Error::Config(
+                "commit search response exceeded its byte budget".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
+            if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+                return Err(Error::Config(
+                    "commit search response exceeded its byte budget".into(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
+            body_snippet: crate::error::snippet(&bytes),
+            source,
+        })
     }
 }
 

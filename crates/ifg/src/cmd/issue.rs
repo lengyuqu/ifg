@@ -1,5 +1,7 @@
 //! `ifg issue …` (design doc §4.3).
 
+mod close;
+
 use ifg_client::{
     CreateIssueOptions, DevelopIssueOptions, IssueListFilter, TransferIssueOptions,
     UpdateIssueOptions,
@@ -60,11 +62,12 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             number,
             comments,
             web,
+            projects,
         } => {
             if *web {
                 return crate::web::open(&crate::web::issue_url(&ctx.host.url, &repo, *number));
             }
-            view(&ctx, cli, &repo, *number, *comments).await
+            view(&ctx, cli, &repo, *number, *comments, *projects).await
         }
         IssueCommand::Create {
             title,
@@ -80,6 +83,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             child,
             blocked_by,
             blocks,
+            projects,
         } => {
             create(
                 &ctx,
@@ -99,6 +103,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                     children: child.clone(),
                     blocked_by: blocked_by.clone(),
                     blocks: blocks.clone(),
+                    projects: projects.clone(),
                 },
             )
             .await
@@ -128,12 +133,36 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        IssueCommand::Close { number } => set_state(&ctx, cli, &repo, *number, "closed").await,
+        IssueCommand::Close {
+            number,
+            comment,
+            reason,
+            duplicate_of,
+        } => {
+            if comment.is_none() && reason.is_none() && duplicate_of.is_none() {
+                set_state(&ctx, cli, &repo, *number, "closed").await
+            } else {
+                close::run(
+                    &ctx,
+                    cli,
+                    &repo,
+                    *number,
+                    comment.as_deref(),
+                    reason.as_deref(),
+                    duplicate_of.as_deref(),
+                )
+                .await
+            }
+        }
         IssueCommand::Reopen { number } => set_state(&ctx, cli, &repo, *number, "open").await,
         IssueCommand::Edit {
             numbers,
+            add_project,
+            remove_project,
+            expected_object_id,
             title,
             body,
+            body_file,
             label,
             add_label,
             remove_label,
@@ -156,8 +185,16 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
         } => {
             let spec = EditSpec {
                 numbers: numbers.clone(),
+                add_project: add_project.clone(),
+                remove_project: remove_project.clone(),
+                expected_object_id: *expected_object_id,
                 title: title.clone(),
-                body: body.clone(),
+                body: match body_file {
+                    Some(file) => {
+                        Some(super::strip_bom(&super::read_input(file, "issue body")?).to_string())
+                    }
+                    None => body.clone(),
+                },
                 label: label.clone(),
                 add_label: add_label.clone(),
                 remove_label: remove_label.clone(),
@@ -476,10 +513,17 @@ async fn view(
     repo: &RepoContext,
     number: i64,
     comments: bool,
+    projects: bool,
 ) -> Result<(), AppError> {
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if cli.structured() {
         let mut value = issues.get_raw(number).await?;
+        if projects {
+            let id = value["id"]
+                .as_i64()
+                .ok_or_else(|| AppError::Other("issue response lacks stable ID".into()))?;
+            value["projects"] = super::projects::memberships(ctx, "issue", id).await?;
+        }
         // `--comments` used to be honoured only by the table renderer: the
         // machine modes returned before fetching them.
         if comments {
@@ -492,6 +536,11 @@ async fn view(
         return Ok(());
     }
     let issue = issues.get(number).await?;
+    let memberships = if projects {
+        Some(super::projects::memberships(ctx, "issue", issue.id).await?)
+    } else {
+        None
+    };
     let rows = vec![
         vec!["title".into(), issue.title.clone()],
         vec!["state".into(), issue.state.clone()],
@@ -524,6 +573,9 @@ async fn view(
         rows
     };
     output::print_table(&["FIELD", "VALUE"], &rows);
+    if let Some(memberships) = memberships {
+        output::print_json(&memberships);
+    }
 
     if comments {
         let list = issues.comments(number).await?;
@@ -556,6 +608,7 @@ struct CreateArgs {
     children: Vec<i64>,
     blocked_by: Vec<i64>,
     blocks: Vec<i64>,
+    projects: Vec<String>,
 }
 
 fn duplicate_relation(kind: &str, numbers: &[i64]) -> Result<(), AppError> {
@@ -801,6 +854,7 @@ async fn create(
         children,
         blocked_by,
         blocks,
+        projects,
     } = args;
     // ── Local validation before any network access ──
     validate_create_relations(parent, &children, &blocks, &blocked_by)?;
@@ -857,6 +911,11 @@ async fn create(
     if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty() {
         require_relation_writes(ctx, repo).await?;
     }
+    let plan = if projects.is_empty() {
+        None
+    } else {
+        Some(super::project_links::preflight(ctx, &projects, &[], "issue", None).await?)
+    };
     let options = CreateIssueOptions {
         title,
         body,
@@ -870,6 +929,34 @@ async fn create(
     };
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if uploads.is_empty() {
+        if let Some(plan) = plan {
+            let value = issues.create_raw(&options).await?;
+            let number = value["number"].as_i64().ok_or_else(|| {
+                AppError::Other(
+                    "issue created but response lacks number; project links not attempted".into(),
+                )
+            })?;
+            let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("issue #{number} created but response lacks stable ID; project links not attempted")))?;
+            super::project_links::apply(ctx, repo, "issue", number, id, plan)
+                .await
+                .map_err(|error| {
+                    AppError::Other(format!("issue #{number} was created; {error}"))
+                })?;
+            if cli.structured() {
+                match &cli.template {
+                    Some(template) => {
+                        output::print_template(std::slice::from_ref(&value), template)
+                    }
+                    None => output::print_json(&value),
+                }
+            } else {
+                output::line!(
+                    "Created {repo}#{number}: {}",
+                    output::sanitize(value["title"].as_str().unwrap_or(""))
+                );
+            }
+            return Ok(());
+        }
         if cli.structured() {
             let value = issues.create_raw(&options).await?;
             match &cli.template {
@@ -890,9 +977,29 @@ async fn create(
     let number = issue_value["number"].as_i64().ok_or_else(|| {
         AppError::Other("created issue response lacks number; cannot attach files".into())
     })?;
+    let linked_projects = plan.as_ref().map(|plan| plan.add_ids()).unwrap_or_default();
+    if let Some(plan) = plan {
+        let id = issue_value["id"].as_i64().ok_or_else(|| AppError::Other(format!("issue #{number} created but response lacks stable ID; project links and attachments not attempted")))?;
+        if let Err(error) = super::project_links::apply(ctx, repo, "issue", number, id, plan).await
+        {
+            let repo_arg = recovery_quote(&output::sanitize(&repo.to_string()));
+            let retry = uploads
+                .iter()
+                .map(|upload| {
+                    format!(
+                        "ifg -R {repo_arg} issue attachment upload {number} {}",
+                        recovery_quote(&upload.path.display().to_string())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(AppError::Other(format!("{error}; issue #{number} was created; attachments were not attempted; retry attachments: {retry}")));
+        }
+    }
     let assets = ctx.client.attachments(&repo.owner, &repo.name);
     let mut success_values: Vec<Value> = Vec::new();
     let mut completed: Vec<String> = vec!["issue".into()];
+    completed.extend(linked_projects.iter().map(|id| format!("project:{id}")));
     let mut incomplete: Vec<Value> = Vec::new();
     for upload in &uploads {
         match assets
@@ -919,11 +1026,12 @@ async fn create(
             }
         }
     }
+    let repo_arg = recovery_quote(&output::sanitize(&repo.to_string()));
     let recovery: Vec<String> = incomplete
         .iter()
         .map(|item| {
             format!(
-                "ifg -R {repo} issue attachment upload {number} {}",
+                "ifg -R {repo_arg} issue attachment upload {number} {}",
                 recovery_quote(item["file"].as_str().unwrap_or(""))
             )
         })
@@ -948,6 +1056,13 @@ async fn create(
             "Created {repo}#{number}: {}",
             report["issue"]["title"].as_str().unwrap_or("")
         );
+        if !linked_projects.is_empty() {
+            output::line!(
+                "Linked project IDs {:?} to stable issue ID {}.",
+                linked_projects,
+                report["issue"]["id"]
+            );
+        }
         for item in report["attachments"].as_array().into_iter().flatten() {
             output::line!(
                 "Attached {} (id {}, {} bytes, {})",
@@ -1313,6 +1428,9 @@ async fn set_state(
 /// Everything parsed from an `issue edit` invocation before any request.
 struct EditSpec {
     numbers: Vec<i64>,
+    add_project: Vec<String>,
+    remove_project: Vec<String>,
+    expected_object_id: Option<i64>,
     title: Option<String>,
     body: Option<String>,
     label: Vec<String>,
@@ -1792,7 +1910,13 @@ async fn edit(
         && spec.milestone.is_none()
         && !spec.remove_milestone
         && no_relation_change;
-    if no_body_change {
+    let project_changes = !spec.add_project.is_empty() || !spec.remove_project.is_empty();
+    if spec.expected_object_id.is_some() && (!project_changes || spec.numbers.len() != 1) {
+        return Err(AppError::Usage(
+            "--expected-object-id requires one issue and a project change".into(),
+        ));
+    }
+    if no_body_change && !project_changes {
         return Err(AppError::Usage(
             "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
                 .into(),
@@ -1837,6 +1961,37 @@ async fn edit(
 
     if !no_relation_change && !spec.dry_run {
         require_relation_writes(ctx, repo).await?;
+    }
+    // Resolve every issue and project before the first write in a batch.
+    let mut project_plans = std::collections::HashMap::new();
+    if project_changes {
+        for number in &spec.numbers {
+            let current = ctx
+                .client
+                .issues(&repo.owner, &repo.name)
+                .get_raw(*number)
+                .await?;
+            let id = current["id"]
+                .as_i64()
+                .ok_or_else(|| AppError::Other(format!("issue #{number} lacks stable ID")))?;
+            if spec
+                .expected_object_id
+                .is_some_and(|expected| expected != id)
+            {
+                return Err(AppError::Other(format!(
+                    "issue #{number} no longer has the expected stable ID; no writes attempted"
+                )));
+            }
+            let plan = super::project_links::preflight(
+                ctx,
+                &spec.add_project,
+                &spec.remove_project,
+                "issue",
+                Some(id),
+            )
+            .await?;
+            project_plans.insert(*number, (id, plan));
+        }
     }
     let resolved = ResolvedEditSpec {
         numbers: spec.numbers.clone(),
@@ -1883,6 +2038,11 @@ async fn edit(
             Ok(value) => value,
             Err(error) => {
                 let error = AppError::Client(error);
+                let error = if let Some((id, plan)) = project_plans.remove(&number) {
+                    super::project_links::not_attempted(repo, "issue", number, id, &plan, error)
+                } else {
+                    error
+                };
                 if single_live {
                     return Err(error);
                 }
@@ -1899,7 +2059,10 @@ async fn edit(
         };
 
         if resolved.dry_run {
-            let changes = preview_issue_changes(&current, &resolved);
+            let mut changes = preview_issue_changes(&current, &resolved);
+            if project_changes {
+                changes["projects"] = json!({"add":spec.add_project,"remove":spec.remove_project});
+            }
             items.push(json!({
                 "number": number,
                 "ok": true,
@@ -1914,6 +2077,20 @@ async fn edit(
         }
 
         let expected_updated_at = current["updated_at"].as_str().map(str::to_string);
+        if let Some((id, _)) = project_plans.get(&number) {
+            if current["id"].as_i64() != Some(*id) {
+                let error = AppError::Other(format!(
+                    "issue #{number} changed identity after preflight; no further writes attempted"
+                ));
+                if single_live {
+                    return Err(error);
+                }
+                human_lines.push(format!("{repo}#{number}: failed: {error}"));
+                items.push(json!({"number":number,"ok":false,"error":item_error(&error)}));
+                failures.push((number, error));
+                continue;
+            }
+        }
         let options = UpdateIssueOptions {
             title: resolved.title.clone(),
             body: resolved.body.clone(),
@@ -1935,12 +2112,22 @@ async fn edit(
             add_blocks: resolved.add_blocks.clone(),
             remove_blocks: resolved.remove_blocks.clone(),
         };
-        match issues.update_raw(number, &options).await {
+        let updated = if no_body_change {
+            Ok(current.clone())
+        } else {
+            issues.update_raw(number, &options).await
+        };
+        match updated {
             Ok(value) => {
                 let verification = verify_edit_applied(&current, &options, &value).and_then(|()| {
                     verify_legacy_assignee(resolved.assignee_name.as_deref(), &options, &value)
                 });
                 if let Err(error) = verification {
+                    let error = if let Some((id, plan)) = project_plans.remove(&number) {
+                        super::project_links::not_attempted(repo, "issue", number, id, &plan, error)
+                    } else {
+                        error
+                    };
                     if single_live {
                         return Err(error);
                     }
@@ -1952,6 +2139,26 @@ async fn edit(
                     }));
                     failures.push((number, error));
                     continue;
+                }
+                if let Some((id, plan)) = project_plans.remove(&number) {
+                    if let Err(error) =
+                        super::project_links::apply(ctx, repo, "issue", number, id, plan).await
+                    {
+                        let error = if no_body_change {
+                            error
+                        } else {
+                            AppError::Other(format!(
+                                "issue #{number} metadata was updated; {error}"
+                            ))
+                        };
+                        if single_live {
+                            return Err(error);
+                        }
+                        human_lines.push(format!("{repo}#{number}: failed: {error}"));
+                        items.push(json!({"number":number,"ok":false,"error":item_error(&error)}));
+                        failures.push((number, error));
+                        continue;
+                    }
                 }
                 if single_live {
                     if cli.structured() {
@@ -1975,6 +2182,11 @@ async fn edit(
             }
             Err(error) => {
                 let error = AppError::Client(error);
+                let error = if let Some((id, plan)) = project_plans.remove(&number) {
+                    super::project_links::not_attempted(repo, "issue", number, id, &plan, error)
+                } else {
+                    error
+                };
                 if single_live {
                     return Err(error);
                 }

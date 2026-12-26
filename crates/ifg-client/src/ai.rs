@@ -55,6 +55,12 @@ pub struct CodeSearchFilters<'a> {
 pub struct CodeSearchPage {
     pub results: Value,
     pub total: Option<u64>,
+    /// Exact commit used for Git-tree search, if acknowledged by the server.
+    pub commit_sha: Option<String>,
+    /// Stable repository identity for Git-tree search.
+    pub repository_id: Option<i64>,
+    /// Server confirmed lifecycle protection and a final permission recheck.
+    pub scope_guarded: bool,
 }
 
 /// Query for `ai/repos/{owner}/{name}/issues` and `ai/repos/{owner}/{name}/prs`.
@@ -159,6 +165,31 @@ impl Ai<'_> {
         query: &CodeSearchQuery,
         filters: &CodeSearchFilters<'_>,
     ) -> Result<CodeSearchPage, Error> {
+        self.search_code_filtered_impl(owner, name, query, filters, None)
+            .await
+    }
+
+    /// Code search with a bounded response body for explicit multi-repo scans.
+    pub async fn search_code_filtered_bounded(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CodeSearchQuery,
+        filters: &CodeSearchFilters<'_>,
+        max_bytes: usize,
+    ) -> Result<CodeSearchPage, Error> {
+        self.search_code_filtered_impl(owner, name, query, filters, Some(max_bytes))
+            .await
+    }
+
+    async fn search_code_filtered_impl(
+        &self,
+        owner: &str,
+        name: &str,
+        query: &CodeSearchQuery,
+        filters: &CodeSearchFilters<'_>,
+        max_bytes: Option<usize>,
+    ) -> Result<CodeSearchPage, Error> {
         let source = if filters.git_tree {
             Some("git")
         } else if filters.path.is_some() || filters.filename.is_some() || filters.language.is_some()
@@ -172,6 +203,7 @@ impl Ai<'_> {
             &[
                 ("q", Some(query.q.clone())),
                 ("source", source.map(str::to_owned)),
+                ("scoped", max_bytes.map(|_| "true".to_owned())),
                 ("filename", filters.filename.map(str::to_owned)),
                 ("path", filters.path.map(str::to_owned)),
                 ("language", filters.language.map(str::to_owned)),
@@ -182,10 +214,13 @@ impl Ai<'_> {
         );
         // The total travels in a header, so read the response rather than
         // the body-only helpers.
-        let response = self
-            .client
-            .raw_response(crate::Method::GET, &path, None)
-            .await?;
+        let mut response = if let Some(max_bytes) = max_bytes {
+            self.client.scoped_response(&path, max_bytes).await?
+        } else {
+            self.client
+                .raw_response(crate::Method::GET, &path, None)
+                .await?
+        };
         if let Some(expected) = source {
             if response
                 .headers()
@@ -203,12 +238,54 @@ impl Ai<'_> {
             .get("x-total-count")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
-        let bytes = response.bytes().await.map_err(Error::Transport)?;
+        let commit_sha = response
+            .headers()
+            .get("x-code-search-commit")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let repository_id = response
+            .headers()
+            .get("x-code-search-repo-id")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<i64>().ok());
+        let scope_guarded = response
+            .headers()
+            .get("x-code-search-scoped")
+            .and_then(|value| value.to_str().ok())
+            == Some("true");
+        let bytes = if let Some(max_bytes) = max_bytes {
+            if response
+                .content_length()
+                .is_some_and(|n| n > max_bytes as u64)
+            {
+                return Err(Error::Config(
+                    "code search response exceeded its byte budget".into(),
+                ));
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
+                if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+                    return Err(Error::Config(
+                        "code search response exceeded its byte budget".into(),
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            bytes
+        } else {
+            response.bytes().await.map_err(Error::Transport)?.to_vec()
+        };
         let results = serde_json::from_slice(&bytes).map_err(|source| Error::Decode {
             body_snippet: error::snippet(&bytes),
             source,
         })?;
-        Ok(CodeSearchPage { results, total })
+        Ok(CodeSearchPage {
+            results,
+            total,
+            commit_sha,
+            repository_id,
+            scope_guarded,
+        })
     }
 
     /// `GET ai/repos/{owner}/{name}/pulls/{number}/context` with the server's

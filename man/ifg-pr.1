@@ -9,6 +9,8 @@ ifg\-pr \- Work with pull requests (`checkout` fetches the head branch)
 Work with pull requests (`checkout` fetches the head branch)
 .PP
 `ifg pr create` defaults `\-\-head` to the current branch and refuses to open a PR whose commits are not pushed yet. `checkout` fetches the PR head — from the fork when the PR came from one — into a local branch named `pr\-<number>`; running it again fast\-forwards that branch, and it falls back to the server\*(Aqs `refs/pull/<n>/head` mirror when the head branch has been deleted.
+.PP
+`pr view \-\-projects` includes personal project and item IDs. `pr create \-\-project` and `pr edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -50,6 +52,12 @@ Close an open PR
 .TP
 ifg\-pr\-reopen(1)
 Reopen a closed PR
+.TP
+ifg\-pr\-lock(1)
+Lock a pull request discussion
+.TP
+ifg\-pr\-unlock(1)
+Unlock a pull request discussion
 .TP
 ifg\-pr\-comment(1)
 Add, edit or delete a general PR comment, or post an inline review comment

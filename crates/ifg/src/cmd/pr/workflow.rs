@@ -409,3 +409,202 @@ pub(super) async fn merge_and_clean(
     }
     Ok(())
 }
+
+/// Close first, then delete only the exact source ref shown in the PR.
+pub(super) async fn close_and_delete_branch(
+    ctx: &CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    yes: bool,
+    comment: Option<&str>,
+) -> Result<(), AppError> {
+    let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+    let pr = pulls.get_raw(number).await?;
+    if let Some(comment) = comment {
+        if comment.trim().is_empty() {
+            return Err(AppError::Usage("comment cannot be empty".into()));
+        }
+        if pr["supports_close_with_comment"] != true || pr["updated_at"].as_str().is_none() {
+            return Err(AppError::Other("server lacks atomic PR close with comments or its version; no change was requested".into()));
+        }
+    }
+    let target_id = pr["repo_id"]
+        .as_i64()
+        .ok_or_else(|| AppError::Other("PR response lacks target repository identity".into()))?;
+    let source_id = match pr.get("head_repo_id") {
+        Some(Value::Null) => target_id,
+        Some(value) => value
+            .as_i64()
+            .ok_or_else(|| AppError::Other("invalid source repository identity".into()))?,
+        None => {
+            return Err(AppError::Other(
+                "PR response lacks source repository identity".into(),
+            ))
+        }
+    };
+    let (owner, name) = if source_id == target_id {
+        (repo.owner.as_str(), repo.name.as_str())
+    } else {
+        (
+            pr["head_repo_owner"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AppError::Other("fork source owner unavailable; branch not deleted".into())
+                })?,
+            pr["head_repo_name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AppError::Other("fork source repository unavailable; branch not deleted".into())
+                })?,
+        )
+    };
+    let source = ctx.client.repos().get_raw(owner, name).await?;
+    if source["id"].as_i64() != Some(source_id) {
+        return Err(AppError::Other(
+            "source repository identity changed; branch not deleted".into(),
+        ));
+    }
+    if source["supports_guarded_branch_delete"] != true
+        || source["supports_branch_delete_repo_id"] != true
+    {
+        return Err(AppError::Other("source server does not support repository-pinned guarded branch deletion; upgrade IronForge. No change was requested.".into()));
+    }
+    if source["archived"].as_bool().is_none() || source["viewer_can_write"].as_bool().is_none() {
+        return Err(AppError::Other("source repository response lacks permission or archive status; no change was requested".into()));
+    }
+    if source["viewer_can_write"] != true || source["archived"] != false {
+        return Err(AppError::Auth(
+            "source repository is archived or you lack write access; no change was requested"
+                .into(),
+        ));
+    }
+    let branch = pr["head_branch"]
+        .as_str()
+        .filter(|b| safe_fetch_ref(&format!("refs/heads/{b}")))
+        .ok_or_else(|| AppError::Usage("invalid source branch".into()))?;
+    let default_branch = source["default_branch"]
+        .as_str()
+        .ok_or_else(|| AppError::Other("source default branch unavailable".into()))?;
+    if branch == default_branch {
+        return Err(AppError::Usage(
+            "cannot delete the source repository's default branch".into(),
+        ));
+    }
+    let sha = pr["head_sha"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            AppError::Usage("missing full source head SHA; cannot safely delete branch".into())
+        })?;
+    if !yes
+        && !super::super::confirm(&format!(
+            "Close PR #{number} and delete {owner}/{name}:{branch} at {sha}?"
+        ))?
+    {
+        output::line!("Aborted.");
+        return Ok(());
+    }
+    let close_result = if let Some(comment) = comment {
+        super::close_with_comment(&pulls, number, &pr, comment).await
+    } else {
+        match pr["state"].as_str() {
+            Some("open") => pulls
+                .update_raw(
+                    number,
+                    &UpdatePrOptions {
+                        state: Some("closed".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(AppError::from),
+            Some("closed") => Ok(pr.clone()),
+            _ => {
+                return Err(AppError::Usage(
+                    "only open or closed pull requests can be processed".into(),
+                ))
+            }
+        }
+    };
+    let closed = match close_result {
+        Ok(value) => value,
+        Err(error) => {
+            let recovery = format!("The close of PR #{number} was not confirmed. Inspect the PR before retrying; branch deletion was not requested.");
+            if cli.structured() {
+                show_value(
+                    cli,
+                    &json!({"close_state":"unconfirmed", "branch_deletion":{"attempted":false,"recovery":recovery}}),
+                );
+            } else {
+                eprintln!("{recovery}");
+            }
+            return Err(error);
+        }
+    };
+    if closed["state"] != "closed"
+        || closed["repo_id"].as_i64() != Some(target_id)
+        || closed["number"].as_i64() != Some(number)
+        || match closed.get("head_repo_id") {
+            Some(Value::Null) => target_id != source_id,
+            Some(value) => value.as_i64() != Some(source_id),
+            None => true,
+        }
+        || closed["head_branch"].as_str() != Some(branch)
+        || closed["head_sha"].as_str() != Some(sha)
+    {
+        if cli.structured() {
+            show_value(
+                cli,
+                &json!({"pull_request":closed,"branch_deletion":{"ok":false}}),
+            );
+        }
+        return Err(AppError::Other(format!("PR #{number} changed or was not closed as expected; the source branch was not deleted. Inspect the PR and retry.")));
+    }
+    let branches = ctx.client.branches(owner, name);
+    let recovery = format!("PR #{number} is closed; inspect {owner}/{name}:{branch}, then retry 'ifg pr close {number} --delete-branch'.");
+    if let Err(error) = branches
+        .delete_with_repo_id_raw(branch, Some(sha), Some(source_id), true)
+        .await
+    {
+        if cli.structured() {
+            show_value(
+                cli,
+                &json!({"pull_request":closed,"branch_deletion":{"ok":false,"recovery":recovery}}),
+            );
+        } else {
+            eprintln!("{recovery}");
+        }
+        return Err(error.into());
+    }
+    match branches
+        .delete_with_repo_id_raw(branch, Some(sha), Some(source_id), false)
+        .await
+    {
+        Ok(result) => {
+            if cli.structured() {
+                show_value(
+                    cli,
+                    &json!({"pull_request":closed,"branch_deletion":{"ok":true,"result":result}}),
+                );
+            } else {
+                show_value(cli, &closed);
+                eprintln!("Deleted {owner}/{name}:{branch}.");
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if cli.structured() {
+                show_value(
+                    cli,
+                    &json!({"pull_request":closed,"branch_deletion":{"ok":false,"recovery":recovery}}),
+                );
+            } else {
+                eprintln!("{recovery}");
+            }
+            Err(error.into())
+        }
+    }
+}

@@ -293,6 +293,11 @@ pub enum Command {
         command: RepoCommand,
     },
     /// Work with issues
+    ///
+    /// `issue view --projects` includes personal project and item IDs.
+    /// `issue create --project` and `issue edit --add-project` /
+    /// `--remove-project` manage links. Repeat the flags for multiple
+    /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     Issue {
         #[command(subcommand)]
         command: IssueCommand,
@@ -305,6 +310,11 @@ pub enum Command {
     /// named `pr-<number>`; running it again fast-forwards that branch, and
     /// it falls back to the server's `refs/pull/<n>/head` mirror when the
     /// head branch has been deleted.
+    ///
+    /// `pr view --projects` includes personal project and item IDs.
+    /// `pr create --project` and `pr edit --add-project` /
+    /// `--remove-project` manage links. Repeat the flags for multiple
+    /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -511,6 +521,12 @@ pub enum Command {
     /// reads the current version first, and a concurrent change is reported as
     /// a version conflict. Closing a project refuses item writes until it is
     /// reopened. `ifg project` (singular) remains the repository-board alias.
+    ///
+    /// Bare positive numbers select project IDs; `id:ID` and `name:NAME`
+    /// explicitly select an ID or an exact name. `projects item view` shows
+    /// one item; `item archive` / `item restore` change its archive state,
+    /// not the project's state. `item list` can filter by assignee, label,
+    /// source object state and archive state on supported servers.
     Projects {
         #[command(subcommand)]
         command: ProjectsCommand,
@@ -705,6 +721,15 @@ pub enum SearchCommand {
         /// Owner filter, a username or an organization name
         #[arg(long, value_name = "OWNER")]
         owner: Option<String>,
+        /// Star count: N, N..M, >=N, >N, <=N or <N
+        #[arg(long, value_name = "RANGE")]
+        stars: Option<String>,
+        /// Repository topic
+        #[arg(long, value_name = "TOPIC")]
+        topic: Option<String>,
+        /// Language present in the repository's code index
+        #[arg(long, value_name = "LANG")]
+        language: Option<String>,
         /// public / private
         #[arg(long, value_name = "VISIBILITY")]
         visibility: Option<String>,
@@ -791,6 +816,12 @@ pub enum SearchCommand {
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
+        /// Only PRs assigned to this user, or @me
+        #[arg(long, value_name = "USER", conflicts_with = "no_assignee")]
+        assignee: Option<String>,
+        /// Only PRs without any assignee
+        #[arg(long, conflicts_with = "assignee")]
+        no_assignee: bool,
         /// open / closed / merged
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -803,6 +834,12 @@ pub enum SearchCommand {
         /// Only PRs with a pending review request for this user, or @me
         #[arg(long, value_name = "USER")]
         review_requested: Option<String>,
+        /// Only PRs previously reviewed by this user, or @me
+        #[arg(long, value_name = "USER")]
+        reviewed_by: Option<String>,
+        /// Current human review status
+        #[arg(long, value_parser = ["approved", "changes_requested", "review_required"])]
+        review_status: Option<String>,
         /// Only PRs whose head commit CI state is pending, success or failure
         #[arg(long, value_name = "STATE", value_parser = ["pending", "success", "failure"])]
         checks: Option<String>,
@@ -866,14 +903,22 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search code in one repository
+    /// Search code in one or explicitly scoped repositories
     ///
     /// Use -R or a checkout. Without --ref this searches the default branch
     /// index. An explicit --ref selects a bounded case-insensitive literal
     /// search of that Git tree, without modifying the shared index.
+    /// Repeating --scope-repo opts into bounded Git-tree search across at most
+    /// eight repositories, with pagination and explicit truncation reporting.
     Code {
         /// Query text
         query: String,
+        /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
+        #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
+        /// Cross-repository result page, 1-based
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        page: u32,
         /// Branch, tag or commit SHA (default: the default branch)
         #[arg(long = "ref", value_name = "REF")]
         git_ref: Option<String>,
@@ -890,14 +935,21 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search commits in one repository
+    /// Search commits in one or explicitly scoped repositories
     ///
     /// Commit search walks one ref's history, so `-R` (or a git checkout) is
     /// required. `--path` narrows to commits that changed a file or directory,
     /// which uses git's own history simplification.
+    /// Repeating --scope-repo opts into bounded cross-repository search.
     Commits {
         /// Query text matched against the commit subject
         query: Option<String>,
+        /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
+        #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
+        /// Cross-repository result page, 1-based
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        page: u32,
         /// Branch, tag or commit SHA (default: the default branch)
         #[arg(long = "ref", value_name = "REF")]
         git_ref: Option<String>,
@@ -2687,6 +2739,24 @@ pub enum RepoCommand {
         /// IRONFORGE_SSH_PORT, default 2222)
         #[arg(long)]
         ssh: bool,
+        /// Limit history to this many commits
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        depth: Option<u32>,
+        /// Check out a branch or tag (Git resolves ambiguous names)
+        #[arg(short = 'b', long, value_name = "BRANCH|TAG")]
+        branch: Option<String>,
+        /// Clone only the selected branch
+        #[arg(long)]
+        single_branch: bool,
+        /// Do not check out files after cloning
+        #[arg(long)]
+        no_checkout: bool,
+        /// Do not clone tags
+        #[arg(long)]
+        no_tags: bool,
+        /// Name of the remote (default: origin)
+        #[arg(short = 'o', long)]
+        origin: Option<String>,
     },
     /// Delete a repository (asks for confirmation unless --yes)
     Delete {
@@ -3336,6 +3406,9 @@ pub enum IssueCommand {
     /// Show one issue
     View {
         number: i64,
+        /// Include your personal project memberships and item IDs
+        #[arg(long, conflicts_with = "web")]
+        projects: bool,
         /// Include the comment thread
         #[arg(long)]
         comments: bool,
@@ -3380,6 +3453,9 @@ pub enum IssueCommand {
         /// Issue blocked by the new issue (repeatable)
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         blocks: Vec<i64>,
+        /// Add the new issue to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "project", value_name = "SELECTOR")]
+        projects: Vec<String>,
     },
     /// Comment on an issue
     ///
@@ -3410,7 +3486,18 @@ pub enum IssueCommand {
         yes: bool,
     },
     /// Close an issue
-    Close { number: i64 },
+    Close {
+        number: i64,
+        /// Closing comment, posted atomically with the state change
+        #[arg(long)]
+        comment: Option<String>,
+        /// completed, not-planned or duplicate
+        #[arg(long)]
+        reason: Option<String>,
+        /// Duplicate target: NUMBER or OWNER/REPO#NUMBER
+        #[arg(long)]
+        duplicate_of: Option<String>,
+    },
     /// Reopen an issue
     Reopen { number: i64 },
     /// Edit one or more issues (title, body, labels, assignees, milestone)
@@ -3423,10 +3510,22 @@ pub enum IssueCommand {
     Edit {
         #[arg(required = true, value_name = "NUMBER")]
         numbers: Vec<i64>,
+        /// Add each issue to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "add-project", value_name = "SELECTOR")]
+        add_project: Vec<String>,
+        /// Remove each issue from a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "remove-project", value_name = "SELECTOR")]
+        remove_project: Vec<String>,
+        /// Refuse project writes unless this stable issue ID still matches
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_object_id: Option<i64>,
         #[arg(long)]
         title: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the body from a file, or standard input with `-`
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
         /// Replace the label set (repeatable)
         #[arg(long)]
         label: Vec<String>,
@@ -3706,6 +3805,9 @@ pub enum PrCommand {
     View {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Include your personal project memberships and item IDs
+        #[arg(long, conflicts_with = "web")]
+        projects: bool,
         /// Open the pull request page in the browser
         #[arg(long)]
         web: bool,
@@ -3758,6 +3860,9 @@ pub enum PrCommand {
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
+        /// Add the new PR to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "project", value_name = "SELECTOR")]
+        projects: Vec<String>,
         /// Preview what would be created without publishing a branch or opening a PR
         #[arg(long)]
         dry_run: bool,
@@ -3770,6 +3875,15 @@ pub enum PrCommand {
     Edit {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Add the PR to a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "add-project", value_name = "SELECTOR")]
+        add_project: Vec<String>,
+        /// Remove the PR from a project (repeatable; id:ID or name:NAME)
+        #[arg(long = "remove-project", value_name = "SELECTOR")]
+        remove_project: Vec<String>,
+        /// Refuse project writes unless this stable PR ID still matches
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_object_id: Option<i64>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
@@ -3856,12 +3970,25 @@ pub enum PrCommand {
     Close {
         /// PR number, URL or branch
         target: Option<String>,
+        /// Add a comment atomically with closing
+        #[arg(long)]
+        comment: Option<String>,
+        /// Delete the source branch after closing, after separate confirmation
+        #[arg(long)]
+        delete_branch: bool,
+        /// Confirm source branch deletion without prompting
+        #[arg(short = 'y', long, requires = "delete_branch")]
+        yes: bool,
     },
     /// Reopen a closed PR
     Reopen {
         /// PR number, URL or branch
         target: String,
     },
+    /// Lock a pull request discussion
+    Lock { target: Option<String> },
+    /// Unlock a pull request discussion
+    Unlock { target: Option<String> },
     /// Add, edit or delete a general PR comment, or post an inline review comment
     ///
     /// Without `--path` this posts a general PR comment (the historical
@@ -4017,8 +4144,11 @@ pub enum PrCommand {
         approve: bool,
         #[arg(long, group = "verdict")]
         request_changes: bool,
-        #[arg(short = 'b', long)]
+        #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read the review body from a file, or standard input with `-`
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<String>,
     },
     /// Fetch the PR head and check it out in this or another worktree
     ///
@@ -4491,6 +4621,9 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
+        /// Request debug logging (currently unsupported by the runner)
+        #[arg(long)]
+        debug: bool,
     },
     /// Start a manual job (not an environment approval)
     ///
@@ -4773,8 +4906,20 @@ pub enum CacheCommand {
     },
     /// Delete one CI cache entry by id (repository admin; asks for --yes)
     Delete {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        id: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..), required_unless_present_any = ["all", "reference"], conflicts_with_all = ["all", "reference"])]
+        id: Option<i64>,
+        /// Delete all entries in a fixed server inventory
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+        /// Delete only caches exclusive to this branch or fully qualified ref
+        #[arg(long = "ref", conflicts_with = "id")]
+        reference: Option<String>,
+        /// Succeed when the inventory is empty
+        #[arg(long, conflicts_with = "id")]
+        succeed_on_no_caches: bool,
+        /// Preview the fixed inventory without deleting
+        #[arg(long, conflicts_with = "id")]
+        dry_run: bool,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
@@ -5287,7 +5432,7 @@ pub enum ProjectsCommand {
     },
     /// Show one project with its visible totals
     View {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
     },
     /// Create a personal project
@@ -5304,7 +5449,7 @@ pub enum ProjectsCommand {
     /// The version defaults to the one just read; pass --expected-version to
     /// fail instead of acting on a project changed since you read it.
     Edit {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// New project name
         #[arg(long)]
@@ -5321,7 +5466,7 @@ pub enum ProjectsCommand {
     },
     /// Close a project; item add/edit/remove is refused until reopened
     Close {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
@@ -5329,7 +5474,7 @@ pub enum ProjectsCommand {
     },
     /// Reopen a closed project so item writes are accepted again
     Reopen {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
@@ -5344,6 +5489,33 @@ pub enum ProjectsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectsItemCommand {
+    /// Archive a project item without closing the project or source object
+    Archive {
+        /// Project ID or exact name
+        project: String,
+        /// Item ID
+        item: String,
+        /// Version last read
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Restore an archived project item
+    Restore {
+        /// Project ID or exact name
+        project: String,
+        /// Item ID
+        item: String,
+        /// Version last read
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Show one visible project item
+    View {
+        /// Project ID or name (id:ID and name:NAME are explicit)
+        project: String,
+        /// Item ID
+        item: String,
+    },
     /// List visible items of a project
     ///
     /// Only items whose source repository and object are currently visible to
@@ -5353,7 +5525,7 @@ pub enum ProjectsItemCommand {
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
     List {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done
         #[arg(long, value_name = "STATUS")]
@@ -5364,6 +5536,18 @@ pub enum ProjectsItemCommand {
         /// Filter by the current OWNER/REPO of the source repository
         #[arg(long = "source-repo", value_name = "OWNER/REPO")]
         source_repo: Option<String>,
+        /// Filter by assignee username or @me
+        #[arg(long)]
+        assignee: Option<String>,
+        /// Filter by exact label name
+        #[arg(long)]
+        label: Option<String>,
+        /// Filter by source object state
+        #[arg(long, value_parser = ["open", "closed", "merged"])]
+        object_state: Option<String>,
+        /// Filter by project item archive flag
+        #[arg(long, value_name = "BOOL")]
+        archived: Option<bool>,
         /// 1-based page number (default 1)
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
         page: Option<u64>,
@@ -5380,7 +5564,7 @@ pub enum ProjectsItemCommand {
     /// status defaults to todo. Adding the same object twice is refused with
     /// ITEM_ALREADY_EXISTS.
     Add {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Source repository as OWNER/REPO (same instance)
         repo: String,
@@ -5403,7 +5587,7 @@ pub enum ProjectsItemCommand {
     /// `--note` replaces the note and `--clear-note` sends JSON null. At least
     /// one change is required. The version defaults to the one just read.
     Edit {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Item id
         item: String,
@@ -5422,7 +5606,7 @@ pub enum ProjectsItemCommand {
     },
     /// Remove an item from a project (asks for confirmation unless --yes)
     Remove {
-        /// Project id or exact project name
+        /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Item id
         item: String,
@@ -5437,6 +5621,11 @@ pub enum ProjectsItemCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum EventsCommand {
+    /// Manage local, polling-based cross-repository subscriptions
+    Subscription {
+        #[command(subcommand)]
+        command: EventSubscriptionCommand,
+    },
     /// List the events after a cursor (one read, no waiting)
     List {
         /// Return events after this cursor; omit for the current cursor only
@@ -5500,6 +5689,42 @@ pub enum EventsCommand {
         /// Maximum wait in seconds
         #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EventSubscriptionCommand {
+    /// Save a subscription starting at the current cursor of each repository
+    Create {
+        name: String,
+        /// Repository OWNER/NAME on the selected host; repeat for multiple repositories
+        #[arg(long = "repository", required = true)]
+        repositories: Vec<String>,
+        /// Event name to include; repeat to select multiple kinds
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+        /// Only events for this PR number in each selected repository
+        #[arg(long, conflicts_with = "run", value_parser = clap::value_parser!(i64).range(1..))]
+        pr: Option<i64>,
+        /// Only events for this pipeline id
+        #[arg(long, conflicts_with = "pr", value_parser = clap::value_parser!(i64).range(1..))]
+        run: Option<i64>,
+    },
+    /// List locally saved subscriptions
+    List,
+    /// Show a saved subscription and its cursors
+    View { name: String },
+    /// Delete a saved subscription
+    Delete { name: String },
+    /// Poll and resume a saved subscription
+    Run {
+        name: String,
+        /// Delay between polling rounds in seconds
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+        /// Stop after emitting this many events
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        max_events: Option<u64>,
     },
 }
 
