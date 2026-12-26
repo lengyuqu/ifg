@@ -1,8 +1,9 @@
 //! Real REST and CLI verification against a disposable IronForge instance.
 
+use std::hash::{BuildHasher, RandomState};
+use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use assert_cmd::Command;
 use ifg_client::{ApiRequest, Client, HeaderValue, Method, Secret};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -44,7 +45,7 @@ impl Server {
         builder.build().unwrap()
     }
 
-    fn cli(&self, token: &str, args: &[&str]) -> Command {
+    fn cli(&self, token: &str, args: &[&str]) -> Output {
         let mut cmd = Command::new(&self.ifg);
         cmd.env_clear()
             .env("IRONFORGE_URL", &self.url)
@@ -52,11 +53,17 @@ impl Server {
             .env("IRONFORGE_CONFIG_DIR", self.config.path())
             .arg("--no-input")
             .args(args);
-        cmd
+        let result = cmd.output().expect("run the isolated ifg binary");
+        assert!(
+            !String::from_utf8_lossy(&result.stdout).contains(token)
+                && !String::from_utf8_lossy(&result.stderr).contains(token),
+            "ifg output exposed the test PAT"
+        );
+        result
     }
 
     async fn register(&self, name: &str) -> Account {
-        let password = format!("Zq7!Org-grant-test-{name}");
+        let password = format!("Zq7!{:016x}", RandomState::new().hash_one(name));
         let response = ok(
             &self.client(None),
             Method::POST,
@@ -77,7 +84,7 @@ impl Server {
     }
 
     async fn decision(&self, account: &Account, path: &str, approve: bool) -> (u16, Value) {
-        let response = self
+        let result = self
             .client(None)
             .send_api(&ApiRequest {
                 method: Method::POST,
@@ -88,13 +95,19 @@ impl Server {
                     account.cookie.clone(),
                 )],
             })
-            .await
-            .unwrap();
-        let status = response.status.as_u16();
-        (
-            status,
-            serde_json::from_slice(&response.body).unwrap_or(Value::Null),
-        )
+            .await;
+        match result {
+            Ok(response) => (
+                response.status.as_u16(),
+                serde_json::from_slice(&response.body).unwrap_or(Value::Null),
+            ),
+            Err(error) => (
+                error
+                    .status()
+                    .expect("consent request returned an HTTP status"),
+                Value::Null,
+            ),
+        }
     }
 }
 
@@ -108,7 +121,9 @@ async fn ok(client: &Client, method: Method, path: &str, body: Option<Value>) ->
     let bytes = client
         .raw(method, path, body.as_ref())
         .await
-        .unwrap_or_else(|error| panic!("{path}: HTTP {:?}", error.status()));
+        .unwrap_or_else(|error| {
+            panic!("{path}: HTTP {:?}, code {:?}", error.status(), error.code())
+        });
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
@@ -132,8 +147,13 @@ async fn pat(account: &Account, body: Value) -> String {
         .to_owned()
 }
 
-fn output(assert: assert_cmd::assert::Assert) -> Value {
-    serde_json::from_slice(&assert.success().get_output().stdout).unwrap()
+fn output(result: Output) -> Value {
+    assert!(
+        result.status.success(),
+        "ifg exited with {:?}",
+        result.status.code()
+    );
+    serde_json::from_slice(&result.stdout).expect("JSON response from ifg")
 }
 
 fn millis() -> u128 {
@@ -224,45 +244,39 @@ async fn organization_grants_consent_and_business_enforcement() {
         (&restricted_pat, &primary, hidden),
         (&read_pat, &primary, first),
     ] {
-        server
-            .cli(
-                token,
-                &[
-                    "auth",
-                    "grant",
-                    "request",
-                    org,
-                    "--permission",
-                    "write",
-                    "--repo-id",
-                    &id.to_string(),
-                    "--expires-at",
-                    &expiry,
-                ],
-            )
-            .assert()
-            .failure();
+        let refused = server.cli(
+            token,
+            &[
+                "auth",
+                "grant",
+                "request",
+                org,
+                "--permission",
+                "write",
+                "--repo-id",
+                &id.to_string(),
+                "--expires-at",
+                &expiry,
+            ],
+        );
+        assert!(!refused.status.success(), "out-of-bounds request succeeded");
     }
 
-    let request = output(
-        server
-            .cli(
-                &restricted_pat,
-                &[
-                    "auth",
-                    "grant",
-                    "request",
-                    &primary,
-                    "--permission",
-                    "write",
-                    "--repo-id",
-                    &first.to_string(),
-                    "--expires-at",
-                    &expiry,
-                ],
-            )
-            .assert(),
-    );
+    let request = output(server.cli(
+        &restricted_pat,
+        &[
+            "auth",
+            "grant",
+            "request",
+            &primary,
+            "--permission",
+            "write",
+            "--repo-id",
+            &first.to_string(),
+            "--expires-at",
+            &expiry,
+        ],
+    ));
     assert_eq!(request["state"], "pending");
     let grant_id = request["grant_id"].as_i64().unwrap();
     let request_path = format!(
@@ -312,43 +326,45 @@ async fn organization_grants_consent_and_business_enforcement() {
     )
     .await;
     assert_eq!(issue["title"], "Allowed by the organization grant");
+    let status = output(server.cli(
+        &default_pat,
+        &["auth", "status", "--org", &primary, "--json"],
+    ));
+    assert_eq!(status["membership"]["role"], "admin");
+    assert_eq!(status["organization_grants"][0]["state"], "active");
+    assert_eq!(
+        status["organization_grants"][0]["bounds"]["repository_ids"],
+        json!([first])
+    );
     let selector = format!("{primary}/{grant_id}/1");
     assert_eq!(
-        output(
-            server
-                .cli(
-                    &restricted_pat,
-                    &["api", &first_path, "--org-grant", &selector]
-                )
-                .assert()
-        )["id"],
+        output(server.cli(
+            &restricted_pat,
+            &["api", &first_path, "--org-grant", &selector]
+        ))["id"],
         first
     );
     for path in [&hidden_path, &other_path, &personal_path] {
         denied(granted.raw(Method::GET, path, None).await.unwrap_err());
     }
 
-    let proposal = output(
-        server
-            .cli(
-                &default_pat,
-                &[
-                    "auth",
-                    "grant",
-                    "request",
-                    &primary,
-                    "--permission",
-                    "write",
-                    "--repo-id",
-                    &first.to_string(),
-                    "--repo-id",
-                    &hidden.to_string(),
-                    "--expires-at",
-                    &expiry,
-                ],
-            )
-            .assert(),
-    );
+    let proposal = output(server.cli(
+        &default_pat,
+        &[
+            "auth",
+            "grant",
+            "request",
+            &primary,
+            "--permission",
+            "write",
+            "--repo-id",
+            &first.to_string(),
+            "--repo-id",
+            &hidden.to_string(),
+            "--expires-at",
+            &expiry,
+        ],
+    ));
     let proposal_path = format!(
         "orgs/{primary}/grants/requests/{}",
         proposal["id"].as_str().unwrap()
@@ -375,27 +391,25 @@ async fn organization_grants_consent_and_business_enforcement() {
     .await;
     assert!(!other_issues.to_string().contains("Must never be created"));
 
-    server
-        .cli(
-            &restricted_pat,
-            &[
-                "auth",
-                "grant",
-                "narrow",
-                &primary,
-                &grant_id.to_string(),
-                "--version",
-                "1",
-                "--permission",
-                "read",
-                "--repo-id",
-                &first.to_string(),
-                "--expires-at",
-                &narrow_expiry,
-            ],
-        )
-        .assert()
-        .success();
+    let narrowed = server.cli(
+        &restricted_pat,
+        &[
+            "auth",
+            "grant",
+            "narrow",
+            &primary,
+            &grant_id.to_string(),
+            "--version",
+            "1",
+            "--permission",
+            "read",
+            "--repo-id",
+            &first.to_string(),
+            "--expires-at",
+            &narrow_expiry,
+        ],
+    );
+    assert!(narrowed.status.success(), "ifg grant narrowing failed");
     denied(
         granted
             .raw(Method::GET, &first_path, None)
@@ -416,25 +430,21 @@ async fn organization_grants_consent_and_business_enforcement() {
     );
 
     // Start an independent grant in the second organization before revoking the first.
-    let other = output(
-        server
-            .cli(
-                &default_pat,
-                &[
-                    "auth",
-                    "grant",
-                    "request",
-                    &secondary,
-                    "--permission",
-                    "read",
-                    "--repo-id",
-                    &second.to_string(),
-                    "--expires-at",
-                    &expiry,
-                ],
-            )
-            .assert(),
-    );
+    let other = output(server.cli(
+        &default_pat,
+        &[
+            "auth",
+            "grant",
+            "request",
+            &secondary,
+            "--permission",
+            "read",
+            "--repo-id",
+            &second.to_string(),
+            "--expires-at",
+            &expiry,
+        ],
+    ));
     let other_review = format!(
         "orgs/{secondary}/grants/requests/{}",
         other["id"].as_str().unwrap()
@@ -477,25 +487,21 @@ async fn organization_grants_consent_and_business_enforcement() {
         ok(&alice_api, Method::GET, &first_path, None).await["id"],
         first
     );
-    let renewed = output(
-        server
-            .cli(
-                &default_pat,
-                &[
-                    "auth",
-                    "grant",
-                    "request",
-                    &primary,
-                    "--permission",
-                    "read",
-                    "--repo-id",
-                    &first.to_string(),
-                    "--expires-at",
-                    &expiry,
-                ],
-            )
-            .assert(),
-    );
+    let renewed = output(server.cli(
+        &default_pat,
+        &[
+            "auth",
+            "grant",
+            "request",
+            &primary,
+            "--permission",
+            "read",
+            "--repo-id",
+            &first.to_string(),
+            "--expires-at",
+            &expiry,
+        ],
+    ));
     let renewed_review = format!(
         "orgs/{primary}/grants/requests/{}",
         renewed["id"].as_str().unwrap()
