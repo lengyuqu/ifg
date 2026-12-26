@@ -348,6 +348,19 @@ async fn organization_grants_consent_and_business_enforcement() {
         denied(granted.raw(Method::GET, path, None).await.unwrap_err());
     }
 
+    // A repository write grant does not include project administration,
+    // CI configuration or release evidence. Exercise the integrated routes
+    // with a valid session that just successfully created an issue.
+    for path in [
+        "projects".to_string(),
+        format!("orgs/{primary}/actions/variables"),
+        format!("{first_path}/actions/configuration/effective"),
+        format!("{first_path}/build-provenance"),
+    ] {
+        let error = granted.raw(Method::GET, &path, None).await.unwrap_err();
+        assert_eq!(error.status(), Some(403), "{path}");
+    }
+
     let proposal = output(server.cli(
         &default_pat,
         &[

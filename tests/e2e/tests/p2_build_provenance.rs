@@ -267,9 +267,13 @@ impl Harness {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    fn seed(&self, name: &str) -> (String, String, PathBuf) {
-        self.run(&["repo", "create", name, "--private", "--init"]);
-        let repo = format!("{}/{name}", self.user);
+    fn seed(&self, name: &str, org: Option<&str>) -> (String, String, PathBuf) {
+        let mut args = vec!["repo", "create", name, "--private", "--init"];
+        if let Some(org) = org {
+            args.extend(["--org", org]);
+        }
+        self.run(&args);
+        let repo = format!("{}/{name}", org.unwrap_or(&self.user));
         let remote = format!("{}/git/{repo}.git", self.url);
         self.git(self.root.path(), &["clone", &remote, name]);
         let checkout = self.root.path().join(name);
@@ -338,15 +342,35 @@ impl Harness {
 #[ignore = "needs the D-group isolated server, signing key and real CI runner"]
 async fn real_artifacts_attempts_release_and_verification() {
     let h = Harness::new().await;
-    let (repo, sha, checkout) = h.seed("provenance-source");
+    // Start with an inherited organization variable. The retry overrides
+    // it at repository scope and must only attest the successful attempt.
+    let org = format!("build-{}", h.user);
+    h.session
+        .raw(
+            Method::POST,
+            "orgs",
+            Some(&json!({"name":org,"visibility":"private"})),
+        )
+        .await
+        .unwrap();
+    let (repo, sha, checkout) = h.seed("provenance-source", Some(&org));
     let name = "provenance-source";
-    let api = h.client.build_provenance(&h.user, name);
-    let releases = h.client.releases(&h.user, name);
+    let api = h.client.build_provenance(&org, name);
+    let releases = h.client.releases(&org, name);
     let trust =
         std::env::var("IFG_E2E_PROVENANCE_TRUST_FILE").expect("isolated trust file required");
     assert!(api.capability().await.unwrap().signing_enabled);
 
-    h.run(&["-R", &repo, "variable", "set", "PROVENANCE_MODE", "fail"]);
+    h.run(&[
+        "variable",
+        "set",
+        "PROVENANCE_MODE",
+        "fail",
+        "--org",
+        &org,
+        "--visibility",
+        "private",
+    ]);
     let pipeline = h.dispatch(&repo);
     h.wait(&repo, &pipeline, false);
     let failed_run = h.artifacts(&repo, &pipeline);
@@ -453,7 +477,7 @@ async fn real_artifacts_attempts_release_and_verification() {
     let outsider = client(&h.url, Some(&outsider));
     assert_eq!(
         outsider
-            .build_provenance(&h.user, name)
+            .build_provenance(&org, name)
             .bind(release_id, asset.id, artifact_id)
             .await
             .unwrap_err()
@@ -556,7 +580,7 @@ async fn real_artifacts_attempts_release_and_verification() {
     }
 
     // A different repository with an identically named artifact stays out of scope.
-    let (other, _, _) = h.seed("other-source");
+    let (other, _, _) = h.seed("other-source", None);
     let other_run = h.dispatch(&other);
     h.wait(&other, &other_run, true);
     let other_id = h.artifacts(&other, &other_run)[0]["id"].as_i64().unwrap();

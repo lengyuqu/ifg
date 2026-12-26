@@ -14,9 +14,9 @@ cd "$(dirname "$0")/.."
 # Fork-mirror recovery runs separately from the default suite.
 # Select it explicitly so a baseline pass never claims this extra coverage.
 case "${1:-}" in
-    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git) unset IFG_E2E_FORK_MIRROR ;;
+    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance) unset IFG_E2E_FORK_MIRROR ;;
     --fork-mirror) export IFG_E2E_FORK_MIRROR=1 ;;
-    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance]' >&2; exit 2 ;;
 esac
 
 # The self-hosted checkout can be inside a user's home directory. Cargo
@@ -52,7 +52,7 @@ case "${1:-}" in
         suite=${1#--}
         exec cargo test --manifest-path "$manifest" -p ifg-e2e --test "p1_${suite//-/_}" --locked -- --ignored --nocapture --test-threads=1
         ;;
-    --projects|--release-trust|--auth-refresh|--collab-registry)
+    --projects|--release-trust|--auth-refresh|--collab-registry|--org-projects|--ci-scopes|--org-grants|--build-provenance)
         suite=${1#--}
         exec cargo test --manifest-path "$manifest" -p ifg-e2e --test "p2_${suite//-/_}" --locked -- --ignored --nocapture
         ;;
