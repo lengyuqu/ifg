@@ -7,13 +7,14 @@ use serde_json::Value;
 
 use super::resolve;
 use crate::cli::Cli;
-use crate::cmd::CommandContext;
+use crate::cmd::{recovery, CommandContext};
 use crate::context::RepoContext;
 use crate::error::AppError;
 use ifg_client::UpdatePrOptions;
 
 pub(super) struct EditArgs {
     pub target: Option<String>,
+    pub attachments: Vec<String>,
     pub add_project: Vec<String>,
     pub remove_project: Vec<String>,
     pub expected_object_id: Option<i64>,
@@ -126,6 +127,7 @@ pub(super) async fn run(
         && !args.ready
         && args.add_project.is_empty()
         && args.remove_project.is_empty()
+        && args.attachments.is_empty()
     {
         return Err(AppError::Usage(
             "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --draft or --ready"
@@ -154,7 +156,20 @@ pub(super) async fn run(
     let number = resolve::resolve_number(ctx, repo, args.target.as_deref()).await?;
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     let project_changes = !args.add_project.is_empty() || !args.remove_project.is_empty();
-    if args.expected_object_id.is_some() && !project_changes {
+    let attachment_plan =
+        recovery::batch::Plan::prepare(ctx, repo, &args.attachments, false, false).await?;
+    let attachment_parent = if let Some(plan) = &attachment_plan {
+        let parent = recovery::batch::checked_parent(ctx, repo, &plan.scope, number, None).await?;
+        if args.expected_object_id.is_some_and(|id| id != parent.id) {
+            return Err(AppError::Other(
+                "PR attachment parent changed identity".into(),
+            ));
+        }
+        Some(parent)
+    } else {
+        None
+    };
+    if args.expected_object_id.is_some() && !project_changes && attachment_plan.is_none() {
         return Err(AppError::Usage(
             "--expected-object-id requires a project change".into(),
         ));
@@ -505,6 +520,16 @@ pub(super) async fn run(
         }
         Err(error) => return Err(error),
     };
+    if let (Some(plan), Some(parent)) = (attachment_plan, attachment_parent) {
+        if recovery::Object::from_response(&value)? != parent {
+            return Err(AppError::Other(
+                "PR attachment parent changed identity during edit".into(),
+            ));
+        }
+        return plan
+            .attach_existing(ctx, cli, repo, parent, recovery::batch::Target::Root, value)
+            .await;
+    }
     // Preserve the existing PR object on stdout.
     super::show_value(cli, &value);
     Ok(())

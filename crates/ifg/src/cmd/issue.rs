@@ -8,7 +8,7 @@ use ifg_client::{
 };
 use serde_json::{json, Map, Value};
 
-use super::bootstrap;
+use super::{bootstrap, discussion, recovery};
 use crate::cli::{Cli, IssueCommand, IssueTemplateCommand};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
@@ -70,6 +70,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             view(&ctx, cli, &repo, *number, *comments, *projects).await
         }
         IssueCommand::Create {
+            recover,
             title,
             body,
             body_file,
@@ -85,6 +86,22 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             blocks,
             projects,
         } => {
+            if let Some(selection) = recover {
+                return recovery::recover_create(
+                    &ctx,
+                    cli,
+                    &repo,
+                    recovery::Operation::IssueCreate,
+                    selection,
+                    recovery::CreateInput {
+                        title: title.as_deref(),
+                        body: body.as_deref(),
+                        body_file: body_file.as_deref(),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            }
             create(
                 &ctx,
                 cli,
@@ -154,9 +171,16 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 .await
             }
         }
-        IssueCommand::Reopen { number } => set_state(&ctx, cli, &repo, *number, "open").await,
+        IssueCommand::Reopen { number, comment } => {
+            if let Some(comment) = comment {
+                discussion::reopen(&ctx, cli, &repo, "issues", *number, comment).await
+            } else {
+                set_state(&ctx, cli, &repo, *number, "open").await
+            }
+        }
         IssueCommand::Edit {
             numbers,
+            attachments,
             add_project,
             remove_project,
             expected_object_id,
@@ -183,8 +207,14 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             remove_blocks,
             dry_run,
         } => {
+            if !attachments.is_empty() && numbers.len() != 1 {
+                return Err(AppError::Usage(
+                    "--attach requires exactly one issue".into(),
+                ));
+            }
             let spec = EditSpec {
                 numbers: numbers.clone(),
+                attachments: attachments.clone(),
                 add_project: add_project.clone(),
                 remove_project: remove_project.clone(),
                 expected_object_id: *expected_object_id,
@@ -219,7 +249,13 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
         }
         IssueCommand::Pin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Pin).await,
         IssueCommand::Unpin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Unpin).await,
-        IssueCommand::Lock { number } => flag(&ctx, cli, &repo, *number, FlagAction::Lock).await,
+        IssueCommand::Lock { number, reason } => {
+            if let Some(reason) = reason {
+                discussion::lock(&ctx, cli, &repo, "issues", *number, reason).await
+            } else {
+                flag(&ctx, cli, &repo, *number, FlagAction::Lock).await
+            }
+        }
         IssueCommand::Unlock { number } => {
             flag(&ctx, cli, &repo, *number, FlagAction::Unlock).await
         }
@@ -555,7 +591,14 @@ async fn view(
             issue.milestone_title.clone().unwrap_or_else(|| "—".into()),
         ],
         vec!["pinned".into(), yes_no(issue.is_pinned)],
-        vec!["locked".into(), yes_no(issue.is_locked)],
+        vec![
+            "locked".into(),
+            issue
+                .lock_reason
+                .as_ref()
+                .map(|reason| format!("yes ({reason})"))
+                .unwrap_or_else(|| yes_no(issue.is_locked)),
+        ],
         vec!["created".into(), short_date(issue.created_at.as_deref())],
         vec!["body".into(), issue.body.clone().unwrap_or_default()],
     ];
@@ -861,7 +904,7 @@ async fn create(
     if editor {
         super::validate_editor()?;
     }
-    body = match (body.take(), body_file) {
+    body = match (body.take(), body_file.as_deref()) {
         (Some(_), Some(_)) => {
             return Err(AppError::Usage(
                 "-b and --body-file are mutually exclusive".into(),
@@ -869,7 +912,7 @@ async fn create(
         }
         (Some(body), None) => Some(body),
         (None, Some(file)) => {
-            Some(super::strip_bom(&super::read_input(&file, "issue body")?).to_string())
+            Some(super::strip_bom(&super::read_input(file, "issue body")?).to_string())
         }
         (None, None) => None,
     };
@@ -927,6 +970,32 @@ async fn create(
         blocks: (!blocks.is_empty()).then_some(blocks),
         blocked_by: (!blocked_by.is_empty()).then_some(blocked_by),
     };
+    if cli.idempotency.is_none() {
+        if let Some(scope) =
+            recovery::Scope::resolve(ctx, repo, recovery::Operation::IssueCreate).await?
+        {
+            let request = serde_json::to_value(&options)
+                .map_err(|_| AppError::Other("cannot serialize issue creation input".into()))?;
+            let follow_ups = recovery::FollowUps {
+                projects: plan
+                    .as_ref()
+                    .map(|plan| plan.recovery_targets())
+                    .unwrap_or_default(),
+                uploads: recovery::Upload::prepare(&uploads).await?,
+                ..Default::default()
+            };
+            return recovery::begin_create(
+                ctx,
+                cli,
+                repo,
+                scope,
+                request,
+                body_file.as_deref(),
+                follow_ups,
+            )
+            .await;
+        }
+    }
     let issues = ctx.client.issues(&repo.owner, &repo.name);
     if uploads.is_empty() {
         if let Some(plan) = plan {
@@ -1427,6 +1496,7 @@ async fn set_state(
 /// Everything parsed from an `issue edit` invocation before any request.
 struct EditSpec {
     numbers: Vec<i64>,
+    attachments: Vec<String>,
     add_project: Vec<String>,
     remove_project: Vec<String>,
     expected_object_id: Option<i64>,
@@ -1910,12 +1980,14 @@ async fn edit(
         && !spec.remove_milestone
         && no_relation_change;
     let project_changes = !spec.add_project.is_empty() || !spec.remove_project.is_empty();
-    if spec.expected_object_id.is_some() && (!project_changes || spec.numbers.len() != 1) {
+    if spec.expected_object_id.is_some()
+        && ((!project_changes && spec.attachments.is_empty()) || spec.numbers.len() != 1)
+    {
         return Err(AppError::Usage(
-            "--expected-object-id requires one issue and a project change".into(),
+            "--expected-object-id requires one issue and a project or attachment change".into(),
         ));
     }
-    if no_body_change && !project_changes {
+    if no_body_change && !project_changes && spec.attachments.is_empty() {
         return Err(AppError::Usage(
             "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
                 .into(),
@@ -1992,6 +2064,8 @@ async fn edit(
             project_plans.insert(*number, (id, plan));
         }
     }
+    let mut attachment_plan =
+        recovery::batch::Plan::prepare(ctx, repo, &spec.attachments, true, false).await?;
     let resolved = ResolvedEditSpec {
         numbers: spec.numbers.clone(),
         title: spec.title.clone(),
@@ -2075,6 +2149,20 @@ async fn edit(
             continue;
         }
 
+        let attachment_parent = if let Some(plan) = &attachment_plan {
+            let parent = recovery::Object::from_response(&current)?;
+            if current["repo_id"].as_i64() != Some(plan.scope.repo_id)
+                || parent.number != number
+                || spec.expected_object_id.is_some_and(|id| id != parent.id)
+            {
+                return Err(AppError::Other(
+                    "issue attachment parent changed identity".into(),
+                ));
+            }
+            Some(parent)
+        } else {
+            None
+        };
         let expected_updated_at = current["updated_at"].as_str().map(str::to_string);
         if let Some((id, _)) = project_plans.get(&number) {
             if current["id"].as_i64() != Some(*id) {
@@ -2158,6 +2246,23 @@ async fn edit(
                         failures.push((number, error));
                         continue;
                     }
+                }
+                if let (Some(plan), Some(parent)) = (attachment_plan.take(), attachment_parent) {
+                    if recovery::Object::from_response(&value)? != parent {
+                        return Err(AppError::Other(
+                            "issue attachment parent changed identity during edit".into(),
+                        ));
+                    }
+                    return plan
+                        .attach_existing(
+                            ctx,
+                            cli,
+                            repo,
+                            parent,
+                            recovery::batch::Target::Root,
+                            value,
+                        )
+                        .await;
                 }
                 if single_live {
                     if cli.structured() {

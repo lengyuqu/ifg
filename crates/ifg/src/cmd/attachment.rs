@@ -175,16 +175,49 @@ pub(crate) async fn run(
     default_target: AttachmentTarget,
     command: &AttachmentCommand,
 ) -> Result<(), AppError> {
-    let comment = match command {
-        AttachmentCommand::List { comment, .. }
-        | AttachmentCommand::Upload { comment, .. }
-        | AttachmentCommand::Delete { comment, .. }
-        | AttachmentCommand::View { comment, .. }
-        | AttachmentCommand::Download { comment, .. } => *comment,
+    let (comment, review) = match command {
+        AttachmentCommand::Resume { id, stdin } => {
+            return super::recovery::batch::resume(
+                ctx,
+                cli,
+                repo,
+                default_target == AttachmentTarget::Issue,
+                id,
+                *stdin,
+            )
+            .await;
+        }
+        AttachmentCommand::List {
+            comment, review_on, ..
+        }
+        | AttachmentCommand::Upload {
+            comment, review_on, ..
+        }
+        | AttachmentCommand::Delete {
+            comment, review_on, ..
+        }
+        | AttachmentCommand::View {
+            comment, review_on, ..
+        }
+        | AttachmentCommand::Download {
+            comment, review_on, ..
+        } => (*comment, *review_on),
     };
-    let target = match (default_target, comment) {
-        (AttachmentTarget::Issue, true) => AttachmentTarget::IssueComment,
-        (AttachmentTarget::PullRequest, true) => AttachmentTarget::ReviewComment,
+    let target = match (default_target, comment, review) {
+        (AttachmentTarget::Issue, _, Some(_)) => {
+            return Err(AppError::Usage(
+                "--review-on is only available for PR attachments".into(),
+            ));
+        }
+        (AttachmentTarget::PullRequest, _, Some(pull_number)) => {
+            let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+            if capabilities["supports_pr_review_attachments"] != true {
+                return Err(AppError::Other("server does not support PR review attachments; upgrade IronForge before retrying".into()));
+            }
+            AttachmentTarget::PrReview { pull_number }
+        }
+        (AttachmentTarget::Issue, true, _) => AttachmentTarget::IssueComment,
+        (AttachmentTarget::PullRequest, true, _) => AttachmentTarget::ReviewComment,
         _ => default_target,
     };
     let parent = match target {
@@ -192,9 +225,11 @@ pub(crate) async fn run(
         AttachmentTarget::PullRequest => "pull request",
         AttachmentTarget::IssueComment => "issue comment",
         AttachmentTarget::ReviewComment => "PR review comment",
+        AttachmentTarget::PrReview { .. } => "PR review",
     };
     let attachments = ctx.client.attachments(&repo.owner, &repo.name);
     match command {
+        AttachmentCommand::Resume { .. } => unreachable!("handled before target resolution"),
         AttachmentCommand::List { number, .. } => {
             if cli.structured() {
                 let value = attachments.list_raw(target, *number).await?;

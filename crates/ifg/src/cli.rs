@@ -310,6 +310,8 @@ pub enum Command {
     ///
     /// `issue attachment` supports list, upload, view, download and delete.
     /// With --comment, supply the issue comment ID instead of an issue number.
+    /// Use `issue create --recover` to resume a failed creation or
+    /// `issue attachment resume ID` for a partial edit.
     Issue {
         #[command(subcommand)]
         command: IssueCommand,
@@ -329,8 +331,10 @@ pub enum Command {
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     ///
     /// `pr attachment` supports list, upload, view, download and delete.
-    /// With --comment, supply the inline review comment ID, not the PR
-    /// number or the parent review ID. Deleting requires confirmation or --yes.
+    /// Use --comment with an inline review comment ID and --review-on PR
+    /// with a top-level review ID. Deleting requires confirmation or --yes.
+    /// Use `pr create --recover` to resume a failed creation or
+    /// `pr attachment resume ID` after a partial edit, comment or review.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -3536,6 +3540,10 @@ pub enum IssueCommand {
     },
     /// Create an issue
     Create {
+        /// Resume the most recent failed creation or specify its recovery ID
+        #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
+            conflicts_with_all = ["label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
+        recover: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long)]
@@ -3617,7 +3625,12 @@ pub enum IssueCommand {
         duplicate_of: Option<String>,
     },
     /// Reopen an issue
-    Reopen { number: i64 },
+    Reopen {
+        number: i64,
+        /// Post a comment atomically with reopening
+        #[arg(long)]
+        comment: Option<String>,
+    },
     /// Edit one or more issues (title, body, labels, assignees, milestone)
     ///
     /// Label and assignee flags distinguish three states: absent (unchanged),
@@ -3626,6 +3639,9 @@ pub enum IssueCommand {
     /// are rejected before any request. Each issue is version-guarded: a
     /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
+        /// Attach a local file to one issue (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
+        attachments: Vec<String>,
         #[arg(required = true, value_name = "NUMBER")]
         numbers: Vec<i64>,
         /// Add each issue to a project (repeatable; id:ID or name:NAME)
@@ -3707,7 +3723,12 @@ pub enum IssueCommand {
     /// Remove an issue's pinned state
     Unpin { number: i64 },
     /// Lock an issue conversation (only users with write access may comment)
-    Lock { number: i64 },
+    Lock {
+        number: i64,
+        /// Why the discussion is being locked
+        #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
+        reason: Option<String>,
+    },
     /// Unlock an issue conversation
     Unlock { number: i64 },
     /// Transfer an issue to another repository (asks for confirmation unless --yes)
@@ -3772,6 +3793,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Upload a file (repeatable flags are not accepted; one file per call)
     Upload {
@@ -3784,6 +3808,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Show one attachment's metadata
     View {
@@ -3792,6 +3819,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Delete one attachment from the selected parent
     Delete {
@@ -3802,6 +3832,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
@@ -3819,6 +3852,17 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
+    },
+    /// Resume remaining uploads from a partial edit, comment or review
+    Resume {
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Read the original body from stdin if the comment has no receipt yet
+        #[arg(long)]
+        stdin: bool,
     },
 }
 
@@ -3959,6 +4003,13 @@ pub enum PrCommand {
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
+        /// Resume the most recent failed creation or specify its recovery ID
+        #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
+            conflicts_with_all = ["draft", "editor", "fill", "reviewer", "label", "assignee", "milestone", "projects", "attachments", "dry_run"])]
+        recover: Option<String>,
+        /// Attach a local file to the new PR (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
+        attachments: Vec<String>,
         #[arg(long)]
         base: Option<String>,
         /// Branch, or OWNER:branch for fork PRs; defaults to the current branch
@@ -4004,6 +4055,9 @@ pub enum PrCommand {
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
     /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         /// Add the PR to a project (repeatable; id:ID or name:NAME)
@@ -4115,9 +4169,17 @@ pub enum PrCommand {
     Reopen {
         /// PR number, URL or branch
         target: String,
+        /// Post a comment atomically with reopening
+        #[arg(long)]
+        comment: Option<String>,
     },
     /// Lock a pull request discussion
-    Lock { target: Option<String> },
+    Lock {
+        target: Option<String>,
+        /// Why the discussion is being locked
+        #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
+        reason: Option<String>,
+    },
     /// Unlock a pull request discussion
     Unlock { target: Option<String> },
     /// Add, edit or delete a general PR comment, or post an inline review comment
@@ -4130,6 +4192,9 @@ pub enum PrCommand {
     /// `--reply-to` answers an existing inline comment thread, and
     /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "delete_last")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
@@ -4269,6 +4334,9 @@ pub enum PrCommand {
     },
     /// Review a pull request
     Review {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(long, group = "verdict")]

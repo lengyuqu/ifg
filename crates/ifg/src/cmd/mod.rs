@@ -22,6 +22,7 @@ pub mod collab_registry;
 pub mod commit;
 pub mod dashboard;
 pub mod deploy_key;
+mod discussion;
 pub mod distribution;
 pub mod doctor;
 pub mod draft;
@@ -46,6 +47,7 @@ pub mod pr;
 pub mod preferences;
 mod project_links;
 pub mod projects;
+mod recovery;
 pub mod release;
 pub mod release_attestation;
 pub mod release_download;
@@ -406,14 +408,21 @@ pub(crate) fn validate_idempotency(
                 label,
                 assignee,
                 projects,
+                recover,
+                attachments,
                 ..
             },
     } = &cli.command
     {
-        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() || !projects.is_empty()
+        if recover.is_some()
+            || !attachments.is_empty()
+            || !reviewer.is_empty()
+            || !label.is_empty()
+            || !assignee.is_empty()
+            || !projects.is_empty()
         {
             return Err(AppError::Usage(
-                "pr create with --reviewer/--label/--assignee/--project performs follow-up requests; omit the idempotency key"
+                "pr create with --recover/--attach/--reviewer/--label/--assignee/--project can perform recovery or follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -421,6 +430,7 @@ pub(crate) fn validate_idempotency(
     if let crate::cli::Command::Pr {
         command:
             crate::cli::PrCommand::Edit {
+                attachments,
                 add_label,
                 remove_label,
                 add_assignee,
@@ -431,7 +441,8 @@ pub(crate) fn validate_idempotency(
             },
     } = &cli.command
     {
-        if !add_label.is_empty()
+        if !attachments.is_empty()
+            || !add_label.is_empty()
             || !remove_label.is_empty()
             || !add_assignee.is_empty()
             || !remove_assignee.is_empty()
@@ -460,6 +471,7 @@ pub(crate) fn validate_idempotency(
     if let crate::cli::Command::Pr {
         command:
             crate::cli::PrCommand::Comment {
+                attachments,
                 edit_last,
                 delete_last,
                 create_if_none,
@@ -467,7 +479,7 @@ pub(crate) fn validate_idempotency(
             },
     } = &cli.command
     {
-        if *edit_last || *delete_last || *create_if_none {
+        if !attachments.is_empty() || *edit_last || *delete_last || *create_if_none {
             return Err(AppError::Usage(
                 "pr comment --edit-last/--delete-last/--create-if-none performs several requests; omit the idempotency key"
                     .into(),
@@ -509,13 +521,14 @@ pub(crate) fn validate_idempotency(
             crate::cli::IssueCommand::Create {
                 attachments,
                 projects,
+                recover,
                 ..
             },
     } = &cli.command
     {
-        if !attachments.is_empty() || !projects.is_empty() {
+        if recover.is_some() || !attachments.is_empty() || !projects.is_empty() {
             return Err(AppError::Usage(
-                "issue create with --attach or --project performs follow-up writes; omit the idempotency key"
+                "issue create with --recover/--attach/--project can perform recovery or follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -535,13 +548,18 @@ pub(crate) fn validate_idempotency(
         command:
             crate::cli::IssueCommand::Edit {
                 numbers,
+                attachments,
                 add_project,
                 remove_project,
                 ..
             },
     } = &cli.command
     {
-        if numbers.len() > 1 || !add_project.is_empty() || !remove_project.is_empty() {
+        if !attachments.is_empty()
+            || numbers.len() > 1
+            || !add_project.is_empty()
+            || !remove_project.is_empty()
+        {
             return Err(AppError::Usage(
                 "editing multiple issues or project links performs multiple writes; omit the idempotency key"
                     .into(),
@@ -559,6 +577,16 @@ pub(crate) fn validate_idempotency(
         return Err(AppError::Usage(
             "a --dry-run suggestion preview does not accept an idempotency key".into(),
         ));
+    }
+    if let crate::cli::Command::Pr {
+        command: crate::cli::PrCommand::Review { attachments, .. },
+    } = &cli.command
+    {
+        if !attachments.is_empty() {
+            return Err(AppError::Usage(
+                "pr review --attach performs several writes; omit the idempotency key".into(),
+            ));
+        }
     }
     if accepts_idempotency_key(&path) {
         return Ok(Some(key));

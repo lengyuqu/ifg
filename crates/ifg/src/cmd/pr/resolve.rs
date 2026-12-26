@@ -282,7 +282,7 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         | PrCommand::Commits { target, .. }
         | PrCommand::Edit { target, .. }
         | PrCommand::Close { target, .. }
-        | PrCommand::Lock { target }
+        | PrCommand::Lock { target, .. }
         | PrCommand::Unlock { target }
         | PrCommand::Comment { target, .. }
         | PrCommand::Reviews { target, .. }
@@ -291,7 +291,7 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         | PrCommand::UpdateBranch { target, .. }
         | PrCommand::Review { target, .. }
         | PrCommand::Checks { target, .. } => target.as_deref(),
-        PrCommand::Reopen { target }
+        PrCommand::Reopen { target, .. }
         | PrCommand::Resolve { target, .. }
         | PrCommand::Revert { target, .. }
         | PrCommand::Checkout { target, .. } => Some(target.as_str()),
