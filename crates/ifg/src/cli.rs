@@ -3976,9 +3976,15 @@ pub enum PrCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
-        /// Fill missing title and body from local commits
-        #[arg(short = 'f', long)]
+        /// Fill missing title and body from PR commits
+        #[arg(short = 'f', long, group = "fill-mode")]
         fill: bool,
+        /// Fill missing title and body from the first PR commit
+        #[arg(long, group = "fill-mode")]
+        fill_first: bool,
+        /// Fill missing title and include the full messages of PR commits in the body
+        #[arg(long, group = "fill-mode")]
+        fill_verbose: bool,
         /// Request a reviewer by username (repeatable)
         #[arg(short = 'r', long = "reviewer", value_name = "USER")]
         reviewer: Vec<String>,
@@ -3998,7 +4004,7 @@ pub enum PrCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Update a PR's title, body, base, milestone, labels, assignees or draft state
+    /// Update PR metadata, requested reviewers or draft state
     ///
     /// Label and assignee flags are incremental: `--add-label` / `--remove-label`
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
@@ -4043,6 +4049,12 @@ pub enum PrCommand {
         /// Remove an assignee by username (repeatable)
         #[arg(long = "remove-assignee", value_name = "USER")]
         remove_assignee: Vec<String>,
+        /// Request a review by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        add_reviewer: Vec<String>,
+        /// Remove a review request by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        remove_reviewer: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
         #[arg(long, conflicts_with = "draft")]

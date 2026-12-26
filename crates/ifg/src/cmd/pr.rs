@@ -9,9 +9,11 @@ use serde_json::{json, Value};
 mod checkout;
 mod comment;
 mod edit;
+mod fill;
 mod history;
 pub(crate) mod resolve;
 mod revert;
+mod reviewers;
 mod workflow;
 
 use super::bootstrap;
@@ -81,6 +83,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             draft,
             editor,
             fill,
+            fill_first,
+            fill_verbose,
             reviewer,
             label,
             assignee,
@@ -96,7 +100,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 body_file: body_file.clone(),
                 draft: *draft,
                 editor: *editor,
-                fill: *fill,
+                fill: match (*fill, *fill_first, *fill_verbose) {
+                    (true, _, _) => Some(fill::Mode::Summary),
+                    (_, true, _) => Some(fill::Mode::First),
+                    (_, _, true) => Some(fill::Mode::Verbose),
+                    _ => None,
+                },
                 reviewers: reviewer.clone(),
                 labels: label.clone(),
                 assignees: assignee.clone(),
@@ -259,6 +268,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             remove_label,
             add_assignee,
             remove_assignee,
+            add_reviewer,
+            remove_reviewer,
             draft,
             ready,
         } => {
@@ -277,6 +288,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 remove_label: remove_label.clone(),
                 add_assignee: add_assignee.clone(),
                 remove_assignee: remove_assignee.clone(),
+                add_reviewer: add_reviewer.clone(),
+                remove_reviewer: remove_reviewer.clone(),
                 draft: *draft,
                 ready: *ready,
             };
@@ -887,7 +900,7 @@ struct CreateArgs {
     body_file: Option<String>,
     draft: bool,
     editor: bool,
-    fill: bool,
+    fill: Option<fill::Mode>,
     reviewers: Vec<String>,
     labels: Vec<String>,
     assignees: Vec<String>,
@@ -1031,11 +1044,12 @@ async fn create(
         ensure_branch_pushed(ctx, repo, &head)?;
     }
 
-    let (title, body) = if args.fill {
-        let (subject, notes) = workflow::fill(ctx, repo, &head, &base)?;
-        (args.title.clone().or(Some(subject)), body.or(notes))
-    } else {
-        (args.title.clone(), body)
+    let (title, body) = match args.fill {
+        Some(mode) if args.title.is_none() || body.is_none() => {
+            let (subject, notes) = fill::from_commits(ctx, repo, &head, &base, mode)?;
+            (args.title.clone().or(Some(subject)), body.or(notes))
+        }
+        _ => (args.title.clone(), body),
     };
     // `--editor` replaces -t/-b with a composed file.
     let (title, body) = if args.editor {
