@@ -1,4 +1,4 @@
-//! Personal cross-repository projects (`/projects`) and their items.
+//! Personal and organization cross-repository projects and their items.
 //!
 //! Every typed request has a `*_raw` twin returning the server's JSON value for
 //! `--json` / `--jsonl` output, so unknown server fields survive unchanged.
@@ -28,11 +28,13 @@ impl ProjectStatusCounts {
     }
 }
 
-/// A personal project row with post-visibility item totals.
+/// A project row with post-visibility item totals.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Project {
     pub id: i64,
     pub owner_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<i64>,
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -221,19 +223,152 @@ struct VersionBody {
     expected_version: i64,
 }
 
-/// Accessor for the personal project endpoints.
+/// Accessor for project endpoints in one namespace.
+#[derive(Clone, Copy)]
 pub struct Projects<'a> {
     client: &'a Client,
+    organization_id: Option<i64>,
 }
 
 impl Client {
     /// Personal cross-repository project endpoints.
     pub fn projects(&self) -> Projects<'_> {
-        Projects { client: self }
+        Projects {
+            client: self,
+            organization_id: None,
+        }
     }
 }
 
-impl Projects<'_> {
+impl<'a> Projects<'a> {
+    /// Discover the project API capabilities using project read scope.
+    pub async fn capabilities(&self, organization: Option<&str>) -> Result<Value, Error> {
+        let mut path = "projects/capabilities/organization".to_owned();
+        if let Some(organization) = organization {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("organization", organization)
+                .finish();
+            path.push('?');
+            path.push_str(&query);
+        }
+        match self.client.send(crate::Method::GET, &path, None).await {
+            // Older releases serve the SPA for an unregistered GET route.
+            Err(Error::Decode { body_snippet, .. })
+                if body_snippet
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("<!doctype html") =>
+            {
+                Ok(serde_json::json!({}))
+            }
+            result => result,
+        }
+    }
+
+    /// Resolve an organization name to a stable ID before issuing scoped requests.
+    pub async fn for_organization(&self, name: &str) -> Result<Projects<'a>, Error> {
+        let result = self.capabilities(Some(name)).await;
+        let unsupported = || {
+            Error::Config(
+                "server does not advertise organization projects; upgrade IronForge".into(),
+            )
+        };
+        let value = match result {
+            Err(error)
+                if error.is_not_found() && error.code() != Some("ORGANIZATION_NOT_FOUND") =>
+            {
+                return Err(unsupported());
+            }
+            result => result?,
+        };
+        if value["organization_projects"].as_bool() != Some(true) {
+            return Err(unsupported());
+        }
+        let id = value["organization_id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| Error::Config("server did not confirm the organization ID".into()))?;
+        Ok(Self {
+            client: self.client,
+            organization_id: Some(id),
+        })
+    }
+
+    /// Find the caller's project links to an Issue or PR by stable object ID.
+    pub async fn object_links(&self, kind: &str, object_id: i64) -> Result<Value, Error> {
+        if !matches!(kind, "issue" | "pr") || object_id <= 0 {
+            return Err(Error::Config("invalid project link source".into()));
+        }
+        self.send(
+            crate::Method::GET,
+            &format!("projects/links/{kind}/{object_id}"),
+            None,
+        )
+        .await
+    }
+
+    /// List a project's assigned and inherited roles.
+    pub async fn roles(&self, project_id: i64) -> Result<Value, Error> {
+        self.send(
+            crate::Method::GET,
+            &format!("projects/{project_id}/roles"),
+            None,
+        )
+        .await
+    }
+
+    /// Set a current organization member's project role.
+    pub async fn set_role(
+        &self,
+        project_id: i64,
+        member: &str,
+        role: &str,
+        expected_version: i64,
+    ) -> Result<Value, Error> {
+        let member = crate::path_segment(member);
+        let path = format!("projects/{project_id}/roles/{member}");
+        let body = serde_json::json!({"role": role, "expected_version": expected_version});
+        self.send(crate::Method::PUT, &path, Some(&body)).await
+    }
+
+    /// Remove a current organization member's explicit grant.
+    pub async fn remove_role(
+        &self,
+        project_id: i64,
+        member: &str,
+        expected_version: i64,
+    ) -> Result<Value, Error> {
+        let member = crate::path_segment(member);
+        let path =
+            format!("projects/{project_id}/roles/{member}?expected_version={expected_version}");
+        self.send(crate::Method::DELETE, &path, None).await
+    }
+
+    pub fn organization_id(&self) -> Option<i64> {
+        self.organization_id
+    }
+
+    fn scoped_path(&self, path: &str) -> String {
+        match self.organization_id {
+            Some(id) => {
+                let separator = if path.contains('?') { '&' } else { '?' };
+                format!("{path}{separator}organization_id={id}")
+            }
+            None => path.to_owned(),
+        }
+    }
+
+    pub(crate) async fn send<T: serde::de::DeserializeOwned>(
+        &self,
+        method: crate::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, Error> {
+        self.client
+            .send(method, &self.scoped_path(path), body)
+            .await
+    }
+
     fn base(&self) -> String {
         "projects".to_string()
     }
@@ -270,16 +405,29 @@ impl Projects<'_> {
 
     /// `GET /projects`.
     pub async fn list_raw(&self, opts: &ListProjectsOptions) -> Result<Value, Error> {
-        self.client
+        let page: Value = self
             .send(crate::Method::GET, &self.list_path(opts), None)
-            .await
+            .await?;
+        if self.organization_id.is_some() {
+            let data = page["data"].as_array().ok_or_else(|| {
+                Error::Config("server did not return a scoped project list".into())
+            })?;
+            for project in data {
+                self.check_organization(project)?;
+            }
+        }
+        Ok(page)
     }
 
     /// Typed twin of [`Projects::list_raw`] (one page).
     pub async fn list(&self, opts: &ListProjectsOptions) -> Result<ProjectsPage, Error> {
-        self.client
-            .send(crate::Method::GET, &self.list_path(opts), None)
-            .await
+        if self.organization_id.is_none() {
+            return self
+                .send(crate::Method::GET, &self.list_path(opts), None)
+                .await;
+        }
+        let raw = self.list_raw(opts).await?;
+        from_raw(raw)
     }
 
     /// Walk every page of the caller's projects with the given state filter.
@@ -305,34 +453,41 @@ impl Projects<'_> {
     /// `POST /projects`.
     pub async fn create_raw(&self, name: &str, description: Option<&str>) -> Result<Value, Error> {
         let body = to_body(&CreateProjectBody { name, description })?;
-        self.client
+        let project = self
             .send(crate::Method::POST, &self.base(), Some(&body))
-            .await
+            .await?;
+        self.check_organization(&project)?;
+        Ok(project)
     }
 
     /// Typed twin of [`Projects::create_raw`].
     pub async fn create(&self, name: &str, description: Option<&str>) -> Result<Project, Error> {
-        self.client
-            .send(
-                crate::Method::POST,
-                &self.base(),
-                Some(&to_body(&CreateProjectBody { name, description })?),
-            )
-            .await
+        from_raw(self.create_raw(name, description).await?)
     }
 
     /// `GET /projects/{id}`.
     pub async fn get_raw(&self, project_id: i64) -> Result<Value, Error> {
-        self.client
+        let project = self
             .send(crate::Method::GET, &self.project_path(project_id), None)
-            .await
+            .await?;
+        self.check_organization(&project)?;
+        Ok(project)
+    }
+
+    pub(crate) fn check_organization(&self, project: &Value) -> Result<(), Error> {
+        if let Some(id) = self.organization_id {
+            if project["organization_id"].as_i64() != Some(id) {
+                return Err(Error::Config(
+                    "server returned a project outside the selected organization".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Typed twin of [`Projects::get_raw`].
     pub async fn get(&self, project_id: i64) -> Result<Project, Error> {
-        self.client
-            .send(crate::Method::GET, &self.project_path(project_id), None)
-            .await
+        from_raw(self.get_raw(project_id).await?)
     }
 
     /// `PATCH /projects/{id}`.
@@ -342,13 +497,12 @@ impl Projects<'_> {
         opts: &UpdateProjectOptions,
     ) -> Result<Value, Error> {
         let body = to_body(opts)?;
-        self.client
-            .send(
-                crate::Method::PATCH,
-                &self.project_path(project_id),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::PATCH,
+            &self.project_path(project_id),
+            Some(&body),
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::update_raw`].
@@ -357,59 +511,54 @@ impl Projects<'_> {
         project_id: i64,
         opts: &UpdateProjectOptions,
     ) -> Result<Project, Error> {
-        self.client
-            .send(
-                crate::Method::PATCH,
-                &self.project_path(project_id),
-                Some(&to_body(opts)?),
-            )
-            .await
+        self.send(
+            crate::Method::PATCH,
+            &self.project_path(project_id),
+            Some(&to_body(opts)?),
+        )
+        .await
     }
 
     /// `POST /projects/{id}/close`.
     pub async fn close_raw(&self, project_id: i64, expected_version: i64) -> Result<Value, Error> {
         let body = to_body(&VersionBody { expected_version })?;
-        self.client
-            .send(
-                crate::Method::POST,
-                &format!("{}/close", self.project_path(project_id)),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &format!("{}/close", self.project_path(project_id)),
+            Some(&body),
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::close_raw`].
     pub async fn close(&self, project_id: i64, expected_version: i64) -> Result<Project, Error> {
-        self.client
-            .send(
-                crate::Method::POST,
-                &format!("{}/close", self.project_path(project_id)),
-                Some(&to_body(&VersionBody { expected_version })?),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &format!("{}/close", self.project_path(project_id)),
+            Some(&to_body(&VersionBody { expected_version })?),
+        )
+        .await
     }
 
     /// `POST /projects/{id}/reopen`.
     pub async fn reopen_raw(&self, project_id: i64, expected_version: i64) -> Result<Value, Error> {
         let body = to_body(&VersionBody { expected_version })?;
-        self.client
-            .send(
-                crate::Method::POST,
-                &format!("{}/reopen", self.project_path(project_id)),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &format!("{}/reopen", self.project_path(project_id)),
+            Some(&body),
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::reopen_raw`].
     pub async fn reopen(&self, project_id: i64, expected_version: i64) -> Result<Project, Error> {
-        self.client
-            .send(
-                crate::Method::POST,
-                &format!("{}/reopen", self.project_path(project_id)),
-                Some(&to_body(&VersionBody { expected_version })?),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &format!("{}/reopen", self.project_path(project_id)),
+            Some(&to_body(&VersionBody { expected_version })?),
+        )
+        .await
     }
 
     /// `GET /projects/{id}/items`.
@@ -418,13 +567,12 @@ impl Projects<'_> {
         project_id: i64,
         opts: &ListProjectItemsOptions,
     ) -> Result<Value, Error> {
-        self.client
-            .send(
-                crate::Method::GET,
-                &self.items_list_path(project_id, opts),
-                None,
-            )
-            .await
+        self.send(
+            crate::Method::GET,
+            &self.items_list_path(project_id, opts),
+            None,
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::items_raw`] (one page).
@@ -433,13 +581,12 @@ impl Projects<'_> {
         project_id: i64,
         opts: &ListProjectItemsOptions,
     ) -> Result<ProjectItemsPage, Error> {
-        self.client
-            .send(
-                crate::Method::GET,
-                &self.items_list_path(project_id, opts),
-                None,
-            )
-            .await
+        self.send(
+            crate::Method::GET,
+            &self.items_list_path(project_id, opts),
+            None,
+        )
+        .await
     }
 
     /// `POST /projects/{id}/items`.
@@ -453,13 +600,12 @@ impl Projects<'_> {
     ) -> Result<Value, Error> {
         let mut body = to_body(item)?;
         body["expected_object_id"] = serde_json::json!(expected_object_id);
-        self.client
-            .send(
-                crate::Method::POST,
-                &self.items_path(project_id),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &self.items_path(project_id),
+            Some(&body),
+        )
+        .await
     }
 
     /// `POST /projects/{id}/items`.
@@ -469,13 +615,12 @@ impl Projects<'_> {
         item: &AddProjectItem,
     ) -> Result<Value, Error> {
         let body = to_body(item)?;
-        self.client
-            .send(
-                crate::Method::POST,
-                &self.items_path(project_id),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &self.items_path(project_id),
+            Some(&body),
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::add_item_raw`].
@@ -484,35 +629,32 @@ impl Projects<'_> {
         project_id: i64,
         item: &AddProjectItem,
     ) -> Result<ProjectItem, Error> {
-        self.client
-            .send(
-                crate::Method::POST,
-                &self.items_path(project_id),
-                Some(&to_body(item)?),
-            )
-            .await
+        self.send(
+            crate::Method::POST,
+            &self.items_path(project_id),
+            Some(&to_body(item)?),
+        )
+        .await
     }
 
     /// `GET /projects/{id}/items/{item_id}`.
     pub async fn item_raw(&self, project_id: i64, item_id: i64) -> Result<Value, Error> {
-        self.client
-            .send(
-                crate::Method::GET,
-                &self.item_path(project_id, item_id),
-                None,
-            )
-            .await
+        self.send(
+            crate::Method::GET,
+            &self.item_path(project_id, item_id),
+            None,
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::item_raw`].
     pub async fn item(&self, project_id: i64, item_id: i64) -> Result<ProjectItem, Error> {
-        self.client
-            .send(
-                crate::Method::GET,
-                &self.item_path(project_id, item_id),
-                None,
-            )
-            .await
+        self.send(
+            crate::Method::GET,
+            &self.item_path(project_id, item_id),
+            None,
+        )
+        .await
     }
 
     /// `PATCH /projects/{id}/items/{item_id}`.
@@ -524,13 +666,12 @@ impl Projects<'_> {
         archived: bool,
     ) -> Result<Value, Error> {
         let body = serde_json::json!({"expected_version": expected_version, "archived": archived});
-        self.client
-            .send(
-                crate::Method::PATCH,
-                &self.item_path(project_id, item_id),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::PATCH,
+            &self.item_path(project_id, item_id),
+            Some(&body),
+        )
+        .await
     }
 
     /// `PATCH /projects/{id}/items/{item_id}`.
@@ -541,13 +682,12 @@ impl Projects<'_> {
         opts: &UpdateProjectItemOptions,
     ) -> Result<Value, Error> {
         let body = to_body(opts)?;
-        self.client
-            .send(
-                crate::Method::PATCH,
-                &self.item_path(project_id, item_id),
-                Some(&body),
-            )
-            .await
+        self.send(
+            crate::Method::PATCH,
+            &self.item_path(project_id, item_id),
+            Some(&body),
+        )
+        .await
     }
 
     /// Typed twin of [`Projects::update_item_raw`].
@@ -557,13 +697,12 @@ impl Projects<'_> {
         item_id: i64,
         opts: &UpdateProjectItemOptions,
     ) -> Result<ProjectItem, Error> {
-        self.client
-            .send(
-                crate::Method::PATCH,
-                &self.item_path(project_id, item_id),
-                Some(&to_body(opts)?),
-            )
-            .await
+        self.send(
+            crate::Method::PATCH,
+            &self.item_path(project_id, item_id),
+            Some(&to_body(opts)?),
+        )
+        .await
     }
 
     /// `DELETE /projects/{id}/items/{item_id}?expected_version=N`.
@@ -577,8 +716,18 @@ impl Projects<'_> {
             "{}?expected_version={expected_version}",
             self.item_path(project_id, item_id)
         );
-        let bytes = self.client.raw(crate::Method::DELETE, &path, None).await?;
+        let bytes = self
+            .client
+            .raw(crate::Method::DELETE, &self.scoped_path(&path), None)
+            .await?;
         crate::error::json_or_null(&bytes)?;
         Ok(())
     }
+}
+
+fn from_raw<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Error> {
+    serde_json::from_value(value).map_err(|source| Error::Decode {
+        body_snippet: String::new(),
+        source,
+    })
 }

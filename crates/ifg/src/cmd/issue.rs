@@ -937,7 +937,7 @@ async fn create(
                 )
             })?;
             let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("issue #{number} created but response lacks stable ID; project links not attempted")))?;
-            super::project_links::apply(ctx, repo, "issue", number, id, plan)
+            super::project_links::apply(repo, "issue", number, id, plan)
                 .await
                 .map_err(|error| {
                     AppError::Other(format!("issue #{number} was created; {error}"))
@@ -980,8 +980,7 @@ async fn create(
     let linked_projects = plan.as_ref().map(|plan| plan.add_ids()).unwrap_or_default();
     if let Some(plan) = plan {
         let id = issue_value["id"].as_i64().ok_or_else(|| AppError::Other(format!("issue #{number} created but response lacks stable ID; project links and attachments not attempted")))?;
-        if let Err(error) = super::project_links::apply(ctx, repo, "issue", number, id, plan).await
-        {
+        if let Err(error) = super::project_links::apply(repo, "issue", number, id, plan).await {
             let repo_arg = recovery_quote(&output::sanitize(&repo.to_string()));
             let retry = uploads
                 .iter()
@@ -2142,7 +2141,7 @@ async fn edit(
                 }
                 if let Some((id, plan)) = project_plans.remove(&number) {
                     if let Err(error) =
-                        super::project_links::apply(ctx, repo, "issue", number, id, plan).await
+                        super::project_links::apply(repo, "issue", number, id, plan).await
                     {
                         let error = if no_body_change {
                             error

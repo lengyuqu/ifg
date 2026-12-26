@@ -482,7 +482,7 @@ pub(super) async fn run(
         let id = object_id.expect("preflight recorded ID");
         if value["id"].as_i64() != Some(id) { return Err(AppError::Other("PR identity changed after preflight; project writes not attempted".into())); }
         project_started = true;
-        super::super::project_links::apply(ctx, repo, "pr", number, id, plan).await?;
+        super::super::project_links::apply(repo, "pr", number, id, plan).await?;
     }
     Ok(value)
     }.await;

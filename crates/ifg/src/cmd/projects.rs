@@ -1,4 +1,4 @@
-//! `ifg projects …`: personal cross-repository projects of issues and pull
+//! `ifg projects …`: cross-repository projects of issues and pull
 //! requests. Distinct from `ifg project` (the singular alias for `ifg board`,
 //! which stays repository-scoped and unchanged).
 //!
@@ -18,15 +18,16 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use super::{bootstrap, confirm, show, CommandContext};
-use crate::cli::{Cli, ProjectsCommand, ProjectsItemCommand};
+use crate::cli::{Cli, ProjectRoleCommand, ProjectsCommand, ProjectsItemCommand};
 use crate::error::AppError;
 use crate::output;
 
 const DEFAULT_LIMIT: u64 = 30;
 const MAX_LIMIT: u64 = 100;
 
-pub async fn run(command: &ProjectsCommand, cli: &Cli) -> Result<(), AppError> {
-    let ctx = bootstrap(cli)?;
+pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Result<(), AppError> {
+    let command_ctx = bootstrap(cli)?;
+    let ctx = ProjectContext::new(&command_ctx, org).await?;
     match command {
         ProjectsCommand::List {
             state,
@@ -65,11 +66,27 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli) -> Result<(), AppError> {
             expected_version,
         } => set_state(&ctx, cli, project, *expected_version, false).await,
         ProjectsCommand::Item { command } => run_item(&ctx, cli, command).await,
+        ProjectsCommand::Role { command } => run_roles(&ctx, cli, command).await,
     }
 }
 
-fn projects(ctx: &CommandContext) -> Projects<'_> {
-    ctx.client.projects()
+pub(super) struct ProjectContext<'a> {
+    command: &'a CommandContext,
+    pub(super) client: Projects<'a>,
+}
+
+impl<'a> ProjectContext<'a> {
+    pub(super) async fn new(
+        command: &'a CommandContext,
+        organization: Option<&str>,
+    ) -> Result<Self, AppError> {
+        let client = command.client.projects();
+        let client = match organization {
+            Some(name) => client.for_organization(name).await?,
+            None => client,
+        };
+        Ok(Self { command, client })
+    }
 }
 
 /// Walk the server's already-authorized project and item pages, comparing
@@ -79,11 +96,21 @@ pub(super) async fn memberships(
     kind: &str,
     object_id: i64,
 ) -> Result<Value, AppError> {
+    let projects = ctx.client.projects();
+    match projects.capabilities(None).await {
+        Ok(caps) if caps["organization_projects"] == true => {
+            return Ok(projects.object_links(kind, object_id).await?);
+        }
+        Ok(_) => {}
+        Err(error) if error.is_not_found() => {}
+        Err(error) => return Err(error.into()),
+    }
+
     let mut matches = Vec::new();
     for project in mapped(
         ctx,
         "project memberships",
-        projects(ctx).list_all(None).await,
+        ctx.client.projects().list_all(None).await,
     )
     .await?
     {
@@ -98,7 +125,7 @@ pub(super) async fn memberships(
             let result = mapped(
                 ctx,
                 "project memberships",
-                projects(ctx).items(project.id, &opts).await,
+                ctx.client.projects().items(project.id, &opts).await,
             )
             .await?;
             for item in result.data {
@@ -195,7 +222,7 @@ fn item_id(raw: &str) -> Result<i64, AppError> {
 }
 
 pub(super) async fn resolve_project(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     selector: &str,
 ) -> Result<Project, AppError> {
     let (selector, by_name) = if let Some(name) = selector.strip_prefix("name:") {
@@ -204,7 +231,7 @@ pub(super) async fn resolve_project(
         let id = id.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(|| {
             AppError::Usage("project id: selector must contain a positive numeric ID".into())
         })?;
-        let value = mapped(ctx, "ifg projects", projects(ctx).get_raw(id).await).await?;
+        let value = mapped(ctx.command, "ifg projects", ctx.client.get_raw(id).await).await?;
         return parse(value, "project");
     } else {
         (selector, false)
@@ -212,12 +239,13 @@ pub(super) async fn resolve_project(
     if !by_name {
         if let Ok(id) = selector.parse::<i64>() {
             if id > 0 {
-                let value = mapped(ctx, "ifg projects", projects(ctx).get_raw(id).await).await?;
+                let value =
+                    mapped(ctx.command, "ifg projects", ctx.client.get_raw(id).await).await?;
                 return parse(value, "project");
             }
         }
     }
-    let all = mapped(ctx, "ifg projects", projects(ctx).list_all(None).await).await?;
+    let all = mapped(ctx.command, "ifg projects", ctx.client.list_all(None).await).await?;
     let matches: Vec<Project> = all
         .into_iter()
         .filter(|project| project.name == selector)
@@ -244,8 +272,8 @@ pub(super) async fn resolve_project(
 
 /// Preserve legacy numeric IDs in scripts, but make an interactive write
 /// stop when the same spelling also names a different project.
-pub(super) async fn resolve_project_for_write(
-    ctx: &CommandContext,
+pub(super) async fn resolve_scoped_project_for_write(
+    ctx: &ProjectContext<'_>,
     selector: &str,
 ) -> Result<Project, AppError> {
     use std::io::IsTerminal;
@@ -254,7 +282,7 @@ pub(super) async fn resolve_project_for_write(
         && !crate::input::enabled()
         && selector.parse::<i64>().is_ok_and(|id| id > 0)
     {
-        let all = mapped(ctx, "ifg projects", projects(ctx).list_all(None).await).await?;
+        let all = mapped(ctx.command, "ifg projects", ctx.client.list_all(None).await).await?;
         if let Some(error) = numeric_name_conflict(selector, &project, &all) {
             return Err(error);
         }
@@ -347,7 +375,7 @@ fn print_projects_table(parsed: &[Project]) {
 }
 
 async fn list_projects(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     state: Option<&str>,
     page: Option<u64>,
@@ -366,9 +394,9 @@ async fn list_projects(
                 per_page: Some(MAX_LIMIT),
             };
             let value = mapped_route(
-                ctx,
+                ctx.command,
                 "ifg projects list",
-                projects(ctx).list_raw(&opts).await,
+                ctx.client.list_raw(&opts).await,
             )
             .await?;
             let data = value
@@ -409,9 +437,9 @@ async fn list_projects(
         per_page: Some(per_page),
     };
     let value = mapped_route(
-        ctx,
+        ctx.command,
         "ifg projects list",
-        projects(ctx).list_raw(&opts).await,
+        ctx.client.list_raw(&opts).await,
     )
     .await?;
     if structured {
@@ -436,13 +464,13 @@ async fn list_projects(
     Ok(())
 }
 
-async fn view_project(ctx: &CommandContext, cli: &Cli, selector: &str) -> Result<(), AppError> {
+async fn view_project(ctx: &ProjectContext<'_>, cli: &Cli, selector: &str) -> Result<(), AppError> {
     let project = resolve_project(ctx, selector).await?;
     if cli.structured() {
         let value = mapped(
-            ctx,
+            ctx.command,
             "ifg projects view",
-            projects(ctx).get_raw(project.id).await,
+            ctx.client.get_raw(project.id).await,
         )
         .await?;
         show(cli, &value);
@@ -469,15 +497,15 @@ async fn view_project(ctx: &CommandContext, cli: &Cli, selector: &str) -> Result
 }
 
 async fn create_project(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     name: &str,
     description: Option<&str>,
 ) -> Result<(), AppError> {
     let value = mapped_route(
-        ctx,
+        ctx.command,
         "ifg projects create",
-        projects(ctx).create_raw(name, description).await,
+        ctx.client.create_raw(name, description).await,
     )
     .await?;
     if cli.structured() {
@@ -495,7 +523,7 @@ async fn create_project(
 }
 
 async fn edit_project(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     selector: &str,
     name: Option<&str>,
@@ -508,7 +536,7 @@ async fn edit_project(
             "specify --name, --description or --clear-description".into(),
         ));
     }
-    let project = resolve_project_for_write(ctx, selector).await?;
+    let project = resolve_scoped_project_for_write(ctx, selector).await?;
     let options = UpdateProjectOptions {
         name: name.map(str::to_string),
         description: if clear_description {
@@ -519,9 +547,9 @@ async fn edit_project(
         expected_version: expected_version.unwrap_or(project.version),
     };
     let value = mapped(
-        ctx,
+        ctx.command,
         "ifg projects edit",
-        projects(ctx).update_raw(project.id, &options).await,
+        ctx.client.update_raw(project.id, &options).await,
     )
     .await?;
     if cli.structured() {
@@ -539,13 +567,13 @@ async fn edit_project(
 }
 
 async fn set_state(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     selector: &str,
     expected_version: Option<i64>,
     close: bool,
 ) -> Result<(), AppError> {
-    let project = resolve_project_for_write(ctx, selector).await?;
+    let project = resolve_scoped_project_for_write(ctx, selector).await?;
     let version = expected_version.unwrap_or(project.version);
     let operation = if close {
         "ifg projects close"
@@ -553,12 +581,12 @@ async fn set_state(
         "ifg projects reopen"
     };
     let value = mapped(
-        ctx,
+        ctx.command,
         operation,
         if close {
-            projects(ctx).close_raw(project.id, version).await
+            ctx.client.close_raw(project.id, version).await
         } else {
-            projects(ctx).reopen_raw(project.id, version).await
+            ctx.client.reopen_raw(project.id, version).await
         },
     )
     .await?;
@@ -577,8 +605,90 @@ async fn set_state(
     Ok(())
 }
 
+async fn run_roles(
+    ctx: &ProjectContext<'_>,
+    cli: &Cli,
+    command: &ProjectRoleCommand,
+) -> Result<(), AppError> {
+    if ctx.client.organization_id().is_none() {
+        return Err(AppError::Usage("project roles require --org ORG".into()));
+    }
+    let value = match command {
+        ProjectRoleCommand::List { project } => {
+            let project = resolve_project(ctx, project).await?;
+            ctx.client.roles(project.id).await?
+        }
+        ProjectRoleCommand::Set {
+            project,
+            member,
+            role,
+            expected_version,
+        } => {
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            ctx.client
+                .set_role(
+                    project.id,
+                    member,
+                    role,
+                    expected_version.unwrap_or(project.version),
+                )
+                .await?
+        }
+        ProjectRoleCommand::Remove {
+            project,
+            member,
+            expected_version,
+            yes,
+        } => {
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            if !yes {
+                if !confirm(&format!(
+                    "Remove the project role for {}?",
+                    clean(member, 80)
+                ))? {
+                    if cli.structured() {
+                        show(cli, &json!({"removed": false, "project_id": project.id}));
+                    } else {
+                        output::line!("Aborted.");
+                    }
+                    return Ok(());
+                }
+            }
+            ctx.client
+                .remove_role(
+                    project.id,
+                    member,
+                    expected_version.unwrap_or(project.version),
+                )
+                .await?
+        }
+    };
+    if cli.structured() {
+        show(cli, &value);
+    } else if let Some(roles) = value.as_array() {
+        let rows: Vec<_> = roles
+            .iter()
+            .map(|entry| {
+                vec![
+                    clean(entry["username"].as_str().unwrap_or_default(), 80),
+                    clean(entry["role"].as_str().unwrap_or_default(), 20),
+                    if entry["inherited"] == true {
+                        "organization".into()
+                    } else {
+                        "project".into()
+                    },
+                ]
+            })
+            .collect();
+        output::print_table(&["MEMBER", "ROLE", "GRANT"], &rows);
+    } else {
+        output::line!("Project roles updated.");
+    }
+    Ok(())
+}
+
 async fn run_item(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     command: &ProjectsItemCommand,
 ) -> Result<(), AppError> {
@@ -593,21 +703,21 @@ async fn run_item(
             item,
             expected_version,
         } => {
-            let project = resolve_project_for_write(ctx, project).await?;
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
             let id = item_id(item)?;
             let capabilities = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item",
-                projects(ctx).get_raw(project.id).await,
+                ctx.client.get_raw(project.id).await,
             )
             .await?;
             if capabilities["supports_item_archive"].as_bool() != Some(true) {
                 return Err(AppError::Other("server does not advertise project item archive support; upgrade IronForge before writing".into()));
             }
             let current = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item",
-                projects(ctx).item_raw(project.id, id).await,
+                ctx.client.item_raw(project.id, id).await,
             )
             .await?;
             if current.get("archived").and_then(Value::as_bool).is_none() {
@@ -618,9 +728,9 @@ async fn run_item(
                 .ok_or_else(|| AppError::Other("project item response lacks version".into()))?;
             let archived = matches!(command, ProjectsItemCommand::Archive { .. });
             let value = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item",
-                projects(ctx)
+                ctx.client
                     .set_item_archived_raw(project.id, id, version, archived)
                     .await,
             )
@@ -642,9 +752,9 @@ async fn run_item(
             let project = resolve_project(ctx, project).await?;
             let id = item_id(item)?;
             let value = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item view",
-                projects(ctx).item_raw(project.id, id).await,
+                ctx.client.item_raw(project.id, id).await,
             )
             .await?;
             if cli.structured() {
@@ -798,7 +908,7 @@ fn item_query(
 
 #[allow(clippy::too_many_arguments)]
 async fn list_items(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     project_selector: &str,
     status: Option<&str>,
@@ -822,9 +932,9 @@ async fn list_items(
     let project = resolve_project(ctx, project_selector).await?;
     if assignee.is_some() || label.is_some() || object_state.is_some() || archived.is_some() {
         let capabilities = mapped(
-            ctx,
+            ctx.command,
             "ifg projects item list",
-            projects(ctx).get_raw(project.id).await,
+            ctx.client.get_raw(project.id).await,
         )
         .await?;
         if capabilities["supports_item_filters"].as_bool() != Some(true) {
@@ -851,9 +961,9 @@ async fn list_items(
                 Some(MAX_LIMIT),
             );
             let value = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item list",
-                projects(ctx).items_raw(project.id, &opts).await,
+                ctx.client.items_raw(project.id, &opts).await,
             )
             .await?;
             let data = value
@@ -900,9 +1010,9 @@ async fn list_items(
         Some(per_page),
     );
     let value = mapped(
-        ctx,
+        ctx.command,
         "ifg projects item list",
-        projects(ctx).items_raw(project.id, &opts).await,
+        ctx.client.items_raw(project.id, &opts).await,
     )
     .await?;
     if structured {
@@ -931,7 +1041,7 @@ async fn list_items(
 
 #[allow(clippy::too_many_arguments)]
 async fn add_item(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     project_selector: &str,
     repo: &str,
@@ -940,7 +1050,7 @@ async fn add_item(
     status: Option<&str>,
     note: Option<&str>,
 ) -> Result<(), AppError> {
-    let project = resolve_project_for_write(ctx, project_selector).await?;
+    let project = resolve_scoped_project_for_write(ctx, project_selector).await?;
     let request = AddProjectItem {
         repo: repo.to_string(),
         object_type: kind.to_string(),
@@ -949,9 +1059,9 @@ async fn add_item(
         note: note.map(str::to_string),
     };
     let value = mapped(
-        ctx,
+        ctx.command,
         "ifg projects item add",
-        projects(ctx).add_item_raw(project.id, &request).await,
+        ctx.client.add_item_raw(project.id, &request).await,
     )
     .await?;
     if cli.structured() {
@@ -975,7 +1085,7 @@ async fn add_item(
 
 #[allow(clippy::too_many_arguments)]
 async fn edit_item(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     project_selector: &str,
     item_selector: &str,
@@ -989,15 +1099,15 @@ async fn edit_item(
             "specify --status, --note or --clear-note".into(),
         ));
     }
-    let project = resolve_project_for_write(ctx, project_selector).await?;
+    let project = resolve_scoped_project_for_write(ctx, project_selector).await?;
     let id = item_id(item_selector)?;
     let version = match expected_version {
         Some(version) => version,
         None => {
             let current = mapped(
-                ctx,
+                ctx.command,
                 "ifg projects item edit",
-                projects(ctx).item_raw(project.id, id).await,
+                ctx.client.item_raw(project.id, id).await,
             )
             .await?;
             parse::<ProjectItem>(current, "project item")?.version
@@ -1013,11 +1123,9 @@ async fn edit_item(
         expected_version: version,
     };
     let value = mapped(
-        ctx,
+        ctx.command,
         "ifg projects item edit",
-        projects(ctx)
-            .update_item_raw(project.id, id, &options)
-            .await,
+        ctx.client.update_item_raw(project.id, id, &options).await,
     )
     .await?;
     if cli.structured() {
@@ -1037,19 +1145,19 @@ async fn edit_item(
 }
 
 async fn remove_item(
-    ctx: &CommandContext,
+    ctx: &ProjectContext<'_>,
     cli: &Cli,
     project_selector: &str,
     item_selector: &str,
     expected_version: Option<i64>,
     yes: bool,
 ) -> Result<(), AppError> {
-    let project = resolve_project_for_write(ctx, project_selector).await?;
+    let project = resolve_scoped_project_for_write(ctx, project_selector).await?;
     let id = item_id(item_selector)?;
     let current = mapped(
-        ctx,
+        ctx.command,
         "ifg projects item remove",
-        projects(ctx).item_raw(project.id, id).await,
+        ctx.client.item_raw(project.id, id).await,
     )
     .await?;
     let current: ProjectItem = parse(current, "project item")?;
@@ -1068,9 +1176,9 @@ async fn remove_item(
         return aborted(cli, project.id, id);
     }
     mapped(
-        ctx,
+        ctx.command,
         "ifg projects item remove",
-        projects(ctx).remove_item(project.id, id, version).await,
+        ctx.client.remove_item(project.id, id, version).await,
     )
     .await?;
     let result = json!({

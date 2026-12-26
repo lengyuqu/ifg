@@ -528,6 +528,9 @@ pub enum Command {
     /// not the project's state. `item list` can filter by assignee, label,
     /// source object state and archive state on supported servers.
     Projects {
+        /// Select an organization by its current name
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
         #[command(subcommand)]
         command: ProjectsCommand,
     },
@@ -3406,7 +3409,7 @@ pub enum IssueCommand {
     /// Show one issue
     View {
         number: i64,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Include the comment thread
@@ -3453,7 +3456,7 @@ pub enum IssueCommand {
         /// Issue blocked by the new issue (repeatable)
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         blocks: Vec<i64>,
-        /// Add the new issue to a project (repeatable; id:ID or name:NAME)
+        /// Add the new issue to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
     },
@@ -3805,7 +3808,7 @@ pub enum PrCommand {
     View {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Open the pull request page in the browser
@@ -3860,7 +3863,7 @@ pub enum PrCommand {
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
-        /// Add the new PR to a project (repeatable; id:ID or name:NAME)
+        /// Add the new PR to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
         /// Preview what would be created without publishing a branch or opening a PR
@@ -5435,7 +5438,7 @@ pub enum ProjectsCommand {
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
     },
-    /// Create a personal project
+    /// Create a project in the selected namespace
     Create {
         /// Project name
         name: String,
@@ -5480,10 +5483,50 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
     },
+    /// View and change organization project roles (requires --org)
+    Role {
+        #[command(subcommand)]
+        command: ProjectRoleCommand,
+    },
     /// Work with the items of a project
     Item {
         #[command(subcommand)]
         command: ProjectsItemCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectRoleCommand {
+    /// List assigned roles and inherited organization managers
+    List {
+        /// Project ID or exact name
+        project: String,
+    },
+    /// Grant or change a project role for a current organization member
+    Set {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Project role to grant
+        #[arg(value_parser = ["viewer", "editor", "manager"])]
+        role: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a direct project grant
+    Remove {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 

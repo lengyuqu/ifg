@@ -404,7 +404,7 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
         Command::Milestone { command } => cmd::milestone::run(command, &cli).await,
         Command::Board { command } => cmd::board::run(command, &cli).await,
         Command::Project { command } => cmd::board::run(command, &cli).await,
-        Command::Projects { command } => cmd::projects::run(command, &cli).await,
+        Command::Projects { org, command } => cmd::projects::run(command, &cli, org.as_deref()).await,
         Command::Wiki { command } => cmd::wiki::run(command, &cli).await,
         Command::Status { .. } => cmd::status::run(&cli).await,
         Command::Search {

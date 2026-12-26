@@ -1099,7 +1099,7 @@ async fn create(
             .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
         if let Some(plan) = project_plan.clone() {
             let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("PR #{number} created but lacks stable ID; project links and follow-ups not attempted")))?;
-            super::project_links::apply(ctx, repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
+            super::project_links::apply(repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
         }
         let failures = follow_ups(&pulls, number, &reviewers, &labels, &assignees).await;
         if !failures.is_empty() {
@@ -1122,7 +1122,7 @@ async fn create(
         .ok_or_else(|| AppError::Other("created PR response lacks number".into()))?;
     if let Some(plan) = project_plan {
         let id = value["id"].as_i64().ok_or_else(|| AppError::Other(format!("PR #{number} created but lacks stable ID; project links and follow-ups not attempted")))?;
-        super::project_links::apply(ctx, repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
+        super::project_links::apply(repo, "pr", number, id, plan).await.map_err(|error| AppError::Other(format!("PR #{number} was created; reviewers, labels and assignees were not attempted; retry them with: {}; {error}", pending_follow_up_commands(repo, number, &reviewers, &labels, &assignees))))?;
     }
     output::line!(
         "Created {repo}#{}: {} ({} -> {})",
