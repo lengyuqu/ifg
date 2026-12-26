@@ -27,6 +27,7 @@ pub(super) async fn run(
     branch: Option<&str>,
     detach: bool,
     worktree: Option<&str>,
+    recurse_submodules: bool,
 ) -> Result<(), AppError> {
     let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
     let pr = ctx
@@ -132,6 +133,7 @@ pub(super) async fn run(
                 if detach {
                     local_checkout::set_worktree_marker(Some(&entry.path), &marker)?;
                 }
+                update_submodules(recurse_submodules, &entry.path, number)?;
                 output::line!(
                     "{}",
                     updated_message(
@@ -154,6 +156,7 @@ pub(super) async fn run(
                 number,
                 &head_branch,
             )?;
+            update_submodules(recurse_submodules, &path, number)?;
             output::line!(
                 "{}",
                 created_worktree_message(
@@ -176,6 +179,7 @@ pub(super) async fn run(
             number,
             &head_branch,
             &origin_label,
+            recurse_submodules,
         ),
     }
 }
@@ -391,7 +395,9 @@ fn update_current(
     number: i64,
     head_branch: &str,
     origin_label: &str,
+    recurse_submodules: bool,
 ) -> Result<(), AppError> {
+    let current_path = Path::new(".");
     if detach {
         let current_branch = local_checkout::current_branch();
         if current_branch.is_none() {
@@ -399,6 +405,7 @@ fn update_current(
             if local_checkout::worktree_marker_in(None).as_deref() == Some(marker) {
                 if current_sha.as_deref() == Some(fetched) {
                     local_checkout::set_worktree_marker(None, marker)?;
+                    update_submodules(recurse_submodules, current_path, number)?;
                     output::line!(
                         "{}",
                         updated_message(repo, number, head_branch, None, Path::new("."))
@@ -420,6 +427,7 @@ fn update_current(
                     ))
                 })?;
                 local_checkout::set_worktree_marker(None, marker)?;
+                update_submodules(recurse_submodules, current_path, number)?;
                 output::line!(
                     "{}",
                     updated_message(repo, number, head_branch, None, Path::new("."))
@@ -438,6 +446,7 @@ fn update_current(
                  rerun pr checkout {number} --detach to restore the marker"
             )));
         }
+        update_submodules(recurse_submodules, current_path, number)?;
         output::line!(
             "{repo}#{number} '{head_branch}' checked out detached at {} (from {origin_label})",
             short(fetched)
@@ -466,6 +475,7 @@ fn update_current(
                 )));
             }
         }
+        update_submodules(recurse_submodules, current_path, number)?;
         output::line!(
             "{}",
             updated_message(repo, number, head_branch, Some(local), Path::new("."))
@@ -490,6 +500,7 @@ fn update_current(
                  ({error}); the working tree was left as is and nothing was reset"
             )));
         }
+        update_submodules(recurse_submodules, current_path, number)?;
         output::line!(
             "{}",
             updated_message(repo, number, head_branch, Some(local), Path::new("."))
@@ -504,8 +515,27 @@ fn update_current(
         }
         return Err(error);
     }
+    update_submodules(recurse_submodules, current_path, number)?;
     output::line!("{repo}#{number} '{head_branch}' checked out as {local} (from {origin_label})");
     Ok(())
+}
+
+fn update_submodules(enabled: bool, path: &Path, number: i64) -> Result<(), AppError> {
+    if !enabled {
+        return Ok(());
+    }
+    // Use Git's checkout mode so configured merge/rebase update strategies
+    // cannot move a submodule's local branch. No force option is used.
+    local_checkout::git_success_in(
+        &["submodule", "update", "--init", "--recursive", "--checkout"],
+        Some(path),
+    )
+    .map_err(|error| {
+        AppError::Other(format!(
+            "PR #{number} was checked out in '{}', but the recursive submodule update failed ({error}). Resolve the Git error there and retry with --recurse-submodules.",
+            path.display()
+        ))
+    })
 }
 
 fn short(sha: &str) -> String {

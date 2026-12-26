@@ -8,6 +8,7 @@ use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
 use serde_json::{json, Value};
 mod checkout;
 mod comment;
+mod diff;
 mod edit;
 mod fill;
 mod history;
@@ -63,14 +64,15 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             name_only,
             patch,
+            exclude,
         } => {
-            diff(
+            diff::run(
                 &ctx,
-                cli,
                 &repo,
                 resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *name_only,
                 *patch,
+                exclude,
             )
             .await
         }
@@ -222,6 +224,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             branch,
             detach,
             worktree,
+            recurse_submodules,
         } => {
             checkout::run(
                 &ctx,
@@ -230,6 +233,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 branch.as_deref(),
                 *detach,
                 worktree.as_deref(),
+                *recurse_submodules,
             )
             .await
         }
@@ -720,174 +724,6 @@ fn check_text(check: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .map(output::sanitize)
         .unwrap_or_else(|| "—".into())
-}
-
-async fn diff(
-    ctx: &super::CommandContext,
-    _cli: &Cli,
-    repo: &RepoContext,
-    number: i64,
-    name_only: bool,
-    patch_only: bool,
-) -> Result<(), AppError> {
-    let raw = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .diff(number)
-        .await?;
-    let structured = serde_json::from_str::<Value>(&raw)
-        .ok()
-        .filter(|value| value.get("files_changed").is_some());
-    if name_only {
-        for path in changed_paths(structured.as_ref(), &raw) {
-            output::line!("{path}");
-        }
-        return Ok(());
-    }
-    if patch_only {
-        let patch = apply_usable_patch(structured.as_ref(), &raw)?;
-        output::print_bytes(patch.as_bytes());
-        return Ok(());
-    }
-    // The server returns a structured JSON diff; render the patches. Older or
-    // proxied deployments may answer with a plain text patch — print those
-    // verbatim.
-    match structured {
-        Some(value) => {
-            let stats = &value["stats"];
-            output::line!(
-                "{} file(s) changed, {} insertion(s), {} deletion(s)",
-                stats["files_changed"].as_i64().unwrap_or(0),
-                stats["total_additions"].as_i64().unwrap_or(0),
-                stats["total_deletions"].as_i64().unwrap_or(0),
-            );
-            for file in value["files_changed"].as_array().unwrap_or(&Vec::new()) {
-                output::line!(
-                    "\n{} ({})",
-                    file["path"].as_str().unwrap_or("?"),
-                    file["status"].as_str().unwrap_or("?")
-                );
-                if let Some(patch) = file["patch"].as_str() {
-                    output::print_diff(patch);
-                }
-            }
-            Ok(())
-        }
-        None => {
-            output::print_diff(&raw);
-            Ok(())
-        }
-    }
-}
-
-fn changed_paths(structured: Option<&Value>, raw: &str) -> Vec<String> {
-    if let Some(value) = structured {
-        return value["files_changed"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| file["path"].as_str().map(str::to_string))
-            .collect();
-    }
-    let mut paths = Vec::new();
-    for line in raw.lines() {
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            if let Some(path) = plain_diff_path(rest) {
-                if paths.last() != Some(&path) {
-                    paths.push(path);
-                }
-            }
-        }
-    }
-    paths
-}
-
-fn plain_diff_path(rest: &str) -> Option<String> {
-    let mut tokens = rest.split_whitespace();
-    let _old = tokens.next()?;
-    let new = tokens.next()?;
-    Some(
-        new.strip_prefix("b/")
-            .unwrap_or(new)
-            .trim_matches('"')
-            .to_string(),
-    )
-}
-
-fn is_binary_patch(patch: &str) -> bool {
-    patch.contains("GIT binary patch")
-        || patch.lines().any(|line| line.starts_with("Binary files "))
-}
-
-/// Build one patch suitable for `git apply`. Anything the server could not
-/// give us completely (binary files, omitted/truncated patches) is an error
-/// instead of a partial patch that would silently apply only half a change.
-fn apply_usable_patch(structured: Option<&Value>, raw: &str) -> Result<String, AppError> {
-    let Some(value) = structured else {
-        let binary: Vec<String> = raw
-            .lines()
-            .filter(|line| line.starts_with("Binary files "))
-            .map(|line| line.to_string())
-            .collect();
-        if !binary.is_empty() {
-            return Err(AppError::Other(format!(
-                "the server returned a plain-text diff containing binary file(s) ({}) that \
-                 `git apply` cannot apply; use --name-only or the web view",
-                binary.join("; ")
-            )));
-        }
-        return Ok(raw.to_string());
-    };
-    for flag in ["files_truncated", "truncated", "patch_truncated"] {
-        if value[flag].as_bool() == Some(true) {
-            return Err(AppError::Other(format!(
-                "the server truncated the diff ({flag}); refusing to print a partial patch for git apply"
-            )));
-        }
-    }
-    let files = value["files_changed"]
-        .as_array()
-        .ok_or_else(|| AppError::Other("diff response lacks files_changed".into()))?;
-    let mut binary = Vec::new();
-    let mut incomplete = Vec::new();
-    let mut out = String::new();
-    for file in files {
-        let path = file["path"].as_str().unwrap_or("?").to_string();
-        if file["binary"].as_bool() == Some(true) {
-            binary.push(path);
-            continue;
-        }
-        if file["patch_omitted"].as_bool() == Some(true) {
-            incomplete.push(path);
-            continue;
-        }
-        match file["patch"].as_str() {
-            Some(patch) if is_binary_patch(patch) => binary.push(path),
-            Some(patch) if !patch.is_empty() => {
-                out.push_str(patch);
-                if !patch.ends_with('\n') {
-                    out.push('\n');
-                }
-            }
-            Some(_) => {}
-            None => incomplete.push(path),
-        }
-    }
-    if !binary.is_empty() {
-        return Err(AppError::Other(format!(
-            "the diff contains binary file(s) that a text patch cannot apply: {}; \
-             use --name-only or check them out with `ifg pr checkout`",
-            binary.join(", ")
-        )));
-    }
-    if !incomplete.is_empty() {
-        return Err(AppError::Other(format!(
-            "the diff has no complete patch for: {}; refusing to print a patch that `git apply` \
-             would only partially apply",
-            incomplete.join(", ")
-        )));
-    }
-    Ok(out)
 }
 
 /// `pr create` flags, bundled to keep the handler signature sane.

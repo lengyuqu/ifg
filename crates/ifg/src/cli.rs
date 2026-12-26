@@ -3956,6 +3956,9 @@ pub enum PrCommand {
         /// Print a unified patch suitable for `git apply`
         #[arg(long, conflicts_with = "name_only")]
         patch: bool,
+        /// Exclude changed paths matching this glob (repeatable)
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
@@ -4311,6 +4314,9 @@ pub enum PrCommand {
         /// Create or update a linked git worktree at PATH
         #[arg(long, value_name = "PATH")]
         worktree: Option<String>,
+        /// Initialize and check out nested submodules at their recorded commits
+        #[arg(long)]
+        recurse_submodules: bool,
     },
     /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
     Checks {
