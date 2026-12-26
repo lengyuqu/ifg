@@ -2283,6 +2283,15 @@ pub enum AliasCommand {
     List,
     /// Bind NAME to a command, e.g. ifg alias set co 'pr checkout'
     Set { name: String, expansion: String },
+    /// Import a YAML or JSON map of aliases from a file or stdin
+    Import {
+        /// Path to the alias map, or - to read stdin
+        #[arg(value_name = "FILE")]
+        file: std::path::PathBuf,
+        /// Replace existing aliases with the same name
+        #[arg(long)]
+        clobber: bool,
+    },
     /// Remove an alias
     Delete { name: String },
 }

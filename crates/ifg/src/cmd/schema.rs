@@ -34,6 +34,7 @@ const WRITE: &[&str] = &[
     "auth switch",
     "auth setup-git",
     "config set",
+    "alias import",
     "alias set",
     "alias delete",
     "extension install",

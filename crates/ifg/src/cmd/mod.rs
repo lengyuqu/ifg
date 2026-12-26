@@ -193,6 +193,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr revert",
     "config list",
     "config get",
+    "alias import",
     "alias list",
     "extension list",
     "extension search",

@@ -31,3 +31,20 @@ Use `ifg browse --settings`, `--wiki` or `--actions` to open repository settings
 `ifg variable set --env-file vars.env` reads a dotenv file. Use `--env-file -` for stdin. Existing environment and organization scope options apply to the full batch. Do not supply a positional name or value in this mode. Variables are plain configuration and can be read back through the API. Store sensitive values as Secrets.
 
 The parser accepts blank lines, comments, optional `export` and quoted values using the same syntax as Secret imports. Variable values may be shorter than four bytes. Invalid syntax, duplicate names or reserved names abort the batch before any write. A server error leaves earlier successful writes intact and returns a nonzero exit status. With `--json`, inspect `succeeded`, `failed`, `complete` and `partial`. The summary omits values. Retry only failed names with the same scope.
+
+## Import command aliases
+
+Import one UTF-8 YAML or JSON mapping of alias names to command strings. Use a path or pass `-` to read stdin. Flat YAML from `gh` and the complete JSON object from `ifg alias list --json` use the same shape.
+
+```yaml
+bugs: issue list --label bug
+my-prs: pr list
+```
+
+```sh
+ifg --no-input alias import aliases.yml
+ifg alias list --json > aliases.json
+ifg --no-input alias import - --clobber < aliases.json
+```
+
+Every expansion begins with a built-in ifg command and uses the same whitespace splitting as `alias set`. Import stores the definitions for later invocation. Shell aliases (starting with `!`) are rejected, and placeholders and shell expressions in command arguments stay literal. Duplicate entries, invalid names and built-in command conflicts abort the entire import. Existing alias names require explicit `--clobber`. `--json` reports the imported and replaced counts.

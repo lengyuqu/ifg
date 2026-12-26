@@ -10,6 +10,8 @@ use clap::CommandFactory;
 use serde_json::json;
 use std::ffi::OsString;
 
+mod alias_import;
+
 fn host_key(cli: &Cli, cfg: &config::Config) -> Result<String, AppError> {
     context::resolve_host(cli.host.as_deref(), None, None, cfg)?
         .name
@@ -97,17 +99,7 @@ pub fn alias(cli: &Cli, cmd: &AliasCommand) -> Result<(), AppError> {
     match cmd {
         AliasCommand::List => show(cli, &json!(config::load_stored()?.aliases)),
         AliasCommand::Set { name, expansion } => {
-            let root = Cli::command();
-            let first = expansion.split_whitespace().next().unwrap_or_default();
-            if name.is_empty()
-                || name.starts_with('-')
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-                || name == "help"
-                || root.find_subcommand(name).is_some()
-                || root.find_subcommand(first).is_none()
-            {
+            if !valid_alias(&Cli::command(), name, expansion) {
                 return Err(AppError::Usage("choose a new alias and a built-in command, e.g. ifg alias set co 'pr checkout'".into()));
             }
             config::update(|cfg| {
@@ -115,6 +107,7 @@ pub fn alias(cli: &Cli, cmd: &AliasCommand) -> Result<(), AppError> {
                 Ok(())
             })?;
         }
+        AliasCommand::Import { file, clobber } => alias_import::run(cli, file, *clobber)?,
         AliasCommand::Delete { name } => config::update(|cfg| {
             cfg.aliases
                 .remove(name)
@@ -123,6 +116,20 @@ pub fn alias(cli: &Cli, cmd: &AliasCommand) -> Result<(), AppError> {
         })?,
     }
     Ok(())
+}
+
+fn valid_alias(root: &clap::Command, name: &str, expansion: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        && name != "help"
+        && root.find_subcommand(name).is_none()
+        && expansion
+            .split_whitespace()
+            .next()
+            .is_some_and(|first| root.find_subcommand(first).is_some())
 }
 
 /// Only try expansion after clap rejects a top-level command. Never evaluate

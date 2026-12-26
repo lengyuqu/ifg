@@ -7,6 +7,95 @@ use wiremock::{
     Mock, MockServer, ResponseTemplate,
 };
 
+fn local_cli(dir: &TempDir) -> Command {
+    let mut command = Command::cargo_bin("ifg").unwrap();
+    command
+        .current_dir(dir.path())
+        .env("IRONFORGE_CONFIG_DIR", dir.path())
+        .arg("--no-input");
+    command
+}
+
+#[test]
+fn alias_import_accepts_yaml_and_round_trips_the_json_alias_list() {
+    let first = TempDir::new().unwrap();
+    let second = TempDir::new().unwrap();
+    std::fs::write(
+        first.path().join("aliases.yml"),
+        "# comment\nkeep: ci list\nshow: |-\n  alias\n  list\nremove: 'alias delete keep'\n",
+    )
+    .unwrap();
+    let imported = local_cli(&first)
+        .args(["alias", "import", "aliases.yml", "--json"])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&imported.get_output().stdout).unwrap(),
+        json!({"imported": 3, "replaced": 0})
+    );
+    let aliases = local_cli(&first)
+        .args(["show", "--json"])
+        .assert()
+        .success();
+    let export = &aliases.get_output().stdout;
+    assert_eq!(
+        serde_json::from_slice::<Value>(export).unwrap(),
+        json!({"keep": "ci list", "show": "alias\nlist", "remove": "alias delete keep"})
+    );
+    local_cli(&second)
+        .args(["alias", "import", "-"])
+        .write_stdin(export.clone())
+        .assert()
+        .success();
+    local_cli(&second)
+        .args(["alias", "list", "--json"])
+        .assert()
+        .stdout(export.clone());
+}
+
+#[test]
+fn alias_import_validates_the_whole_batch_before_writing() {
+    let config = TempDir::new().unwrap();
+    local_cli(&config)
+        .args(["alias", "set", "keep", "pr list"])
+        .assert()
+        .success();
+    let old = std::fs::read(config.path().join("hosts.toml")).unwrap();
+    for source in [
+        "new: issue list\nkeep: ci list\n",
+        "new: ci list\nnew: pr list\n",
+        "{\"new\":\"ci list\",\"new\":\"pr list\"}",
+        "new: issue list\nci: issue list\n",
+        "new: issue list\nbad: '!echo private-marker'\n",
+        "new: issue list\nbad: [issue, list]\n",
+        "new: issue list\nbad: null\n",
+        "new: issue list\n---\nmore: ci list\n",
+        "new: !include private-marker\n",
+        "new: \"issue list\\0private-marker\"\n",
+    ] {
+        let refused = local_cli(&config)
+            .args(["alias", "import", "-"])
+            .write_stdin(source)
+            .assert()
+            .failure()
+            .stdout("");
+        assert!(!String::from_utf8_lossy(&refused.get_output().stderr).contains("private-marker"));
+        assert_eq!(
+            std::fs::read(config.path().join("hosts.toml")).unwrap(),
+            old
+        );
+    }
+    let imported = local_cli(&config)
+        .args(["alias", "import", "-", "--clobber", "--json"])
+        .write_stdin("new: issue list\nkeep: ci list\n")
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&imported.get_output().stdout).unwrap(),
+        json!({"imported": 2, "replaced": 1})
+    );
+}
+
 fn cli(server: &MockServer, dir: &TempDir) -> Command {
     let mut c = Command::cargo_bin("ifg").unwrap();
     c.current_dir(dir.path())
