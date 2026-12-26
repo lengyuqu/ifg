@@ -26,7 +26,7 @@
 - `ifg ci view --job/--log/--web/--attempt`：`--job` 选择唯一 ID/名称；`--log` 复用 `ci logs` 的头部、脱敏与退出码（仅 stdout 日志）；`--web` 打开 `{repo}/pipelines?run=<id>`；`--attempt` 查看冻结尝试，旧服务端忽略参数并缺少 `pipeline.attempt` 时报错。`ci runs --user/--created` 合并到既有筛选并在分页前由服务端执行；缺少 `triggered_by_username` 的旧服务端对 `--user` 明确失败，`--created` 可本地过滤并提示。`ci delete` 删除整条已完成运行及其制品/审批并写审计，运行中 409；与只删单个制品的 `ci artifact delete` 不同。
 - `ifg ci environment list|create|update|delete` 与 `ci retention show|set|preview|cleanup`；`ci retention preview` 读取 GET `/actions/retention/expired` 只读预览。
 - `ifg secret import --file`（或 `secret set --file` 不带名称）：完整校验 dotenv 后逐个写入；明文不进入输出/错误；部分失败给出汇总并返回非零；`--environment` 对 secret 被拒绝。
-- `ifg cache list --created` 本地按时间过滤；`--name/--branch` 因后端只存 key 哈希与无分支字段而明确拒绝。
+- `ifg cache list --ref main --created 2026-12-22` 组合筛选关联分支和创建时间。来源未知的条目另报数量。原始 key 仅保存哈希，不能按名称筛选。
 - `ifg events wait --pr N|--run ID|--release TAG [--type EVENT] [--timeout S]`：先取游标再查资源当前状态；事件只触发复查；处理重复事件、游标过期（重新锚定并标记 `cursor_expired`）、断连重试、权限撤销（退出码 4）与 Ctrl-C（130）；`--json` 输出结构化结果。
 
 ## 验证

@@ -253,6 +253,8 @@ const DESTRUCTIVE: &[&str] = &[
     "org team set-repos",
     "release delete",
     "release delete-asset",
+    "issue attachment delete",
+    "pr attachment delete",
     "label delete",
     "milestone delete",
     "wiki delete",

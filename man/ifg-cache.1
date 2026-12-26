@@ -8,7 +8,7 @@ ifg\-cache \- List and delete repository CI caches
 .SH DESCRIPTION
 List and delete repository CI caches
 .PP
-Cache archives are listed by opaque id and the SHA\-256 of their key. Both commands need repository admin; a runner token is not accepted.
+Cache archives are listed by opaque id and the SHA\-256 of their key. `cache list \-\-ref main` shows shared and exclusive entries. Only exclusive entries are eligible for `cache delete \-\-ref main`. Both commands need repository admin; a runner token is not accepted.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR

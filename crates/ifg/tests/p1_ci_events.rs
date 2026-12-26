@@ -956,7 +956,7 @@ async fn cache_filters_refuse_unstored_dimensions_and_filter_time_locally() {
     };
     for (args, needle) in [
         (vec!["cache", "list", "--name", "my-key"], "SHA-256"),
-        (vec!["cache", "list", "--branch", "main"], "branch"),
+        (vec!["cache", "list", "--key", "my-key"], "SHA-256"),
     ] {
         let out = ifg(&server, &home).args(args).assert().code(1);
         assert!(stderr(&out).contains(needle), "{}", stderr(&out));

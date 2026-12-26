@@ -212,3 +212,73 @@ async fn changed_ownership_never_falls_back_to_unconditional_delete() {
             |r| r.method == wiremock::http::Method::DELETE && r.url.path() == format!("{CACHE}/1")
         ));
 }
+
+#[tokio::test]
+async fn list_ref_includes_shared_and_filters_before_limit() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let inventory = json!({"inventory_version":2,"repo_id":7,"entries":[
+        {"id":1,"refs":null},
+        {"id":2,"refs":["refs/tags/main"]},
+        {"id":3,"refs":["refs/heads/main"],"created_at":"2026-12-24T12:00:00Z"},
+        {"id":4,"refs":["refs/heads/main","refs/heads/topic"],"created_at":"2026-12-25T12:00:00Z","future":true}
+    ]});
+    Mock::given(method("GET"))
+        .and(path(CACHE))
+        .and(query_param("inventory", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(inventory))
+        .expect(4)
+        .mount(&server)
+        .await;
+    let run = |args: &[&str]| {
+        let out = cmd(&server, &home)
+            .args(["--json", "cache", "list"])
+            .args(args)
+            .assert()
+            .success();
+        assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("1 cache"));
+        serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap()
+    };
+    let main = run(&["--ref", "main"]);
+    assert_eq!(main.as_array().unwrap().len(), 2);
+    assert_eq!(main[0]["ref_scope"], "exclusive");
+    assert_eq!(main[1]["ref_scope"], "shared");
+    assert_eq!(main[1]["future"], true);
+    let day = run(&[
+        "--branch",
+        "refs/heads/main",
+        "--created",
+        "2026-12-25",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(day, json!([main[1]]));
+    assert_eq!(run(&["--ref", "refs/tags/main"])[0]["id"], 2);
+    assert_eq!(run(&["--ref", "absent"]), json!([]));
+}
+
+#[tokio::test]
+async fn list_ref_fails_closed_on_legacy_or_malformed_inventories() {
+    for response in [
+        json!([]),
+        json!({"inventory_version":1,"repo_id":7,"entries":[]}),
+        json!({"inventory_version":2,"repo_id":7,"entries":[{"id":1,"refs":["refs/heads/main"]},{"id":1,"refs":null}]}),
+        json!({"inventory_version":2,"repo_id":7,"entries":[{"id":1,"refs":[]}]}),
+        json!({"inventory_version":2,"repo_id":7,"entries":[{"id":1}]}),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        Mock::given(method("GET"))
+            .and(path(CACHE))
+            .and(query_param("inventory", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let r = cmd(&server, &home)
+            .args(["--jsonl", "cache", "list", "--ref", "main"])
+            .assert()
+            .code(1);
+        assert!(r.get_output().stdout.is_empty());
+    }
+}

@@ -4,7 +4,7 @@
 //! tokens on these routes. Cache entries are shown by id and key hash, never
 //! by the original key (only its SHA-256 is stored).
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{bootstrap, confirm, map_ci_not_found, show};
 use crate::cli::{CacheCommand, Cli};
@@ -30,20 +30,41 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                         .into(),
                 ));
             }
-            if branch.is_some() {
-                return Err(AppError::Other(
-                    "cache entries do not record the branch or ref that created them; --branch/--ref cannot be filtered. Omit the flag or filter by id/time."
-                        .into(),
-                ));
-            }
+            let reference = branch.as_deref().map(normalize_ref).transpose()?;
             let range = match created {
                 Some(raw) => Some(crate::time::parse_date_filter(raw).map_err(AppError::Usage)?),
                 None => None,
             };
-            let mut value = caches
-                .list_raw()
-                .await
-                .map_err(|error| map_ci_not_found(error, "`ifg cache`", "CI caches"))?;
+            let mut value = if let Some(reference) = reference.as_deref() {
+                let inventory = caches.inventory_raw().await.map_err(|e| {
+                    map_ci_not_found(e, "`ifg cache list --ref`", "CI cache inventory")
+                })?;
+                let (_, entries) = classify(inventory, Some(reference))?;
+                let mut rows = Vec::new();
+                let mut unknown = 0;
+                for (_, mut row, scope) in entries {
+                    let label = match scope {
+                        Scope::Exclusive => "exclusive",
+                        Scope::Shared => "shared",
+                        Scope::Unknown => {
+                            unknown += 1;
+                            continue;
+                        }
+                        Scope::Other => continue,
+                    };
+                    row["ref_scope"] = json!(label);
+                    rows.push(row);
+                }
+                if unknown > 0 {
+                    eprintln!("ifg: skipped {unknown} cache entries with unknown ref history");
+                }
+                Value::Array(rows)
+            } else {
+                caches
+                    .list_raw()
+                    .await
+                    .map_err(|error| map_ci_not_found(error, "`ifg cache`", "CI caches"))?
+            };
             let Some(items) = value.as_array_mut() else {
                 return Err(AppError::Other(
                     "cache list response is not an array".into(),
@@ -79,7 +100,7 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             if items.is_empty() {
-                if range.is_some() {
+                if range.is_some() || reference.is_some() {
                     output::line!("No CI caches match that filter in {repo}.");
                 } else {
                     output::line!("No CI caches in {repo}.");
@@ -89,27 +110,32 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
             let rows: Vec<Vec<String>> = items
                 .iter()
                 .map(|entry| {
-                    vec![
+                    let mut row = vec![
                         entry["id"].to_string(),
                         entry["size"].to_string(),
                         entry["key_hash"].as_str().unwrap_or("").to_string(),
                         short_date(entry["created_at"].as_str()),
                         short_date(entry["last_accessed_at"].as_str()),
                         short_date(entry["expires_at"].as_str()),
-                    ]
+                    ];
+                    if reference.is_some() {
+                        row.push(entry["ref_scope"].as_str().unwrap_or_default().to_owned());
+                    }
+                    row
                 })
                 .collect();
-            output::print_table(
-                &[
-                    "ID",
-                    "SIZE",
-                    "KEY SHA-256",
-                    "CREATED",
-                    "LAST USED",
-                    "EXPIRES",
-                ],
-                &rows,
-            );
+            let mut columns = vec![
+                "ID",
+                "SIZE",
+                "KEY SHA-256",
+                "CREATED",
+                "LAST USED",
+                "EXPIRES",
+            ];
+            if reference.is_some() {
+                columns.push("REF SCOPE");
+            }
+            output::print_table(&columns, &rows);
             Ok(())
         }
         CacheCommand::Delete {
@@ -159,6 +185,92 @@ fn short_date(iso: Option<&str>) -> String {
     crate::output::human_time(iso)
 }
 
+fn normalize_ref(value: &str) -> Result<String, AppError> {
+    let reference = if value.starts_with("refs/") {
+        value.to_owned()
+    } else {
+        format!("refs/heads/{value}")
+    };
+    if reference.len() > 255
+        || !(reference.starts_with("refs/heads/") || reference.starts_with("refs/tags/"))
+        || reference.ends_with('/')
+        || reference.contains("//")
+        || reference.chars().any(|ch| ch.is_control() || ch == ' ')
+    {
+        return Err(AppError::Usage(
+            "--ref must be a branch or fully qualified branch/tag ref".into(),
+        ));
+    }
+    Ok(reference)
+}
+
+enum Scope {
+    Exclusive,
+    Shared,
+    Unknown,
+    Other,
+}
+
+type InventoryRow = (i64, Value, Scope);
+
+/// Validate the entire response before producing output or deleting anything.
+/// No ref filter means all entries are eligible, including v1 inventories.
+fn classify(
+    mut inventory: Value,
+    reference: Option<&str>,
+) -> Result<(i64, Vec<InventoryRow>), AppError> {
+    let version = inventory["inventory_version"].as_u64();
+    if !matches!(version, Some(1 | 2)) || (reference.is_some() && version != Some(2)) {
+        return Err(AppError::Other("server does not support complete cache inventories for this operation; upgrade IronForge".into()));
+    }
+    let repo_id = inventory["repo_id"]
+        .as_i64()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppError::Other("cache inventory has no repository id".into()))?;
+    let entries = inventory
+        .get_mut("entries")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| AppError::Other("cache inventory has no entries array".into()))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::with_capacity(entries.len());
+    for entry in entries.drain(..) {
+        let id = entry["id"]
+            .as_i64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| AppError::Other("cache inventory contains an invalid id".into()))?;
+        if !seen.insert(id) {
+            return Err(AppError::Other(
+                "cache inventory contains duplicate ids".into(),
+            ));
+        }
+        let scope = match (reference, entry.get("refs")) {
+            (None, _) => Scope::Exclusive,
+            (Some(_), Some(Value::Null)) => Scope::Unknown,
+            (Some(target), Some(Value::Array(refs)))
+                if !refs.is_empty()
+                    && refs
+                        .iter()
+                        .all(|r| r.as_str().is_some_and(|s| !s.is_empty())) =>
+            {
+                if !refs.iter().any(|r| r.as_str() == Some(target)) {
+                    Scope::Other
+                } else if refs.len() == 1 {
+                    Scope::Exclusive
+                } else {
+                    Scope::Shared
+                }
+            }
+            _ => {
+                return Err(AppError::Other(
+                    "cache inventory has invalid ref provenance".into(),
+                ))
+            }
+        };
+        result.push((id, entry, scope));
+    }
+    Ok((repo_id, result))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn delete_all(
     cli: &Cli,
@@ -169,90 +281,22 @@ async fn delete_all(
     dry_run: bool,
     reference: Option<&str>,
 ) -> Result<(), AppError> {
-    let reference = reference.map(|value| {
-        if value.starts_with("refs/") {
-            value.to_owned()
-        } else {
-            format!("refs/heads/{value}")
-        }
-    });
-    if reference.as_deref().is_some_and(|value| {
-        value.len() > 255
-            || !(value.starts_with("refs/heads/") || value.starts_with("refs/tags/"))
-            || value.ends_with('/')
-            || value.chars().any(char::is_control)
-    }) {
-        return Err(AppError::Usage(
-            "--ref must be a branch or fully qualified branch/tag ref".into(),
-        ));
-    }
+    let reference = reference.map(normalize_ref).transpose()?;
     let caches = ctx.client.caches(&repo.owner, &repo.name);
     let inventory = caches
         .inventory_raw()
         .await
         .map_err(|e| map_ci_not_found(e, "`ifg cache delete --all`", "CI cache inventory"))?;
-    let version = inventory
-        .get("inventory_version")
-        .and_then(serde_json::Value::as_u64);
-    if !matches!(version, Some(1 | 2)) || (reference.is_some() && version != Some(2)) {
-        return Err(AppError::Other(
-            "server does not support complete cache inventories; no deletion was attempted".into(),
-        ));
-    }
-    let repo_id = inventory
-        .get("repo_id")
-        .and_then(serde_json::Value::as_i64)
-        .filter(|id| *id > 0)
-        .ok_or_else(|| AppError::Other("cache inventory has no repository id".into()))?;
-    let entries = inventory
-        .get("entries")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| AppError::Other("cache inventory has no entries array".into()))?;
+    let (repo_id, entries) = classify(inventory, reference.as_deref())?;
     let mut ids = Vec::with_capacity(entries.len());
-    let mut seen = std::collections::HashSet::new();
     let mut shared = Vec::new();
     let mut unknown = Vec::new();
-    for entry in entries {
-        let id = entry
-            .get("id")
-            .and_then(serde_json::Value::as_i64)
-            .filter(|id| *id > 0)
-            .ok_or_else(|| {
-                AppError::Other(
-                    "cache inventory contains an invalid id; no deletion was attempted".into(),
-                )
-            })?;
-        if !seen.insert(id) {
-            return Err(AppError::Other(
-                "cache inventory contains duplicate ids; no deletion was attempted".into(),
-            ));
-        }
-        if let Some(reference) = reference.as_deref() {
-            match entry.get("refs") {
-                Some(serde_json::Value::Null) => {
-                    unknown.push(id);
-                    continue;
-                }
-                Some(serde_json::Value::Array(refs))
-                    if !refs.is_empty() && refs.iter().all(serde_json::Value::is_string) =>
-                {
-                    if refs.iter().any(|value| value.as_str() == Some(reference)) {
-                        if refs.len() == 1 {
-                            ids.push(id);
-                        } else {
-                            shared.push(id);
-                        }
-                    }
-                }
-                _ => {
-                    return Err(AppError::Other(
-                        "cache inventory has invalid ref provenance; no deletion was attempted"
-                            .into(),
-                    ))
-                }
-            }
-        } else {
-            ids.push(id);
+    for (id, _, scope) in entries {
+        match scope {
+            Scope::Exclusive => ids.push(id),
+            Scope::Shared => shared.push(id),
+            Scope::Unknown => unknown.push(id),
+            Scope::Other => {}
         }
     }
     if dry_run {

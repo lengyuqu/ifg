@@ -307,6 +307,9 @@ pub enum Command {
     /// `issue create --project` and `issue edit --add-project` /
     /// `--remove-project` manage links. Repeat the flags for multiple
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
+    ///
+    /// `issue attachment` supports list, upload, view, download and delete.
+    /// With --comment, supply the issue comment ID instead of an issue number.
     Issue {
         #[command(subcommand)]
         command: IssueCommand,
@@ -324,6 +327,10 @@ pub enum Command {
     /// `pr create --project` and `pr edit --add-project` /
     /// `--remove-project` manage links. Repeat the flags for multiple
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
+    ///
+    /// `pr attachment` supports list, upload, view, download and delete.
+    /// With --comment, supply the inline review comment ID, not the PR
+    /// number or the parent review ID. Deleting requires confirmation or --yes.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -441,6 +448,8 @@ pub enum Command {
     /// List and delete repository CI caches
     ///
     /// Cache archives are listed by opaque id and the SHA-256 of their key.
+    /// `cache list --ref main` shows shared and exclusive entries. Only
+    /// exclusive entries are eligible for `cache delete --ref main`.
     /// Both commands need repository admin; a runner token is not accepted.
     Cache {
         #[command(subcommand)]
@@ -3741,7 +3750,7 @@ pub enum IssueCommand {
         #[arg(long, value_name = "PATH", conflicts_with_all = ["checkout", "list"])]
         worktree: Option<String>,
     },
-    /// Manage issue attachments (upload, list, view, download)
+    /// Manage issue attachments (upload, list, view, download, delete)
     Attachment {
         #[command(subcommand)]
         command: AttachmentCommand,
@@ -3760,7 +3769,7 @@ pub enum AttachmentCommand {
     /// List attachments
     List {
         number: i64,
-        /// NUMBER is an issue comment id (comment attachments)
+        /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
     },
@@ -3772,7 +3781,7 @@ pub enum AttachmentCommand {
         /// Override the attachment filename
         #[arg(long)]
         name: Option<String>,
-        /// NUMBER is an issue comment id (comment attachments)
+        /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
     },
@@ -3780,9 +3789,22 @@ pub enum AttachmentCommand {
     View {
         number: i64,
         attachment_id: i64,
-        /// NUMBER is an issue comment id (comment attachments)
+        /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+    },
+    /// Delete one attachment from the selected parent
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        attachment_id: i64,
+        /// Use an issue comment ID or an inline PR review comment ID as NUMBER
+        #[arg(long)]
+        comment: bool,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Download an attachment to a file
     Download {
@@ -3794,7 +3816,7 @@ pub enum AttachmentCommand {
         /// Overwrite an existing output file
         #[arg(long)]
         clobber: bool,
-        /// NUMBER is an issue comment id (comment attachments)
+        /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
     },
@@ -4290,7 +4312,7 @@ pub enum PrCommand {
         #[command(subcommand)]
         command: PrQueueCommand,
     },
-    /// Manage pull request attachments (upload, list, view, download)
+    /// Manage pull request attachments (upload, list, view, download, delete)
     Attachment {
         #[command(subcommand)]
         command: AttachmentCommand,
@@ -5023,15 +5045,15 @@ pub enum CacheCommand {
     /// List CI cache entries for the repository (repository admin)
     ///
     /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
-    /// prefixed with >=, >, <= or <). Cache metadata on IronForge stores only
-    /// the SHA-256 key hash and no branch/ref, so `--name`/`--branch` are
-    /// refused explicitly instead of returning misleading unfiltered rows.
+    /// prefixed with >=, >, <= or <). --ref includes exclusive and shared
+    /// entries. Unknown history is skipped with a count on stderr. Both
+    /// filters apply before --limit. Key names are not stored.
     List {
         /// Filter by cache key name (not stored by the server; refused)
         #[arg(long = "name", alias = "key", value_name = "KEY")]
         name: Option<String>,
-        /// Filter by branch/ref (not stored by the server; refused)
-        #[arg(long = "branch", alias = "ref", value_name = "BRANCH")]
+        /// Filter by branch name or fully qualified branch/tag ref
+        #[arg(long = "branch", visible_alias = "ref", value_name = "BRANCH")]
         branch: Option<String>,
         /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
         #[arg(long, value_name = "DATE|FILTER")]
