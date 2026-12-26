@@ -28,9 +28,11 @@ ifg --no-input auth grant request acme --permission write \
   --repo-id 101 --repo-id 102 --expires-at 2027-01-10T00:00:00Z
 ifg auth grant list acme --jsonl
 ifg auth grant view acme 42 --fields grant.state,grant.effective
-ifg auth grant view acme <request-uuid> --request
+ifg auth grant view acme "$REQUEST_UUID" --request --json
 ifg auth status --org acme
 ```
+
+If you lose the link, set `REQUEST_UUID` to the request ID and use the read-only `view --request` command above. A pending request on HTTPS or loopback includes `approval_url`.
 
 Open the approval URL in a browser signed in as the account holder or the Agent's human owner. Review the organization, client, repository changes, permissions and expiration. Select **Approve** or **Deny**. The terminal command only creates the request. If the submission response was lost, inspect the grant's request history or repeat an identical submission with the same `--request-id UUID` supplied on the first attempt.
 

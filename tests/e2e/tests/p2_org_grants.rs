@@ -278,6 +278,20 @@ async fn organization_grants_consent_and_business_enforcement() {
         ],
     ));
     assert_eq!(request["state"], "pending");
+    let recovered = output(server.cli(
+        &restricted_pat,
+        &[
+            "auth",
+            "grant",
+            "view",
+            &primary,
+            request["id"].as_str().unwrap(),
+            "--request",
+            "--json",
+        ],
+    ));
+    assert!(request["approval_url"].is_string());
+    assert_eq!(recovered["approval_url"], request["approval_url"]);
     let grant_id = request["grant_id"].as_i64().unwrap();
     let request_path = format!(
         "orgs/{primary}/grants/requests/{}",

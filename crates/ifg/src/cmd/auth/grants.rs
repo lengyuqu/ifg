@@ -104,7 +104,15 @@ pub(super) async fn run(cli: &Cli, command: &OrgGrantCommand) -> Result<(), AppE
         OrgGrantCommand::View { org, id, request } => {
             let grants = client.org_grants(org);
             if *request {
-                grants.request_view(id).await?
+                let mut review = grants.request_view(id).await?;
+                if review["state"] == "pending" {
+                    // Recovery is read-only. Use the configured host just as
+                    // when creating a request, never a URL from the response.
+                    if let Ok(link) = approval_url(client, org, id) {
+                        review["approval_url"] = Value::String(link);
+                    }
+                }
+                review
             } else {
                 let id = positive_id(id)
                     .ok_or_else(|| AppError::Usage("grant ID must be a positive integer".into()))?;
