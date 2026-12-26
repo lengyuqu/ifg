@@ -567,6 +567,7 @@ fn multi_error(error: ifg_client::Error) -> AppError {
             "author filter cannot be empty",
             "sort filter cannot be empty",
             "order filter cannot be empty",
+            "use --scope-repo instead of repository or owner qualifiers for scoped commit search",
             "Git search exceeds 32 MiB; narrow the file filters",
             "Git search exceeds 10000 tree entries; use the default branch index",
         ];
@@ -717,6 +718,11 @@ async fn search_multi_inner(
             .check_read_scoped(&repo.owner, &repo.name, 8 * 1024 * 1024)
             .await
             .map_err(multi_error)?;
+        if repo_ids.contains(&identity.id) {
+            return Err(AppError::Usage(
+                "duplicate repository in --scope-repo scope".into(),
+            ));
+        }
         repo_ids.push(identity.id);
     }
     for (repo, repo_id) in repos.iter().zip(&repo_ids) {
@@ -773,14 +779,23 @@ async fn search_multi_inner(
                     .results
                     .as_array()
                     .ok_or_else(|| AppError::Other("invalid code search response".into()))?;
-                if hits.len() > 100 || count < hits.len() as u64 {
+                if hits.len() as u64 != count.min(100) {
                     return Err(AppError::Other(
                         "server returned an invalid or oversized code search page".into(),
                     ));
                 }
                 total = total.saturating_add(count);
                 truncated |= count > 100;
+                let mut paths = std::collections::HashSet::new();
                 for mut hit in hits.iter().cloned() {
+                    if !hit["file_path"]
+                        .as_str()
+                        .is_some_and(|path| !path.is_empty() && paths.insert(path.to_owned()))
+                    {
+                        return Err(AppError::Other(
+                            "missing or duplicate path in code search page".into(),
+                        ));
+                    }
                     if hit["repo_id"].as_i64() != Some(*repo_id) {
                         return Err(AppError::Other(
                             "repository identity changed during scoped search".into(),
@@ -838,16 +853,22 @@ async fn search_multi_inner(
                 let hits = result["commits"]
                     .as_array()
                     .ok_or_else(|| AppError::Other("invalid commit search response".into()))?;
-                if hits.len() > 100 || count < hits.len() as u64 {
+                if hits.len() as u64 != count.min(100) {
                     return Err(AppError::Other(
                         "server returned an invalid or oversized commit search page".into(),
                     ));
                 }
                 total = total.saturating_add(count);
-                truncated |= count > 100 || result["truncated"].as_bool() != Some(false);
+                let scan_truncated = result["truncated"].as_bool().ok_or_else(|| {
+                    AppError::Other("missing commit search truncation status".into())
+                })?;
+                truncated |= count > 100 || scan_truncated;
+                let mut hashes = std::collections::HashSet::new();
                 for mut hit in hits.iter().cloned() {
                     if !hit["sha"].as_str().is_some_and(|sha| {
-                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                        matches!(sha.len(), 40 | 64)
+                            && sha.bytes().all(|b| b.is_ascii_hexdigit())
+                            && hashes.insert(sha.to_ascii_lowercase())
                     }) {
                         return Err(AppError::Other(
                             "invalid commit identity in search response".into(),

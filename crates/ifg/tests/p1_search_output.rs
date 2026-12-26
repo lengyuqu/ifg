@@ -44,6 +44,71 @@ impl wiremock::Respond for Replies {
 }
 
 #[tokio::test]
+async fn legacy_single_repo_search_preserves_raw_json_and_jq_input() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let jq_available = std::process::Command::new("jq")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    for (kind, endpoint, body, expression) in [
+        (
+            "code",
+            "ai/repos/alice/demo/search/code",
+            json!([{"file_path":"src/lib.rs","custom:key":42}]),
+            ".[0][\"custom:key\"]",
+        ),
+        (
+            "commits",
+            "repos/alice/demo/search/commits",
+            json!({"commits":[],"total":0,"custom:key":42}),
+            ".[\"custom:key\"]",
+        ),
+    ] {
+        Mock::given(path(format!("/api/v1/{endpoint}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .expect(if jq_available { 2 } else { 1 })
+            .mount(&server)
+            .await;
+        let output = command(
+            &server,
+            &home,
+            &["-R", "alice/demo", "search", kind, "hit", "--json"],
+        )
+        .assert()
+        .success();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.get_output().stdout).unwrap(),
+            body
+        );
+        if jq_available {
+            command(
+                &server,
+                &home,
+                &[
+                    "-R",
+                    "alice/demo",
+                    "search",
+                    kind,
+                    "hit",
+                    "--jq",
+                    expression,
+                ],
+            )
+            .assert()
+            .success()
+            .stdout("42\n");
+        }
+    }
+    for request in server.received_requests().await.unwrap() {
+        assert!(!request
+            .url
+            .query_pairs()
+            .any(|(key, _)| matches!(key.as_ref(), "bounded" | "scoped")));
+    }
+}
+
+#[tokio::test]
 async fn pr_assignee_search_requires_and_accepts_acknowledgment() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
@@ -97,14 +162,14 @@ async fn search_rejects_legacy_success_without_filter_acknowledgment() {
 async fn multi_code_search_buffers_until_all_repositories_are_rechecked() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
-    for name in ["one", "two"] {
+    for (name, id) in [("one", 1), ("two", 2)] {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/ai/repos/alice/{name}/search/code")))
             .and(query_param("source", "git"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .insert_header("x-code-search-source", "git")
-                    .insert_header("x-code-search-repo-id", "1")
+                    .insert_header("x-code-search-repo-id", id.to_string())
                     .insert_header("x-code-search-scoped", "true")
                     .insert_header(
                         "x-code-search-commit",
@@ -112,14 +177,14 @@ async fn multi_code_search_buffers_until_all_repositories_are_rechecked() {
                     )
                     .insert_header("x-total-count", "1")
                     .set_body_json(
-                        json!([{"repo_id":1, "file_path": format!("{name}.rs"), "snippet":"hit"}]),
+                        json!([{"repo_id":id, "file_path": format!("{name}.rs"), "snippet":"hit"}]),
                     ),
             )
             .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/alice/{name}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 1, "owner_id": 1, "name": name, "is_private":true, "default_branch":"main", "stars_count":0, "forks_count":0})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": id, "owner_id": 1, "name": name, "is_private":true, "default_branch":"main", "stars_count":0, "forks_count":0})))
             .expect(2).mount(&server).await;
     }
     let out = command(
@@ -543,7 +608,11 @@ async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
                     "0123456789012345678901234567890123456789",
                 )
                 .insert_header("x-total-count", "101")
-                .set_body_json(json!([])),
+                .set_body_json(
+                    (0..100)
+                        .map(|index| json!({"repo_id":1,"file_path":format!("{index:03}.rs")}))
+                        .collect::<Vec<_>>(),
+                ),
         )
         .mount(&server)
         .await;
@@ -566,6 +635,65 @@ async fn multi_code_search_marks_server_results_over_the_budget_as_truncated() {
     let value: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(value["total"], 101);
     assert_eq!(value["truncated"], true);
+}
+
+#[tokio::test]
+async fn scoped_search_rejects_incomplete_or_duplicate_pages() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "demo").await;
+    let hit = json!({"sha":"a".repeat(40),"date":"2026-01-01T12:00:00Z"});
+    for (total, commits) in [(101, vec![]), (2, vec![hit.clone(), hit])] {
+        Mock::given(path("/api/v1/repos/alice/demo/search/commits"))
+            .and(query_param("q", total.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "commits": commits, "total": total, "truncated": false,
+                "scan_bounded": true, "scope_guarded": true, "repository_id": 1
+            })))
+            .mount(&server)
+            .await;
+        command(
+            &server,
+            &home,
+            &[
+                "search",
+                "commits",
+                &total.to_string(),
+                "--scope-repo",
+                "alice/demo",
+                "--json",
+            ],
+        )
+        .assert()
+        .failure()
+        .stdout("");
+    }
+}
+
+#[tokio::test]
+async fn scoped_search_rejects_duplicate_repository_ids_before_scanning() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    mount_repo(&server, "alice", "one").await;
+    mount_repo(&server, "alice", "two").await;
+    command(
+        &server,
+        &home,
+        &[
+            "search",
+            "code",
+            "hit",
+            "--scope-repo",
+            "alice/one",
+            "--scope-repo",
+            "alice/two",
+            "--json",
+        ],
+    )
+    .assert()
+    .code(2)
+    .stdout("");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -612,17 +740,20 @@ async fn multi_code_search_rejects_oversized_scope_before_requests() {
 async fn multi_code_search_timeout_has_no_partial_stdout() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
-    for name in ["a", "b", "c"] {
-        mount_repo(&server, "alice", name).await;
+    for (name, id) in [("a", 1), ("b", 2), ("c", 3)] {
+        Mock::given(path(format!("/api/v1/repos/alice/{name}")))
+            .respond_with(repo_response(name, id))
+            .mount(&server)
+            .await;
     }
-    for name in ["a", "b", "c"] {
+    for (name, id) in [("a", 1), ("b", 2), ("c", 3)] {
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/ai/repos/alice/{name}/search/code")))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_delay(std::time::Duration::from_secs(22))
                     .insert_header("x-code-search-source", "git")
-                    .insert_header("x-code-search-repo-id", "1")
+                    .insert_header("x-code-search-repo-id", id.to_string())
                     .insert_header("x-code-search-scoped", "true")
                     .insert_header(
                         "x-code-search-commit",
@@ -630,7 +761,7 @@ async fn multi_code_search_timeout_has_no_partial_stdout() {
                     )
                     .insert_header("x-total-count", "1")
                     .set_body_json(
-                        json!([{"repo_id":1, "file_path":"private.rs","snippet":"private"}]),
+                        json!([{"repo_id":id, "file_path":"private.rs","snippet":"private"}]),
                     ),
             )
             .mount(&server)
@@ -667,13 +798,14 @@ async fn multi_commit_search_sorts_and_pages_after_collecting_each_repository() 
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     for owner in ["alice", "bob"] {
+        let id = if owner == "alice" { 1 } else { 2 };
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)}, "date":"2026-01-01T12:00:00Z", "message":"hit"}],
-                "total":1, "truncated":false, "scan_bounded":true,"repository_id":1,"scope_guarded":true
+                "total":1, "truncated":false, "scan_bounded":true,"repository_id":id,"scope_guarded":true
             }))).mount(&server).await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":id,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
     }
     let out = command(
         &server,
@@ -712,15 +844,16 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
         ("alice", "2026-02-01T00:00:00Z"),
         ("bob", "2026-01-01T00:00:00Z"),
     ] {
+        let id = if owner == "alice" { 1 } else { 2 };
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],"total":1,"truncated":false,"scan_bounded":true,"repository_id":1,"scope_guarded":true}),
+                json!({"commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],"total":1,"truncated":false,"scan_bounded":true,"repository_id":id,"scope_guarded":true}),
             ))
             .mount(&server)
             .await;
         Mock::given(method("GET")).and(path(format!("/api/v1/repos/{owner}/same")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":id,"owner_id":1,"name":"same","is_private":false,"default_branch":"main","stars_count":0,"forks_count":0}))).mount(&server).await;
     }
     let output = command(
         &server,
@@ -754,13 +887,17 @@ async fn multi_commit_query_order_controls_global_pagination() {
         ("alice", "2026-02-01T00:00:00Z"),
         ("bob", "2026-01-01T00:00:00Z"),
     ] {
-        mount_repo(&server, owner, "same").await;
+        let id = if owner == "alice" { 1 } else { 2 };
+        Mock::given(path(format!("/api/v1/repos/{owner}/same")))
+            .respond_with(repo_response("same", id))
+            .mount(&server)
+            .await;
         Mock::given(method("GET"))
             .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
             .and(query_param("q", "ORDER:\"ASC\""))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],
-                "total":1,"truncated":false,"scan_bounded":true,"repository_id":1,"scope_guarded":true
+                "total":1,"truncated":false,"scan_bounded":true,"repository_id":id,"scope_guarded":true
             })))
             .mount(&server).await;
     }
