@@ -314,6 +314,18 @@ pub async fn run(cli: &Cli, org: &str) -> Result<(), AppError> {
             });
         }
     }
+    if matches!(out["status"].as_str(), Some("ok" | "denied"))
+        && matches!(client.supports_org_grants().await, Ok(true))
+    {
+        match client.org_grants(org).list(false).await {
+            Ok(grants) => out["organization_grants"] = grants,
+            Err(error) if error.is_not_found() => {}
+            Err(error) => diagnosis.push(format!(
+                "organization grant status unavailable (HTTP {})",
+                error.status().unwrap_or(0)
+            )),
+        }
+    }
     out["diagnosis"] = json!(diagnosis);
 
     if cli.structured() {
@@ -390,6 +402,25 @@ pub async fn run(cli: &Cli, org: &str) -> Result<(), AppError> {
                         "  {} [{perms}] ({}{archived})",
                         repo["full_name"].as_str().unwrap_or("?"),
                         repo["visibility"].as_str().unwrap_or("?"),
+                    );
+                }
+            }
+        }
+        if let Some(grants) = out["organization_grants"].as_array() {
+            if grants.is_empty() {
+                output::line!("organization grants: none");
+            }
+            for grant in grants {
+                if let (Some(id), Some(version), Some(state)) = (
+                    grant["id"].as_i64(),
+                    grant["version"].as_i64(),
+                    grant["state"].as_str(),
+                ) {
+                    let expiration = grant["bounds"]["expires_at"].as_str().unwrap_or("—");
+                    output::line!(
+                        "organization grant {id} version {version}: {} (expires {})",
+                        output::sanitize(state),
+                        output::sanitize(expiration)
                     );
                 }
             }

@@ -321,6 +321,19 @@ impl Client {
         &self.api_http
     }
 
+    pub(crate) fn no_redirect_http(&self) -> &reqwest::Client {
+        &self.collab_http
+    }
+
+    pub(crate) fn with_org_grant_token(&self, token: Secret) -> Self {
+        let mut scoped = self.clone();
+        scoped.token = Some(token);
+        scoped.api_http = self.collab_http.clone();
+        scoped.http = self.collab_http.clone();
+        scoped.transfer_http = self.collab_http.clone();
+        scoped
+    }
+
     pub(crate) fn token_option(&self) -> Option<&Secret> {
         self.token.as_ref()
     }

@@ -23,6 +23,7 @@ pub const RESERVED_REQUEST_HEADERS: &[&str] = &[
     "idempotency-key",
     "x-ironforge-session",
     "x-ironforge-session-secret",
+    "x-ironforge-grant-exchange",
     "content-length",
     "transfer-encoding",
     "connection",

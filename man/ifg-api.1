@@ -4,12 +4,17 @@
 .SH NAME
 ifg\-api \- Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .SH SYNOPSIS
-\fBifg api\fR [\fB\-X\fR|\fB\-\-method\fR] [\fB\-f\fR|\fB\-\-field\fR] [\fB\-F\fR|\fB\-\-typed\-field\fR] [\fB\-\-input\fR] [\fB\-H\fR|\fB\-\-header\fR] [\fB\-i\fR|\fB\-\-include\fR] [\fB\-\-silent\fR] [\fB\-\-paginate\fR] [\fB\-\-slurp\fR] [\fB\-\-cache\fR] [\fB\-\-no\-cache\fR] [\fB\-\-jq\-raw\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIPATH\fR>
+\fBifg api\fR [\fB\-\-org\-grant\fR] [\fB\-X\fR|\fB\-\-method\fR] [\fB\-f\fR|\fB\-\-field\fR] [\fB\-F\fR|\fB\-\-typed\-field\fR] [\fB\-\-input\fR] [\fB\-H\fR|\fB\-\-header\fR] [\fB\-i\fR|\fB\-\-include\fR] [\fB\-\-silent\fR] [\fB\-\-paginate\fR] [\fB\-\-slurp\fR] [\fB\-\-cache\fR] [\fB\-\-no\-cache\fR] [\fB\-\-jq\-raw\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIPATH\fR>
 .SH DESCRIPTION
 Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .PP
 Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a string field, `\-F key=value` adds typed/nested values, `\-H \*(AqName: value\*(Aq` adds headers, and `\-\-input file` sends a raw JSON body. `{owner}`, `{repo}` and `{branch}` in the path are resolved from the repository context. `\-\-paginate` merges page `data` arrays (or `items` cursor pages) and `\-\-slurp` keeps page boundaries; `\-\-cache DURATION` opts in to a local cache for anonymous public GETs.
 .SH OPTIONS
+.TP
+\fB\-\-org\-grant\fR \fI<ORG/ID/VERSION>\fR
+Use a short\-lived session bound to one approved grant version
+
+Pass ORG/ID/VERSION from `ifg auth grant view`. This applies only to this REST invocation and requires organization grant support.
 .TP
 \fB\-X\fR, \fB\-\-method\fR \fI<METHOD>\fR [default: GET]
 HTTP method (default GET)

@@ -264,6 +264,13 @@ pub enum Command {
     /// the credential came from.
     /// `auth git-credential` implements the git credential helper protocol so
     /// `git clone`/`push` reuse the same token.
+    ///
+    /// Use `auth grant request ORG` with `--permission`, explicit `--repo-id`
+    /// values (or `--no-repositories`) and `--expires-at` to get a browser
+    /// approval URL. `auth grant list` and `auth grant view` show authorization
+    /// status and versions. `auth grant narrow` and `auth grant revoke` take
+    /// the expected `--version`. Use the approved version with
+    /// `api --org-grant ORG/ID/VERSION`.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,
@@ -2240,6 +2247,11 @@ pub enum AliasCommand {
 }
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
+    /// Request, inspect, narrow or revoke organization grants
+    Grant {
+        #[command(subcommand)]
+        command: OrgGrantCommand,
+    },
     /// Activate another saved account on a host
     Switch {
         #[arg(short = 'u', long)]
@@ -2390,6 +2402,81 @@ pub enum SshKeyCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum OrgGrantPermission {
+    None,
+    Read,
+    Write,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct OrgGrantBounds {
+    /// Repository permission ceiling. Write includes read
+    #[arg(long, value_enum)]
+    pub permission: OrgGrantPermission,
+
+    /// Stable repository ID (repeatable)
+    #[arg(long = "repo-id", required_unless_present = "no_repositories", conflicts_with = "no_repositories", value_parser = clap::value_parser!(i64).range(1..))]
+    pub repository_ids: Vec<i64>,
+
+    /// Explicitly select an empty repository set
+    #[arg(long)]
+    pub no_repositories: bool,
+
+    /// Absolute grant expiration, as RFC 3339 with a timezone
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub expires_at: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OrgGrantCommand {
+    /// Create a pending request for a person to approve in their browser
+    Request {
+        org: String,
+        #[command(flatten)]
+        bounds: OrgGrantBounds,
+        /// Reuse this UUID to recover the same request after disconnection
+        #[arg(long, value_name = "UUID")]
+        request_id: Option<String>,
+    },
+    /// List the caller's grants, including their current state
+    List {
+        org: String,
+        /// Include other users' grants (organization administrator only)
+        #[arg(long)]
+        all: bool,
+    },
+    /// Read a grant, its history and effective bounds, or a single request
+    View {
+        org: String,
+        id: String,
+        /// Interpret ID as an approval request UUID
+        #[arg(long)]
+        request: bool,
+    },
+    /// Replace the active grant with a strictly narrower version
+    Narrow {
+        org: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        version: i64,
+        #[command(flatten)]
+        bounds: OrgGrantBounds,
+    },
+    /// Revoke a grant and end sessions tied to its version
+    Revoke {
+        org: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+        version: i64,
+        /// Confirm revocation without an interactive prompt
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 #[derive(Debug, clap::Args)]
 pub struct ApiArgs {
     /// Path relative to /api/v1/, e.g. "users/me"
@@ -2397,6 +2484,13 @@ pub struct ApiArgs {
     /// `{owner}`, `{repo}` and `{branch}` are replaced with the selected
     /// repository and current branch; each path segment is percent-encoded.
     pub path: String,
+
+    /// Use a short-lived session bound to one approved grant version
+    ///
+    /// Pass ORG/ID/VERSION from `ifg auth grant view`. This applies only to
+    /// this REST invocation and requires organization grant support.
+    #[arg(long, value_name = "ORG/ID/VERSION")]
+    pub org_grant: Option<String>,
 
     /// HTTP method (default GET)
     #[arg(short = 'X', long, default_value = "GET")]
