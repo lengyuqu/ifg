@@ -180,7 +180,7 @@ struct Trial {
 async fn actor(url: &str, user: &str) -> (Client, String) {
     let anonymous = Client::builder(url).build().unwrap();
     let value: Value = anonymous.send(Method::POST, "users/register", Some(&json!({
-        "username":user,"email":format!("{user}@example.invalid"),"password":"isolated-recovery-test-48!"
+        "username":user,"email":format!("{user}@example.invalid"),"password":"Isolated-recovery-test-48!"
     }))).await.unwrap();
     let session = Client::builder(url)
         .token(Secret::new(value["token"].as_str().unwrap()))
