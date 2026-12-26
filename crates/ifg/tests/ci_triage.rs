@@ -913,7 +913,7 @@ async fn view_exit_status_is_opt_in_and_uses_the_requested_job_and_attempt() {
         .and(path("/api/v1/repos/alice/demo/pipelines/7"))
         .and(query_param("attempt", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(snapshot.clone()))
-        .expect(5)
+        .expect(6)
         .mount(&server)
         .await;
     for (args, code) in [
@@ -948,6 +948,20 @@ async fn view_exit_status_is_opt_in_and_uses_the_requested_job_and_attempt() {
         .assert()
         .code(1);
     assert!(stdout(&logs).contains("failed test"));
+    ifg(&server, &home)
+        .args([
+            "ci",
+            "view",
+            "7",
+            "--attempt",
+            "2",
+            "--job",
+            "missing",
+            "--exit-status",
+        ])
+        .assert()
+        .code(2)
+        .stdout("");
     ifg(&server, &home)
         .args(["ci", "view", "7", "--web", "--exit-status"])
         .assert()

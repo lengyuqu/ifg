@@ -733,6 +733,9 @@ async fn view(
         print_log(&selected.log);
         return view_outcome(exit_status, &selected.status);
     }
+    let selected_job = job_selector
+        .map(|selector| detail.select_job(selector).map_err(AppError::Usage))
+        .transpose()?;
     let pipeline = &detail.pipeline;
     let mut summary = vec![
         vec!["id".into(), pipeline.id.to_string()],
@@ -775,8 +778,7 @@ async fn view(
     }
     output::print_table(&["FIELD", "VALUE"], &summary);
 
-    if let Some(selector) = job_selector {
-        let selected = detail.select_job(selector).map_err(AppError::Usage)?;
+    if let Some(selected) = selected_job {
         let stage_name = stage_for_job(&detail, selected.id);
         let rows = vec![
             vec!["id".into(), selected.id.to_string()],
