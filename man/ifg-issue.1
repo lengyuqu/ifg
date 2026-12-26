@@ -9,6 +9,8 @@ ifg\-issue \- Work with issues
 Work with issues
 .PP
 `issue view \-\-projects` includes personal project and item IDs. `issue create \-\-project` and `issue edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
+.PP
+`issue attachment` supports list, upload, view, download and delete. With \-\-comment, supply the issue comment ID instead of an issue number.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -67,7 +69,7 @@ ifg\-issue\-develop(1)
 Manage development branches linked to an issue
 .TP
 ifg\-issue\-attachment(1)
-Manage issue attachments (upload, list, view, download)
+Manage issue attachments (upload, list, view, download, delete)
 .TP
 ifg\-issue\-help(1)
 Print this message or the help of the given subcommand(s)

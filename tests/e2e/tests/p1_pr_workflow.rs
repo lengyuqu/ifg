@@ -561,6 +561,37 @@ async fn pr_edit_assignments_base_milestone_and_comments() {
         "--json",
     ]);
     let inline_review_id = inline["review_id"].as_i64().unwrap();
+    // Use the inline comment ID, never its review ID or the PR number.
+    let inline_id = inline["id"].as_i64().unwrap().to_string();
+    let file = bob.home.path().join("evidence.txt");
+    let copy = bob.home.path().join("download.txt");
+    std::fs::write(&file, b"review evidence").unwrap();
+    let attachment = |args: &[&str]| {
+        let mut cmd = vec!["-R", &repo, "pr", "attachment"];
+        cmd.extend_from_slice(args);
+        cmd.extend_from_slice(&["--comment", "--json"]);
+        bob.json(&cmd)
+    };
+    let uploaded = attachment(&["upload", &inline_id, file.to_str().unwrap()]);
+    let asset_id = uploaded["id"].as_i64().unwrap().to_string();
+    assert_eq!(attachment(&["list", &inline_id])[0]["id"], uploaded["id"]);
+    assert_eq!(
+        attachment(&["view", &inline_id, &asset_id])["name"],
+        "evidence.txt"
+    );
+    attachment(&[
+        "download",
+        &inline_id,
+        &asset_id,
+        "--output",
+        copy.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(copy).unwrap(), b"review evidence");
+    assert_eq!(
+        attachment(&["delete", &inline_id, &asset_id, "--yes"])["deleted"],
+        true
+    );
+    assert_eq!(attachment(&["list", &inline_id]), json!([]));
     // Alice edits her own latest general comment, not Bob's newer one.
     let edited = alice.json(&[
         "-R",

@@ -45,6 +45,8 @@ pub enum AttachmentTarget {
     PullRequest,
     /// `number` is the comment id under `issues/comments/{id}/assets`.
     IssueComment,
+    /// Inline PR review comment ID, distinct from a review ID or PR number.
+    ReviewComment,
 }
 
 impl AttachmentTarget {
@@ -53,6 +55,7 @@ impl AttachmentTarget {
             Self::Issue => "issues",
             Self::PullRequest => "pulls",
             Self::IssueComment => "issues/comments",
+            Self::ReviewComment => "pulls/comments",
         }
     }
 }
@@ -169,6 +172,18 @@ impl Attachments<'_> {
             body_snippet: crate::error::snippet(&bytes),
             source: error,
         })
+    }
+
+    /// Delete only the attachment belonging to the specified parent.
+    pub async fn delete(
+        &self,
+        target: AttachmentTarget,
+        number: i64,
+        attachment_id: i64,
+    ) -> Result<(), Error> {
+        let path = self.asset_path(target, number, attachment_id);
+        self.client.raw(crate::Method::DELETE, &path, None).await?;
+        Ok(())
     }
 
     /// `GET …/assets/{attachment_id}` as an un-read streaming response.

@@ -178,18 +178,20 @@ pub(crate) async fn run(
     let comment = match command {
         AttachmentCommand::List { comment, .. }
         | AttachmentCommand::Upload { comment, .. }
+        | AttachmentCommand::Delete { comment, .. }
         | AttachmentCommand::View { comment, .. }
         | AttachmentCommand::Download { comment, .. } => *comment,
     };
-    if comment && default_target != AttachmentTarget::Issue {
-        return Err(AppError::Usage(
-            "--comment is only valid for issue comment attachments".into(),
-        ));
-    }
-    let target = if comment {
-        AttachmentTarget::IssueComment
-    } else {
-        default_target
+    let target = match (default_target, comment) {
+        (AttachmentTarget::Issue, true) => AttachmentTarget::IssueComment,
+        (AttachmentTarget::PullRequest, true) => AttachmentTarget::ReviewComment,
+        _ => default_target,
+    };
+    let parent = match target {
+        AttachmentTarget::Issue => "issue",
+        AttachmentTarget::PullRequest => "pull request",
+        AttachmentTarget::IssueComment => "issue comment",
+        AttachmentTarget::ReviewComment => "PR review comment",
     };
     let attachments = ctx.client.attachments(&repo.owner, &repo.name);
     match command {
@@ -206,7 +208,7 @@ pub(crate) async fn run(
             }
             let items = attachments.list(target, *number).await?;
             if items.is_empty() {
-                output::line!("No attachments on {repo}#{number}.");
+                output::line!("No attachments on {repo} {parent} #{number}.");
                 return Ok(());
             }
             let rows: Vec<Vec<String>> = items
@@ -240,7 +242,7 @@ pub(crate) async fn run(
                 .cloned()
                 .ok_or_else(|| {
                     AppError::NotFound(format!(
-                        "attachment {attachment_id} not found on {repo}#{number}"
+                        "attachment {attachment_id} not found on {repo} {parent} #{number}"
                     ))
                 })?;
             if cli.structured() {
@@ -307,6 +309,28 @@ pub(crate) async fn run(
             );
             Ok(())
         }
+        AttachmentCommand::Delete {
+            number,
+            attachment_id,
+            yes,
+            ..
+        } => {
+            if !yes
+                && !super::confirm(&format!(
+                    "Delete attachment {attachment_id} from {repo} {parent} #{number}?"
+                ))?
+            {
+                output::line!("Aborted.");
+                return Ok(());
+            }
+            attachments.delete(target, *number, *attachment_id).await?;
+            if cli.structured() {
+                super::show(cli, &serde_json::json!({"deleted":true,"id":attachment_id}));
+            } else {
+                output::line!("Deleted attachment {attachment_id} from {repo} {parent} #{number}.");
+            }
+            Ok(())
+        }
         AttachmentCommand::Download {
             number,
             attachment_id,
@@ -320,7 +344,7 @@ pub(crate) async fn run(
                 .find(|item| item.id == *attachment_id)
                 .ok_or_else(|| {
                     AppError::NotFound(format!(
-                        "attachment {attachment_id} not found on {repo}#{number}"
+                        "attachment {attachment_id} not found on {repo} {parent} #{number}"
                     ))
                 })?;
             let safe_name = safe_download_name(&attachment.name)?;
