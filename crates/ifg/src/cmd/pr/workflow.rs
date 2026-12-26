@@ -276,52 +276,6 @@ pub(super) async fn wait(
         .map_err(|_| AppError::Other(format!("timed out waiting for PR #{number} checks")))?
 }
 
-pub(super) fn fill(
-    ctx: &CommandContext,
-    repo: &RepoContext,
-    head: &str,
-    base: &str,
-) -> Result<(String, Option<String>), AppError> {
-    let reference = format!("refs/heads/{head}");
-    if !safe_fetch_ref(&reference) || !safe_fetch_ref(&format!("refs/heads/{base}")) {
-        return Err(AppError::Usage("--fill needs local branch names".into()));
-    }
-    let head_sha = git_rev_parse(&reference)
-        .ok_or_else(|| AppError::Usage("--fill needs a local head branch".into()))?;
-    let base_sha = matching_remotes(ctx, repo)
-        .iter()
-        .find_map(|r| git_rev_parse(&format!("refs/remotes/{r}/{base}")))
-        .or_else(|| git_rev_parse(&format!("refs/heads/{base}")));
-    let mut git = crate::git::command();
-    git.args(["log", "--format=%s%x00%b%x00", "--reverse"]);
-    if let Some(from) = base_sha {
-        git.arg(format!("{from}..{head_sha}"));
-    } else {
-        git.args(["-1", &head_sha]);
-    }
-    let result = git
-        .arg("--")
-        .output()
-        .map_err(|e| AppError::Io(e.to_string()))?;
-    let text = String::from_utf8_lossy(&result.stdout);
-    let parts: Vec<_> = text.split('\0').map(str::trim).collect();
-    if !result.status.success() || parts.len() < 3 || parts[0].is_empty() {
-        return Err(AppError::Usage("no commits found to fill the PR".into()));
-    }
-    let body = if parts.len() == 3 {
-        parts[1].to_string()
-    } else {
-        parts
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|p| format!("- {}", p[0]))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    Ok((parts[0].to_string(), (!body.is_empty()).then_some(body)))
-}
-
 pub(super) async fn merge_and_clean(
     ctx: &CommandContext,
     cli: &Cli,

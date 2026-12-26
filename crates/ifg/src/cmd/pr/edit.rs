@@ -28,6 +28,8 @@ pub(super) struct EditArgs {
     pub remove_label: Vec<String>,
     pub add_assignee: Vec<String>,
     pub remove_assignee: Vec<String>,
+    pub add_reviewer: Vec<String>,
+    pub remove_reviewer: Vec<String>,
     pub draft: bool,
     pub ready: bool,
 }
@@ -113,6 +115,7 @@ pub(super) async fn run(
     repo: &RepoContext,
     args: EditArgs,
 ) -> Result<(), AppError> {
+    let reviewers = super::reviewers::Changes::parse(&args.add_reviewer, &args.remove_reviewer)?;
     if args.title.is_none()
         && args.body.is_none()
         && args.body_file.is_none()
@@ -123,6 +126,7 @@ pub(super) async fn run(
         && args.remove_label.is_empty()
         && args.add_assignee.is_empty()
         && args.remove_assignee.is_empty()
+        && reviewers.is_empty()
         && !args.draft
         && !args.ready
         && args.add_project.is_empty()
@@ -130,7 +134,7 @@ pub(super) async fn run(
         && args.attachments.is_empty()
     {
         return Err(AppError::Usage(
-            "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --draft or --ready"
+            "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --add-reviewer, --remove-reviewer, --draft or --ready"
                 .into(),
         ));
     }
@@ -282,6 +286,11 @@ pub(super) async fn run(
     let mut applied_notes: Vec<String> = Vec::new();
     let mut project_started = false;
     let result: Result<Value, AppError> = async {
+    let requested_reviewers = if reviewers.is_empty() {
+        None
+    } else {
+        Some(reviewers.apply(&pulls, number, &mut applied_notes).await?)
+    };
     let mut labels_state: Option<Vec<String>> = None;
     let mut assignees_state: Option<Vec<String>> = None;
 
@@ -493,6 +502,10 @@ pub(super) async fn run(
             map.insert("assignees".into(), serde_json::json!(names));
         }
     }
+    if let Some(requests) = requested_reviewers {
+        let map = value.as_object_mut().ok_or_else(|| AppError::Other("pull request response is not an object".into()))?;
+        map.insert("requested_reviewers".into(), requests);
+    }
     if let Some(plan) = project_plan.take() {
         let id = object_id.expect("preflight recorded ID");
         if value["id"].as_i64() != Some(id) { return Err(AppError::Other("PR identity changed after preflight; project writes not attempted".into())); }
@@ -517,6 +530,18 @@ pub(super) async fn run(
                 )));
             }
             return Err(AppError::Other(format!("PR stable ID {id}; confirmed metadata steps: {completed}; project changes not attempted. Inspect the PR before retrying any uncertain metadata step; retry projects only: ifg -R {repo_arg} pr edit {number} --expected-object-id {id} {retry_flags}; {error}")));
+        }
+        Err(error) if !reviewers.is_empty() => {
+            let completed = if applied_notes.is_empty() {
+                "none confirmed".to_string()
+            } else {
+                applied_notes.join(", ")
+            };
+            let repo_arg = super::shell_quote(&crate::output::sanitize(&repo.to_string()));
+            eprintln!(
+                "PR edit incomplete. Confirmed changes: {completed}. Inspect review requests with `ifg -R {repo_arg} pr reviewers list {number}` and retry the pending edit flags."
+            );
+            return Err(error);
         }
         Err(error) => return Err(error),
     };

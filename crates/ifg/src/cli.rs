@@ -4000,6 +4000,9 @@ pub enum PrCommand {
         /// Print a unified patch suitable for `git apply`
         #[arg(long, conflicts_with = "name_only")]
         patch: bool,
+        /// Exclude changed paths matching this glob (repeatable)
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
@@ -4027,9 +4030,15 @@ pub enum PrCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
-        /// Fill missing title and body from local commits
-        #[arg(short = 'f', long)]
+        /// Fill missing title and body from PR commits
+        #[arg(short = 'f', long, group = "fill-mode")]
         fill: bool,
+        /// Fill missing title and body from the first PR commit
+        #[arg(long, group = "fill-mode")]
+        fill_first: bool,
+        /// Fill missing title and include the full messages of PR commits in the body
+        #[arg(long, group = "fill-mode")]
+        fill_verbose: bool,
         /// Request a reviewer by username (repeatable)
         #[arg(short = 'r', long = "reviewer", value_name = "USER")]
         reviewer: Vec<String>,
@@ -4049,7 +4058,7 @@ pub enum PrCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Update a PR's title, body, base, milestone, labels, assignees or draft state
+    /// Update PR metadata, requested reviewers or draft state
     ///
     /// Label and assignee flags are incremental: `--add-label` / `--remove-label`
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
@@ -4097,6 +4106,12 @@ pub enum PrCommand {
         /// Remove an assignee by username (repeatable)
         #[arg(long = "remove-assignee", value_name = "USER")]
         remove_assignee: Vec<String>,
+        /// Request a review by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        add_reviewer: Vec<String>,
+        /// Remove a review request by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        remove_reviewer: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
         #[arg(long, conflicts_with = "draft")]
@@ -4295,6 +4310,15 @@ pub enum PrCommand {
         /// it instead of merging the new commit.
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
+        /// Subject for an immediate merge or squash commit
+        #[arg(short = 't', long, conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        subject: Option<String>,
+        /// Body for an immediate merge or squash commit
+        #[arg(short = 'b', long, conflicts_with_all = ["body_file", "rebase", "auto", "disable_auto"])]
+        body: Option<String>,
+        /// Read the merge commit body from FILE (`-` reads stdin)
+        #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        body_file: Option<String>,
     },
     /// Show what stands between a pull request and a merge
     ///
@@ -4315,12 +4339,12 @@ pub enum PrCommand {
         #[arg(long, value_name = "PATH")]
         conflicts_after: Option<String>,
     },
-    /// Merge the base branch into the pull request's head branch
+    /// Update a pull request's source branch from its base branch
     ///
-    /// Built from exactly `--expected-head`; if the head moved the server
-    /// refuses with 409 REF_ADVANCED, and if the base does not merge cleanly
-    /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
-    /// from forks are refused with FORK_PR_UNSUPPORTED.
+    /// The update is pinned to `--expected-head`. The default creates a merge
+    /// commit on the source branch and requires both branches in the same repo.
+    /// `--rebase` replays the source commits onto the current base and also
+    /// supports a fork source with write access to both repositories.
     UpdateBranch {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4328,6 +4352,9 @@ pub enum PrCommand {
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: String,
+        /// Rebase the source branch onto the base branch
+        #[arg(long)]
+        rebase: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
@@ -4367,6 +4394,9 @@ pub enum PrCommand {
         /// Create or update a linked git worktree at PATH
         #[arg(long, value_name = "PATH")]
         worktree: Option<String>,
+        /// Initialize and check out nested submodules at their recorded commits
+        #[arg(long)]
+        recurse_submodules: bool,
     },
     /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
     Checks {

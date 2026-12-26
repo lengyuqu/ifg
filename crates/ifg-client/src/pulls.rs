@@ -842,9 +842,29 @@ impl Pulls<'_> {
         strategy: MergeStrategy,
         expected_head_sha: Option<&str>,
     ) -> Result<Value, Error> {
+        self.merge_with_message_raw(number, strategy, expected_head_sha, None, None)
+            .await
+    }
+
+    /// Merge or squash immediately with a custom commit subject or body.
+    /// Verify that the server advertises `supports_merge_message` first.
+    pub async fn merge_with_message_raw(
+        &self,
+        number: i64,
+        strategy: MergeStrategy,
+        expected_head_sha: Option<&str>,
+        subject: Option<&str>,
+        message_body: Option<&str>,
+    ) -> Result<Value, Error> {
         let mut body = serde_json::json!({ "strategy": strategy.as_str() });
         if let Some(sha) = expected_head_sha {
             body["expected_head_sha"] = Value::String(sha.to_string());
+        }
+        if let Some(subject) = subject {
+            body["subject"] = Value::String(subject.to_string());
+        }
+        if let Some(text) = message_body {
+            body["body"] = Value::String(text.to_string());
         }
         self.client
             .send(
@@ -894,6 +914,30 @@ impl Pulls<'_> {
         if dry_run {
             body["dry_run"] = Value::Bool(true);
         }
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/update-branch", self.pull_path(number)),
+                Some(&body),
+            )
+            .await
+    }
+
+    /// Rebase the source branch onto a fixed base. Verify that the server
+    /// advertises `supports_update_branch_rebase` before using this method.
+    pub async fn rebase_branch_raw(
+        &self,
+        number: i64,
+        expected_head_sha: &str,
+        expected_base_sha: &str,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
+        let body = serde_json::json!({
+            "strategy": "rebase",
+            "expected_head_sha": expected_head_sha,
+            "expected_base_sha": expected_base_sha,
+            "dry_run": dry_run,
+        });
         self.client
             .send(
                 crate::Method::POST,

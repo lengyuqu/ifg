@@ -431,6 +431,8 @@ pub(crate) fn validate_idempotency(
         command:
             crate::cli::PrCommand::Edit {
                 attachments,
+                add_reviewer,
+                remove_reviewer,
                 add_label,
                 remove_label,
                 add_assignee,
@@ -442,6 +444,8 @@ pub(crate) fn validate_idempotency(
     } = &cli.command
     {
         if !attachments.is_empty()
+            || !add_reviewer.is_empty()
+            || !remove_reviewer.is_empty()
             || !add_label.is_empty()
             || !remove_label.is_empty()
             || !add_assignee.is_empty()
@@ -450,7 +454,7 @@ pub(crate) fn validate_idempotency(
             || !remove_project.is_empty()
         {
             return Err(AppError::Usage(
-                "pr edit with label, assignee or project changes performs several writes; omit the idempotency key"
+                "pr edit with reviewer, label, assignee or project changes performs several writes; omit the idempotency key"
                     .into(),
             ));
         }

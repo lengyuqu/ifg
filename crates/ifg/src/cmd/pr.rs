@@ -9,10 +9,14 @@ use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
 use serde_json::{json, Value};
 mod checkout;
 mod comment;
+mod diff;
 mod edit;
+mod fill;
 mod history;
 pub(crate) mod resolve;
 mod revert;
+mod reviewers;
+mod update_branch;
 mod workflow;
 
 use super::bootstrap;
@@ -62,14 +66,15 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             name_only,
             patch,
+            exclude,
         } => {
-            diff(
+            diff::run(
                 &ctx,
-                cli,
                 &repo,
                 resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *name_only,
                 *patch,
+                exclude,
             )
             .await
         }
@@ -84,6 +89,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             draft,
             editor,
             fill,
+            fill_first,
+            fill_verbose,
             reviewer,
             label,
             assignee,
@@ -117,7 +124,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 body_file: body_file.clone(),
                 draft: *draft,
                 editor: *editor,
-                fill: *fill,
+                fill: match (*fill, *fill_first, *fill_verbose) {
+                    (true, _, _) => Some(fill::Mode::Summary),
+                    (_, true, _) => Some(fill::Mode::First),
+                    (_, _, true) => Some(fill::Mode::Verbose),
+                    _ => None,
+                },
                 reviewers: reviewer.clone(),
                 labels: label.clone(),
                 assignees: assignee.clone(),
@@ -136,7 +148,27 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             disable_auto,
             delete_branch,
             expected_head,
+            subject,
+            body,
+            body_file,
         } => {
+            let body = match body_file {
+                Some(file) => Some(
+                    super::strip_bom(&super::read_input(file, "merge commit body")?).to_string(),
+                ),
+                None => body.clone(),
+            };
+            if subject
+                .as_deref()
+                .is_some_and(|text| text.trim().is_empty() || text.contains(['\n', '\r', '\0']))
+            {
+                return Err(AppError::Usage(
+                    "merge subject must be a nonempty single line".into(),
+                ));
+            }
+            if body.as_deref().is_some_and(|text| text.contains('\0')) {
+                return Err(AppError::Usage("merge body cannot contain NUL".into()));
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             if *disable_auto {
                 return disable_auto_merge(&ctx, cli, &repo, number).await;
@@ -147,6 +179,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 rebase: *rebase,
                 auto: *auto,
                 expected_head: expected_head.as_deref(),
+                subject: subject.as_deref(),
+                body: body.as_deref(),
             };
             if *delete_branch {
                 workflow::merge_and_clean(&ctx, cli, &repo, args).await
@@ -176,34 +210,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::UpdateBranch {
             target,
             expected_head,
+            rebase,
             dry_run,
         } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
-            let value = ctx
-                .client
-                .pulls(&repo.owner, &repo.name)
-                .update_branch_raw(number, expected_head, *dry_run)
-                .await
-                .inspect_err(|error| {
-                    // Human-only pointers, printed before the generic error line.
-                    if error.status() == Some(409) {
-                        match error.reason() {
-                            Some("REF_ADVANCED") => eprintln!(
-                                "rerun 'ifg pr readiness {number}' to read the current head"
-                            ),
-                            Some("MERGE_CONFLICTS") => eprintln!(
-                                "run 'ifg pr readiness {number}' to see the conflicting files"
-                            ),
-                            _ => {}
-                        }
-                    }
-                })?;
-            if cli.structured() {
-                show_value(cli, &value);
-            } else {
-                print_update_branch(&repo, number, &value);
-            }
-            Ok(())
+            let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+            update_branch::run(&pulls, cli, &repo, number, expected_head, *rebase, *dry_run).await
         }
         PrCommand::Review {
             target,
@@ -243,6 +255,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             branch,
             detach,
             worktree,
+            recurse_submodules,
         } => {
             checkout::run(
                 &ctx,
@@ -251,6 +264,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 branch.as_deref(),
                 *detach,
                 worktree.as_deref(),
+                *recurse_submodules,
             )
             .await
         }
@@ -290,6 +304,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             remove_label,
             add_assignee,
             remove_assignee,
+            add_reviewer,
+            remove_reviewer,
             draft,
             ready,
         } => {
@@ -309,6 +325,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 remove_label: remove_label.clone(),
                 add_assignee: add_assignee.clone(),
                 remove_assignee: remove_assignee.clone(),
+                add_reviewer: add_reviewer.clone(),
+                remove_reviewer: remove_reviewer.clone(),
                 draft: *draft,
                 ready: *ready,
             };
@@ -771,174 +789,6 @@ fn check_text(check: &Value, key: &str) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-async fn diff(
-    ctx: &super::CommandContext,
-    _cli: &Cli,
-    repo: &RepoContext,
-    number: i64,
-    name_only: bool,
-    patch_only: bool,
-) -> Result<(), AppError> {
-    let raw = ctx
-        .client
-        .pulls(&repo.owner, &repo.name)
-        .diff(number)
-        .await?;
-    let structured = serde_json::from_str::<Value>(&raw)
-        .ok()
-        .filter(|value| value.get("files_changed").is_some());
-    if name_only {
-        for path in changed_paths(structured.as_ref(), &raw) {
-            output::line!("{path}");
-        }
-        return Ok(());
-    }
-    if patch_only {
-        let patch = apply_usable_patch(structured.as_ref(), &raw)?;
-        output::print_bytes(patch.as_bytes());
-        return Ok(());
-    }
-    // The server returns a structured JSON diff; render the patches. Older or
-    // proxied deployments may answer with a plain text patch — print those
-    // verbatim.
-    match structured {
-        Some(value) => {
-            let stats = &value["stats"];
-            output::line!(
-                "{} file(s) changed, {} insertion(s), {} deletion(s)",
-                stats["files_changed"].as_i64().unwrap_or(0),
-                stats["total_additions"].as_i64().unwrap_or(0),
-                stats["total_deletions"].as_i64().unwrap_or(0),
-            );
-            for file in value["files_changed"].as_array().unwrap_or(&Vec::new()) {
-                output::line!(
-                    "\n{} ({})",
-                    file["path"].as_str().unwrap_or("?"),
-                    file["status"].as_str().unwrap_or("?")
-                );
-                if let Some(patch) = file["patch"].as_str() {
-                    output::print_diff(patch);
-                }
-            }
-            Ok(())
-        }
-        None => {
-            output::print_diff(&raw);
-            Ok(())
-        }
-    }
-}
-
-fn changed_paths(structured: Option<&Value>, raw: &str) -> Vec<String> {
-    if let Some(value) = structured {
-        return value["files_changed"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| file["path"].as_str().map(str::to_string))
-            .collect();
-    }
-    let mut paths = Vec::new();
-    for line in raw.lines() {
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            if let Some(path) = plain_diff_path(rest) {
-                if paths.last() != Some(&path) {
-                    paths.push(path);
-                }
-            }
-        }
-    }
-    paths
-}
-
-fn plain_diff_path(rest: &str) -> Option<String> {
-    let mut tokens = rest.split_whitespace();
-    let _old = tokens.next()?;
-    let new = tokens.next()?;
-    Some(
-        new.strip_prefix("b/")
-            .unwrap_or(new)
-            .trim_matches('"')
-            .to_string(),
-    )
-}
-
-fn is_binary_patch(patch: &str) -> bool {
-    patch.contains("GIT binary patch")
-        || patch.lines().any(|line| line.starts_with("Binary files "))
-}
-
-/// Build one patch suitable for `git apply`. Anything the server could not
-/// give us completely (binary files, omitted/truncated patches) is an error
-/// instead of a partial patch that would silently apply only half a change.
-fn apply_usable_patch(structured: Option<&Value>, raw: &str) -> Result<String, AppError> {
-    let Some(value) = structured else {
-        let binary: Vec<String> = raw
-            .lines()
-            .filter(|line| line.starts_with("Binary files "))
-            .map(|line| line.to_string())
-            .collect();
-        if !binary.is_empty() {
-            return Err(AppError::Other(format!(
-                "the server returned a plain-text diff containing binary file(s) ({}) that \
-                 `git apply` cannot apply; use --name-only or the web view",
-                binary.join("; ")
-            )));
-        }
-        return Ok(raw.to_string());
-    };
-    for flag in ["files_truncated", "truncated", "patch_truncated"] {
-        if value[flag].as_bool() == Some(true) {
-            return Err(AppError::Other(format!(
-                "the server truncated the diff ({flag}); refusing to print a partial patch for git apply"
-            )));
-        }
-    }
-    let files = value["files_changed"]
-        .as_array()
-        .ok_or_else(|| AppError::Other("diff response lacks files_changed".into()))?;
-    let mut binary = Vec::new();
-    let mut incomplete = Vec::new();
-    let mut out = String::new();
-    for file in files {
-        let path = file["path"].as_str().unwrap_or("?").to_string();
-        if file["binary"].as_bool() == Some(true) {
-            binary.push(path);
-            continue;
-        }
-        if file["patch_omitted"].as_bool() == Some(true) {
-            incomplete.push(path);
-            continue;
-        }
-        match file["patch"].as_str() {
-            Some(patch) if is_binary_patch(patch) => binary.push(path),
-            Some(patch) if !patch.is_empty() => {
-                out.push_str(patch);
-                if !patch.ends_with('\n') {
-                    out.push('\n');
-                }
-            }
-            Some(_) => {}
-            None => incomplete.push(path),
-        }
-    }
-    if !binary.is_empty() {
-        return Err(AppError::Other(format!(
-            "the diff contains binary file(s) that a text patch cannot apply: {}; \
-             use --name-only or check them out with `ifg pr checkout`",
-            binary.join(", ")
-        )));
-    }
-    if !incomplete.is_empty() {
-        return Err(AppError::Other(format!(
-            "the diff has no complete patch for: {}; refusing to print a patch that `git apply` \
-             would only partially apply",
-            incomplete.join(", ")
-        )));
-    }
-    Ok(out)
-}
-
 /// `pr create` flags, bundled to keep the handler signature sane.
 #[derive(Debug, Clone)]
 struct CreateArgs {
@@ -950,7 +800,7 @@ struct CreateArgs {
     body_file: Option<String>,
     draft: bool,
     editor: bool,
-    fill: bool,
+    fill: Option<fill::Mode>,
     reviewers: Vec<String>,
     labels: Vec<String>,
     assignees: Vec<String>,
@@ -1095,11 +945,12 @@ async fn create(
         ensure_branch_pushed(ctx, repo, &head)?;
     }
 
-    let (title, body) = if args.fill {
-        let (subject, notes) = workflow::fill(ctx, repo, &head, &base)?;
-        (args.title.clone().or(Some(subject)), body.or(notes))
-    } else {
-        (args.title.clone(), body)
+    let (title, body) = match args.fill {
+        Some(mode) if args.title.is_none() || body.is_none() => {
+            let (subject, notes) = fill::from_commits(ctx, repo, &head, &base, mode)?;
+            (args.title.clone().or(Some(subject)), body.or(notes))
+        }
+        _ => (args.title.clone(), body),
     };
     // `--editor` replaces -t/-b with a composed file.
     let (title, body) = if args.editor {
@@ -1642,6 +1493,8 @@ struct MergeArgs<'a> {
     rebase: bool,
     auto: bool,
     expected_head: Option<&'a str>,
+    subject: Option<&'a str>,
+    body: Option<&'a str>,
 }
 
 // Legacy servers ignore an unknown expected_head_sha field and can merge
@@ -1668,6 +1521,8 @@ async fn merge(
         rebase,
         auto,
         expected_head,
+        subject,
+        body,
     } = *args;
     let strategy = if squash {
         MergeStrategy::Squash
@@ -1730,30 +1585,34 @@ async fn merge(
         output::print_json(&value);
         return Ok(());
     }
-    if cli.structured() {
-        let value = pulls
-            .merge_with_expected_head_raw(number, strategy, expected_head)
-            .await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+    if subject.is_some() || body.is_some() {
+        let pr = pulls.get_raw(number).await?;
+        if pr["supports_merge_message"] != true
+            || expected_head.is_some() && pr["supports_expected_head_binding"] != true
+        {
+            return Err(AppError::Other("server does not support the requested merge options; upgrade IronForge to use a custom commit message".into()));
         }
-        return Ok(());
     }
-    let outcome = match pulls
-        .merge_with_expected_head(number, strategy, expected_head)
+    let value = pulls
+        .merge_with_message_raw(number, strategy, expected_head, subject, body)
         .await
-    {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            // Human-only pointer. The generic printer runs after this
-            // returns, so this line comes before the `ifg:` line.
-            if error.status() == Some(409) && error.reason() == Some("REF_ADVANCED") {
+        .inspect_err(|error| {
+            if !cli.structured()
+                && error.status() == Some(409)
+                && error.reason() == Some("REF_ADVANCED")
+            {
                 eprintln!("rerun 'ifg pr checks {number}' to read the current head");
             }
-            return Err(error.into());
-        }
-    };
+        })?;
+    if cli.structured() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    let outcome: ifg_client::MergeOutcome =
+        serde_json::from_value(value).map_err(|source| ifg_client::Error::Decode {
+            body_snippet: "merge response".to_string(),
+            source,
+        })?;
     match outcome.merge_commit_sha {
         Some(sha) => output::line!(
             "Merged {repo}#{number} ({}): {}",
@@ -1895,8 +1754,13 @@ fn print_update_branch(repo: &RepoContext, number: i64, value: &Value) {
         output::line!("Dry run: nothing was written. The server would do this:");
         output::print_json(value);
     } else {
+        let action = if value["strategy"] == "rebase" {
+            "Rebased"
+        } else {
+            "Updated"
+        };
         output::line!(
-            "Updated the head branch of {repo}#{number}: {} (was {})",
+            "{action} the head branch of {repo}#{number}: {} (was {})",
             short_sha(&value["head_sha_after"]),
             short_sha(&value["head_sha_before"])
         );
