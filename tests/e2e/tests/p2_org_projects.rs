@@ -67,6 +67,10 @@ impl Instance {
 
     async fn account(&self, suffix: &str) -> Account {
         let username = format!("{}-{suffix}", self.prefix);
+        let password_nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let registration = request(
             &self.client(None),
             Method::POST,
@@ -74,7 +78,7 @@ impl Instance {
             Some(json!({
                 "username": username,
                 "email": format!("{username}@ifg.invalid"),
-                "password": format!("Temporary-A9-{username}!")
+                "password": format!("Fixture-A9!{password_nonce:x}#")
             })),
             201,
         )
