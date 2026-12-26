@@ -4245,6 +4245,15 @@ pub enum PrCommand {
         /// it instead of merging the new commit.
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
+        /// Subject for an immediate merge or squash commit
+        #[arg(short = 't', long, conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        subject: Option<String>,
+        /// Body for an immediate merge or squash commit
+        #[arg(short = 'b', long, conflicts_with_all = ["body_file", "rebase", "auto", "disable_auto"])]
+        body: Option<String>,
+        /// Read the merge commit body from FILE (`-` reads stdin)
+        #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        body_file: Option<String>,
     },
     /// Show what stands between a pull request and a merge
     ///
@@ -4265,12 +4274,12 @@ pub enum PrCommand {
         #[arg(long, value_name = "PATH")]
         conflicts_after: Option<String>,
     },
-    /// Merge the base branch into the pull request's head branch
+    /// Update a pull request's source branch from its base branch
     ///
-    /// Built from exactly `--expected-head`; if the head moved the server
-    /// refuses with 409 REF_ADVANCED, and if the base does not merge cleanly
-    /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
-    /// from forks are refused with FORK_PR_UNSUPPORTED.
+    /// The update is pinned to `--expected-head`. The default creates a merge
+    /// commit on the source branch and requires both branches in the same repo.
+    /// `--rebase` replays the source commits onto the current base and also
+    /// supports a fork source with write access to both repositories.
     UpdateBranch {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4278,6 +4287,9 @@ pub enum PrCommand {
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: String,
+        /// Rebase the source branch onto the base branch
+        #[arg(long)]
+        rebase: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,

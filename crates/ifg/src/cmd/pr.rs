@@ -15,6 +15,7 @@ mod history;
 pub(crate) mod resolve;
 mod revert;
 mod reviewers;
+mod update_branch;
 mod workflow;
 
 use super::bootstrap;
@@ -126,7 +127,27 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             disable_auto,
             delete_branch,
             expected_head,
+            subject,
+            body,
+            body_file,
         } => {
+            let body = match body_file {
+                Some(file) => Some(
+                    super::strip_bom(&super::read_input(file, "merge commit body")?).to_string(),
+                ),
+                None => body.clone(),
+            };
+            if subject
+                .as_deref()
+                .is_some_and(|text| text.trim().is_empty() || text.contains(['\n', '\r', '\0']))
+            {
+                return Err(AppError::Usage(
+                    "merge subject must be a nonempty single line".into(),
+                ));
+            }
+            if body.as_deref().is_some_and(|text| text.contains('\0')) {
+                return Err(AppError::Usage("merge body cannot contain NUL".into()));
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             if *disable_auto {
                 return disable_auto_merge(&ctx, cli, &repo, number).await;
@@ -137,6 +158,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 rebase: *rebase,
                 auto: *auto,
                 expected_head: expected_head.as_deref(),
+                subject: subject.as_deref(),
+                body: body.as_deref(),
             };
             if *delete_branch {
                 workflow::merge_and_clean(&ctx, cli, &repo, args).await
@@ -166,34 +189,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::UpdateBranch {
             target,
             expected_head,
+            rebase,
             dry_run,
         } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
-            let value = ctx
-                .client
-                .pulls(&repo.owner, &repo.name)
-                .update_branch_raw(number, expected_head, *dry_run)
-                .await
-                .inspect_err(|error| {
-                    // Human-only pointers, printed before the generic error line.
-                    if error.status() == Some(409) {
-                        match error.reason() {
-                            Some("REF_ADVANCED") => eprintln!(
-                                "rerun 'ifg pr readiness {number}' to read the current head"
-                            ),
-                            Some("MERGE_CONFLICTS") => eprintln!(
-                                "run 'ifg pr readiness {number}' to see the conflicting files"
-                            ),
-                            _ => {}
-                        }
-                    }
-                })?;
-            if cli.structured() {
-                show_value(cli, &value);
-            } else {
-                print_update_branch(&repo, number, &value);
-            }
-            Ok(())
+            let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+            update_branch::run(&pulls, cli, &repo, number, expected_head, *rebase, *dry_run).await
         }
         PrCommand::Review {
             target,
@@ -1388,6 +1389,8 @@ struct MergeArgs<'a> {
     rebase: bool,
     auto: bool,
     expected_head: Option<&'a str>,
+    subject: Option<&'a str>,
+    body: Option<&'a str>,
 }
 
 // Legacy servers ignore an unknown expected_head_sha field and can merge
@@ -1414,6 +1417,8 @@ async fn merge(
         rebase,
         auto,
         expected_head,
+        subject,
+        body,
     } = *args;
     let strategy = if squash {
         MergeStrategy::Squash
@@ -1476,30 +1481,34 @@ async fn merge(
         output::print_json(&value);
         return Ok(());
     }
-    if cli.structured() {
-        let value = pulls
-            .merge_with_expected_head_raw(number, strategy, expected_head)
-            .await?;
-        match &cli.template {
-            Some(template) => output::print_template(std::slice::from_ref(&value), template),
-            None => output::print_json(&value),
+    if subject.is_some() || body.is_some() {
+        let pr = pulls.get_raw(number).await?;
+        if pr["supports_merge_message"] != true
+            || expected_head.is_some() && pr["supports_expected_head_binding"] != true
+        {
+            return Err(AppError::Other("server does not support the requested merge options; upgrade IronForge to use a custom commit message".into()));
         }
-        return Ok(());
     }
-    let outcome = match pulls
-        .merge_with_expected_head(number, strategy, expected_head)
+    let value = pulls
+        .merge_with_message_raw(number, strategy, expected_head, subject, body)
         .await
-    {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            // Human-only pointer. The generic printer runs after this
-            // returns, so this line comes before the `ifg:` line.
-            if error.status() == Some(409) && error.reason() == Some("REF_ADVANCED") {
+        .inspect_err(|error| {
+            if !cli.structured()
+                && error.status() == Some(409)
+                && error.reason() == Some("REF_ADVANCED")
+            {
                 eprintln!("rerun 'ifg pr checks {number}' to read the current head");
             }
-            return Err(error.into());
-        }
-    };
+        })?;
+    if cli.structured() {
+        show_value(cli, &value);
+        return Ok(());
+    }
+    let outcome: ifg_client::MergeOutcome =
+        serde_json::from_value(value).map_err(|source| ifg_client::Error::Decode {
+            body_snippet: "merge response".to_string(),
+            source,
+        })?;
     match outcome.merge_commit_sha {
         Some(sha) => output::line!(
             "Merged {repo}#{number} ({}): {}",
@@ -1641,8 +1650,13 @@ fn print_update_branch(repo: &RepoContext, number: i64, value: &Value) {
         output::line!("Dry run: nothing was written. The server would do this:");
         output::print_json(value);
     } else {
+        let action = if value["strategy"] == "rebase" {
+            "Rebased"
+        } else {
+            "Updated"
+        };
         output::line!(
-            "Updated the head branch of {repo}#{number}: {} (was {})",
+            "{action} the head branch of {repo}#{number}: {} (was {})",
             short_sha(&value["head_sha_after"]),
             short_sha(&value["head_sha_before"])
         );

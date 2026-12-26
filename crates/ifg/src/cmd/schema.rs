@@ -687,7 +687,35 @@ mod tests {
     fn pr_merge_subtree_snapshot() {
         let root = tree();
         let doc = document(&root, &["pr".into(), "merge".into()]).unwrap();
-        assert_eq!(doc["commands"], snapshot_pr_merge());
+        let mut expected = snapshot_pr_merge();
+        let args = expected[0]["args"].as_array_mut().unwrap();
+        for (name, long, short, help) in [
+            (
+                "subject",
+                "--subject",
+                "-t",
+                "Subject for an immediate merge or squash commit",
+            ),
+            (
+                "body",
+                "--body",
+                "-b",
+                "Body for an immediate merge or squash commit",
+            ),
+            (
+                "body_file",
+                "--body-file",
+                "-F",
+                "Read the merge commit body from FILE (`-` reads stdin)",
+            ),
+        ] {
+            args.push(serde_json::json!({
+                "name": name, "long": long, "short": short, "help": help,
+                "positional": false, "required": false, "takes_value": true,
+                "multiple": false, "possible_values": null,
+            }));
+        }
+        assert_eq!(doc["commands"], expected);
     }
 
     #[test]
