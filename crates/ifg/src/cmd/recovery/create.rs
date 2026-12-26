@@ -213,7 +213,7 @@ pub(in crate::cmd) async fn begin_create(
     .await;
     match result {
         Ok(()) => journal.finish(),
-        Err(error) => Err(journal.with_retry_hint(error)),
+        Err(error) => Err(journal.with_retry_hint(repo, error)),
     }
 }
 
@@ -263,7 +263,7 @@ pub(in crate::cmd) async fn recover_create(
     }.await;
     match result {
         Ok(()) => journal.finish(),
-        Err(error) => Err(journal.with_retry_hint(error)),
+        Err(error) => Err(journal.with_retry_hint(repo, error)),
     }
 }
 
@@ -375,7 +375,7 @@ async fn complete(
         value.clone()
     } else {
         let recovery = if failure.is_some() {
-            vec![journal.retry_command()]
+            vec![journal.retry_command(repo)]
         } else {
             vec![]
         };

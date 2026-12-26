@@ -83,7 +83,7 @@ impl Plan {
             .await
         }
         .await;
-        finish(journal, result)
+        finish(repo, journal, result)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -118,7 +118,7 @@ impl Plan {
             .await
         }
         .await;
-        finish(journal, result)
+        finish(repo, journal, result)
     }
 
     fn journal(
@@ -191,7 +191,7 @@ pub(in crate::cmd) async fn resume(
         };
         apply(ctx, cli, repo, &mut journal, &mut batch, object, value, true).await
     }.await;
-    finish(journal, result)
+    finish(repo, journal, result)
 }
 
 fn review_route(batch: &Batch) -> (&'static str, String) {
@@ -253,10 +253,14 @@ pub(in crate::cmd) async fn checked_parent(
     Ok(object)
 }
 
-fn finish(journal: Journal, result: Result<(), AppError>) -> Result<(), AppError> {
+fn finish(
+    repo: &RepoContext,
+    journal: Journal,
+    result: Result<(), AppError>,
+) -> Result<(), AppError> {
     match result {
         Ok(()) => journal.finish(),
-        Err(error) => Err(journal.with_retry_hint(error)),
+        Err(error) => Err(journal.with_retry_hint(repo, error)),
     }
 }
 
@@ -323,7 +327,7 @@ async fn apply(
         value["incomplete"] = json!(incomplete);
         value["partial"] = json!(failure.is_some());
         if failure.is_some() {
-            value["recovery"] = json!(journal.retry_command());
+            value["recovery"] = json!(journal.retry_command(repo));
         }
         crate::cmd::show(cli, &value);
     } else {

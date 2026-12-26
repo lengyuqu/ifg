@@ -299,22 +299,25 @@ impl Journal {
         sync_parent(&self.path)
     }
 
-    fn retry_command(&self) -> String {
+    fn retry_command(&self, repo: &RepoContext) -> String {
         let operation = self.record.scope.operation;
+        let repo = crate::output::sanitize(&repo.to_string()).replace('\'', "'\\''");
+        let command = operation.command();
+        let id = self.id();
         if matches!(
             operation,
             Operation::IssueAttachments | Operation::PrAttachments
         ) {
-            format!("ifg {} {}", operation.command(), self.id())
+            format!("ifg -R '{repo}' {command} {id}")
         } else {
-            format!("ifg {} --recover={}", operation.command(), self.id())
+            format!("ifg -R '{repo}' {command} --recover={id}")
         }
     }
 
-    pub fn with_retry_hint(&self, error: AppError) -> AppError {
+    pub fn with_retry_hint(&self, repo: &RepoContext, error: AppError) -> AppError {
         eprintln!(
-            "In the same repository and account, run: {}",
-            self.retry_command()
+            "With the same instance and account, run: {}",
+            self.retry_command(repo)
         );
         error
     }
