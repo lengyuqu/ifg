@@ -320,6 +320,10 @@ pub enum Command {
     },
     /// Work with issues
     ///
+    /// Set a type (bug, feature, task) with create/edit --type, clear it
+    /// with edit --clear-type, and filter issue list with --type.
+    /// Repository admins can delete, list deleted issues, and restore.
+    ///
     /// `issue view --projects` includes personal project and item IDs.
     /// `issue create --project` and `issue edit --add-project` /
     /// `--remove-project` manage links. Repeat the flags for multiple
@@ -910,6 +914,9 @@ pub enum SearchCommand {
         saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
+        /// Filter issue types, including untyped issues (none)
+        #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
+        issue_type: Option<String>,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -3631,6 +3638,9 @@ pub enum IssueCommand {
     },
     /// List issues
     List {
+        /// Filter issue types, including untyped issues (none)
+        #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
+        issue_type: Option<String>,
         /// open / closed / all
         #[arg(long, default_value = "open")]
         state: String,
@@ -3650,6 +3660,28 @@ pub enum IssueCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+    },
+    /// List deleted issues (repository admins)
+    Deleted {
+        /// Stop after N entries (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Soft-delete an issue (repository admins)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Skip confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Restore an issue at its original number (repository admins)
+    Restore {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Skip confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Show issues assigned to you across repositories
     ///
@@ -3676,9 +3708,12 @@ pub enum IssueCommand {
     },
     /// Create an issue
     Create {
+        /// Classify the new issue
+        #[arg(long = "type", value_parser = ["bug", "feature", "task"])]
+        issue_type: Option<String>,
         /// Resume the most recent failed creation or specify its recovery ID
         #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
-            conflicts_with_all = ["label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
+            conflicts_with_all = ["issue_type", "label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
         recover: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
@@ -3775,6 +3810,12 @@ pub enum IssueCommand {
     /// are rejected before any request. Each issue is version-guarded: a
     /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
+        /// Replace the issue type
+        #[arg(long = "type", value_parser = ["bug", "feature", "task"], conflicts_with = "clear_type")]
+        issue_type: Option<String>,
+        /// Clear the issue type
+        #[arg(long)]
+        clear_type: bool,
         /// Attach a local file to one issue (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
         attachments: Vec<String>,

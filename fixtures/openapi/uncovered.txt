@@ -1,2 +1,5 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+GET /repos/{owner}/{name}/issues/deleted
+GET /repos/{owner}/{name}/issues/{number}/lifecycle
+PUT /repos/{owner}/{name}/issues/{number}/lifecycle
