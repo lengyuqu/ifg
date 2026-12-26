@@ -2058,6 +2058,33 @@
             }
           },
           {
+            "name": "extension",
+            "in": "query",
+            "description": "Final file extension for bounded Git search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "Raw Git blob size in bytes, or range, for bounded Git search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "description": "Match content, path or both, using bounded Git search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "language",
             "in": "query",
             "description": "Language name",
@@ -19983,6 +20010,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LockRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Issue locked",
@@ -20495,6 +20538,64 @@
           },
           "404": {
             "description": "Repository or issue not found"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/reopen": {
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "reopen_with_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Issue reopened atomically",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Version or state conflict"
           }
         }
       }
@@ -24250,6 +24351,87 @@
         }
       }
     },
+    "/repos/{owner}/{name}/pipelines/{id}/retry-debug": {
+      "post": {
+        "tags": [
+          "CI/CD"
+        ],
+        "summary": "Request a diagnostic retry without falling back to the normal retry route.",
+        "operationId": "retry_pipeline_debug",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "pipeline id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Diagnostic retry created",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/pipelines/{id}/wait": {
       "get": {
         "tags": [
@@ -24461,6 +24643,97 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun-debug": {
+      "post": {
+        "tags": [
+          "CI/CD"
+        ],
+        "summary": "Rerun one failed job in a diagnostic attempt.",
+        "operationId": "rerun_job_debug",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "pipeline id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "job id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diagnostic job rerun queued",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline or job not found",
             "content": {
               "application/json": {
                 "schema": {}
@@ -26129,6 +26402,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LockRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Discussion locked",
@@ -26229,7 +26518,9 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "$ref": "#/components/schemas/MergePrRequest"
+              }
             }
           },
           "required": true
@@ -26516,6 +26807,64 @@
           },
           "404": {
             "description": "Pull request or repository not found"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/reopen": {
+      "post": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "reopen_with_comment",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pull request reopened atomically",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Version or state conflict"
           }
         }
       }
@@ -27121,6 +27470,71 @@
               }
             }
           }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets": {
+      "get": {
+        "tags": [
+          "Attachments"
+        ],
+        "operationId": "list_pr_review_attachments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Attachments"
+        ],
+        "operationId": "create_pr_review_attachment",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}": {
+      "get": {
+        "tags": [
+          "Attachments"
+        ],
+        "operationId": "get_pr_review_attachment",
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Attachments"
+        ],
+        "operationId": "delete_pr_review_attachment",
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -29361,6 +29775,60 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "author_email",
+            "in": "query",
+            "description": "Exact author email, case-insensitive",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "committer",
+            "in": "query",
+            "description": "Committer name or email substring",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "author_date",
+            "in": "query",
+            "description": "UTC author date or range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "committer_date",
+            "in": "query",
+            "description": "UTC committer date or range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "description": "Full direct parent commit SHA",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "merge",
+            "in": "query",
+            "description": "Merge commit with at least two direct parents",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -31992,6 +32460,23 @@
         }
       }
     },
+    "/repos/{owner}/{name}/write-receipts/{operation}/{operation_id}": {
+      "get": {
+        "tags": [
+          "Repositories"
+        ],
+        "operationId": "receipt",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/runners/register": {
       "post": {
         "tags": [
@@ -32129,6 +32614,15 @@
               "type": "integer",
               "format": "int64",
               "minimum": 0
+            }
+          },
+          {
+            "name": "debug_v1",
+            "in": "query",
+            "description": "Polling runner can execute diagnostic attempts",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -32534,6 +33028,106 @@
             "name": "stars",
             "in": "query",
             "description": "Repository star count or inclusive range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Stable project ID for issues and pull requests",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "no_project",
+            "in": "query",
+            "description": "Issues and pull requests without a visible project link",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "locked",
+            "in": "query",
+            "description": "Issue or pull request discussion lock state",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "commenter",
+            "in": "query",
+            "description": "Author of an actual issue or pull request comment, or @me",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comments",
+            "in": "query",
+            "description": "Issue or pull request comment count or range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "closed",
+            "in": "query",
+            "description": "UTC close date of a currently closed and unmerged object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "description": "Comma-separated title, body and comments match fields",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "license",
+            "in": "query",
+            "description": "Repository license identifier",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "forks",
+            "in": "query",
+            "description": "Repository fork count or range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "topics",
+            "in": "query",
+            "description": "Repository topic count or range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "Observed default-branch file size in bytes or range",
             "required": false,
             "schema": {
               "type": "string"
@@ -33458,6 +34052,15 @@
             "name": "org",
             "in": "query",
             "description": "Restrict to one owner or organization namespace",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "description": "Exclude a comma-separated list of owner/name repositories",
             "required": false,
             "schema": {
               "type": "string"
@@ -35573,6 +36176,19 @@
           "language": {
             "type": "string"
           },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "match_location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repo_id": {
             "type": "integer",
             "format": "int64"
@@ -35599,6 +36215,24 @@
           },
           "author_email": {
             "type": "string"
+          },
+          "committer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "committer_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "committer_email": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "date": {
             "type": "string",
@@ -35632,6 +36266,12 @@
           "truncated"
         ],
         "properties": {
+          "applied_filters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "commit_sha": {
             "type": "string",
             "description": "The commit that ref points at."
@@ -38422,6 +39062,17 @@
           }
         }
       },
+      "LockRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "LoginAttemptEntry": {
         "type": "object",
         "required": [
@@ -38601,6 +39252,46 @@
               "type": "string"
             },
             "description": "Only `stdio` exists; there is no HTTP/SSE MCP endpoint."
+          }
+        }
+      },
+      "MergePrRequest": {
+        "type": "object",
+        "required": [
+          "strategy"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Custom commit body for an immediate merge or squash."
+          },
+          "dry_run": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Run the checks and report what would be merged, merging nothing.\n`X-Dry-Run: 1` means the same."
+          },
+          "expected_head_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The head commit the caller reviewed. If the head branch has moved since,\nnothing is merged and the answer is 409 with `reason: \"REF_ADVANCED\"`.\nThe check happens just before the merge starts; a push landing in the\ninstants between the check and the merge is not caught."
+          },
+          "strategy": {
+            "type": "string",
+            "description": "merge / squash / rebase"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Custom commit subject for an immediate merge or squash."
           }
         }
       },
@@ -39401,6 +40092,7 @@
           "stage_id",
           "name",
           "script",
+          "debug",
           "timeout"
         ],
         "properties": {
@@ -39418,6 +40110,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "debug": {
+            "type": "boolean"
           },
           "image": {
             "type": [
@@ -40340,6 +41035,31 @@
         },
         "additionalProperties": false
       },
+      "ReopenRequest": {
+        "type": "object",
+        "required": [
+          "expected_object_id",
+          "expected_updated_at",
+          "expected_snapshot",
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "expected_object_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expected_snapshot": {
+            "type": "object"
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ReorderCardsRequest": {
         "type": "object",
         "required": [
@@ -40479,6 +41199,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "recovery_actor_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The authenticated actor for scoping a local recovery record."
+          },
           "settings_version": {
             "type": [
               "string",
@@ -40539,12 +41267,33 @@
             ],
             "description": "Set on repository detail responses that support targeted organization forks."
           },
+          "supports_pr_review_attachments": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Top-level pull-request reviews and general comments can own assets."
+          },
+          "supports_recoverable_attachments": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Upload requests can bind a target ID and file digest to a receipt."
+          },
           "supports_release_latest": {
             "type": [
               "boolean",
               "null"
             ],
             "description": "The release API accepts explicit latest selection and clearing."
+          },
+          "supports_write_recovery": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A create may carry an operation ID and a durable receipt."
           },
           "topics": {
             "type": [
@@ -41796,11 +42545,29 @@
             ],
             "description": "Report what would happen and write nothing (also the `X-Dry-Run: 1`\nheader)."
           },
+          "expected_base_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pin the base tip for a rebase update."
+          },
           "expected_head_sha": {
             "type": "string",
             "description": "The head commit the caller looked at. The update is built from exactly\nthis commit, or it does not happen (409 `REF_ADVANCED`)."
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/UpdateBranchStrategy",
+            "description": "Update the source by merging the base (default) or rebasing onto it."
           }
         }
+      },
+      "UpdateBranchStrategy": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "rebase"
+        ]
       },
       "UpdateCardRequest": {
         "type": "object",
