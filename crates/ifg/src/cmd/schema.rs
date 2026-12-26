@@ -163,6 +163,8 @@ const WRITE: &[&str] = &[
     "projects reopen",
     "projects item add",
     "projects item edit",
+    "projects item archive",
+    "projects item restore",
     "wiki create",
     "wiki edit",
     "org create",

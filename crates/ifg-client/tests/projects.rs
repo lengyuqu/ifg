@@ -241,6 +241,7 @@ async fn item_list_encodes_filters_and_pagination() {
         repo: Some("alice/alpha".into()),
         page: Some(3),
         per_page: Some(2),
+        ..Default::default()
     };
     let raw = client.projects().items_raw(5, &opts).await.unwrap();
     assert_eq!(raw["item_count"], 7);
