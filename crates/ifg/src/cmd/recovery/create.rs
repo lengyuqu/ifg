@@ -114,9 +114,16 @@ pub(in crate::cmd) struct Upload {
 impl Upload {
     pub async fn prepare(files: &[PreparedUpload]) -> Result<Vec<Self>, AppError> {
         let mut uploads = Vec::with_capacity(files.len());
+        let mut paths = std::collections::HashSet::new();
         for file in files {
             let path = std::fs::canonicalize(&file.path)
                 .map_err(|error| AppError::Io(format!("cannot inspect attachment: {error}")))?;
+            if !paths.insert(path.clone()) {
+                return Err(AppError::Usage(format!(
+                    "attachment {} was selected more than once",
+                    output::sanitize(&file.filename),
+                )));
+            }
             let sha256 = file_digest(&path).await?;
             uploads.push(Self {
                 operation_id: super::new_id()?,

@@ -72,7 +72,7 @@ impl Scope {
     ) -> Result<Option<Self>, AppError> {
         let metadata = match ctx.client.repos().get_raw(&repo.owner, &repo.name).await {
             Ok(value) => value,
-            Err(error) if error.is_not_found() || error.is_forbidden() => return Ok(None),
+            Err(error) if error.is_not_found() => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         if metadata["supports_write_recovery"] != true {
