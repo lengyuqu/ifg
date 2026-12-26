@@ -9,3 +9,7 @@ PUT /projects/{id}/template
 GET /projects/{id}/links
 PUT /projects/{id}/links
 DELETE /projects/{id}/links
+GET /repos/{owner}/{name}/releases/{id}/target
+PATCH /repos/{owner}/{name}/releases/{id}/target
+GET /repos/{owner}/{name}/releases/{id}/cleanup-tag
+POST /repos/{owner}/{name}/releases/{id}/cleanup-tag

@@ -5464,9 +5464,12 @@ pub enum ReleaseCommand {
         #[arg(long)]
         clobber: bool,
     },
-    /// Edit a release's title, notes or flags
+    /// Edit a release's target, title, notes or flags
     Edit {
         tag: String,
+        /// Set the draft release target to a branch or reachable full commit ID
+        #[arg(long, value_name = "BRANCH_OR_SHA")]
+        target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'n', long)]
@@ -5487,6 +5490,10 @@ pub enum ReleaseCommand {
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
         tag: String,
+        /// Conditionally delete the matching Git tag after deleting the release
+        /// Required for structured output from this command
+        #[arg(long)]
+        cleanup_tag: bool,
         #[arg(short = 'y', long)]
         yes: bool,
     },

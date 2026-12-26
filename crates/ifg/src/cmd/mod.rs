@@ -55,6 +55,7 @@ pub mod release_attestation;
 pub mod release_download;
 pub mod release_manifest;
 mod release_provenance;
+mod release_refs;
 pub mod release_verify;
 pub mod repo;
 pub mod repo_content;
@@ -262,6 +263,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release view",
     "release create",
     "release edit",
+    "release delete",
     "release delete-asset",
     "release verify",
     "release verify-asset",
@@ -721,6 +723,12 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         if cli.jsonl {
             return Ok(());
         }
+    }
+    if path == ["release", "delete"] && !leaf.get_flag("cleanup_tag") {
+        return Err(AppError::Usage(
+            "release delete does not support --json or --template (nor --fields, --jq, --jsonl) without --cleanup-tag"
+                .into(),
+        ));
     }
     if !web && !template_refused && structured_output_supported(&path) {
         // A missing executable or malformed filter must not turn a successful
