@@ -25,3 +25,9 @@ Byte bounds are inclusive. Last-access filters use the same date syntax as `--cr
 ## Browser shortcuts
 
 Use `ifg browse --settings`, `--wiki` or `--actions` to open repository settings, the wiki or pipelines. Add `--no-browser` to print the destination. `ifg browse --file src/main.rs --ref main --blame` opens the file attribution view. It cannot be combined with line highlighting.
+
+## Import CI variables
+
+`ifg variable set --env-file vars.env` reads a dotenv file. Use `--env-file -` for stdin. Existing environment and organization scope options apply to the full batch. Do not supply a positional name or value in this mode. Variables are plain configuration and can be read back through the API. Store sensitive values as Secrets.
+
+The parser accepts blank lines, comments, optional `export` and quoted values using the same syntax as Secret imports. Variable values may be shorter than four bytes. Invalid syntax, duplicate names or reserved names abort the batch before any write. A server error leaves earlier successful writes intact and returns a nonzero exit status. With `--json`, inspect `succeeded`, `failed`, `complete` and `partial`. The summary omits values. Retry only failed names with the same scope.

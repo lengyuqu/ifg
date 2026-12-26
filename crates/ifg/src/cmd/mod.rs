@@ -24,6 +24,7 @@ pub mod dashboard;
 pub mod deploy_key;
 pub mod distribution;
 pub mod doctor;
+mod dotenv;
 pub mod draft;
 pub mod events;
 mod events_subscription;

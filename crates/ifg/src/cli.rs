@@ -5040,12 +5040,17 @@ pub enum VariableCommand {
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
     },
-    /// Create or replace a CI variable
+    /// Set a variable or import a dotenv file after validating the complete batch
     Set {
         /// Variable name: [A-Z_][A-Z0-9_]*, at most 100 characters
-        name: String,
+        #[arg(required_unless_present = "env_file", requires = "value")]
+        name: Option<String>,
         /// Value to store
-        value: String,
+        #[arg(required_unless_present = "env_file", requires = "name")]
+        value: Option<String>,
+        /// Import NAME=VALUE entries from a file or - for stdin
+        #[arg(long,value_name="FILE",conflicts_with_all=["name","value"])]
+        env_file: Option<String>,
         /// Deployment environment scope (default: repository-wide)
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
