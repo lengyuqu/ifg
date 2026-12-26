@@ -71,6 +71,10 @@ bash scripts/e2e-docker.sh --recovery
 bash scripts/e2e-docker.sh --pr-review-flow
 bash scripts/e2e-docker.sh --query-filters
 bash scripts/e2e-docker.sh --cli-automation
+bash scripts/e2e-docker.sh --project-lifecycle
+bash scripts/e2e-docker.sh --repo-merge-policy
+bash scripts/e2e-docker.sh --release-targets
+bash scripts/e2e-docker.sh --issue-lifecycle
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -100,6 +104,10 @@ bash scripts/e2e-docker.sh --cli-automation
 
 下列专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
 
+- `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
+- `--repo-merge-policy` 用真实 Git 仓库验证即时合并、自动合并、队列和源分支清理。
+- `--release-targets` 验证草稿目标、轻量与附注标签的条件清理及 Git 读回。
+- `--issue-lifecycle` 验证类型筛选、软删除、重启恢复和项目可见性。仅重启带匹配标签、名称和回环端口的专用容器。
 - `--org-projects` 验证成员角色、条目可见性、转移、项目规划、草稿转换、复制和重启恢复。
 - `--org-grants` 验证同意、收窄、撤销与实际读写。当前派生会话只支持明确登记的仓库与 Issue 操作、授权仓库列表，不能管理组织项目、CI 配置或发布证明。
 - `--ci-scopes` 用内置和外部 Runner 分别验证变量及 Secret 继承、审批、重跑、遮蔽和恢复。外部 Runner 还验证排队期间审批权限撤销。

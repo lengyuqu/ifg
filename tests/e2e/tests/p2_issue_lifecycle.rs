@@ -9,6 +9,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 async fn issue_type_delete_restart_and_restore() {
     assert!(std::env::var_os("IFG_E2E_PAT").is_none());
     let url = std::env::var("IFG_E2E_URL").unwrap();
+    assert!(url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|p| p.parse::<u16>().ok())
+        .is_some_and(|p| p > 0));
     let build = std::env::var("IFG_E2E_BUILD_COMMIT").unwrap();
     let anonymous = Client::builder(&url)
         .timeout(Duration::from_secs(3))
@@ -157,6 +161,22 @@ async fn issue_type_delete_restart_and_restore() {
         .failure()
         .code(2);
     assert_eq!(run_issue(&["view", &number])["id"], id);
+    // Removing a project and removing its issue are independent. Neither
+    // restore may make the other deleted object visible.
+    let unlinked = || {
+        run(&[
+            "search",
+            "issues",
+            "--owner",
+            &user,
+            "--no-project",
+            "--type",
+            "bug",
+        ])
+    };
+    assert_eq!(unlinked()["total"], 0);
+    run(&["projects", "delete", &selector, "--yes"]);
+    assert_eq!(unlinked()["results"][0]["id"], id);
     let tombstone = run_issue(&["delete", &number, "--yes"]);
     assert_eq!(tombstone["id"], id);
     assert_eq!(tombstone, run_issue(&["delete", &number, "--yes"]));
@@ -170,9 +190,33 @@ async fn issue_type_delete_restart_and_restore() {
     assert_eq!(run_issue(&["list", "--state", "all"]), json!([]));
     assert_eq!(found()["total"], 0);
     assert!(view_duplicate()["duplicate_of"].is_null());
+    assert_eq!(unlinked()["total"], 0);
+    run(&["projects", "restore", &selector]);
     assert_eq!(project_items()["data"], json!([]));
 
     if let Ok(container) = std::env::var("IFG_E2E_CONTAINER") {
+        assert!(container.starts_with("ifg-p2-issue-lifecycle-e2e-"));
+        let inspect = |args: &[&str]| {
+            let out = std::process::Command::new("docker")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        assert_eq!(
+            inspect(&[
+                "inspect",
+                "--format",
+                r#"{{index .Config.Labels "dev.ironforge.test"}}"#,
+                &container
+            ]),
+            "ifg-p2-issue-lifecycle"
+        );
+        assert_eq!(
+            format!("http://{}", inspect(&["port", &container, "8080/tcp"])),
+            url
+        );
         let status = std::process::Command::new("docker")
             .args(["restart", &container])
             .status()
@@ -206,4 +250,12 @@ async fn issue_type_delete_restart_and_restore() {
     assert_eq!(project_items()["data"][0]["id"], original_item["id"]);
     assert_eq!(found()["results"][0]["id"], id);
     assert_eq!(view_duplicate()["duplicate_of"]["number"], issue["number"]);
+
+    run_issue(&["delete", &number, "--yes"]);
+    run(&["projects", "delete", &selector, "--yes"]);
+    run_issue(&["restore", &number, "--yes"]);
+    assert_eq!(unlinked()["results"][0]["id"], id);
+    run(&["projects", "restore", &selector]);
+    assert_eq!(unlinked()["total"], 0);
+    assert_eq!(project_items()["data"][0]["id"], original_item["id"]);
 }
