@@ -12,6 +12,10 @@ use crate::repos::{repo_path, to_body};
 /// Pull request view. `state` is `open` / `merged` / `closed`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PullRequest {
+    #[serde(default)]
+    pub lock_reason: Option<String>,
+    #[serde(default)]
+    pub discussion_locked: bool,
     pub id: i64,
     pub repo_id: i64,
     pub number: i64,

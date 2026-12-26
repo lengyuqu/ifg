@@ -10,7 +10,7 @@
 use serde_json::Value;
 
 use crate::cli::Cli;
-use crate::cmd::CommandContext;
+use crate::cmd::{recovery, CommandContext};
 use crate::context::RepoContext;
 use crate::error::AppError;
 use crate::output;
@@ -18,6 +18,7 @@ use ifg_client::{CreateReviewCommentOptions, ReviewAction};
 
 pub(super) struct CommentRequest {
     pub number: i64,
+    pub attachments: Vec<String>,
     pub body: Option<String>,
     pub body_file: Option<String>,
     pub edit_last: bool,
@@ -112,7 +113,8 @@ pub(super) async fn run(
             "--delete-last does not take a comment body".into(),
         ));
     }
-    let body = match (req.body, req.body_file) {
+    let body_file = req.body_file.as_deref();
+    let body = match (req.body, body_file) {
         (Some(_), Some(_)) => {
             return Err(AppError::Usage(
                 "-b and --body-file are mutually exclusive".into(),
@@ -120,7 +122,7 @@ pub(super) async fn run(
         }
         (Some(body), None) => Some(body),
         (None, Some(file)) => Some(
-            super::super::strip_bom(&super::super::read_input(&file, "comment body")?).to_string(),
+            super::super::strip_bom(&super::super::read_input(file, "comment body")?).to_string(),
         ),
         (None, None) => None,
     };
@@ -147,6 +149,9 @@ pub(super) async fn run(
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     let number = req.number;
 
+    let review_target = req.path.is_none() && req.reply_to.is_none();
+    let attachment_plan =
+        recovery::batch::Plan::prepare(ctx, repo, &req.attachments, false, review_target).await?;
     if req.edit_last || req.delete_last || req.create_if_none {
         let general = general_comments(&pulls, number).await?;
         if req.create_if_none {
@@ -168,6 +173,19 @@ pub(super) async fn run(
                 return Ok(());
             }
             let body = body.expect("validated body");
+            if let Some(plan) = attachment_plan {
+                return plan
+                    .create_review(
+                        ctx,
+                        cli,
+                        repo,
+                        number,
+                        recovery::batch::Target::Review,
+                        body_file,
+                        serde_json::json!({"action":"comment","body":body}),
+                    )
+                    .await;
+            }
             let value = pulls
                 .review_raw(number, ReviewAction::Comment, Some(&body))
                 .await
@@ -194,10 +212,33 @@ pub(super) async fn run(
         let id = target["id"].as_i64().unwrap_or(0);
         if req.edit_last {
             let body = body.expect("validated body");
+            let attachment_parent = if let Some(plan) = &attachment_plan {
+                Some(recovery::batch::checked_parent(ctx, repo, &plan.scope, number, None).await?)
+            } else {
+                None
+            };
             let value = pulls
                 .update_comment_raw(number, id, &body)
                 .await
                 .map_err(|error| comment_endpoint_error("editing", error))?;
+            if let (Some(plan), Some(parent)) = (attachment_plan, attachment_parent) {
+                if value["id"].as_i64() != Some(id) || value["pr_id"].as_i64() != Some(parent.id) {
+                    return Err(AppError::Other(
+                        "PR comment changed identity during edit".into(),
+                    ));
+                }
+                return plan
+                    .attach_existing(
+                        ctx,
+                        cli,
+                        repo,
+                        parent,
+                        recovery::batch::Target::Review,
+                        value,
+                    )
+                    .await;
+            }
+
             if cli.structured() {
                 super::show_value(cli, &value);
             } else {
@@ -247,6 +288,21 @@ pub(super) async fn run(
             reply_to_id: Some(parent_id),
             ..Default::default()
         };
+        if let Some(plan) = attachment_plan {
+            let request = serde_json::to_value(&options)
+                .map_err(|_| AppError::Other("cannot serialize inline reply input".into()))?;
+            return plan
+                .create_review(
+                    ctx,
+                    cli,
+                    repo,
+                    number,
+                    recovery::batch::Target::Inline,
+                    body_file,
+                    request,
+                )
+                .await;
+        }
         let value = pulls.create_comment_raw(number, &options).await?;
         if cli.structured() {
             super::show_value(cli, &value);
@@ -257,6 +313,19 @@ pub(super) async fn run(
     }
 
     let Some(path) = req.path.as_ref() else {
+        if let Some(plan) = attachment_plan {
+            return plan
+                .create_review(
+                    ctx,
+                    cli,
+                    repo,
+                    number,
+                    recovery::batch::Target::Review,
+                    body_file,
+                    serde_json::json!({"action":"comment","body":body}),
+                )
+                .await;
+        }
         let value = pulls
             .review_raw(number, ReviewAction::Comment, Some(&body))
             .await?;
@@ -300,6 +369,21 @@ pub(super) async fn run(
         reply_to_id: None,
         review_id: None,
     };
+    if let Some(plan) = attachment_plan {
+        let request = serde_json::to_value(&options)
+            .map_err(|_| AppError::Other("cannot serialize inline comment input".into()))?;
+        return plan
+            .create_review(
+                ctx,
+                cli,
+                repo,
+                number,
+                recovery::batch::Target::Inline,
+                body_file,
+                request,
+            )
+            .await;
+    }
     let value = pulls.create_comment_raw(number, &options).await?;
     if cli.structured() {
         super::show_value(cli, &value);

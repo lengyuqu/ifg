@@ -26,6 +26,16 @@ impl Plan<'_> {
         self.adds.iter().map(|project| project.id).collect()
     }
 
+    pub(super) fn recovery_targets(&self) -> Vec<RecoveryTarget> {
+        self.adds
+            .iter()
+            .map(|project| RecoveryTarget {
+                id: project.id,
+                organization_id: project.client.organization_id(),
+            })
+            .collect()
+    }
+
     pub(super) fn retry_flags(&self) -> String {
         self.adds
             .iter()
@@ -220,4 +230,57 @@ pub(super) async fn apply(
         completed.push(id.to_string());
     }
     Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct RecoveryTarget {
+    pub id: i64,
+    organization_id: Option<i64>,
+}
+
+impl RecoveryTarget {
+    pub async fn attach(
+        &self,
+        ctx: &CommandContext,
+        repo: &RepoContext,
+        kind: &str,
+        object: super::recovery::Object,
+    ) -> Result<(), AppError> {
+        let projects = ctx
+            .client
+            .projects()
+            .with_organization_id(self.organization_id);
+        let mut page = 1;
+        loop {
+            let options = ListProjectItemsOptions {
+                object_type: Some(kind.into()),
+                page: Some(page),
+                per_page: Some(100),
+                ..Default::default()
+            };
+            let items = projects.items(self.id, &options).await?;
+            if items
+                .data
+                .iter()
+                .any(|item| item.object_type == kind && item.object_id == object.id)
+            {
+                return Ok(());
+            }
+            if !items.pagination.has_next {
+                break;
+            }
+            page += 1;
+        }
+        let item = AddProjectItem {
+            repo: repo.to_string(),
+            object_type: kind.into(),
+            number: object.number,
+            status: None,
+            note: None,
+        };
+        projects
+            .add_item_with_identity_raw(self.id, &item, object.id)
+            .await?;
+        Ok(())
+    }
 }

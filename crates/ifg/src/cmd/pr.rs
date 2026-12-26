@@ -1,5 +1,6 @@
 //! `ifg pr …` (design doc §4.4, minus `checkout` which lands in M3).
 
+use super::{discussion, recovery};
 use crate::cli::{
     CheckOptions, PrCommand, PrFilters, PrQueueCommand, PrReviewersCommand, PrSuggestionCommand,
 };
@@ -73,6 +74,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         PrCommand::Create {
+            recover,
+            attachments,
             base,
             head,
             title,
@@ -88,7 +91,25 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             projects,
             dry_run,
         } => {
+            if let Some(selection) = recover {
+                return recovery::recover_create(
+                    &ctx,
+                    cli,
+                    &repo,
+                    recovery::Operation::PrCreate,
+                    selection,
+                    recovery::CreateInput {
+                        title: title.as_deref(),
+                        body: body.as_deref(),
+                        body_file: body_file.as_deref(),
+                        head: head.as_deref(),
+                        base: base.as_deref(),
+                    },
+                )
+                .await;
+            }
             let args = CreateArgs {
+                attachments: attachments.clone(),
                 base: base.clone(),
                 head: head.clone(),
                 title: title.clone(),
@@ -186,6 +207,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Review {
             target,
+            attachments,
             approve,
             request_changes,
             body,
@@ -197,16 +219,24 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 }
                 None => body.clone(),
             };
-            review(
-                &ctx,
-                cli,
-                &repo,
-                resolve_target(&ctx, &repo, target.as_deref()).await?,
-                *approve,
-                *request_changes,
-                body,
-            )
-            .await
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            let action = review_action(*approve, *request_changes);
+            if let Some(plan) =
+                recovery::batch::Plan::prepare(&ctx, &repo, attachments, false, true).await?
+            {
+                return plan
+                    .create_review(
+                        &ctx,
+                        cli,
+                        &repo,
+                        number,
+                        recovery::batch::Target::Review,
+                        body_file.as_deref(),
+                        serde_json::json!({"action":action.as_str(),"body":body}),
+                    )
+                    .await;
+            }
+            review(&ctx, cli, &repo, number, action, body).await
         }
         PrCommand::Checkout {
             target,
@@ -246,6 +276,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Edit {
             target,
+            attachments,
             add_project,
             remove_project,
             expected_object_id,
@@ -264,6 +295,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         } => {
             let args = edit::EditArgs {
                 target: target.clone(),
+                attachments: attachments.clone(),
                 add_project: add_project.clone(),
                 remove_project: remove_project.clone(),
                 expected_object_id: *expected_object_id,
@@ -330,11 +362,26 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 set_pr_state(&ctx, cli, &repo, node, "closed").await
             }
         }
-        PrCommand::Reopen { target } => {
+        PrCommand::Reopen { target, comment } => {
             let node = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
-            set_pr_state(&ctx, cli, &repo, node, "open").await
+            if let Some(comment) = comment {
+                discussion::reopen(&ctx, cli, &repo, "pulls", node, comment).await
+            } else {
+                set_pr_state(&ctx, cli, &repo, node, "open").await
+            }
         }
-        PrCommand::Lock { target } | PrCommand::Unlock { target } => {
+        PrCommand::Lock {
+            target,
+            reason: Some(reason),
+        } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            discussion::lock(&ctx, cli, &repo, "pulls", number, reason).await
+        }
+        PrCommand::Lock {
+            target,
+            reason: None,
+        }
+        | PrCommand::Unlock { target } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let pulls = ctx.client.pulls(&repo.owner, &repo.name);
             let pr = pulls.get_raw(number).await?;
@@ -349,6 +396,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Comment {
             target,
+            attachments,
             body,
             body_file,
             edit_last,
@@ -366,6 +414,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let request = comment::CommentRequest {
                 number,
+                attachments: attachments.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
                 edit_last: *edit_last,
@@ -594,6 +643,19 @@ async fn view(
     let rows = vec![
         vec!["title".into(), pr.title.clone()],
         vec!["state".into(), pr.state.clone()],
+        vec![
+            "locked".into(),
+            pr.lock_reason
+                .as_ref()
+                .map(|reason| format!("yes ({reason})"))
+                .unwrap_or_else(|| {
+                    if pr.discussion_locked {
+                        "yes".into()
+                    } else {
+                        "no".into()
+                    }
+                }),
+        ],
         vec!["draft".into(), pr.is_draft.to_string()],
         vec!["branches".into(), pr.branch_label()],
         vec![
@@ -880,6 +942,7 @@ fn apply_usable_patch(structured: Option<&Value>, raw: &str) -> Result<String, A
 /// `pr create` flags, bundled to keep the handler signature sane.
 #[derive(Debug, Clone)]
 struct CreateArgs {
+    attachments: Vec<String>,
     base: Option<String>,
     head: Option<String>,
     title: Option<String>,
@@ -902,6 +965,7 @@ async fn create(
     repo: &RepoContext,
     args: &CreateArgs,
 ) -> Result<(), AppError> {
+    let uploads = super::attachment::prepare_uploads(&args.attachments).await?;
     if args.editor && args.body_file.is_some() {
         return Err(AppError::Usage(
             "--editor and --body-file are mutually exclusive".into(),
@@ -1007,14 +1071,14 @@ async fn create(
         None => (current_branch()?, true),
     };
 
-    let base = match &args.base {
-        Some(base) => base.clone(),
+    let (base, capabilities) = match &args.base {
+        Some(base) => (base.clone(), None),
         None => {
-            ctx.client
-                .repos()
-                .get(&repo.owner, &repo.name)
-                .await?
-                .default_branch
+            let value = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
+            let base = value["default_branch"].as_str().ok_or_else(|| {
+                AppError::Other("repository response lacks its default branch".into())
+            })?;
+            (base.to_owned(), Some(value))
         }
     };
 
@@ -1092,6 +1156,46 @@ async fn create(
         return Ok(());
     }
 
+    let operation = recovery::Operation::PrCreate;
+    let scope = if cli.idempotency.is_none() {
+        match capabilities {
+            Some(value) => recovery::Scope::from_repository(ctx, operation, &value)?,
+            None => recovery::Scope::resolve(ctx, repo, operation).await?,
+        }
+    } else {
+        None
+    };
+    if scope.is_none() && !uploads.is_empty() {
+        return Err(AppError::Other("server does not advertise recoverable PR attachments; upgrade IronForge before creating with --attach".into()));
+    }
+    let prepared = recovery::Upload::prepare(&uploads).await?;
+
+    if let Some(scope) = scope {
+        let request = serde_json::to_value(&options)
+            .map_err(|_| AppError::Other("cannot serialize PR creation input".into()))?;
+        let follow_ups = recovery::FollowUps {
+            projects: project_plan
+                .as_ref()
+                .map(|plan| plan.recovery_targets())
+                .unwrap_or_default(),
+            uploads: prepared,
+            reviewers,
+            labels,
+            assignees,
+            ..Default::default()
+        };
+        return recovery::begin_create(
+            ctx,
+            cli,
+            repo,
+            scope,
+            request,
+            args.body_file.as_deref(),
+            follow_ups,
+        )
+        .await;
+    }
+
     if cli.structured() {
         let value = pulls.create_raw(&options).await?;
         let number = value["number"]
@@ -1157,7 +1261,7 @@ async fn create(
 
 /// One failed follow-up after the PR was created: description, recovery
 /// command, and the server error.
-struct FollowUpFailure {
+pub(super) struct FollowUpFailure {
     description: String,
     recovery: String,
 }
@@ -1166,7 +1270,7 @@ struct FollowUpFailure {
 /// its own; labels and assignees are added in one call per kind. Nothing stops
 /// at the first failure so the report lists everything that still needs
 /// recovery.
-async fn follow_ups(
+pub(super) async fn follow_ups(
     pulls: &ifg_client::Pulls<'_>,
     number: i64,
     reviewers: &[String],
@@ -1261,7 +1365,7 @@ fn pending_follow_up_commands(
     }
 }
 
-fn follow_up_error(
+pub(super) fn follow_up_error(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     number: i64,
@@ -1799,22 +1903,24 @@ fn print_update_branch(repo: &RepoContext, number: i64, value: &Value) {
     }
 }
 
-async fn review(
-    ctx: &super::CommandContext,
-    cli: &Cli,
-    repo: &RepoContext,
-    number: i64,
-    approve: bool,
-    request_changes: bool,
-    body: Option<String>,
-) -> Result<(), AppError> {
-    let action = if approve {
+fn review_action(approve: bool, request_changes: bool) -> ReviewAction {
+    if approve {
         ReviewAction::Approve
     } else if request_changes {
         ReviewAction::RequestChanges
     } else {
         ReviewAction::Comment
-    };
+    }
+}
+
+async fn review(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    number: i64,
+    action: ReviewAction,
+    body: Option<String>,
+) -> Result<(), AppError> {
     let value = ctx
         .client
         .pulls(&repo.owner, &repo.name)

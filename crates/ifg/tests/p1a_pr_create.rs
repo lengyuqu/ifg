@@ -89,7 +89,11 @@ async fn body_file_and_stdin_set_the_body() {
         .assert()
         .success();
     let requests = server.received_requests().await.unwrap();
-    let body = body_of(&requests[0]);
+    let create = requests
+        .iter()
+        .find(|req| req.method.as_str() == "POST")
+        .unwrap();
+    let body = body_of(create);
     assert_eq!(body["body"], "hello\nfrom file\n");
     assert_eq!(body["head"], "feature");
     assert_eq!(body["base"], "main");
@@ -116,7 +120,11 @@ async fn body_file_and_stdin_set_the_body() {
         .assert()
         .success();
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(body_of(&requests[0])["body"], "from stdin\n");
+    let create = requests
+        .iter()
+        .find(|req| req.method.as_str() == "POST")
+        .unwrap();
+    assert_eq!(body_of(create)["body"], "from stdin\n");
 }
 
 #[tokio::test]
