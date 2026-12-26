@@ -721,6 +721,15 @@ pub enum SearchCommand {
         /// Owner filter, a username or an organization name
         #[arg(long, value_name = "OWNER")]
         owner: Option<String>,
+        /// Star count: N, N..M, >=N, >N, <=N or <N
+        #[arg(long, value_name = "RANGE")]
+        stars: Option<String>,
+        /// Repository topic
+        #[arg(long, value_name = "TOPIC")]
+        topic: Option<String>,
+        /// Language present in the repository's code index
+        #[arg(long, value_name = "LANG")]
+        language: Option<String>,
         /// public / private
         #[arg(long, value_name = "VISIBILITY")]
         visibility: Option<String>,
@@ -807,6 +816,12 @@ pub enum SearchCommand {
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
+        /// Only PRs assigned to this user, or @me
+        #[arg(long, value_name = "USER", conflicts_with = "no_assignee")]
+        assignee: Option<String>,
+        /// Only PRs without any assignee
+        #[arg(long, conflicts_with = "assignee")]
+        no_assignee: bool,
         /// open / closed / merged
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
@@ -819,6 +834,12 @@ pub enum SearchCommand {
         /// Only PRs with a pending review request for this user, or @me
         #[arg(long, value_name = "USER")]
         review_requested: Option<String>,
+        /// Only PRs previously reviewed by this user, or @me
+        #[arg(long, value_name = "USER")]
+        reviewed_by: Option<String>,
+        /// Current human review status
+        #[arg(long, value_parser = ["approved", "changes_requested", "review_required"])]
+        review_status: Option<String>,
         /// Only PRs whose head commit CI state is pending, success or failure
         #[arg(long, value_name = "STATE", value_parser = ["pending", "success", "failure"])]
         checks: Option<String>,
@@ -882,14 +903,22 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search code in one repository
+    /// Search code in one or explicitly scoped repositories
     ///
     /// Use -R or a checkout. Without --ref this searches the default branch
     /// index. An explicit --ref selects a bounded case-insensitive literal
     /// search of that Git tree, without modifying the shared index.
+    /// Repeating --scope-repo opts into bounded Git-tree search across at most
+    /// eight repositories, with pagination and explicit truncation reporting.
     Code {
         /// Query text
         query: String,
+        /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
+        #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
+        /// Cross-repository result page, 1-based
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        page: u32,
         /// Branch, tag or commit SHA (default: the default branch)
         #[arg(long = "ref", value_name = "REF")]
         git_ref: Option<String>,
@@ -906,14 +935,21 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search commits in one repository
+    /// Search commits in one or explicitly scoped repositories
     ///
     /// Commit search walks one ref's history, so `-R` (or a git checkout) is
     /// required. `--path` narrows to commits that changed a file or directory,
     /// which uses git's own history simplification.
+    /// Repeating --scope-repo opts into bounded cross-repository search.
     Commits {
         /// Query text matched against the commit subject
         query: Option<String>,
+        /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
+        #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
+        /// Cross-repository result page, 1-based
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        page: u32,
         /// Branch, tag or commit SHA (default: the default branch)
         #[arg(long = "ref", value_name = "REF")]
         git_ref: Option<String>,

@@ -103,6 +103,9 @@ pub enum AppError {
     /// `Other` so I/O sites are greppable and get a uniform prefix.
     #[error("io error: {0}")]
     Io(String),
+    /// A network failure with details sanitized for safe reporting.
+    #[error("{0}")]
+    Network(String),
     /// Everything else; exit code 1.
     #[error("{0}")]
     Other(String),
@@ -120,6 +123,7 @@ impl AppError {
             AppError::Usage(_) => ErrorKind::Usage,
             AppError::Auth(_) => ErrorKind::Auth,
             AppError::NotFound(_) => ErrorKind::NotFound,
+            AppError::Network(_) => ErrorKind::Network,
             AppError::Client(err) => client_kind(err),
             AppError::Pending
             | AppError::Config(_)
@@ -176,7 +180,9 @@ impl AppError {
             AppError::Auth(_) => EXIT_AUTH,
             AppError::Pending | AppError::NotFound(_) => EXIT_NOT_FOUND,
             AppError::Exit(code) => *code,
-            AppError::Io(_) | AppError::Config(_) | AppError::Other(_) => EXIT_GENERAL,
+            AppError::Io(_) | AppError::Network(_) | AppError::Config(_) | AppError::Other(_) => {
+                EXIT_GENERAL
+            }
             AppError::Client(err) => {
                 if err.is_unauthorized() || err.is_forbidden() {
                     EXIT_AUTH

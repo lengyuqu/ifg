@@ -533,6 +533,32 @@ impl Repos<'_> {
             .await
     }
 
+    /// Recheck read access and validate the bounded repository response.
+    pub async fn check_read_scoped(
+        &self,
+        owner: &str,
+        name: &str,
+        max_response_bytes: usize,
+    ) -> Result<Repo, Error> {
+        let mut response = self
+            .client
+            .scoped_response(&repo_path(owner, name), max_response_bytes)
+            .await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
+            if chunk.len() > max_response_bytes.saturating_sub(bytes.len()) {
+                return Err(Error::Config(
+                    "repository recheck response exceeded its byte budget".into(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice::<Repo>(&bytes).map_err(|source| Error::Decode {
+            body_snippet: crate::error::snippet(&bytes),
+            source,
+        })
+    }
+
     /// Raw JSON twin of [`Repos::get`].
     pub async fn get_raw(&self, owner: &str, name: &str) -> Result<Value, Error> {
         self.client
