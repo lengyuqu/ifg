@@ -189,7 +189,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             approve,
             request_changes,
             body,
+            body_file,
         } => {
+            let body = match body_file {
+                Some(file) => {
+                    Some(super::strip_bom(&super::read_input(file, "review body")?).to_string())
+                }
+                None => body.clone(),
+            };
             review(
                 &ctx,
                 cli,
@@ -197,7 +204,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 resolve_target(&ctx, &repo, target.as_deref()).await?,
                 *approve,
                 *request_changes,
-                body.clone(),
+                body,
             )
             .await
         }
@@ -303,13 +310,42 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             };
             revert::run(&ctx, cli, &repo, args).await
         }
-        PrCommand::Close { target } => {
+        PrCommand::Close {
+            target,
+            comment,
+            delete_branch,
+            yes,
+        } => {
             let node = resolve_target(&ctx, &repo, target.as_deref()).await?;
-            set_pr_state(&ctx, cli, &repo, node, "closed").await
+            if *delete_branch {
+                workflow::close_and_delete_branch(&ctx, cli, &repo, node, *yes, comment.as_deref())
+                    .await
+            } else if let Some(comment) = comment {
+                let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+                let current = pulls.get_raw(node).await?;
+                let result = close_with_comment(&pulls, node, &current, comment).await?;
+                show_value(cli, &result);
+                Ok(())
+            } else {
+                set_pr_state(&ctx, cli, &repo, node, "closed").await
+            }
         }
         PrCommand::Reopen { target } => {
             let node = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
             set_pr_state(&ctx, cli, &repo, node, "open").await
+        }
+        PrCommand::Lock { target } | PrCommand::Unlock { target } => {
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+            let pr = pulls.get_raw(number).await?;
+            if pr["supports_discussion_lock"] != true {
+                return Err(AppError::Other("server does not support pull request discussion locks; upgrade IronForge. No change was requested.".into()));
+            }
+            let value = pulls
+                .set_discussion_lock_raw(number, matches!(command, PrCommand::Lock { .. }))
+                .await?;
+            super::show(cli, &value);
+            Ok(())
         }
         PrCommand::Comment {
             target,
@@ -395,6 +431,26 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Queue { command } => queue(&ctx, cli, &repo, command).await,
     }
+}
+
+async fn close_with_comment(
+    pulls: &ifg_client::Pulls<'_>,
+    number: i64,
+    current: &Value,
+    comment: &str,
+) -> Result<Value, AppError> {
+    if comment.trim().is_empty() {
+        return Err(AppError::Usage("comment cannot be empty".into()));
+    }
+    if current["supports_close_with_comment"] != true {
+        return Err(AppError::Other("server does not support atomic PR closing comments; upgrade IronForge. No change was requested.".into()));
+    }
+    let version = current["updated_at"].as_str().ok_or_else(|| {
+        AppError::Other("PR response lacks version; no change was requested".into())
+    })?;
+    Ok(pulls
+        .close_with_comment_raw(number, version, current, comment)
+        .await?)
 }
 
 async fn resolve_target(

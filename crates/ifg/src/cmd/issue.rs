@@ -1,5 +1,7 @@
 //! `ifg issue …` (design doc §4.3).
 
+mod close;
+
 use ifg_client::{
     CreateIssueOptions, DevelopIssueOptions, IssueListFilter, TransferIssueOptions,
     UpdateIssueOptions,
@@ -131,7 +133,27 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        IssueCommand::Close { number } => set_state(&ctx, cli, &repo, *number, "closed").await,
+        IssueCommand::Close {
+            number,
+            comment,
+            reason,
+            duplicate_of,
+        } => {
+            if comment.is_none() && reason.is_none() && duplicate_of.is_none() {
+                set_state(&ctx, cli, &repo, *number, "closed").await
+            } else {
+                close::run(
+                    &ctx,
+                    cli,
+                    &repo,
+                    *number,
+                    comment.as_deref(),
+                    reason.as_deref(),
+                    duplicate_of.as_deref(),
+                )
+                .await
+            }
+        }
         IssueCommand::Reopen { number } => set_state(&ctx, cli, &repo, *number, "open").await,
         IssueCommand::Edit {
             numbers,
@@ -140,6 +162,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             expected_object_id,
             title,
             body,
+            body_file,
             label,
             add_label,
             remove_label,
@@ -166,7 +189,12 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 remove_project: remove_project.clone(),
                 expected_object_id: *expected_object_id,
                 title: title.clone(),
-                body: body.clone(),
+                body: match body_file {
+                    Some(file) => {
+                        Some(super::strip_bom(&super::read_input(file, "issue body")?).to_string())
+                    }
+                    None => body.clone(),
+                },
                 label: label.clone(),
                 add_label: add_label.clone(),
                 remove_label: remove_label.clone(),
