@@ -19,6 +19,7 @@ struct Account {
     id: i64,
     username: String,
     client: Client,
+    session: Client,
     pat: String,
     config: TempDir,
 }
@@ -104,6 +105,7 @@ impl Instance {
             id: id(&me),
             username,
             client,
+            session,
             pat,
             config: TempDir::new().unwrap(),
         }
@@ -354,6 +356,52 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
     let target = repo(&owner, "target").await;
     grant_repo(&owner, &source, &viewer, "read").await;
     grant_repo(&owner, &source, &editor, "read").await;
+    let agent = request(
+        &editor.session,
+        Method::POST,
+        "agents",
+        Some(json!({"name":"project-helper"})),
+        201,
+    )
+    .await;
+    let agent_name = agent["username"].as_str().unwrap();
+    request(
+        &owner.client,
+        Method::POST,
+        &format!("orgs/{alpha}/members"),
+        Some(json!({"user_id":id(&agent), "role":"member"})),
+        201,
+    )
+    .await;
+    request(
+        &owner.client,
+        Method::POST,
+        &format!("repos/{source}/collaborators"),
+        Some(json!({"user_id":id(&agent), "permission":"read"})),
+        201,
+    )
+    .await;
+    instance.cli(
+        &owner,
+        &[
+            "projects", "role", "set", &selector, agent_name, "editor", "--org", &alpha,
+        ],
+        0,
+    );
+    let agent_token = request(
+        &editor.session,
+        Method::POST,
+        &format!("agents/{agent_name}/tokens"),
+        Some(json!({"name":"project-e2e", "scopes":"repo:write"})),
+        201,
+    )
+    .await;
+    let agent_client = instance.client(Some(agent_token["token"].as_str().unwrap()));
+    let agent_project = format!(
+        "projects/{}?organization_id={}",
+        id(&shared),
+        id(&alpha_org)
+    );
     let source_issue = request(
         &owner.client,
         Method::POST,
@@ -443,6 +491,55 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         ],
         4,
     );
+    let capped = request(&agent_client, Method::GET, &agent_project, None, 200).await;
+    assert_eq!(capped["item_count"], 2);
+    assert_eq!(capped["project_role"], "editor");
+    let restricted_pat = request(
+        &owner.session,
+        Method::POST,
+        "users/tokens",
+        Some(json!({"name":"limited-to-source", "scopes":"repo", "repos":[source]})),
+        201,
+    )
+    .await;
+    let restricted = instance.client(Some(restricted_pat["token"].as_str().unwrap()));
+    let restricted_url = format!(
+        "projects/{}/items?organization_id={}&per_page=1",
+        id(&shared),
+        id(&alpha_org)
+    );
+    let allowed_items = request(&restricted, Method::GET, &restricted_url, None, 200).await;
+    assert_eq!(allowed_items["pagination"]["total"], 2);
+    assert_eq!(allowed_items["item_count"], 2);
+    assert!(!allowed_items.to_string().contains("private-target"));
+    request(
+        &restricted,
+        Method::GET,
+        &format!(
+            "projects/{}/roles?organization_id={}",
+            id(&shared),
+            id(&alpha_org)
+        ),
+        None,
+        403,
+    )
+    .await;
+    let hidden_search = instance.cli(
+        &viewer,
+        &[
+            "projects",
+            "item",
+            "list",
+            &selector,
+            "--org",
+            &alpha,
+            "--search",
+            "private-target",
+        ],
+        0,
+    );
+    assert_eq!(hidden_search["pagination"]["total"], 0);
+    assert_eq!(hidden_search["item_count"], 0);
     instance.cli(
         &outsider,
         &["projects", "view", &selector, "--org", &alpha],
@@ -527,7 +624,7 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         Method::DELETE,
         &format!("repos/{source}/collaborators/{}", editor.id),
         None,
-        200,
+        204,
     )
     .await;
     assert_eq!(
@@ -538,6 +635,9 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         )["item_count"],
         0
     );
+    let capped = request(&agent_client, Method::GET, &agent_project, None, 200).await;
+    assert_eq!(capped["project_role"], "viewer");
+    assert_eq!(capped["item_count"], 0);
     request(
         &owner.client,
         Method::DELETE,
@@ -557,4 +657,349 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         &["projects", "view", &selector, "--org", &alpha],
         4,
     );
+    instance.cli(
+        &owner,
+        &[
+            "projects",
+            "role",
+            "remove",
+            &selector,
+            &editor.username,
+            "--org",
+            &alpha,
+            "--yes",
+        ],
+        0,
+    );
+    instance.cli(
+        &editor,
+        &["projects", "view", &selector, "--org", &alpha],
+        4,
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable commit-pinned IronForge"]
+async fn planning_draft_retry_and_cross_organization_copy_survive_restart() {
+    let instance = Instance::from_environment();
+    let owner = instance.account("owner").await;
+    let slug = format!("{}-plan", instance.prefix);
+    let copy_slug = format!("{}-copy", instance.prefix);
+    let origin = org(&owner.client, &slug).await;
+    let destination = org(&owner.client, &copy_slug).await;
+    let source_repo = repo(&owner, "plan-repo").await;
+    let run = |command: &[&str], code| {
+        let mut args = vec!["projects", "--org", &slug];
+        args.extend_from_slice(command);
+        instance.cli(&owner, &args, code)
+    };
+    let project = run(&["create", "Planning template"], 0);
+    let project_id = id(&project).to_string();
+    let project = format!("id:{project_id}");
+    run(
+        &[
+            "field",
+            "create",
+            &project,
+            "impact",
+            "--type",
+            "single_select",
+            "--option",
+            "small",
+            "--option",
+            "large",
+        ],
+        0,
+    );
+    run(&["field", "create", &project, "ship", "--type", "date"], 0);
+    run(
+        &["field", "create", &project, "context", "--type", "text"],
+        0,
+    );
+    let iteration = run(
+        &[
+            "iteration",
+            "create",
+            &project,
+            "Planning window",
+            "--start",
+            "2100-01-01",
+            "--end",
+            "2100-01-07",
+        ],
+        0,
+    );
+    let iteration = id(&iteration).to_string();
+    let expired = run(
+        &[
+            "iteration",
+            "create",
+            &project,
+            "Past window",
+            "--start",
+            "2000-01-01",
+            "--end",
+            "2000-01-01",
+        ],
+        0,
+    );
+    let expired = id(&expired).to_string();
+    let draft = run(
+        &[
+            "draft",
+            "create",
+            &project,
+            "Ship a change",
+            "--body",
+            "Draft text",
+        ],
+        0,
+    );
+    assert!(draft.get("source_repo_id").is_none() && draft.get("number").is_none());
+    let draft_id = id(&draft).to_string();
+    run(
+        &[
+            "draft",
+            "edit",
+            &project,
+            &draft_id,
+            "--iteration",
+            &expired,
+        ],
+        1,
+    );
+    let planned = run(
+        &[
+            "draft",
+            "edit",
+            &project,
+            &draft_id,
+            "--field",
+            "impact=large",
+            "--field",
+            "ship=2100-01-07",
+            "--field",
+            "context=unique planning value",
+            "--iteration",
+            &iteration,
+        ],
+        0,
+    );
+    assert_eq!(planned["version"], 2);
+    run(&["draft", "archive", &project, &draft_id], 0);
+    run(
+        &[
+            "draft",
+            "convert",
+            &project,
+            &draft_id,
+            &source_repo,
+            "--yes",
+        ],
+        1,
+    );
+    let restored = run(&["draft", "restore", &project, &draft_id], 0);
+    let version = restored["version"].to_string();
+    run(&["draft", "convert", &project, &draft_id, &source_repo], 2);
+    let converted = run(
+        &[
+            "draft",
+            "convert",
+            &project,
+            &draft_id,
+            &source_repo,
+            "--expected-version",
+            &version,
+            "--yes",
+        ],
+        0,
+    );
+    let retry = run(
+        &[
+            "draft",
+            "convert",
+            &project,
+            &draft_id,
+            &source_repo,
+            "--expected-version",
+            &version,
+            "--yes",
+        ],
+        0,
+    );
+    assert_eq!(converted, retry);
+    let listed = request(
+        &owner.client,
+        Method::GET,
+        &format!("repos/{source_repo}/issues"),
+        None,
+        200,
+    )
+    .await;
+    let issues = listed
+        .as_array()
+        .or_else(|| listed["data"].as_array())
+        .expect("issue list");
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["id"], converted["issue_id"]);
+
+    let item = converted["item_id"].to_string();
+    let planned_item = run(&["item", "view", &project, &item], 0);
+    assert_eq!(planned_item["field_values"], planned["field_values"]);
+    assert_eq!(
+        planned_item["iteration_id"],
+        iteration.parse::<i64>().unwrap()
+    );
+    let result = run(
+        &[
+            "item",
+            "list",
+            &project,
+            "--search",
+            "UNIQUE PLANNING VALUE",
+        ],
+        0,
+    );
+    assert_eq!(result["pagination"]["total"], 1);
+
+    let copied = instance.cli(
+        &owner,
+        &[
+            "projects",
+            "copy",
+            &project,
+            "--from-org",
+            &slug,
+            "--org",
+            &copy_slug,
+            "--name",
+            "New planning project",
+        ],
+        0,
+    );
+    assert_eq!(copied["organization_id"], id(&destination));
+    assert_ne!(copied["organization_id"], id(&origin));
+    assert_eq!(copied["item_count"], 0);
+    let copied_project = format!("id:{}", id(&copied));
+    let copied_fields = instance.cli(
+        &owner,
+        &[
+            "projects",
+            "field",
+            "list",
+            &copied_project,
+            "--org",
+            &copy_slug,
+        ],
+        0,
+    );
+    assert_eq!(copied_fields.as_array().unwrap().len(), 3);
+    assert_eq!(
+        instance.cli(
+            &owner,
+            &[
+                "projects",
+                "draft",
+                "list",
+                &copied_project,
+                "--org",
+                &copy_slug
+            ],
+            0
+        ),
+        json!([])
+    );
+    let copied_roles = instance.cli(
+        &owner,
+        &[
+            "projects",
+            "role",
+            "list",
+            &copied_project,
+            "--org",
+            &copy_slug,
+        ],
+        0,
+    );
+    assert!(copied_roles
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|role| role["inherited"] == true));
+
+    if let Ok(container) = std::env::var("IFG_E2E_CONTAINER") {
+        restart(&instance, &container).await;
+        let again = run(&["item", "view", &project, &item], 0);
+        assert_eq!(again, planned_item);
+        assert_eq!(
+            run(
+                &[
+                    "draft",
+                    "convert",
+                    &project,
+                    &draft_id,
+                    &source_repo,
+                    "--expected-version",
+                    &version,
+                    "--yes"
+                ],
+                0
+            ),
+            converted
+        );
+        eprintln!("A-group draft conversion and planning verified after container restart");
+    }
+
+    run(&["iteration", "remove", &project, &iteration, "--yes"], 0);
+    let cleared = run(&["item", "view", &project, &item], 0);
+    assert!(cleared["iteration_id"].is_null());
+    assert!(cleared["version"].as_i64() > planned_item["version"].as_i64());
+    run(
+        &["item", "plan", &project, &item, "--iteration", &iteration],
+        8,
+    );
+    let fields = run(
+        &["item", "plan", &project, &item, "--clear-field", "context"],
+        0,
+    );
+    assert!(fields["field_values"].get("context").is_none());
+}
+
+async fn restart(instance: &Instance, container: &str) {
+    assert!(container.starts_with("ifg-p2-org-projects-e2e-"));
+    let check = Command::new("docker")
+        .args([
+            "inspect",
+            "--format",
+            "{{index .Config.Labels \"dev.ironforge.test\"}}",
+            container,
+        ])
+        .output()
+        .expect("verify isolated test container");
+    assert!(check.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&check.stdout).trim(),
+        "ifg-p2-org-projects"
+    );
+    let port = Command::new("docker")
+        .args(["port", container, "8080/tcp"])
+        .output()
+        .unwrap();
+    assert!(port.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&port.stdout).trim(),
+        instance.url.trim_start_matches("http://"),
+    );
+    let output = Command::new("docker")
+        .args(["restart", container])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    for _ in 0..150 {
+        if instance.client(None).health().await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("temporary server did not become healthy after restart");
 }

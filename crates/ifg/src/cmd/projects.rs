@@ -84,6 +84,23 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
         ProjectsCommand::Role { command } => run_roles(&ctx, cli, command).await,
         ProjectsCommand::Field { command } => planning::fields(&ctx, cli, command).await,
         ProjectsCommand::Iteration { command } => planning::iterations(&ctx, cli, command).await,
+        ProjectsCommand::Draft { command } => planning::drafts(&ctx, cli, command).await,
+        ProjectsCommand::Copy {
+            source,
+            from_org,
+            name,
+            description,
+        } => {
+            planning::copy(
+                &ctx,
+                cli,
+                source,
+                from_org.as_deref(),
+                name,
+                description.as_deref(),
+            )
+            .await
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Planning and draft endpoints for cross-repository projects.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{Error, Method, Projects};
 
@@ -80,5 +80,78 @@ impl Projects<'_> {
     ) -> Result<Value, Error> {
         let path = format!("projects/{project_id}/items/{item_id}/planning");
         self.send(Method::PATCH, &path, Some(body)).await
+    }
+
+    /// List drafts visible to the current actor and token.
+    pub async fn drafts(&self, project_id: i64, include_converted: bool) -> Result<Value, Error> {
+        let path = format!("projects/{project_id}/drafts?include_converted={include_converted}");
+        self.send(Method::GET, &path, None).await
+    }
+
+    /// Read a draft without resolving a repository.
+    pub async fn draft(&self, project_id: i64, draft_id: i64) -> Result<Value, Error> {
+        let path = format!("projects/{project_id}/drafts/{draft_id}");
+        self.send(Method::GET, &path, None).await
+    }
+
+    /// Add a draft with an optional body.
+    pub async fn create_draft(
+        &self,
+        project_id: i64,
+        title: &str,
+        body: Option<&str>,
+    ) -> Result<Value, Error> {
+        let path = format!("projects/{project_id}/drafts");
+        self.send(
+            Method::POST,
+            &path,
+            Some(&json!({"title": title, "body": body})),
+        )
+        .await
+    }
+
+    /// Edit or archive a draft with the previously read draft version.
+    pub async fn update_draft(
+        &self,
+        project_id: i64,
+        draft_id: i64,
+        body: &Value,
+    ) -> Result<Value, Error> {
+        let path = format!("projects/{project_id}/drafts/{draft_id}");
+        self.send(Method::PATCH, &path, Some(body)).await
+    }
+
+    /// Convert a draft to an issue, or return the result of an earlier conversion.
+    pub async fn convert_draft(
+        &self,
+        project_id: i64,
+        draft_id: i64,
+        repo: &str,
+        expected_version: i64,
+    ) -> Result<Value, Error> {
+        let path = format!("projects/{project_id}/drafts/{draft_id}/convert");
+        let body = json!({"repo": repo, "expected_version": expected_version});
+        self.send(Method::POST, &path, Some(&body)).await
+    }
+
+    /// Create a new project from the source project's field and iteration definitions.
+    pub async fn copy_structure(
+        &self,
+        source_id: i64,
+        source_organization_id: Option<i64>,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<Value, Error> {
+        let body = json!({
+            "source_project_id": source_id,
+            "source_organization_id": source_organization_id,
+            "name": name,
+            "description": description
+        });
+        let project = self
+            .send(Method::POST, "projects/copy", Some(&body))
+            .await?;
+        self.check_organization(&project)?;
+        Ok(project)
     }
 }

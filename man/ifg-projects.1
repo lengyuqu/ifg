@@ -4,7 +4,7 @@
 .SH NAME
 ifg\-projects \- Manage personal cross\-repository projects of issues and pull requests
 .SH SYNOPSIS
-\fBifg projects\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBifg projects\fR [\fB\-\-org\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
 Manage personal cross\-repository projects of issues and pull requests
 .PP
@@ -12,6 +12,9 @@ Projects belong to your account and need no Git checkout; `\-R` is not used. Add
 .PP
 Bare positive numbers select project IDs; `id:ID` and `name:NAME` explicitly select an ID or an exact name. `projects item view` shows one item; `item archive` / `item restore` change its archive state, not the project\*(Aqs state. `item list` can filter by assignee, label, source object state and archive state on supported servers.
 .SH OPTIONS
+.TP
+\fB\-\-org\fR \fI<ORG>\fR
+Select an organization by its current name
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -27,7 +30,7 @@ ifg\-projects\-view(1)
 Show one project with its visible totals
 .TP
 ifg\-projects\-create(1)
-Create a personal project
+Create a project in the selected namespace
 .TP
 ifg\-projects\-edit(1)
 Change a project\*(Aqs name or description
@@ -37,6 +40,21 @@ Close a project; item add/edit/remove is refused until reopened
 .TP
 ifg\-projects\-reopen(1)
 Reopen a closed project so item writes are accepted again
+.TP
+ifg\-projects\-role(1)
+View and change organization project roles (requires \-\-org)
+.TP
+ifg\-projects\-field(1)
+Define text, single\-select and date fields
+.TP
+ifg\-projects\-iteration(1)
+Plan work in named date ranges
+.TP
+ifg\-projects\-draft(1)
+Manage project drafts and convert them to issues
+.TP
+ifg\-projects\-copy(1)
+Create a project with the source project\*(Aqs field and iteration definitions
 .TP
 ifg\-projects\-item(1)
 Work with the items of a project

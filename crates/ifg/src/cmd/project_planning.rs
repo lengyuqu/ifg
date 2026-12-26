@@ -4,7 +4,7 @@ use ifg_client::{PlanningCollection, Projects};
 use serde_json::{json, Map, Value};
 
 use super::{clean, resolve_project, resolve_scoped_project_for_write, ProjectContext};
-use crate::cli::{Cli, ProjectFieldCommand, ProjectIterationCommand};
+use crate::cli::{Cli, ProjectDraftCommand, ProjectFieldCommand, ProjectIterationCommand};
 use crate::cmd::{confirm, show};
 use crate::{error::AppError, output};
 
@@ -315,6 +315,192 @@ fn duplicate_field(key: &str) -> AppError {
         "field '{}' was specified more than once",
         clean(key, 80)
     ))
+}
+
+pub(super) async fn drafts(
+    ctx: &ProjectContext<'_>,
+    cli: &Cli,
+    command: &ProjectDraftCommand,
+) -> Result<(), AppError> {
+    require(ctx.client, "project_drafts").await?;
+    let value = match command {
+        ProjectDraftCommand::List {
+            project,
+            include_converted,
+        } => {
+            let project = resolve_project(ctx, project).await?;
+            ctx.client.drafts(project.id, *include_converted).await?
+        }
+        ProjectDraftCommand::View { project, draft } => {
+            let project = resolve_project(ctx, project).await?;
+            ctx.client.draft(project.id, *draft).await?
+        }
+        ProjectDraftCommand::Create {
+            project,
+            title,
+            body,
+        } => {
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            ctx.client
+                .create_draft(project.id, title, body.as_deref())
+                .await?
+        }
+        ProjectDraftCommand::Edit {
+            project,
+            draft,
+            title,
+            body,
+            clear_body,
+            status,
+            fields,
+            clear_fields,
+            iteration,
+            clear_iteration,
+            expected_version,
+        } => {
+            let field_values = field_changes(fields, clear_fields)?;
+            if title.is_none()
+                && body.is_none()
+                && !clear_body
+                && status.is_none()
+                && field_values.is_empty()
+                && iteration.is_none()
+                && !clear_iteration
+            {
+                return Err(AppError::Usage(
+                    "specify a title, body, status or planning change".into(),
+                ));
+            }
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            let mut edits = json!({
+                "expected_version": draft_version(ctx.client, project.id, *draft, *expected_version).await?
+            });
+            set_if_present(&mut edits, "title", title.as_ref());
+            set_if_present(&mut edits, "status", status.as_ref());
+            if !field_values.is_empty() {
+                edits["field_values"] = json!(field_values);
+            }
+            if *clear_iteration {
+                edits["iteration_id"] = Value::Null;
+            } else {
+                set_if_present(&mut edits, "iteration_id", *iteration);
+            }
+            if *clear_body {
+                edits["body"] = Value::Null;
+            } else {
+                set_if_present(&mut edits, "body", body.as_ref());
+            }
+            ctx.client.update_draft(project.id, *draft, &edits).await?
+        }
+        ProjectDraftCommand::Archive {
+            project,
+            draft,
+            expected_version,
+        }
+        | ProjectDraftCommand::Restore {
+            project,
+            draft,
+            expected_version,
+        } => {
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            let body = json!({
+                "expected_version": draft_version(ctx.client, project.id, *draft, *expected_version).await?,
+                "archived": matches!(command, ProjectDraftCommand::Archive { .. })
+            });
+            ctx.client.update_draft(project.id, *draft, &body).await?
+        }
+        ProjectDraftCommand::Convert {
+            project,
+            draft,
+            repo,
+            expected_version,
+            yes,
+        } => {
+            let project = resolve_scoped_project_for_write(ctx, project).await?;
+            let version = draft_version(ctx.client, project.id, *draft, *expected_version).await?;
+            if !yes
+                && !confirm(&format!(
+                    "Convert draft #{draft} to an issue in {}?",
+                    clean(repo, 100)
+                ))?
+            {
+                return aborted(cli);
+            }
+            let converted = ctx
+                .client
+                .convert_draft(project.id, *draft, repo, version)
+                .await?;
+            present(
+                cli,
+                &converted,
+                &[
+                    ("draft_id", "DRAFT"),
+                    ("item_id", "ITEM"),
+                    ("issue_id", "ISSUE ID"),
+                    ("number", "ISSUE #"),
+                ],
+            );
+            return Ok(());
+        }
+    };
+    let columns = if matches!(command, ProjectDraftCommand::View { .. }) {
+        &[
+            ("id", "ID"),
+            ("title", "TITLE"),
+            ("body", "BODY"),
+            ("archived", "ARCHIVED"),
+            ("version", "VERSION"),
+        ][..]
+    } else {
+        &[
+            ("id", "ID"),
+            ("title", "TITLE"),
+            ("archived", "ARCHIVED"),
+            ("version", "VERSION"),
+        ][..]
+    };
+    present(cli, &value, columns);
+    Ok(())
+}
+
+async fn draft_version(
+    client: Projects<'_>,
+    project: i64,
+    draft: i64,
+    expected: Option<i64>,
+) -> Result<i64, AppError> {
+    match expected {
+        Some(version) => Ok(version),
+        None => version(&client.draft(project, draft).await?, "draft"),
+    }
+}
+
+pub(super) async fn copy(
+    ctx: &ProjectContext<'_>,
+    cli: &Cli,
+    source: &str,
+    from_org: Option<&str>,
+    name: &str,
+    description: Option<&str>,
+) -> Result<(), AppError> {
+    require(ctx.client, "project_structure_copy").await?;
+    let origin = ProjectContext::new(ctx.command, from_org).await?;
+    let source = resolve_project(&origin, source).await?;
+    let copied = ctx
+        .client
+        .copy_structure(
+            source.id,
+            origin.client.organization_id(),
+            name,
+            description,
+        )
+        .await?;
+    present(
+        cli,
+        &copied,
+        &[("id", "ID"), ("name", "NAME"), ("organization_id", "ORG")],
+    );
+    Ok(())
 }
 
 fn aborted(cli: &Cli) -> Result<(), AppError> {

@@ -146,3 +146,92 @@ async fn scoped_numeric_name_edit_keeps_the_owner_and_version_on_the_mutation() 
         saved
     );
 }
+
+#[tokio::test]
+async fn an_older_spa_fallback_is_not_accepted_as_a_project_capability() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/capabilities/organization"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("<!doctype html><html></html>", "text/html"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/projects"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let denied = ifg(
+        &server,
+        &home,
+        &["projects", "create", "Roadmap", "--org", "acme"],
+    );
+    denied.failure().stderr(predicates::str::contains(
+        "does not advertise organization projects",
+    ));
+}
+
+#[tokio::test]
+async fn item_planning_sends_tri_state_values_and_preserves_structured_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/capabilities/organization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"project_planning": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/31"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(None)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/31/items/4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":4,"version":5})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/projects/31/items/4/planning"))
+        .and(body_json(json!({
+            "expected_version": 5,
+            "field_values": {"priority": "high", "details": null},
+            "iteration_id": null
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":4,"version":6,"field_values":{"priority":"high"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = ifg(
+        &server,
+        &home,
+        &[
+            "projects",
+            "item",
+            "plan",
+            "id:31",
+            "4",
+            "--field",
+            "priority=high",
+            "--clear-field",
+            "details",
+            "--clear-iteration",
+            "--fields",
+            "field_values",
+            "--json",
+        ],
+    )
+    .success();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.get_output().stdout).unwrap(),
+        json!({"field_values":{"priority":"high"}})
+    );
+}

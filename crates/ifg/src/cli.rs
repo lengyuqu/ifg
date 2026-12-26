@@ -5501,6 +5501,25 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectIterationCommand,
     },
+    /// Manage project drafts and convert them to issues
+    Draft {
+        #[command(subcommand)]
+        command: ProjectDraftCommand,
+    },
+    /// Create a project with the source project's field and iteration definitions
+    Copy {
+        /// Source project ID or exact name
+        source: String,
+        /// Organization that owns the source project
+        #[arg(long)]
+        from_org: Option<String>,
+        /// Name of the new project
+        #[arg(long)]
+        name: String,
+        /// Description of the new project
+        #[arg(long)]
+        description: Option<String>,
+    },
     /// Work with the items of a project
     Item {
         #[command(subcommand)]
@@ -5623,6 +5642,87 @@ pub enum ProjectIterationCommand {
         project: String,
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         iteration: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectDraftCommand {
+    /// List visible drafts
+    List {
+        project: String,
+        /// Include previously converted drafts
+        #[arg(long)]
+        include_converted: bool,
+    },
+    /// View a draft by ID
+    View {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+    },
+    /// Add a draft without a source repository
+    Create {
+        project: String,
+        title: String,
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Edit a draft
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, conflicts_with = "clear_body")]
+        body: Option<String>,
+        #[arg(long)]
+        clear_body: bool,
+        /// Project status: todo, in_progress or done
+        #[arg(long)]
+        status: Option<String>,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Archive a draft
+    Archive {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Restore a draft from the archive
+    Restore {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Create and link the draft's issue in OWNER/REPO
+    Convert {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(value_name = "OWNER/REPO")]
+        repo: String,
         #[arg(long)]
         expected_version: Option<i64>,
         #[arg(long, short)]
