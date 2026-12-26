@@ -511,8 +511,8 @@ pub enum Command {
     },
     /// Manage personal cross-repository projects of issues and pull requests
     ///
-    /// Projects belong to your account and need no Git checkout; `-R` is not
-    /// used. Add items with an explicit OWNER/REPO, `--type issue|pr` and
+    /// Projects belong to your account by default. Use `--org` to select an
+    /// organization namespace. Add items with an explicit OWNER/REPO, `--type issue|pr` and
     /// `--number`; the repository must be on the same IronForge instance and
     /// currently readable by you (and by your token's repository allow-list).
     /// Built-in statuses are todo, in_progress and done; changing them never
@@ -526,8 +526,12 @@ pub enum Command {
     /// explicitly select an ID or an exact name. `projects item view` shows
     /// one item; `item archive` / `item restore` change its archive state,
     /// not the project's state. `item list` can filter by assignee, label,
-    /// source object state and archive state on supported servers.
+    /// source object state and archive state on supported servers. Use
+    /// `--search` to search visible projects or items before paging.
     Projects {
+        /// Select an organization by its current name
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
         #[command(subcommand)]
         command: ProjectsCommand,
     },
@@ -3406,7 +3410,7 @@ pub enum IssueCommand {
     /// Show one issue
     View {
         number: i64,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Include the comment thread
@@ -3453,7 +3457,7 @@ pub enum IssueCommand {
         /// Issue blocked by the new issue (repeatable)
         #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
         blocks: Vec<i64>,
-        /// Add the new issue to a project (repeatable; id:ID or name:NAME)
+        /// Add the new issue to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
     },
@@ -3805,7 +3809,7 @@ pub enum PrCommand {
     View {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Include your personal project memberships and item IDs
+        /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
         /// Open the pull request page in the browser
@@ -3860,7 +3864,7 @@ pub enum PrCommand {
         /// Attach a milestone by title
         #[arg(long, value_name = "TITLE")]
         milestone: Option<String>,
-        /// Add the new PR to a project (repeatable; id:ID or name:NAME)
+        /// Add the new PR to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
         /// Preview what would be created without publishing a branch or opening a PR
@@ -5417,6 +5421,9 @@ pub enum ProjectsCommand {
     /// `--fields` and `--jq` operate on the project items in `data`. `--all`
     /// walks every page; its JSON output is an array of projects.
     List {
+        /// Search visible project names and descriptions
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// open, closed or all (default)
         #[arg(long, value_name = "STATE", value_parser = ["open", "closed", "all"])]
         state: Option<String>,
@@ -5435,7 +5442,7 @@ pub enum ProjectsCommand {
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
     },
-    /// Create a personal project
+    /// Create a project in the selected namespace
     Create {
         /// Project name
         name: String,
@@ -5480,6 +5487,40 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
     },
+    /// View and change organization project roles (requires --org)
+    Role {
+        #[command(subcommand)]
+        command: ProjectRoleCommand,
+    },
+    /// Define text, single-select and date fields
+    Field {
+        #[command(subcommand)]
+        command: ProjectFieldCommand,
+    },
+    /// Plan work in named date ranges
+    Iteration {
+        #[command(subcommand)]
+        command: ProjectIterationCommand,
+    },
+    /// Manage project drafts and convert them to issues
+    Draft {
+        #[command(subcommand)]
+        command: ProjectDraftCommand,
+    },
+    /// Create a project with the source project's field and iteration definitions
+    Copy {
+        /// Source project ID or exact name
+        source: String,
+        /// Organization that owns the source project
+        #[arg(long)]
+        from_org: Option<String>,
+        /// Name of the new project
+        #[arg(long)]
+        name: String,
+        /// Description of the new project
+        #[arg(long)]
+        description: Option<String>,
+    },
     /// Work with the items of a project
     Item {
         #[command(subcommand)]
@@ -5488,7 +5529,230 @@ pub enum ProjectsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ProjectRoleCommand {
+    /// List assigned roles and inherited organization managers
+    List {
+        /// Project ID or exact name
+        project: String,
+    },
+    /// Grant or change a project role for a current organization member
+    Set {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Project role to grant
+        #[arg(value_parser = ["viewer", "editor", "manager"])]
+        role: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a direct project grant
+    Remove {
+        /// Project ID or exact name
+        project: String,
+        /// Current organization member's username
+        member: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long)]
+        expected_version: Option<i64>,
+        /// Skip the confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectFieldCommand {
+    /// List field definitions
+    List { project: String },
+    /// Define a new field with a permanent key
+    Create {
+        project: String,
+        key: String,
+        /// Text, single_select or date
+        #[arg(long = "type", value_parser = ["text", "single_select", "date"])]
+        kind: String,
+        /// Display name (defaults to the key)
+        #[arg(long)]
+        name: Option<String>,
+        /// Single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Previously read project version
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Change a field label or replace its single-select options
+    Edit {
+        project: String,
+        key: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// New single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a field and clear its values
+    Remove {
+        project: String,
+        key: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectIterationCommand {
+    /// List iteration definitions
+    List { project: String },
+    /// Create an iteration with inclusive calendar dates
+    Create {
+        project: String,
+        name: String,
+        /// Start date (YYYY-MM-DD)
+        #[arg(long)]
+        start: String,
+        /// End date (YYYY-MM-DD)
+        #[arg(long)]
+        end: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Edit an iteration's name or date range
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove an iteration and clear its assignments
+    Remove {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectDraftCommand {
+    /// List visible drafts
+    List {
+        project: String,
+        /// Include previously converted drafts
+        #[arg(long)]
+        include_converted: bool,
+    },
+    /// View a draft by ID
+    View {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+    },
+    /// Add a draft without a source repository
+    Create {
+        project: String,
+        title: String,
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Edit a draft
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, conflicts_with = "clear_body")]
+        body: Option<String>,
+        #[arg(long)]
+        clear_body: bool,
+        /// Project status: todo, in_progress or done
+        #[arg(long)]
+        status: Option<String>,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Archive a draft
+    Archive {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Restore a draft from the archive
+    Restore {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Create and link the draft's issue in OWNER/REPO
+    Convert {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        draft: i64,
+        #[arg(value_name = "OWNER/REPO")]
+        repo: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ProjectsItemCommand {
+    /// Set or clear custom fields and iteration assignment on an item
+    Plan {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        item: i64,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
     /// Archive a project item without closing the project or source object
     Archive {
         /// Project ID or exact name
@@ -5525,6 +5789,9 @@ pub enum ProjectsItemCommand {
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
     List {
+        /// Search visible titles, notes and custom field values
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done

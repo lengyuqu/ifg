@@ -1,2 +1,24 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+
+# P2 A operations verified on the organization projects branch.
+GET /projects/capabilities/organization
+GET /projects/links/{kind}/{object_id}
+GET /projects/{id}/roles
+PUT /projects/{id}/roles/{member}
+DELETE /projects/{id}/roles/{member}
+GET /projects/{id}/fields
+POST /projects/{id}/fields
+PATCH /projects/{id}/fields/{key}
+DELETE /projects/{id}/fields/{key}
+GET /projects/{id}/iterations
+POST /projects/{id}/iterations
+PATCH /projects/{id}/iterations/{iteration_id}
+DELETE /projects/{id}/iterations/{iteration_id}
+PATCH /projects/{id}/items/{item_id}/planning
+GET /projects/{id}/drafts
+POST /projects/{id}/drafts
+GET /projects/{id}/drafts/{draft_id}
+PATCH /projects/{id}/drafts/{draft_id}
+POST /projects/{id}/drafts/{draft_id}/convert
+POST /projects/copy
