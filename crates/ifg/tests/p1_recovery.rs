@@ -90,6 +90,9 @@ fn risky_combinations_are_rejected_during_local_validation() {
             "key",
         ],
         vec!["pr", "create", "--recover", "--idempotency-key", "key"],
+        vec!["pr", "create", "--recover", "--fill"],
+        vec!["pr", "create", "--recover", "--fill-first"],
+        vec!["pr", "create", "--recover", "--fill-verbose"],
         vec![
             "pr",
             "comment",

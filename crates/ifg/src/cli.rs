@@ -4144,7 +4144,7 @@ pub enum PrCommand {
     Create {
         /// Resume the most recent failed creation or specify its recovery ID
         #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
-            conflicts_with_all = ["draft", "editor", "fill", "reviewer", "label", "assignee", "milestone", "projects", "attachments", "dry_run"])]
+            conflicts_with_all = ["draft", "editor", "fill-mode", "reviewer", "label", "assignee", "milestone", "projects", "attachments", "dry_run"])]
         recover: Option<String>,
         /// Attach a local file to the new PR (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
