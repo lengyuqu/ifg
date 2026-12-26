@@ -133,6 +133,17 @@ pub async fn wait(
             }
         };
     }
+    macro_rules! bounded {
+        ($future:expr, $cursor:expr) => {
+            tokio::select! {
+                _ = &mut cancel => return cancelled(cli, &target, &kinds, $cursor, cursor_expired, started, last_event.as_ref(), None),
+                result = tokio::time::timeout_at(deadline, $future) => match result {
+                    Ok(result) => result,
+                    Err(_) => return timed_out(cli, &target, &kinds, $cursor, cursor_expired, started, last_event.as_ref()),
+                }
+            }
+        };
+    }
 
     // 1. Starting cursor first. Without --since the server returns the current
     //    end of the log without historical events.
@@ -260,7 +271,10 @@ pub async fn wait(
                 // The long poll did not return in time (a server that ignores
                 // `timeout`, or a stalled connection). Re-check the resource
                 // so a missed event cannot make us wait forever.
-                match check_target(&ctx, &repo, &target, &mut release_seen).await {
+                match bounded!(
+                    check_target(&ctx, &repo, &target, &mut release_seen),
+                    cursor
+                ) {
                     Ok((verdict, detail)) => match verdict {
                         Verdict::Success { state, .. } => {
                             return finish(
@@ -325,7 +339,10 @@ pub async fn wait(
             eprintln!(
                 "ifg: warning: event cursor {cursor} expired; re-checking the resource and starting from the current cursor"
             );
-            match check_target(&ctx, &repo, &target, &mut release_seen).await {
+            match bounded!(
+                check_target(&ctx, &repo, &target, &mut release_seen),
+                cursor
+            ) {
                 Ok((verdict, detail)) => match verdict {
                     Verdict::Success { state, .. } => {
                         return finish(
@@ -366,7 +383,7 @@ pub async fn wait(
                 }
                 Err(error) => return Err(error),
             }
-            match events.list(None, &kinds, None).await {
+            match bounded!(events.list(None, &kinds, None), cursor) {
                 Ok(response) => {
                     if let Some(next) = response.get("next_cursor").and_then(Value::as_i64) {
                         cursor = next;
@@ -399,7 +416,10 @@ pub async fn wait(
             }
             let outcome = tokio::select! {
                 _ = &mut cancel => return cancelled(cli, &target, &kinds, cursor, cursor_expired, started, last_event.as_ref(), Some(event)),
-                checked = check_target(&ctx, &repo, &target, &mut release_seen) => checked,
+                result = tokio::time::timeout_at(deadline, check_target(&ctx, &repo, &target, &mut release_seen)) => match result {
+                    Ok(result) => result,
+                    Err(_) => return timed_out(cli, &target, &kinds, cursor, cursor_expired, started, last_event.as_ref()),
+                }
             };
             match outcome {
                 Ok((verdict, detail)) => {

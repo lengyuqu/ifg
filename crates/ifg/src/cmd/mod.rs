@@ -25,6 +25,7 @@ pub mod distribution;
 pub mod doctor;
 pub mod draft;
 pub mod events;
+mod events_subscription;
 pub mod events_wait;
 pub mod extension;
 pub mod extension_asset;
@@ -247,6 +248,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "events list",
     "events watch",
     "events wait",
+    "events subscription",
     "release list",
     "release view",
     "release create",
@@ -657,7 +659,7 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
     // `mcp doctor` prints check items like `doctor`, so it takes both.
     let template_refused = path.starts_with(&["mcp", "config"]) && cli.template.is_some();
     // `events watch` streams; only line-oriented output makes sense.
-    if path == ["events", "watch"] {
+    if path == ["events", "watch"] || path == ["events", "subscription", "run"] {
         if cli.json || cli.template.is_some() || cli.jq.is_some() {
             return Err(AppError::Usage(
                 "events watch supports --jsonl (and --fields), not --json, --template or --jq"

@@ -375,6 +375,10 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ),
     ("GET", "/repos/{owner}/{name}/actions/caches"),
     ("DELETE", "/repos/{owner}/{name}/actions/caches/{cache_id}"),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/actions/caches/{cache_id}/ref-exclusive",
+    ),
     ("GET", "/repos/{owner}/{name}/actions/environments"),
     ("POST", "/repos/{owner}/{name}/actions/environments"),
     ("PUT", "/repos/{owner}/{name}/actions/environments/{id}"),

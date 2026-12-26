@@ -2739,6 +2739,24 @@ pub enum RepoCommand {
         /// IRONFORGE_SSH_PORT, default 2222)
         #[arg(long)]
         ssh: bool,
+        /// Limit history to this many commits
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        depth: Option<u32>,
+        /// Check out a branch or tag (Git resolves ambiguous names)
+        #[arg(short = 'b', long, value_name = "BRANCH|TAG")]
+        branch: Option<String>,
+        /// Clone only the selected branch
+        #[arg(long)]
+        single_branch: bool,
+        /// Do not check out files after cloning
+        #[arg(long)]
+        no_checkout: bool,
+        /// Do not clone tags
+        #[arg(long)]
+        no_tags: bool,
+        /// Name of the remote (default: origin)
+        #[arg(short = 'o', long)]
+        origin: Option<String>,
     },
     /// Delete a repository (asks for confirmation unless --yes)
     Delete {
@@ -4603,6 +4621,9 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
+        /// Request debug logging (currently unsupported by the runner)
+        #[arg(long)]
+        debug: bool,
     },
     /// Start a manual job (not an environment approval)
     ///
@@ -4885,8 +4906,20 @@ pub enum CacheCommand {
     },
     /// Delete one CI cache entry by id (repository admin; asks for --yes)
     Delete {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        id: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..), required_unless_present_any = ["all", "reference"], conflicts_with_all = ["all", "reference"])]
+        id: Option<i64>,
+        /// Delete all entries in a fixed server inventory
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+        /// Delete only caches exclusive to this branch or fully qualified ref
+        #[arg(long = "ref", conflicts_with = "id")]
+        reference: Option<String>,
+        /// Succeed when the inventory is empty
+        #[arg(long, conflicts_with = "id")]
+        succeed_on_no_caches: bool,
+        /// Preview the fixed inventory without deleting
+        #[arg(long, conflicts_with = "id")]
+        dry_run: bool,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
@@ -5588,6 +5621,11 @@ pub enum ProjectsItemCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum EventsCommand {
+    /// Manage local, polling-based cross-repository subscriptions
+    Subscription {
+        #[command(subcommand)]
+        command: EventSubscriptionCommand,
+    },
     /// List the events after a cursor (one read, no waiting)
     List {
         /// Return events after this cursor; omit for the current cursor only
@@ -5651,6 +5689,42 @@ pub enum EventsCommand {
         /// Maximum wait in seconds
         #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EventSubscriptionCommand {
+    /// Save a subscription starting at the current cursor of each repository
+    Create {
+        name: String,
+        /// Repository OWNER/NAME on the selected host; repeat for multiple repositories
+        #[arg(long = "repository", required = true)]
+        repositories: Vec<String>,
+        /// Event name to include; repeat to select multiple kinds
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+        /// Only events for this PR number in each selected repository
+        #[arg(long, conflicts_with = "run", value_parser = clap::value_parser!(i64).range(1..))]
+        pr: Option<i64>,
+        /// Only events for this pipeline id
+        #[arg(long, conflicts_with = "pr", value_parser = clap::value_parser!(i64).range(1..))]
+        run: Option<i64>,
+    },
+    /// List locally saved subscriptions
+    List,
+    /// Show a saved subscription and its cursors
+    View { name: String },
+    /// Delete a saved subscription
+    Delete { name: String },
+    /// Poll and resume a saved subscription
+    Run {
+        name: String,
+        /// Delay between polling rounds in seconds
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+        /// Stop after emitting this many events
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        max_events: Option<u64>,
     },
 }
 
