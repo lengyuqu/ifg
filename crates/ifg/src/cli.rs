@@ -4491,7 +4491,7 @@ pub enum PrCommand {
     Readiness {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Merge strategy to evaluate: merge (default), squash or rebase
+        /// Merge strategy to evaluate (defaults to the repository's method)
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
         /// Continue a cut conflict list after this path (the `continue_with`

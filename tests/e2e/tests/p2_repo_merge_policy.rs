@@ -1,9 +1,10 @@
 //! Requires an isolated IronForge and its exact IFG_E2E_BUILD_COMMIT.
+//! Set CARGO_BIN_EXE_ifg to the absolute path of the CLI built from this worktree.
 
-use assert_cmd::Command;
 use ifg_client::{Client, Method, Secret};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
@@ -90,11 +91,18 @@ async fn repository_policy_drives_real_merges_and_guarded_cleanup() {
     )
     .await;
     let pat = token["token"].as_str().unwrap();
+    let ifg = std::path::PathBuf::from(
+        std::env::var_os("CARGO_BIN_EXE_ifg").expect("worktree ifg binary is required"),
+    );
+    assert!(
+        ifg.is_absolute() && ifg.is_file(),
+        "use the absolute path to the built ifg binary"
+    );
     let home = TempDir::new().unwrap();
     let name = "merge-policy";
     let repo = format!("{owner}/{name}");
     let command = |args: &[&str]| {
-        let mut cmd = Command::cargo_bin("ifg").unwrap();
+        let mut cmd = Command::new(&ifg);
         cmd.env("IRONFORGE_URL", url)
             .env("IRONFORGE_PAT", pat)
             .env("XDG_CONFIG_HOME", home.path())
@@ -104,8 +112,13 @@ async fn repository_policy_drives_real_merges_and_guarded_cleanup() {
         cmd
     };
     let run = |args: &[&str]| -> Value {
-        let output = command(args).arg("--json").assert().success();
-        serde_json::from_slice(&output.get_output().stdout).unwrap()
+        let output = command(args).arg("--json").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
     };
     run(&["repo", "create", name, "--private", "--init"]);
     let baseline = run(&["repo", "view"]);
@@ -172,7 +185,11 @@ async fn repository_policy_drives_real_merges_and_guarded_cleanup() {
         run(&["pr", "readiness", &pr, "--strategy", "merge"])["ready"],
         false
     );
-    command(&["pr", "merge", &pr, "--merge"]).assert().failure();
+    let refused = command(&["pr", "merge", &pr, "--merge"]).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("repository merge policy disables merge")
+    );
     assert!(!remote_branch("immediate").is_empty());
     let merged = run(&[
         "pr",
