@@ -3,7 +3,7 @@
 use ifg_client::{Release, Releases, UpdateReleaseOptions};
 use serde_json::Value;
 
-use crate::{context::RepoContext, error::AppError};
+use crate::{cli::Cli, context::RepoContext, error::AppError, output};
 
 pub(super) async fn require_support(
     ctx: &super::CommandContext,
@@ -70,4 +70,90 @@ pub(super) async fn edit_target(
         ));
     }
     Ok(value)
+}
+
+pub(super) fn print_result(cli: &Cli, value: &Value) {
+    match &cli.template {
+        Some(template) => output::print_template(std::slice::from_ref(value), template),
+        None => output::print_json(value),
+    }
+}
+
+pub(super) async fn cleanup(
+    cli: &Cli,
+    repo: &RepoContext,
+    releases: &Releases<'_>,
+    release: &Release,
+    yes: bool,
+) -> Result<(), AppError> {
+    let expected = releases.preview_cleanup_raw(release.id).await?;
+    validate_snapshot(&expected, release)?;
+    let tag = output::sanitize(&release.tag_name);
+    let object = expected["tag"]["object_sha"].as_str();
+    if !yes {
+        let impact = match object {
+            Some(sha) => {
+                format!("Also delete Git tag {tag} at {sha} after the release is deleted.")
+            }
+            None => format!("Git tag {tag} is absent, so there is no tag to delete."),
+        };
+        let question = format!(
+            "Delete release {tag} (ID {}) from {repo}? {impact}",
+            release.id
+        );
+        if !super::confirm(&question)? {
+            output::line!("Aborted.");
+            return Ok(());
+        }
+    }
+    let value = match releases.delete_and_cleanup_raw(release.id, &expected).await {
+        Ok(value) => value,
+        Err(error) => {
+            if error.status().is_none_or(|status| status >= 500) {
+                eprintln!("Release and tag outcomes are unconfirmed. Inspect release ID {} and the Git tag before taking further action.", release.id);
+            }
+            return Err(error.into());
+        }
+    };
+    if value["release_deleted"] != true
+        || value["release_id"] != release.id
+        || value["tag_name"] != release.tag_name
+        || value.get("expected_tag_object_sha") != Some(&expected["tag"]["object_sha"])
+    {
+        return Err(AppError::Other(format!(
+            "server did not confirm release ID {} and its tag outcome; inspect both before taking further action",
+            release.id
+        )));
+    }
+    let status = value["tag_status"].as_str().unwrap_or("unconfirmed");
+    if cli.structured() {
+        print_result(cli, &value);
+    } else {
+        output::line!("Deleted release {}.", tag);
+        match (status, object) {
+            ("deleted", Some(sha)) => output::line!("Deleted Git tag {} at {}.", tag, sha),
+            ("absent", None) => output::line!("Git tag {} was already absent.", tag),
+            _ => {}
+        }
+    }
+    match (status, object) {
+        ("deleted", Some(_)) | ("absent", None) => Ok(()),
+        _ => {
+            let hint = value["hint"]
+                .as_str()
+                .unwrap_or("Inspect the Git tag and its object ID before any further action.");
+            eprintln!(
+                "Release ID {} was deleted. Git tag {} cleanup status is {}. {}",
+                release.id,
+                tag,
+                output::sanitize(status),
+                output::sanitize(hint)
+            );
+            let code = match status {
+                "forbidden" => crate::error::EXIT_AUTH,
+                _ => crate::error::EXIT_GENERAL,
+            };
+            Err(AppError::Exit(code))
+        }
+    }
 }

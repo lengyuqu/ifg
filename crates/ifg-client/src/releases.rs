@@ -272,6 +272,21 @@ impl Releases<'_> {
             .await
     }
 
+    /// Preview release deletion and optional cleanup of its exact Git tag.
+    pub async fn preview_cleanup_raw(&self, id: i64) -> Result<Value, Error> {
+        let path = format!("{}/cleanup-tag", self.release_path(id));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Delete the release first, then conditionally clean up the tag. The
+    /// response reports both outcomes, including partial success.
+    pub async fn delete_and_cleanup_raw(&self, id: i64, expected: &Value) -> Result<Value, Error> {
+        let path = format!("{}/cleanup-tag", self.release_path(id));
+        self.client
+            .send(crate::Method::POST, &path, Some(expected))
+            .await
+    }
+
     /// `DELETE …/releases/{id}`. Handlers may answer 204 with no body, so
     /// the response is decoded tolerantly (`null` for empty).
     pub async fn delete(&self, id: i64) -> Result<Value, Error> {

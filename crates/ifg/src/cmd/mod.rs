@@ -263,6 +263,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release view",
     "release create",
     "release edit",
+    "release delete",
     "release delete-asset",
     "release verify",
     "release verify-asset",

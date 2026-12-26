@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::bootstrap;
 use crate::cli::{Cli, ReleaseCommand};
@@ -120,7 +120,11 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        ReleaseCommand::Delete { tag, yes } => delete(&ctx, &repo, tag, *yes).await,
+        ReleaseCommand::Delete {
+            tag,
+            yes,
+            cleanup_tag,
+        } => delete(&ctx, cli, &repo, tag, *yes, *cleanup_tag).await,
         ReleaseCommand::DeleteAsset {
             tag,
             filename,
@@ -1227,15 +1231,23 @@ fn check_latest_response(value: &Value, requested: Option<bool>) -> Result<(), A
 /// `release delete <tag>`.
 async fn delete(
     ctx: &super::CommandContext,
+    cli: &Cli,
     repo: &RepoContext,
     tag: &str,
     yes: bool,
+    cleanup_tag: bool,
 ) -> Result<(), AppError> {
+    if cleanup_tag {
+        super::release_refs::require_support(ctx, repo, "--cleanup-tag").await?;
+    }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
     let release = releases
         .get_by_tag(tag)
         .await?
         .ok_or_else(|| not_found(tag))?;
+    if cleanup_tag {
+        return super::release_refs::cleanup(cli, repo, &releases, &release, yes).await;
+    }
     if !yes {
         // --no-input refuses before prompting; don't spend a request on a
         // count that will never be shown. A failed lookup must not block the
@@ -1262,7 +1274,17 @@ async fn delete(
         }
     }
     releases.delete(release.id).await?;
-    output::line!("Deleted release {}.", release.tag_name);
+    if cli.structured() {
+        super::release_refs::print_result(
+            cli,
+            &json!({
+                "release_deleted": true, "release_id": release.id, "tag_name": release.tag_name,
+                "tag_status": "retained",
+            }),
+        );
+    } else {
+        output::line!("Deleted release {}.", release.tag_name);
+    }
     Ok(())
 }
 

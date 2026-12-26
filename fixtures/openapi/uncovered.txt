@@ -2,3 +2,5 @@
 # Remove an entry as soon as the server documents it.
 GET /repos/{owner}/{name}/releases/{id}/target
 PATCH /repos/{owner}/{name}/releases/{id}/target
+GET /repos/{owner}/{name}/releases/{id}/cleanup-tag
+POST /repos/{owner}/{name}/releases/{id}/cleanup-tag
