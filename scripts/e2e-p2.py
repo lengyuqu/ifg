@@ -55,7 +55,7 @@ def start_runner(stack, image, server, url, name):
     # The first user on the empty disposable instance is its administrator.
     admin = json.loads(request(url + "/api/v1/users/register", {
         "username": "runner_admin", "email": "admin@example.invalid",
-        "password": "Test9!" + secrets.token_hex(24),
+        "password": secrets.token_hex(12) + "Q7!" + secrets.token_hex(12),
     }))
     runner = json.loads(request(url + "/api/v1/runners/register", {
         "name": name, "labels": ["ubuntu-latest", "linux"],
