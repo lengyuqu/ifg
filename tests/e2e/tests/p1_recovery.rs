@@ -699,8 +699,44 @@ async fn reopening_and_lock_reasons_commit_once_and_clear_metadata() {
     trial.ok(&["issue", "lock", "1", "--reason", "resolved"]);
     assert_eq!(trial.get("issues/1").await["updated_at"], version);
     assert_eq!(trial.get("issues/1").await["lock_reason"], "resolved");
+    let stale = trial.get("issues/1").await;
+    trial.ok(&["issue", "edit", "1", "--title", "changed before reopen"]);
+    let reopen_path = format!("repos/{}/issues/1/reopen", trial.repo);
+    let request = json!({
+        "expected_object_id": stale["id"],
+        "expected_updated_at": stale["updated_at"],
+        "expected_snapshot": stale,
+        "comment": "stale request",
+    });
+    let stale = trial
+        .direct
+        .raw(Method::POST, &reopen_path, Some(&request))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.status(), Some(409));
+    assert_eq!(trial.count_events("issue.reopened").await, 0);
+
     let foreign = format!("{}-other", trial.owner);
-    let (_, outsider) = actor(&std::env::var("IFG_E2E_URL").unwrap(), &foreign).await;
+    let (foreign_client, outsider) = actor(&std::env::var("IFG_E2E_URL").unwrap(), &foreign).await;
+    trial
+        .direct
+        .repos()
+        .add_collaborator(&trial.owner, "work", &foreign, "write")
+        .await
+        .unwrap();
+    let authorized = foreign_client
+        .issues(&trial.owner, "work")
+        .get_raw(1)
+        .await
+        .unwrap();
+    assert_eq!(authorized["state"], "closed");
+    let foreign_id = foreign_client.users().me().await.unwrap().id;
+    trial
+        .direct
+        .repos()
+        .remove_collaborator(&trial.owner, "work", foreign_id)
+        .await
+        .unwrap();
     let denied = trial.run_for(
         &trial.repo,
         &outsider,
@@ -723,6 +759,38 @@ async fn reopening_and_lock_reasons_commit_once_and_clear_metadata() {
     assert_eq!(trial.count_events("issue.comment").await, 2);
     trial.ok(&["issue", "unlock", "1"]);
     assert!(trial.get("issues/1").await["lock_reason"].is_null());
+
+    trial.ok(&["repo", "create", "moved", "--private", "--init"]);
+    let destination = format!("{}/moved", trial.owner);
+    trial.ok(&["issue", "create", "--title", "transfer this issue"]);
+    trial.ok(&["issue", "close", "2"]);
+    let before_move = trial.get("issues/2").await;
+    trial.ok(&["issue", "transfer", "2", &destination, "--yes"]);
+    let request = json!({
+        "expected_object_id": before_move["id"],
+        "expected_updated_at": before_move["updated_at"],
+        "expected_snapshot": before_move,
+        "comment": "wrong coordinate",
+    });
+    let result = trial
+        .direct
+        .raw(
+            Method::POST,
+            &format!("repos/{}/issues/2/reopen", trial.repo),
+            Some(&request),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        trial
+            .direct
+            .issues(&trial.owner, "moved")
+            .get_raw(1)
+            .await
+            .unwrap()["state"],
+        "closed"
+    );
+    assert_eq!(trial.count_events("issue.reopened").await, 1);
 
     trial.write_file_on_branch("feature").await;
     trial.ok(&[
