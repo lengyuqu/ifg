@@ -141,7 +141,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Merge {
             target,
-            merge: _,
+            merge,
             squash,
             rebase,
             auto,
@@ -175,8 +175,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             }
             let args = MergeArgs {
                 number,
-                squash: *squash,
-                rebase: *rebase,
+                strategy: strategy_flag(*merge, *squash, *rebase),
                 auto: *auto,
                 expected_head: expected_head.as_deref(),
                 subject: subject.as_deref(),
@@ -185,7 +184,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             if *delete_branch {
                 workflow::merge_and_clean(&ctx, cli, &repo, args).await
             } else {
-                merge(&ctx, cli, &repo, &args).await
+                execute_merge(&ctx, cli, &repo, &args).await.map(|_| ())
             }
         }
         PrCommand::Readiness {
@@ -1489,8 +1488,7 @@ fn remote_tracking_matches_head(remote: &str, branch: &str) -> bool {
 /// auto-merge to that commit instead of being refused.
 struct MergeArgs<'a> {
     number: i64,
-    squash: bool,
-    rebase: bool,
+    strategy: Option<MergeStrategy>,
     auto: bool,
     expected_head: Option<&'a str>,
     subject: Option<&'a str>,
@@ -1509,36 +1507,27 @@ async fn require_head_binding(pulls: &ifg_client::Pulls<'_>, number: i64) -> Res
     Ok(())
 }
 
-async fn merge(
+async fn execute_merge(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
     args: &MergeArgs<'_>,
-) -> Result<(), AppError> {
+) -> Result<Value, AppError> {
     let MergeArgs {
         number,
-        squash,
-        rebase,
+        strategy,
         auto,
         expected_head,
         subject,
         body,
     } = *args;
-    let strategy = if squash {
-        MergeStrategy::Squash
-    } else if rebase {
-        MergeStrategy::Rebase
-    } else {
-        // --merge is the default; the flag exists for explicitness
-        MergeStrategy::Merge
-    };
     let pulls = ctx.client.pulls(&repo.owner, &repo.name);
     if auto {
         if expected_head.is_some() {
             require_head_binding(&pulls, number).await?;
         }
         let value = pulls
-            .enable_auto_merge_with_expected_head(number, strategy, expected_head)
+            .enable_auto_merge_with_method(number, strategy, expected_head)
             .await?;
         if let Some(expected) = expected_head {
             if value["expected_head_sha"].as_str() != Some(expected) {
@@ -1557,6 +1546,11 @@ async fn merge(
                 )));
             }
         }
+        let method = output::sanitize(
+            value["strategy"]
+                .as_str()
+                .unwrap_or_else(|| strategy.unwrap_or(MergeStrategy::Merge).as_str()),
+        );
         // Machine-readable modes keep stdout pure: the confirmation goes to
         // stderr, because `--json` output must parse as one JSON document.
         if cli.structured() {
@@ -1564,16 +1558,10 @@ async fn merge(
                 Some(template) => output::print_template(std::slice::from_ref(&value), template),
                 None => output::print_json(&value),
             }
-            eprintln!(
-                "Auto-merge enabled for {repo}#{number} ({}).",
-                strategy.as_str()
-            );
-            return Ok(());
+            eprintln!("Auto-merge enabled for {repo}#{number} ({method}).",);
+            return Ok(value);
         }
-        output::line!(
-            "Auto-merge enabled for {repo}#{number} ({}).",
-            strategy.as_str()
-        );
+        output::line!("Auto-merge enabled for {repo}#{number} ({method}).");
         if let Some(expected) = expected_head {
             output::line!("Bound to head commit {}.", short_merge_sha(expected));
         }
@@ -1583,7 +1571,7 @@ async fn merge(
             }
         }
         output::print_json(&value);
-        return Ok(());
+        return Ok(value);
     }
     if subject.is_some() || body.is_some() {
         let pr = pulls.get_raw(number).await?;
@@ -1594,7 +1582,7 @@ async fn merge(
         }
     }
     let value = pulls
-        .merge_with_message_raw(number, strategy, expected_head, subject, body)
+        .merge_with_method_raw(number, strategy, expected_head, subject, body)
         .await
         .inspect_err(|error| {
             if !cli.structured()
@@ -1606,22 +1594,48 @@ async fn merge(
         })?;
     if cli.structured() {
         show_value(cli, &value);
-        return Ok(());
+        return Ok(value);
     }
     let outcome: ifg_client::MergeOutcome =
-        serde_json::from_value(value).map_err(|source| ifg_client::Error::Decode {
+        serde_json::from_value(value.clone()).map_err(|source| ifg_client::Error::Decode {
             body_snippet: "merge response".to_string(),
             source,
         })?;
     match outcome.merge_commit_sha {
         Some(sha) => output::line!(
             "Merged {repo}#{number} ({}): {}",
-            outcome.strategy.as_deref().unwrap_or(strategy.as_str()),
+            outcome
+                .strategy
+                .as_deref()
+                .unwrap_or_else(|| strategy.unwrap_or(MergeStrategy::Merge).as_str()),
             short_merge_sha(&sha)
         ),
         None => output::line!("Merged {repo}#{number}."),
     }
-    Ok(())
+    print_branch_cleanup(&value["branch_cleanup"]);
+    Ok(value)
+}
+
+fn print_branch_cleanup(cleanup: &Value) {
+    let branch = field(cleanup, "branch", "");
+    match cleanup["status"].as_str() {
+        Some("deleted") => output::line!("Deleted the merged source branch {branch}."),
+        Some("skipped" | "failed") => output::line!(
+            "Source branch {branch} kept. {}. {}.",
+            field(cleanup, "reason", "Cleanup did not run"),
+            field(cleanup, "remediation", "Review the source branch"),
+        ),
+        _ => {}
+    }
+}
+
+fn strategy_flag(merge: bool, squash: bool, rebase: bool) -> Option<MergeStrategy> {
+    match (merge, squash, rebase) {
+        (true, _, _) => Some(MergeStrategy::Merge),
+        (_, true, _) => Some(MergeStrategy::Squash),
+        (_, _, true) => Some(MergeStrategy::Rebase),
+        _ => None,
+    }
 }
 
 /// Shorten a server-supplied SHA on character boundaries. Byte slicing can
@@ -2022,26 +2036,16 @@ async fn queue(
             target,
             squash,
             rebase,
-            merge: _,
+            merge,
             expected_head,
         } => {
             let number = resolve::resolve_number(ctx, repo, Some(target)).await?;
-            let strategy = if *squash {
-                MergeStrategy::Squash
-            } else if *rebase {
-                MergeStrategy::Rebase
-            } else {
-                MergeStrategy::Merge
-            };
+            let strategy = strategy_flag(*merge, *squash, *rebase);
             if expected_head.is_some() {
                 require_head_binding(&pulls, number).await?;
             }
             let value = pulls
-                .enqueue_merge_queue_with_expected_head_raw(
-                    number,
-                    strategy,
-                    expected_head.as_deref(),
-                )
+                .enqueue_merge_queue_with_method_raw(number, strategy, expected_head.as_deref())
                 .await?;
             if let Some(expected) = expected_head.as_deref() {
                 if value["entry"]["expected_head_sha"].as_str() != Some(expected) {
@@ -2061,10 +2065,12 @@ async fn queue(
                 show_value(cli, &value);
                 return Ok(());
             }
-            output::line!(
-                "Added {repo}#{number} to the merge queue ({}).",
-                strategy.as_str()
+            let method = output::sanitize(
+                value["entry"]["strategy"]
+                    .as_str()
+                    .unwrap_or_else(|| strategy.unwrap_or(MergeStrategy::Merge).as_str()),
             );
+            output::line!("Added {repo}#{number} to the merge queue ({method}).");
             if let Some(expected) = expected_head.as_deref() {
                 output::line!("Bound to head commit {}.", short_merge_sha(expected));
             }
@@ -2077,6 +2083,11 @@ async fn queue(
                         "merge queue failed {} entry(ies); see `ifg pr queue list` and the PR timeline.",
                         failed.len()
                     );
+                }
+            }
+            if let Some(cleanups) = value["process"]["branch_cleanup"].as_object() {
+                for cleanup in cleanups.values() {
+                    print_branch_cleanup(cleanup);
                 }
             }
             if let Some(merged) = value["process"]["merged"].as_array() {

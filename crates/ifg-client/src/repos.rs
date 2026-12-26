@@ -24,6 +24,10 @@ pub struct Repo {
     #[serde(default)]
     pub settings_version: Option<String>,
     #[serde(default)]
+    pub supports_repo_merge_policy: bool,
+    #[serde(default)]
+    pub merge_policy: Option<MergePolicy>,
+    #[serde(default)]
     pub topics: Option<Vec<String>>,
     pub stars_count: i64,
     pub forks_count: i64,
@@ -31,6 +35,17 @@ pub struct Repo {
     pub created_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
+}
+
+/// Effective pull request merge settings from a repository detail response.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MergePolicy {
+    pub version: i64,
+    pub default_merge_method: String,
+    pub allow_merge: bool,
+    pub allow_squash: bool,
+    pub allow_rebase: bool,
+    pub delete_branch_on_merge: bool,
 }
 
 /// Repository collaborator row. `id` is the collaborator record ID, whereas

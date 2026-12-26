@@ -106,7 +106,7 @@ async fn expected_head_is_sent_lower_cased_for_each_strategy() {
 }
 
 #[tokio::test]
-async fn body_is_unchanged_without_the_flag() {
+async fn no_explicit_strategy_selects_the_repository_default() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     mount_merge(&server, 200, merged()).await;
@@ -118,7 +118,7 @@ async fn body_is_unchanged_without_the_flag() {
     assert_eq!(requests.len(), 1);
     assert_eq!(
         String::from_utf8(requests[0].body.clone()).unwrap(),
-        r#"{"strategy":"merge"}"#
+        r#"{"strategy":"merge","use_repository_default":true}"#
     );
 }
 
@@ -168,7 +168,7 @@ async fn expected_head_with_auto_binds_the_auto_merge() {
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
         .and(body_json(
-            json!({"strategy": "merge", "expected_head_sha": SHA_LOWER}),
+            json!({"strategy": "merge", "use_repository_default": true, "expected_head_sha": SHA_LOWER}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "pending",
