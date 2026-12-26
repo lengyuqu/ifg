@@ -4690,6 +4690,10 @@ pub enum CiCommand {
     /// opens the run in the browser.
     View {
         id: i64,
+        /// Return 1 after printing a failed, canceled or blocked job/run.
+        /// A running or pending result returns 0. Use ci wait to wait for completion.
+        #[arg(long, conflicts_with = "web")]
+        exit_status: bool,
         /// Print a bounded failure summary for each failed job
         #[arg(long, conflicts_with = "web")]
         log_failed: bool,
@@ -4809,10 +4813,13 @@ pub enum CiCommand {
         /// Artifact id or exact name
         #[arg(
             value_name = "ARTIFACT",
-            required_unless_present = "pattern",
+            required_unless_present_any = ["pattern", "name"],
             conflicts_with = "pattern"
         )]
         artifact: Option<String>,
+        /// Match the literal artifact name even when it looks like an ID or glob
+        #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        name: Option<String>,
         /// Download every artifact whose name matches GLOB (*, ?, [...])
         ///
         /// All matched names are validated before anything is written;

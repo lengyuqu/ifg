@@ -72,6 +72,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
         }
         CiCommand::View {
             id,
+            exit_status,
             log_failed,
             job,
             log,
@@ -88,6 +89,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
                 *log,
                 *web,
                 *attempt,
+                *exit_status,
             )
             .await
         }
@@ -126,6 +128,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
         CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
         CiCommand::Download {
             id,
+            name,
             artifact,
             pattern,
             dir,
@@ -137,6 +140,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
                 &repo,
                 *id,
                 artifact.as_deref(),
+                name.as_deref(),
                 pattern.as_deref(),
                 dir,
                 *clobber,
@@ -619,6 +623,20 @@ fn matches_filtered_pipeline(
     Ok(true)
 }
 
+fn view_outcome(enabled: bool, status: &str) -> Result<(), AppError> {
+    if !enabled {
+        return Ok(());
+    }
+    match status {
+        "pending" | "running" | "success" | "succeeded" | "skipped" => Ok(()),
+        "failed" | "failure" | "error" | "canceled" | "cancelled" | "manual"
+        | "waiting_approval" => Err(AppError::Exit(1)),
+        _ => Err(AppError::Other(
+            "unknown CI status in server response".into(),
+        )),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn view(
     ctx: &super::CommandContext,
@@ -630,6 +648,7 @@ async fn view(
     log: bool,
     web: bool,
     attempt: Option<i64>,
+    exit_status: bool,
 ) -> Result<(), AppError> {
     if web {
         let url = format!(
@@ -662,11 +681,28 @@ async fn view(
             Some(value) => value,
             None => ci.get_raw(id).await?,
         };
+        // Preserve the raw JSON, including unknown fields and attempt metadata.
+        // A job selector affects only the status for structured output.
+        let outcome = if exit_status {
+            if let Some(selector) = job_selector {
+                let detail: PipelineDetail = serde_json::from_value(value.clone())
+                    .map_err(|e| AppError::Other(format!("could not decode pipeline: {e}")))?;
+                let job = detail.select_job(selector).map_err(AppError::Usage)?;
+                view_outcome(true, &job.status)
+            } else {
+                view_outcome(
+                    true,
+                    value["pipeline"]["status"].as_str().unwrap_or_default(),
+                )
+            }
+        } else {
+            Ok(())
+        };
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
         }
-        return Ok(());
+        return outcome;
     }
     let historical = raw_attempt
         .as_ref()
@@ -695,7 +731,7 @@ async fn view(
         };
         eprintln!("{}", job_header(selected));
         print_log(&selected.log);
-        return Ok(());
+        return view_outcome(exit_status, &selected.status);
     }
     let pipeline = &detail.pipeline;
     let mut summary = vec![
@@ -773,7 +809,7 @@ async fn view(
             output::line!();
             render_job_failure_summary(selected);
         }
-        return Ok(());
+        return view_outcome(exit_status, &selected.status);
     }
 
     let rows: Vec<Vec<String>> = detail
@@ -800,7 +836,7 @@ async fn view(
     if log_failed {
         render_failure_summaries(id, &detail);
     }
-    Ok(())
+    view_outcome(exit_status, &pipeline.status)
 }
 
 fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
@@ -1674,13 +1710,21 @@ fn select_artifact(
             return Ok(artifact.clone());
         }
     }
+    artifact_by_name(items, selector, pipeline_id)
+}
+
+fn artifact_by_name(
+    items: &[ifg_client::Artifact],
+    selector: &str,
+    pipeline_id: i64,
+) -> Result<ifg_client::Artifact, AppError> {
     let matches: Vec<&ifg_client::Artifact> = items
         .iter()
         .filter(|artifact| artifact.name == selector)
         .collect();
     match matches.as_slice() {
         [] => Err(AppError::NotFound(format!(
-            "no artifact '{selector}' (by id or name) in pipeline {pipeline_id}"
+            "no artifact '{selector}' in pipeline {pipeline_id}"
         ))),
         [artifact] => Ok((*artifact).clone()),
         many => {
@@ -1710,6 +1754,7 @@ async fn download_artifact(
     repo: &RepoContext,
     pipeline_id: i64,
     selector: Option<&str>,
+    name: Option<&str>,
     pattern: Option<&str>,
     dir: &std::path::Path,
     clobber: bool,
@@ -1722,6 +1767,8 @@ async fn download_artifact(
     let batch = pattern.is_some();
     let selected: Vec<ifg_client::Artifact> = if let Some(selector) = selector {
         vec![select_artifact(&items, selector, pipeline_id)?]
+    } else if let Some(name) = name {
+        vec![artifact_by_name(&items, name, pipeline_id)?]
     } else {
         let pattern = pattern.unwrap_or_default();
         if pattern.is_empty() {

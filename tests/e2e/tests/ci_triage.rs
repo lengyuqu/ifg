@@ -338,6 +338,25 @@ async fn ci_triage_rerun_manual_gate_filters_and_pr_checks() {
     let secret_log = log_text(&secret_job);
     let good_finished = good["finished_at"].clone();
 
+    for (job, code) in [(None, 1), (Some("good"), 0), (Some("broken"), 1)] {
+        let mut cli = h.ifg();
+        cli.args([
+            "-R",
+            &repo,
+            "ci",
+            "view",
+            &pipeline0.to_string(),
+            "--json",
+            "--exit-status",
+        ]);
+        if let Some(job) = job {
+            cli.args(["--job", job]);
+        }
+        let result = cli.assert().code(code);
+        let payload: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(payload["pipeline"]["status"], "failed");
+    }
+
     // `ci view --log-failed` shows the bounded summary; `ci logs --failed`
     // streams the complete failed job log. Neither reruns or exposes secrets.
     let view = h.run_ok(&[
