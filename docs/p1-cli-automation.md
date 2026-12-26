@@ -13,6 +13,22 @@ ifg ci download 42 --name 123 --dir ./out
 
 A positional artifact selector resolves an ID before a name. `--name` always matches one literal name, even for a numeric name. Use only one of the positional selector, `--name` or `--pattern`. For duplicate names use the numeric artifact ID.
 
+## Diagnostic retries
+
+`ifg ci retry 42 --debug` requests runner diagnostics for the new attempt. Use `--job ID_OR_NAME` or `--failed` to select jobs. A whole-pipeline retry returns a new run ID. Job reruns stay under the existing run ID and advance its attempt history. Jobs reopened because of dependencies use the same mode. Wait for the current attempt to stop before changing the mode of a per-job rerun.
+
+Use `ifg ci logs ID --job NAME` to read the `[ifg-debug]` lines for an executed job. They include the runner type, execution backend, elapsed time, timeout limit, and exit or timeout result. The diagnostics contain fixed fields. Shell commands and environment values are never traced. Regular script output still goes through Secret and job credential masking.
+
+The CLI requires the server's `retry_debug_v1` capability before sending a diagnostic retry. On external-runner installations, a diagnostic job stays queued until a compatible runner polls. Upgrade the external runner to execute it. Normal job dispatch remains available to older runners.
+
+To run the live command suite, build ifg and point it at an isolated loopback IronForge instance with the full `IFG_E2E_BUILD_COMMIT`. Set `IFG_E2E_DEBUG_RUNNER` to `embedded`, `external` or `legacy` to match the test instance.
+
+```sh
+cargo build --locked -p ifg
+CARGO_BIN_EXE_ifg="$PWD/target/debug/ifg" \
+  cargo test --locked -p ifg-e2e --test p1_cli_automation -- --ignored --nocapture --test-threads=1
+```
+
 ## Cache and label lists
 
 ```sh

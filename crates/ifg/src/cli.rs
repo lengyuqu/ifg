@@ -4767,7 +4767,7 @@ pub enum CiCommand {
     },
     /// Cancel a running pipeline
     Cancel { id: i64 },
-    /// Retry a pipeline, one job, or all failed jobs
+    /// Retry a pipeline or selected jobs, optionally with runner diagnostics
     ///
     /// Without selection flags the whole pipeline is retried. `--job` reruns
     /// one job by id or unique name; `--failed` reruns each failed job
@@ -4782,7 +4782,7 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
-        /// Request debug logging (currently unsupported by the runner)
+        /// Collect runner execution diagnostics for the new attempt
         #[arg(long)]
         debug: bool,
     },

@@ -1,2 +1,4 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+POST /repos/{owner}/{name}/pipelines/{id}/retry-debug
+POST /repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun-debug

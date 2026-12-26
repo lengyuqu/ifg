@@ -12,6 +12,8 @@ fn local_cli(dir: &TempDir) -> Command {
     command
         .current_dir(dir.path())
         .env("IRONFORGE_CONFIG_DIR", dir.path())
+        .env_remove("IRONFORGE_URL")
+        .env_remove("IRONFORGE_PAT")
         .arg("--no-input");
     command
 }
@@ -105,6 +107,80 @@ fn cli(server: &MockServer, dir: &TempDir) -> Command {
         .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
         .args(["--no-input", "-R", "alice/demo", "--json"]);
     c
+}
+
+#[tokio::test]
+async fn debug_retry_checks_capability_and_uses_only_debug_routes() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let base = "/api/v1/repos/alice/demo/pipelines/7";
+    Mock::given(method("GET"))
+        .and(path(base))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "capabilities": {"retry_debug_v1": true},
+            "pipeline": {"id": 7, "repo_id": 1, "trigger_type": "push", "ref_name": "main", "status": "failed"},
+            "stages": [{"stage": {"id": 9, "pipeline_id": 7, "name":"test", "stage_order": 0, "status":"failed"}, "jobs": [
+                {"id": 11, "stage_id": 9, "name": "bad", "status": "failed"},
+                {"id": 12, "stage_id": 9, "name": "good", "status": "success"}
+            ]}],
+        })))
+        .expect(4)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{base}/retry-debug")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 8, "debug": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{base}/jobs/11/rerun-debug")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"job_id": 11, "debug": true})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    for selection in [vec![], vec!["--job", "bad"], vec!["--failed"]] {
+        cli(&server, &dir)
+            .args(["ci", "retry", "7", "--debug"])
+            .args(selection)
+            .assert()
+            .success();
+    }
+    cli(&server, &dir)
+        .args(["ci", "retry", "7", "--debug", "--job", "good"])
+        .assert()
+        .failure()
+        .stdout("");
+    assert_eq!(server.received_requests().await.unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn debug_retry_requires_an_explicit_acknowledgement() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let base = "/api/v1/repos/alice/demo/pipelines/7";
+    Mock::given(method("GET"))
+        .and(path(base))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "capabilities": {"retry_debug_v1": true},
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{base}/retry-debug")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 8})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    cli(&server, &dir)
+        .args(["ci", "retry", "7", "--debug"])
+        .assert()
+        .code(1)
+        .stdout("");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

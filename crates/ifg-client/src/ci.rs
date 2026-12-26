@@ -10,6 +10,15 @@ use crate::http::Client;
 use crate::pagination::Paginator;
 use crate::repos::repo_path;
 
+fn expect_debug_ack(value: Value) -> Result<Value, Error> {
+    if value.get("debug").and_then(Value::as_bool) != Some(true) {
+        return Err(Error::StateMismatch(
+            "the server did not confirm debug mode; inspect the run before retrying".into(),
+        ));
+    }
+    Ok(value)
+}
+
 /// A pipeline row in `GET …/pipelines` and the detail wrapper.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Pipeline {
@@ -536,6 +545,11 @@ impl Ci<'_> {
         self.action(id, "retry").await
     }
 
+    /// Schedule a debug retry after checking the advertised debug capability.
+    pub async fn retry_debug(&self, id: i64) -> Result<Value, Error> {
+        expect_debug_ack(self.action(id, "retry-debug").await?)
+    }
+
     /// `POST …/pipelines/{id}/cancel`.
     pub async fn cancel(&self, id: i64) -> Result<Value, Error> {
         self.action(id, "cancel").await
@@ -593,6 +607,11 @@ impl Ci<'_> {
     /// `POST …/jobs/{job_id}/rerun`.
     pub async fn rerun_job(&self, pipeline_id: i64, job_id: i64) -> Result<Value, Error> {
         self.job_action(pipeline_id, job_id, "rerun").await
+    }
+
+    /// Schedule a debug job rerun after checking the advertised debug capability.
+    pub async fn rerun_job_debug(&self, pipeline_id: i64, job_id: i64) -> Result<Value, Error> {
+        expect_debug_ack(self.job_action(pipeline_id, job_id, "rerun-debug").await?)
     }
 
     /// `POST …/jobs/{job_id}/approve` — approve an environment-gated job.

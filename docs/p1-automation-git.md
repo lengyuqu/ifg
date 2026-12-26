@@ -7,10 +7,8 @@ URL and directory. The configured HTTPS/SSH transport and `--no-input`
 behavior remain in effect. Git resolves a branch/tag name collision; callers
 that require an unambiguous ref should verify the resulting checkout.
 
-`ifg ci retry ID --debug` currently exits with a usage error before sending a
-retry: the present server/runner has no debug rerun contract. Normal retry,
-`--job` and `--failed` retain their existing behavior. Do not treat this as a
-successful debug run.
+`ifg ci retry ID --debug` requires the server and runner support described in
+[CI and automation commands](p1-cli-automation.md#diagnostic-retries).
 
 `events watch` polls the repository event API; it is not a server subscription.
 It stops with an error if the server reports that its cursor may have expired,

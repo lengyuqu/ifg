@@ -117,12 +117,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             job,
             failed,
             debug,
-        } => {
-            if *debug {
-                return Err(AppError::Usage("debug reruns are not supported by the current IronForge runner; no retry was requested".into()));
-            }
-            retry(&ctx, cli, &repo, *id, job.as_deref(), *failed).await
-        }
+        } => retry(&ctx, cli, &repo, *id, job.as_deref(), *failed, *debug).await,
         CiCommand::Play { id, job } => play(&ctx, cli, &repo, *id, job).await,
         CiCommand::Approve { id, job } => approve(&ctx, cli, &repo, *id, job).await,
         CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
@@ -851,7 +846,7 @@ fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
 }
 
 fn source_label(source: &Value) -> String {
-    match source.get("kind").and_then(Value::as_str) {
+    let label = match source.get("kind").and_then(Value::as_str) {
         Some("initial") => "initial".into(),
         Some("pipeline_retry") => format!(
             "pipeline retry of pipeline {} (attempt {})",
@@ -880,6 +875,11 @@ fn source_label(source: &Value) -> String {
         ),
         Some(other) => output::sanitize(other),
         None => "unknown".into(),
+    };
+    if source.get("debug").and_then(Value::as_bool) == Some(true) {
+        format!("debug {label}")
+    } else {
+        label
     }
 }
 
@@ -1464,12 +1464,53 @@ async fn retry(
     id: i64,
     job: Option<&str>,
     failed: bool,
+    debug: bool,
 ) -> Result<(), AppError> {
-    if job.is_none() && !failed {
+    if job.is_none() && !failed && !debug {
         return act(ctx, cli, repo, id, "retry").await;
     }
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    let detail = ci.get(id).await?;
+    let detail: PipelineDetail = if debug {
+        let value = ci.get_raw(id).await?;
+        if value
+            .pointer("/capabilities/retry_debug_v1")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(AppError::Usage(
+                "debug retries are not supported by this IronForge server; no retry was requested"
+                    .into(),
+            ));
+        }
+        if job.is_none() && !failed {
+            let created = ci.retry_debug(id).await?;
+            if cli.structured() {
+                show(cli, &created);
+            } else {
+                let retry_id = created["id"].as_i64().ok_or_else(|| {
+                    AppError::Other("debug retry response lacks pipeline id".into())
+                })?;
+                output::line!("Debug retry requested for pipeline {id} as pipeline {retry_id}.");
+            }
+            return Ok(());
+        }
+        serde_json::from_value(value).map_err(|_| {
+            AppError::Other("invalid pipeline detail in debug capability response".into())
+        })?
+    } else {
+        ci.get(id).await?
+    };
+    let rerun = |job_id| {
+        let ci = &ci;
+        async move {
+            if debug {
+                ci.rerun_job_debug(id, job_id).await
+            } else {
+                ci.rerun_job(id, job_id).await
+            }
+        }
+    };
+    let rerun_label = if debug { "Debug rerun" } else { "Rerun" };
     if let Some(selector) = job {
         let selected = detail.select_job(selector).map_err(AppError::Usage)?;
         let (job_id, name, status) = (selected.id, selected.name.clone(), selected.status.clone());
@@ -1492,7 +1533,7 @@ async fn retry(
                 output::sanitize(&status)
             )));
         }
-        let value = ci.rerun_job(id, job_id).await.map_err(|error| {
+        let value = rerun(job_id).await.map_err(|error| {
             let kind = retry_failure_kind(&error);
             if matches!(kind, "dependency" | "state_changed") {
                 AppError::Other(format!(
@@ -1506,7 +1547,7 @@ async fn retry(
         })?;
         if !cli.structured() {
             output::line!(
-                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                "{rerun_label} requested for job {job_id} ({}) in pipeline {id}.",
                 output::sanitize(&name)
             );
         }
@@ -1524,7 +1565,7 @@ async fn retry(
     let mut succeeded: Vec<(i64, String, Value)> = Vec::new();
     let mut failures: Vec<(i64, String, &'static str, Option<u16>, String)> = Vec::new();
     for selected in failed_jobs {
-        match ci.rerun_job(id, selected.id).await {
+        match rerun(selected.id).await {
             Ok(response) => succeeded.push((selected.id, selected.name, response)),
             Err(error) => {
                 let kind = retry_failure_kind(&error);
@@ -1574,7 +1615,7 @@ async fn retry(
     } else {
         for (job_id, name, _) in &succeeded {
             output::line!(
-                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                "{rerun_label} requested for job {job_id} ({}) in pipeline {id}.",
                 output::sanitize(name)
             );
         }
