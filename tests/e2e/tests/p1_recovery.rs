@@ -177,7 +177,7 @@ struct Trial {
     repo: String,
 }
 
-async fn actor(url: &str, user: &str) -> (Client, String) {
+async fn actor(url: &str, user: &str) -> (Client, String, Client) {
     let anonymous = Client::builder(url).build().unwrap();
     let value: Value = anonymous.send(Method::POST, "users/register", Some(&json!({
         "username":user,"email":format!("{user}@example.invalid"),"password":"Isolated-recovery-test-48!"
@@ -201,6 +201,7 @@ async fn actor(url: &str, user: &str) -> (Client, String) {
             .build()
             .unwrap(),
         pat,
+        session,
     )
 }
 
@@ -220,8 +221,8 @@ impl Trial {
             .as_nanos()
             % 1_000_000_000;
         let owner = format!("recovery-{suffix}");
-        let (direct, pat) = actor(&url, &owner).await;
-        let capability = direct.capabilities().await.unwrap();
+        let (direct, pat, session) = actor(&url, &owner).await;
+        let capability = session.capabilities().await.unwrap();
         let expected =
             std::env::var("IFG_E2E_BUILD_COMMIT").expect("required exact server build commit");
         assert_eq!(capability["build_commit"], expected);
@@ -717,7 +718,8 @@ async fn reopening_and_lock_reasons_commit_once_and_clear_metadata() {
     assert_eq!(trial.count_events("issue.reopened").await, 0);
 
     let foreign = format!("{}-other", trial.owner);
-    let (foreign_client, outsider) = actor(&std::env::var("IFG_E2E_URL").unwrap(), &foreign).await;
+    let (foreign_client, outsider, _) =
+        actor(&std::env::var("IFG_E2E_URL").unwrap(), &foreign).await;
     trial
         .direct
         .repos()
