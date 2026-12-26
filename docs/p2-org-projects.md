@@ -54,6 +54,12 @@ visible to project members with a repository-limited PAT.
 
 ## Plan work
 
+For `projects list` and `projects item list`, plain `--json` returns a page
+with a `data` array. In the examples below `--jq` receives that array directly.
+Use `.[0].id` with the built-in flag, or `.data[0].id` when piping a plain
+JSON page to an external jq process. With `--all`, both receive an array.
+If the list changes during export and pages disagree, retry the export.
+
 ```sh
 ifg projects field create name:42 priority --type single_select \
   --option normal --option urgent --org acme
@@ -61,7 +67,7 @@ ifg projects field create name:42 ship_date --type date --org acme
 ifg projects field create name:42 context --type text --org acme
 iteration=$(ifg projects iteration create name:42 "January planning" \
   --start 2027-01-04 --end 2027-01-15 --org acme --json --jq .id)
-item=$(ifg projects item list name:42 --org acme --limit 1 --json --jq '.data[0].id')
+item=$(ifg projects item list name:42 --org acme --limit 1 --json --jq '.[0].id')
 ifg projects item plan name:42 "$item" --org acme --iteration "$iteration" \
   --field priority=urgent --field ship_date=2027-01-15 --field 'context=Needs review'
 ifg projects item view name:42 "$item" --org acme --json --fields id,field_values,iteration_id

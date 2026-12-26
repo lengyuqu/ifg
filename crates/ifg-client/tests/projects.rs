@@ -292,3 +292,23 @@ async fn version_conflicts_surface_code_reason_and_current_version() {
     };
     assert_eq!(details.as_deref().unwrap()["current_version"], 4);
 }
+
+#[tokio::test]
+async fn name_lookup_stops_on_a_repeated_project_before_requesting_more_pages() {
+    let server = MockServer::start().await;
+    for page in 1..=2 {
+        Mock::given(method("GET")).and(path("/api/v1/projects"))
+            .and(query_param("page",page.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data":[project(1)],
+                "pagination":{"page":page,"per_page":1,"total":3,"total_pages":3,"has_next":true,"has_prev":page>1}
+            }))).expect(1).mount(&server).await;
+    }
+    let err = client_for(&server)
+        .projects()
+        .list_all(None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("retry the lookup"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
