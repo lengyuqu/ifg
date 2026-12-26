@@ -44,3 +44,7 @@ POST /orgs/{name}/grants/requests/{request_id}/decision
 POST /orgs/{name}/grants/{id}/revoke
 POST /orgs/{name}/grants/{id}/sessions
 GET /orgs/{name}/grants/repositories
+GET /repos/{owner}/{name}/artifacts/{artifact_id}/provenance
+GET /repos/{owner}/{name}/build-provenance
+GET /repos/{owner}/{name}/releases/assets/{asset_id}/provenance
+PUT /repos/{owner}/{name}/releases/assets/{asset_id}/provenance

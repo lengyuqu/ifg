@@ -159,12 +159,16 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             attestation,
             require_attestation,
             trust_file,
+            require_provenance,
+            provenance_trust_file,
         } => {
             let options = super::release_verify::VerifyOptions {
                 remote: *remote,
                 attestation: *attestation || *require_attestation,
                 require_attestation: *require_attestation,
                 trust_file: trust_file.clone(),
+                require_provenance: *require_provenance,
+                provenance_trust_file: provenance_trust_file.clone(),
             };
             super::release_verify::run_verify(&ctx, cli, &repo, tag.as_deref(), &options).await
         }
@@ -175,12 +179,16 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             attestation,
             require_attestation,
             trust_file,
+            require_provenance,
+            provenance_trust_file,
         } => {
             let options = super::release_verify::VerifyOptions {
                 remote: false,
                 attestation: *attestation || *require_attestation,
                 require_attestation: *require_attestation,
                 trust_file: trust_file.clone(),
+                require_provenance: *require_provenance,
+                provenance_trust_file: provenance_trust_file.clone(),
             };
             super::release_verify::run_verify_asset(
                 &ctx,
@@ -230,6 +238,14 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
         ReleaseCommand::Attestations { tag } => {
             super::release_attestation::run_attestations(&ctx, cli, &repo, tag.as_deref()).await
         }
+        ReleaseCommand::Provenance { tag, asset_id } => {
+            super::release_provenance::show_asset(&ctx, cli, &repo, tag.as_deref(), *asset_id).await
+        }
+        ReleaseCommand::BindProvenance {
+            tag,
+            asset_id,
+            artifact_id,
+        } => super::release_provenance::bind(&ctx, cli, &repo, tag, *asset_id, *artifact_id).await,
     }
 }
 

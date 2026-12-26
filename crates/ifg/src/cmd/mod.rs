@@ -50,6 +50,7 @@ pub mod release;
 pub mod release_attestation;
 pub mod release_download;
 pub mod release_manifest;
+mod release_provenance;
 pub mod release_verify;
 pub mod repo;
 pub mod repo_content;
@@ -261,6 +262,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "release manifest",
     "release attest",
     "release attestations",
+    "release provenance",
+    "release bind-provenance",
     "label list",
     "label create",
     "label edit",
