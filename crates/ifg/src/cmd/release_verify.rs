@@ -943,6 +943,13 @@ pub(super) async fn run_verify_asset(
 
     if ok {
         Ok(())
+    } else if failed == 0
+        && options.require_provenance
+        && report["build_provenance"]["verified"] == false
+    {
+        Err(AppError::Other(format!(
+            "build provenance verification failed for release {tag_name}"
+        )))
     } else {
         Err(AppError::Other(format!(
             "asset verification failed for release {tag_name}: {failed} of {} file(s) failed",

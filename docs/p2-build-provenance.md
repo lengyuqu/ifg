@@ -13,7 +13,7 @@ IronForge v1 构建证明绑定一次 CI 作业上传的字节，以及发布者
 
 实例管理员在 IronForge 配置文件设置规范的 `external_url`，并通过 `IRONFORGE_BUILD_PROVENANCE_SIGNING_KEY_FILE` 指定只供服务读取的 Ed25519 PKCS#8 PEM 文件。公钥由管理员通过独立可信渠道分发，例如对部署端公钥指纹做审核后的配置库更新。管理员保管私钥，工作流和 ifg 都无需读取它。验证当前标签时，ifg 使用所连接实例报告的 Git 标签对象与签名中记录的对象比对。
 
-内置和外部 Runner 的作业通过同一 HTTP 接口上传，v1 接口单次接收最多 2 MiB。下列片段需要工作流环境有 `curl` 和 `jq`。使用受信 Runner 镜像中的工具，并关闭 shell 的命令跟踪。
+内置和外部 Runner 的作业通过同一 HTTP 接口上传，v1 接口单次接收最多 2 MiB。将下列片段放入仓库中的构建脚本，再用工作流步骤 `run: sh build-provenance.sh` 调用。这样也适用于内联脚本有长度限制的 MySQL 安装。脚本需要 `curl` 和 `jq`。使用受信 Runner 镜像中的工具，并关闭 shell 的命令跟踪。
 
 ```sh
 set -eu
@@ -100,4 +100,4 @@ export IFG_E2E_PROVENANCE_TRUST_FILE="/absolute/path/to/temporary-build-trust.to
 cargo test --locked -p ifg-e2e --test p2_build_provenance -- --ignored --nocapture --test-threads=1
 ```
 
-`IFG_E2E_PROVENANCE_RUNNER` 可设为 `embedded` 或 `external`，要求来源归于指定 Runner 路径。重启和轮换验收由隔离容器脚本设置 `IFG_E2E_PROVENANCE_CONTAINER`、`IFG_E2E_PROVENANCE_ROTATION_KEY_FILE` 和 `IFG_E2E_PROVENANCE_OVERLAP_TRUST_FILE`。重启只对带 `ifg.test=build-provenance-d` 且端口绑定匹配的测试容器启用。
+`IFG_E2E_PROVENANCE_RUNNER` 可设为 `embedded` 或 `external`，要求来源归于指定 Runner 路径。重启、轮换和历史标签移动验收由隔离容器脚本设置 `IFG_E2E_PROVENANCE_CONTAINER`、`IFG_E2E_PROVENANCE_ROTATION_KEY_FILE` 和 `IFG_E2E_PROVENANCE_OVERLAP_TRUST_FILE`。容器操作只对带 `ifg.test=build-provenance-d` 且端口绑定匹配的测试容器启用。
