@@ -1110,9 +1110,11 @@ mod tests {
     }
 
     fn parsed(args: &[&str]) -> (Cli, ArgMatches) {
-        let matches = Cli::command().try_get_matches_from(args).unwrap();
-        let cli = Cli::from_arg_matches(&matches).unwrap();
-        (cli, matches)
+        crate::on_cli_stack(|| {
+            let matches = Cli::command().try_get_matches_from(args).unwrap();
+            let cli = Cli::from_arg_matches(&matches).unwrap();
+            (cli, matches)
+        })
     }
 
     #[test]
@@ -1134,6 +1136,29 @@ mod tests {
                     .contains("does not accept an idempotency key"),
                 "{err}"
             );
+        }
+    }
+
+    #[test]
+    fn multi_write_pr_edits_reject_one_shared_key() {
+        for (flag, value) in [
+            ("--attach", "note.txt"),
+            ("--add-reviewer", "bob"),
+            ("--remove-reviewer", "bob"),
+        ] {
+            let (cli, matches) = parsed(&[
+                "ifg",
+                "--idempotency-key",
+                "k-1",
+                "pr",
+                "edit",
+                "7",
+                flag,
+                value,
+            ]);
+            let error = validate_idempotency(&cli, &matches).unwrap_err();
+            assert_eq!(error.exit_code(), EXIT_USAGE);
+            assert!(error.to_string().contains("idempotency key"));
         }
     }
 

@@ -29,6 +29,20 @@ use cli::{Cli, Command, RepoCommand, RepoTemplateCommand};
 /// thread, which overflowed in debug builds.
 const MAIN_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// Clap's generated parser and command tree also run in unit tests, where
+/// the default test thread stack can be smaller than the CLI thread's.
+#[cfg(test)]
+fn on_cli_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(MAIN_STACK_BYTES)
+            .spawn_scoped(scope, run)
+            .expect("spawn CLI test thread")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 fn main() -> std::process::ExitCode {
     // Named "main" so panic messages read as before.
     let spawned = std::thread::Builder::new()

@@ -478,9 +478,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn tree() -> ClapCommand {
-        let mut root = Cli::command();
-        root.build();
-        root
+        crate::on_cli_stack(|| {
+            let mut root = Cli::command();
+            root.build();
+            root
+        })
     }
 
     /// Leaf paths read straight from the clap tree, independent of the
@@ -640,6 +642,12 @@ mod tests {
                 "help": help,
             })
         };
+        let value_flag = |long: &str, name: &str, short: &str, help: &str| {
+            let mut arg = flag(long, name, Some(help));
+            arg["short"] = json!(short);
+            arg["takes_value"] = json!(true);
+            arg
+        };
         // A value-taking flag: `flag` builds boolean switches only.
         let mut expected_head = flag(
             "--expected-head",
@@ -675,6 +683,9 @@ mod tests {
                 flag("--disable-auto", "disable_auto", Some("Turn auto-merge off instead of merging")),
                 delete_branch,
                 expected_head,
+                value_flag("--subject", "subject", "-t", "Subject for an immediate merge or squash commit"),
+                value_flag("--body", "body", "-b", "Body for an immediate merge or squash commit"),
+                value_flag("--body-file", "body_file", "-F", "Read the merge commit body from FILE (`-` reads stdin)"),
             ],
             "subcommands": [],
             "json_supported": true,
@@ -690,35 +701,7 @@ mod tests {
     fn pr_merge_subtree_snapshot() {
         let root = tree();
         let doc = document(&root, &["pr".into(), "merge".into()]).unwrap();
-        let mut expected = snapshot_pr_merge();
-        let args = expected[0]["args"].as_array_mut().unwrap();
-        for (name, long, short, help) in [
-            (
-                "subject",
-                "--subject",
-                "-t",
-                "Subject for an immediate merge or squash commit",
-            ),
-            (
-                "body",
-                "--body",
-                "-b",
-                "Body for an immediate merge or squash commit",
-            ),
-            (
-                "body_file",
-                "--body-file",
-                "-F",
-                "Read the merge commit body from FILE (`-` reads stdin)",
-            ),
-        ] {
-            args.push(serde_json::json!({
-                "name": name, "long": long, "short": short, "help": help,
-                "positional": false, "required": false, "takes_value": true,
-                "multiple": false, "possible_values": null,
-            }));
-        }
-        assert_eq!(doc["commands"], expected);
+        assert_eq!(doc["commands"], snapshot_pr_merge());
     }
 
     #[test]
