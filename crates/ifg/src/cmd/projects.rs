@@ -125,6 +125,7 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
             from_org,
             name,
             description,
+            drafts,
         } => {
             planning::copy(
                 &ctx,
@@ -133,6 +134,7 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
                 from_org.as_deref(),
                 name,
                 description.as_deref(),
+                *drafts,
             )
             .await
         }

@@ -6059,6 +6059,9 @@ pub enum ProjectsCommand {
         /// Name of the new project
         #[arg(long)]
         name: String,
+        /// Include unconverted drafts and their planning values
+        #[arg(long)]
+        drafts: bool,
         /// Description of the new project
         #[arg(long)]
         description: Option<String>,
