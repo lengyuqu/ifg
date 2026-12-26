@@ -4,7 +4,7 @@
 
 [IronForge](https://github.com/lengyuqu/ironforge) 的命令行客户端：在终端里通过 REST API 操作仓库、Issue、PR、CI 和 Release，定位类似 GitHub 的 `gh`、Gitea 的 `tea`。
 
-> v0.13.0 新增个人跨仓项目、按预期 SHA 合并、流水线重跑历史、凭据刷新与发布签名验证。完整功能请配合 IronForge 0.8.0 使用。
+> v0.14.0 新增组织项目、分层 CI 配置、可撤销组织授权和构建来源验证。完整功能请配合 IronForge 0.9.0 使用。
 
 ## IronForge 是什么？`ifg` 在其中的位置
 
@@ -60,7 +60,7 @@ SSH 克隆：`ifg repo clone OWNER/NAME --ssh`（`ssh://git@HOST:2222/...`，端
 
 ```bash
 # 下载对应架构的 tar.gz 与同一 Release 的 SHA256SUMS
-archive='ifg-0.13.0-<target>.tar.gz'  # 替换为实际文件名
+archive='ifg-0.14.0-<target>.tar.gz'  # 替换为实际文件名
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows（PowerShell）：
 
 ```powershell
-$archive = 'ifg-0.13.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.14.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw '找不到唯一的校验记录，停止安装' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,7 +88,7 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## main 分支未发布功能
+## v0.14.0 新增功能
 
 配合[对应的 IronForge 构建](docs/ci-e2e-runner.md)，可使用[项目关联与归档](docs/p1-project-links.md)、[Issue 关闭与 PR 讨论管理](docs/p1-issue-pr-actions.md)、[跨仓搜索与输出](docs/p1-search-output.md)及[事件订阅、CI 缓存与 Git 选项](docs/p1-automation-git.md)。
 
@@ -96,7 +96,7 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 
 ## v0.13.0 新增功能
 
-本版支持[个人跨仓项目](docs/p2-projects.md)、[默认发布版本和签名证明](docs/p2-release-trust.md)、[凭据诊断与重新授权](docs/p2-auth-refresh.md)、[协作模板与 MCP 注册表](docs/p2-collab-registry.md)。使用 `ifg projects` 跟踪跨仓工作，原有 `ifg project` 仍是 `ifg board` 的别名。配套服务端提交见 [E2E 基线](docs/ci-e2e-runner.md)。
+v0.13.0 支持[个人跨仓项目](docs/p2-projects.md)、[默认发布版本和签名证明](docs/p2-release-trust.md)、[凭据诊断与重新授权](docs/p2-auth-refresh.md)、[协作模板与 MCP 注册表](docs/p2-collab-registry.md)。使用 `ifg projects` 跟踪跨仓工作，原有 `ifg project` 仍是 `ifg board` 的别名。配套服务端提交见 [E2E 基线](docs/ci-e2e-runner.md)。
 
 ## 快速上手
 
