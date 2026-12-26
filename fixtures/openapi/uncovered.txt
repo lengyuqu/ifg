@@ -1,2 +1,11 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+
+# P1 recovery routes verified on IronForge 479d25e5efa3.
+GET /repos/{owner}/{name}/write-receipts/{operation}/{operation_id}
+POST /repos/{owner}/{name}/issues/{number}/reopen
+POST /repos/{owner}/{name}/pulls/{number}/reopen
+GET /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets
+POST /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets
+GET /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}
+DELETE /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}

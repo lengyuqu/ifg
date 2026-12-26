@@ -247,6 +247,28 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("POST", "/repos/{owner}/{name}/issues/{number}/develop"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/branches"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/comments"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/write-receipts/{operation}/{operation_id}",
+    ),
+    ("POST", "/repos/{owner}/{name}/issues/{number}/reopen"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/reopen"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}",
+    ),
     ("GET", "/repos/{owner}/{name}/issues/{number}/assets"),
     ("POST", "/repos/{owner}/{name}/issues/{number}/assets"),
     (
