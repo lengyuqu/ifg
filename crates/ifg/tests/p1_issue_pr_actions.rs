@@ -179,6 +179,42 @@ async fn discussion_lock_requires_capability_and_sends_only_supported_writes() {
 }
 
 #[tokio::test]
+async fn close_branch_refuses_server_without_repository_identity_guard() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let sha = "1111111111111111111111111111111111111111";
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pulls/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number":5, "repo_id":1, "state":"open", "head_repo_id":null,
+            "head_branch":"feature", "head_sha":sha
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":1, "archived":false, "default_branch":"main",
+            "viewer_can_write":true, "supports_guarded_branch_delete":true
+        })))
+        .mount(&server)
+        .await;
+    command(
+        &server,
+        &home,
+        &["pr", "close", "5", "--delete-branch", "--yes"],
+    )
+    .assert()
+    .failure();
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| r.method == "GET"));
+}
+
+#[tokio::test]
 async fn close_branch_targets_the_fork_and_pins_the_commit() {
     use wiremock::matchers::query_param;
     let server = MockServer::start().await;
@@ -193,7 +229,7 @@ async fn close_branch_targets_the_fork_and_pins_the_commit() {
         .mount(&server)
         .await;
     Mock::given(method("GET")).and(path("/api/v1/repos/bob/fork"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2,"archived":false,"default_branch":"main","viewer_can_write":true,"supports_guarded_branch_delete":true}))).mount(&server).await;
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2,"archived":false,"default_branch":"main","viewer_can_write":true,"supports_guarded_branch_delete":true,"supports_branch_delete_repo_id":true}))).mount(&server).await;
     Mock::given(method("PATCH"))
         .and(path("/api/v1/repos/alice/demo/pulls/5"))
         .and(body_json(json!({"state":"closed"})))
@@ -204,6 +240,7 @@ async fn close_branch_targets_the_fork_and_pins_the_commit() {
     Mock::given(method("DELETE"))
         .and(path("/api/v1/repos/bob/fork/branches/feature/x"))
         .and(query_param("expected_sha", sha))
+        .and(query_param("expected_repo_id", "2"))
         .and(query_param("dry_run", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"dry_run":true})))
         .expect(1)
@@ -212,6 +249,7 @@ async fn close_branch_targets_the_fork_and_pins_the_commit() {
     Mock::given(method("DELETE"))
         .and(path("/api/v1/repos/bob/fork/branches/feature/x"))
         .and(query_param("expected_sha", sha))
+        .and(query_param("expected_repo_id", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"deleted":true})))
         .expect(1)
         .up_to_n_times(1)
@@ -342,7 +380,7 @@ async fn branch_advance_keeps_closed_pr_and_reports_recovery_without_deleting() 
         .respond_with(ResponseTemplate::new(200).set_body_json(pr))
         .mount(&server)
         .await;
-    Mock::given(method("GET")).and(path("/api/v1/repos/alice/demo")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"archived":false,"default_branch":"main","viewer_can_write":true,"supports_guarded_branch_delete":true}))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/repos/alice/demo")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"archived":false,"default_branch":"main","viewer_can_write":true,"supports_guarded_branch_delete":true,"supports_branch_delete_repo_id":true}))).mount(&server).await;
     Mock::given(method("PATCH"))
         .and(path("/api/v1/repos/alice/demo/pulls/5"))
         .respond_with(ResponseTemplate::new(200).set_body_json(closed))
@@ -416,7 +454,7 @@ async fn fork_source_without_write_access_refuses_before_closing() {
         .mount(&server)
         .await;
     Mock::given(method("GET")).and(path("/api/v1/repos/bob/fork"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2,"archived":false,"default_branch":"main","viewer_can_write":false,"supports_guarded_branch_delete":true}))).mount(&server).await;
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":2,"archived":false,"default_branch":"main","viewer_can_write":false,"supports_guarded_branch_delete":true,"supports_branch_delete_repo_id":true}))).mount(&server).await;
     command(
         &server,
         &home,

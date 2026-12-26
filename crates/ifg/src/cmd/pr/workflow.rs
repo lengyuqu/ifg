@@ -467,8 +467,10 @@ pub(super) async fn close_and_delete_branch(
             "source repository identity changed; branch not deleted".into(),
         ));
     }
-    if source["supports_guarded_branch_delete"] != true {
-        return Err(AppError::Other("source server does not support guarded branch deletion; upgrade IronForge. No change was requested.".into()));
+    if source["supports_guarded_branch_delete"] != true
+        || source["supports_branch_delete_repo_id"] != true
+    {
+        return Err(AppError::Other("source server does not support repository-pinned guarded branch deletion; upgrade IronForge. No change was requested.".into()));
     }
     if source["archived"].as_bool().is_none() || source["viewer_can_write"].as_bool().is_none() {
         return Err(AppError::Other("source repository response lacks permission or archive status; no change was requested".into()));
@@ -563,7 +565,10 @@ pub(super) async fn close_and_delete_branch(
     }
     let branches = ctx.client.branches(owner, name);
     let recovery = format!("PR #{number} is closed; inspect {owner}/{name}:{branch}, then retry 'ifg pr close {number} --delete-branch'.");
-    if let Err(error) = branches.delete_raw(branch, Some(sha), true).await {
+    if let Err(error) = branches
+        .delete_with_repo_id_raw(branch, Some(sha), Some(source_id), true)
+        .await
+    {
         if cli.structured() {
             show_value(
                 cli,
@@ -574,7 +579,10 @@ pub(super) async fn close_and_delete_branch(
         }
         return Err(error.into());
     }
-    match branches.delete_raw(branch, Some(sha), false).await {
+    match branches
+        .delete_with_repo_id_raw(branch, Some(sha), Some(source_id), false)
+        .await
+    {
         Ok(result) => {
             if cli.structured() {
                 show_value(
