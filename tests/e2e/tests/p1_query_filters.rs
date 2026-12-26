@@ -88,13 +88,20 @@ impl Account {
     async fn verify_server(&self, repo: &str) {
         let expected = std::env::var("IFG_E2E_BUILD_COMMIT").expect("full IronForge build SHA");
         assert_eq!(expected.len(), 40);
-        let build = self
-            .api(
+        // A freshly built client never reuses a connection from before
+        // the optional server restart.
+        let probe = Client::builder(&self.url)
+            .token(Secret::new(self.pat.clone()))
+            .build()
+            .unwrap();
+        let build: Value = probe
+            .send(
                 Method::GET,
                 &format!("repos/{repo}/collaboration/capabilities"),
-                Value::Null,
+                None,
             )
-            .await;
+            .await
+            .expect("build provenance from the isolated server");
         assert_eq!(build["build_commit"], expected);
         assert_eq!(build["build_dirty"], false);
         eprintln!("build_commit={expected} build_dirty=false");
