@@ -651,8 +651,7 @@ async fn p2_ci_scopes_live_inheritance_and_gate() {
         &private_work,
         true,
         r#"test "${CHOICE##*-}" = rotated
-      printf 'masked=%s
-' "$CHOICE""#,
+      printf 'masked=%s\n' "$CHOICE""#,
     )
     .await;
     wait_job(&owner, &private, retry, "waiting_approval").await;
