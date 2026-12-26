@@ -13,3 +13,6 @@ GET /repos/{owner}/{name}/releases/{id}/target
 PATCH /repos/{owner}/{name}/releases/{id}/target
 GET /repos/{owner}/{name}/releases/{id}/cleanup-tag
 POST /repos/{owner}/{name}/releases/{id}/cleanup-tag
+GET /repos/{owner}/{name}/issues/deleted
+GET /repos/{owner}/{name}/issues/{number}/lifecycle
+PUT /repos/{owner}/{name}/issues/{number}/lifecycle
