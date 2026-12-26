@@ -21,6 +21,10 @@ struct Account {
 
 async fn register(instance: &str, name: &str) -> Account {
     let anonymous = Client::builder(instance).build().expect("HTTP client");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let registration: Value = anonymous
         .send(
             Method::POST,
@@ -28,7 +32,7 @@ async fn register(instance: &str, name: &str) -> Account {
             Some(&json!({
                 "username": name,
                 "email": format!("{name}@ifg.invalid"),
-                "password": format!("Disposable9!{name}"),
+                "password": format!("Zq7!Disposable-{nonce:x}"),
             })),
         )
         .await
