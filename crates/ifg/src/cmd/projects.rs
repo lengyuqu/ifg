@@ -692,18 +692,18 @@ async fn run_roles(
             yes,
         } => {
             let project = resolve_scoped_project_for_write(ctx, project).await?;
-            if !yes {
-                if !confirm(&format!(
+            if !yes
+                && !confirm(&format!(
                     "Remove the project role for {}?",
                     clean(member, 80)
-                ))? {
-                    if cli.structured() {
-                        show(cli, &json!({"removed": false, "project_id": project.id}));
-                    } else {
-                        output::line!("Aborted.");
-                    }
-                    return Ok(());
+                ))?
+            {
+                if cli.structured() {
+                    show(cli, &json!({"removed": false, "project_id": project.id}));
+                } else {
+                    output::line!("Aborted.");
                 }
+                return Ok(());
             }
             ctx.client
                 .remove_role(

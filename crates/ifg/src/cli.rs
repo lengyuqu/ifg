@@ -511,8 +511,8 @@ pub enum Command {
     },
     /// Manage personal cross-repository projects of issues and pull requests
     ///
-    /// Projects belong to your account and need no Git checkout; `-R` is not
-    /// used. Add items with an explicit OWNER/REPO, `--type issue|pr` and
+    /// Projects belong to your account by default. Use `--org` to select an
+    /// organization namespace. Add items with an explicit OWNER/REPO, `--type issue|pr` and
     /// `--number`; the repository must be on the same IronForge instance and
     /// currently readable by you (and by your token's repository allow-list).
     /// Built-in statuses are todo, in_progress and done; changing them never
@@ -526,7 +526,8 @@ pub enum Command {
     /// explicitly select an ID or an exact name. `projects item view` shows
     /// one item; `item archive` / `item restore` change its archive state,
     /// not the project's state. `item list` can filter by assignee, label,
-    /// source object state and archive state on supported servers.
+    /// source object state and archive state on supported servers. Use
+    /// `--search` to search visible projects or items before paging.
     Projects {
         /// Select an organization by its current name
         #[arg(long, global = true, value_name = "ORG")]

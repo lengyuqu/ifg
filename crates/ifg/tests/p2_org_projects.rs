@@ -170,9 +170,9 @@ async fn an_older_spa_fallback_is_not_accepted_as_a_project_capability() {
         &home,
         &["projects", "create", "Roadmap", "--org", "acme"],
     );
-    denied.failure().stderr(predicates::str::contains(
-        "does not advertise organization projects",
-    ));
+    let denied = denied.failure();
+    assert!(String::from_utf8_lossy(&denied.get_output().stderr)
+        .contains("does not advertise organization projects"));
 }
 
 #[tokio::test]

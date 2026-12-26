@@ -412,6 +412,23 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
     .await;
     let pr = pull_request(&instance, &owner, &source).await;
     assert_eq!(source_issue["number"], pr["number"]);
+    instance.cli(
+        &owner,
+        &[
+            "projects",
+            "item",
+            "add",
+            &personal_selector,
+            &source,
+            "--type",
+            "issue",
+            "--number",
+            "1",
+            "--note",
+            "personal-project-private-note",
+        ],
+        0,
+    );
     let linked = instance.cli(
         &editor,
         &[
@@ -440,6 +457,26 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         ],
         0,
     );
+    let issue_links = instance.cli(
+        &viewer,
+        &["issue", "view", "1", "-R", &source, "--projects"],
+        0,
+    );
+    let visible_links = issue_links["projects"].as_array().unwrap();
+    assert_eq!(visible_links.len(), 1);
+    assert_eq!(visible_links[0]["item_id"], id(&linked));
+    assert_eq!(visible_links[0]["organization_id"], id(&alpha_org));
+    assert!(!issue_links
+        .to_string()
+        .contains("personal-project-private-note"));
+    let pull_links = instance.cli(
+        &viewer,
+        &["pr", "view", "1", "-R", &source, "--projects"],
+        0,
+    );
+    let pull_links = pull_links["projects"].as_array().unwrap();
+    assert_eq!(pull_links.len(), 1);
+    assert_ne!(pull_links[0]["item_id"], id(&linked));
     let hidden_marker = "private-target-title";
     for number in 1..=3 {
         request(
@@ -676,6 +713,35 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
         &["projects", "view", &selector, "--org", &alpha],
         4,
     );
+    let created = instance.cli(
+        &owner,
+        &[
+            "issue",
+            "create",
+            "-R",
+            &source,
+            "--title",
+            "Linked on create",
+            "--body",
+            "Plan follow-up",
+            "--project",
+            &format!("org:{alpha}:name:42"),
+        ],
+        0,
+    );
+    let issue_view = instance.cli(
+        &owner,
+        &[
+            "issue",
+            "view",
+            &created["number"].to_string(),
+            "-R",
+            &source,
+            "--projects",
+        ],
+        0,
+    );
+    assert_eq!(issue_view["projects"][0]["project_id"], id(&shared));
 }
 
 #[tokio::test]
