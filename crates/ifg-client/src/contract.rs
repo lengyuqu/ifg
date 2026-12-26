@@ -373,6 +373,29 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "DELETE",
         "/repos/{owner}/{name}/actions/variables/{variable_name}",
     ),
+    ("GET", "/orgs/{name}/actions/secrets"),
+    ("PUT", "/orgs/{name}/actions/secrets/{secret_name}"),
+    ("DELETE", "/orgs/{name}/actions/secrets/{secret_name}"),
+    ("GET", "/orgs/{name}/actions/variables"),
+    ("PUT", "/orgs/{name}/actions/variables/{variable_name}"),
+    ("GET", "/orgs/{name}/actions/variables/{variable_name}"),
+    ("DELETE", "/orgs/{name}/actions/variables/{variable_name}"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/actions/environments/by-name/{environment}/secrets",
+    ),
+    (
+        "PUT",
+        "/repos/{owner}/{name}/actions/environments/by-name/{environment}/secrets/{secret_name}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/actions/environments/by-name/{environment}/secrets/{secret_name}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/actions/configuration/effective",
+    ),
     ("GET", "/repos/{owner}/{name}/actions/caches"),
     ("DELETE", "/repos/{owner}/{name}/actions/caches/{cache_id}"),
     (

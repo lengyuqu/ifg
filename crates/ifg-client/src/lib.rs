@@ -15,6 +15,7 @@ mod attachments;
 mod boards;
 mod caches;
 mod ci;
+mod ci_scopes;
 mod collab;
 mod collab_registry;
 mod commits;
@@ -69,6 +70,7 @@ pub use ci::{
     Artifact, Ci, FailureSummary, Job, Pipeline, PipelineDetail, PipelineFilters, Stage,
     StageWithJobs,
 };
+pub use ci_scopes::CiRepositoryScope;
 /// Path-segment encoder for resource routes (`repos/{owner}/{name}`, `orgs/{name}`).
 /// Untrusted segments must never be able to change the route, so every
 /// user-supplied segment goes through the same encoder as collaboration IDs.

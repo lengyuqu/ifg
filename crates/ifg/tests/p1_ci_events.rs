@@ -916,10 +916,19 @@ async fn secret_batch_import_validates_first_and_never_leaks_values() {
     let combined = format!("{}\n{}", stdout(&partial), stderr(&partial));
     assert!(!combined.contains(secret_a) && !combined.contains(secret_b));
 
-    // Secrets stay repository-scoped; an environment flag is rejected.
+    // Combining organization and environment scope is rejected before requests.
     let server4 = MockServer::start().await;
     let env_flag = ifg(&server4, &home)
-        .args(["secret", "set", "A", "--environment", "prod", "--stdin"])
+        .args([
+            "secret",
+            "set",
+            "A",
+            "--org",
+            "team",
+            "--environment",
+            "prod",
+            "--stdin",
+        ])
         .write_stdin("value")
         .assert()
         .code(2);
