@@ -22,6 +22,9 @@ use crate::cli::{Cli, ProjectRoleCommand, ProjectsCommand, ProjectsItemCommand};
 use crate::error::AppError;
 use crate::output;
 
+#[path = "project_lifecycle.rs"]
+mod lifecycle;
+
 #[path = "project_planning.rs"]
 mod planning;
 
@@ -33,23 +36,55 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
     let ctx = ProjectContext::new(&command_ctx, org).await?;
     match command {
         ProjectsCommand::List {
+            templates,
             search,
             state,
             page,
             limit,
             all,
         } => {
-            list_projects(
-                &ctx,
-                cli,
-                state.as_deref(),
-                search.as_deref(),
-                *page,
-                *limit,
-                *all,
-            )
-            .await
+            let mode = if *templates {
+                ListMode::Templates
+            } else {
+                ListMode::Active
+            };
+            let opts = ListProjectsOptions {
+                search: search.clone(),
+                state: state.clone(),
+                page: *page,
+                per_page: *limit,
+            };
+            list_projects(&ctx, cli, mode, opts, *all).await
         }
+        ProjectsCommand::Deleted { page, limit, all } => {
+            let opts = ListProjectsOptions {
+                page: *page,
+                per_page: *limit,
+                ..Default::default()
+            };
+            list_projects(&ctx, cli, ListMode::Deleted, opts, *all).await
+        }
+        ProjectsCommand::Links { project } => lifecycle::links(&ctx, cli, project).await,
+        ProjectsCommand::Link { project, target } => {
+            lifecycle::set_link(&ctx, cli, project, target, true).await
+        }
+        ProjectsCommand::Unlink { project, target } => {
+            lifecycle::set_link(&ctx, cli, project, target, false).await
+        }
+        ProjectsCommand::Template {
+            project,
+            unset,
+            expected_version,
+        } => lifecycle::template(&ctx, cli, project, !*unset, *expected_version).await,
+        ProjectsCommand::Delete {
+            project,
+            expected_version,
+            yes,
+        } => lifecycle::delete(&ctx, cli, project, *expected_version, *yes).await,
+        ProjectsCommand::Restore {
+            project,
+            expected_version,
+        } => lifecycle::restore(&ctx, cli, project, *expected_version).await,
         ProjectsCommand::View { project } => view_project(&ctx, cli, project).await,
         ProjectsCommand::Create { name, description } => {
             create_project(&ctx, cli, name, description.as_deref()).await
@@ -471,34 +506,69 @@ impl ProjectExport {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ListMode {
+    Active,
+    Templates,
+    Deleted,
+}
+
+impl ListMode {
+    async fn page(
+        self,
+        ctx: &ProjectContext<'_>,
+        opts: &ListProjectsOptions,
+    ) -> Result<Value, AppError> {
+        match self {
+            Self::Active => {
+                mapped_route(
+                    ctx.command,
+                    "ifg projects list",
+                    ctx.client.list_raw(opts).await,
+                )
+                .await
+            }
+            Self::Templates => Ok(ctx.client.templates_raw(opts).await?),
+            Self::Deleted => Ok(ctx
+                .client
+                .deleted_raw(
+                    None,
+                    opts.page.unwrap_or(1),
+                    opts.per_page.unwrap_or(DEFAULT_LIMIT),
+                )
+                .await?),
+        }
+    }
+
+    fn print(self, parsed: &[Project]) {
+        if matches!(self, Self::Deleted) {
+            lifecycle::print_deleted(parsed);
+        } else {
+            print_projects_table(parsed);
+        }
+    }
+}
+
 async fn list_projects(
     ctx: &ProjectContext<'_>,
     cli: &Cli,
-    state: Option<&str>,
-    search: Option<&str>,
-    page: Option<u64>,
-    limit: Option<u64>,
+    mode: ListMode,
+    mut opts: ListProjectsOptions,
     all: bool,
 ) -> Result<(), AppError> {
-    check_search(ctx, search).await?;
+    if !matches!(mode, ListMode::Active) {
+        ctx.client.require_lifecycle().await?;
+    }
+    check_search(ctx, opts.search.as_deref()).await?;
     let structured = cli.structured();
-    let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+    let limit = opts.per_page;
     if all {
         let mut export = ProjectExport::default();
         let mut next_page = 1u64;
+        opts.per_page = Some(MAX_LIMIT);
         loop {
-            let opts = ListProjectsOptions {
-                search: search.map(str::to_string),
-                state: state.map(str::to_string),
-                page: Some(next_page),
-                per_page: Some(MAX_LIMIT),
-            };
-            let value = mapped_route(
-                ctx.command,
-                "ifg projects list",
-                ctx.client.list_raw(&opts).await,
-            )
-            .await?;
+            opts.page = Some(next_page);
+            let value = mode.page(ctx, &opts).await?;
             if !export.append(value, next_page, limit)? {
                 break;
             }
@@ -513,21 +583,12 @@ async fn list_projects(
         for item in items {
             parsed.push(parse::<Project>(item, "project")?);
         }
-        print_projects_table(&parsed);
+        mode.print(&parsed);
         return Ok(());
     }
-    let opts = ListProjectsOptions {
-        search: search.map(str::to_string),
-        state: state.map(str::to_string),
-        page: Some(page.unwrap_or(1)),
-        per_page: Some(per_page),
-    };
-    let value = mapped_route(
-        ctx.command,
-        "ifg projects list",
-        ctx.client.list_raw(&opts).await,
-    )
-    .await?;
+    opts.page = Some(opts.page.unwrap_or(1));
+    opts.per_page = Some(limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT));
+    let value = mode.page(ctx, &opts).await?;
     if structured {
         let data = value
             .get("data")
@@ -538,7 +599,7 @@ async fn list_projects(
         return Ok(());
     }
     let parsed: ProjectsPage = parse(value, "project list")?;
-    print_projects_table(&parsed.data);
+    mode.print(&parsed.data);
     if parsed.pagination.total > 0 {
         output::line!(
             "Page {}/{} (total {}).",
@@ -569,6 +630,9 @@ async fn view_project(ctx: &ProjectContext<'_>, cli: &Cli, selector: &str) -> Re
         project.state,
         project.version
     );
+    if project.is_template {
+        output::line!("  Template");
+    }
     if let Some(description) = project.description.as_deref() {
         output::line!("  {}", clean(description, 200));
     }

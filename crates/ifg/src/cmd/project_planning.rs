@@ -23,7 +23,7 @@ fn upgrade(feature: &str) -> AppError {
     ))
 }
 
-fn present(cli: &Cli, value: &Value, columns: &[(&str, &str)]) {
+pub(super) fn present(cli: &Cli, value: &Value, columns: &[(&str, &str)]) {
     if cli.structured() {
         show(cli, value);
         return;

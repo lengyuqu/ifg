@@ -5899,6 +5899,9 @@ pub enum ProjectsCommand {
     /// `--fields` and `--jq` operate on the project items in `data`. `--all`
     /// walks every page; its JSON output is an array of projects.
     List {
+        /// Show templates only
+        #[arg(long)]
+        templates: bool,
         /// Search visible project names and descriptions
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
@@ -5965,6 +5968,67 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
     },
+    /// List a project's visible repository and team associations
+    Links {
+        /// Project ID or exact name
+        project: String,
+    },
+    /// Associate a repository or organization team with a project
+    Link {
+        /// Project ID or exact name
+        project: String,
+        #[command(flatten)]
+        target: ProjectLinkTarget,
+    },
+    /// Remove a repository or organization team association from a project
+    Unlink {
+        /// Project ID or exact name
+        project: String,
+        #[command(flatten)]
+        target: ProjectLinkTarget,
+    },
+    /// Mark a project as a template
+    Template {
+        /// Project ID or exact name
+        project: String,
+        /// Clear the template marker
+        #[arg(long)]
+        unset: bool,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Move a project to the recycle bin
+    Delete {
+        /// Project ID or exact name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+        /// Confirm moving the project to the recycle bin
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List recoverable projects in the selected namespace
+    Deleted {
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Restore a recoverable project by ID
+    Restore {
+        /// Project ID from projects deleted
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
     /// View and change organization project roles (requires --org)
     Role {
         #[command(subcommand)]
@@ -6004,6 +6068,21 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectsItemCommand,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ProjectLinkTarget {
+    /// Repository in OWNER/REPO form
+    #[arg(
+        long,
+        value_name = "OWNER/REPO",
+        required_unless_present = "team",
+        conflicts_with = "team"
+    )]
+    pub repo: Option<String>,
+    /// Team in ORG/TEAM form within the project's organization
+    #[arg(long, value_name = "ORG/TEAM", required_unless_present = "repo")]
+    pub team: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
