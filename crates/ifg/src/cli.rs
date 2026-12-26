@@ -2714,6 +2714,28 @@ pub struct ApiArgs {
     pub jq_raw: bool,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct RepoMergePolicyArgs {
+    /// Default PR merge method when no method is specified
+    #[arg(long, value_parser = ["merge", "squash", "rebase"])]
+    pub default_merge_method: Option<String>,
+    /// Allow merge commits (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_merge: Option<bool>,
+    /// Allow squash merges (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_squash: Option<bool>,
+    /// Allow rebase merges (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_rebase: Option<bool>,
+    /// Clean up eligible merged source branches (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub delete_branch_on_merge: Option<bool>,
+    /// Merge policy version captured earlier from `repo view --json`
+    #[arg(long)]
+    pub expected_merge_policy_version: Option<i64>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RepoCommand {
     /// Select the default repository for this checkout
@@ -2848,6 +2870,8 @@ pub enum RepoCommand {
         /// Remove a repository topic (repeatable; validated before any write)
         #[arg(long = "remove-topic", value_name = "TOPIC", action = ArgAction::Append)]
         remove_topic: Vec<String>,
+        #[command(flatten)]
+        merge_policy: RepoMergePolicyArgs,
     },
     /// Create a repository under your account (or an organization)
     Create {
@@ -4467,7 +4491,7 @@ pub enum PrCommand {
     Readiness {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Merge strategy to evaluate: merge (default), squash or rebase
+        /// Merge strategy to evaluate (defaults to the repository's method)
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
         /// Continue a cut conflict list after this path (the `continue_with`
