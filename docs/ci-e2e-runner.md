@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-包含组织项目、CI 配置、授权审批刷新和构建证明的 IronForge 0.9.0 验收基线使用 [IronForge 提交 `c7f6ad7e9397`](https://github.com/lengyuqu/ironforge/commit/c7f6ad7e939734847810acdbd36c2f270b2e5e7a) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:1005a4ccd0740fb75d0269fc769c2f866ab78238ef1a92992130871d056b8675`，服务端版本为 `0.9.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.9.0.json`。
+包含写入恢复、评审流程、高级检索和诊断重跑的 IronForge 0.9.0 开发基线使用 [IronForge 提交 `81148784ac15`](https://github.com/lengyuqu/ironforge/commit/81148784ac150fb149e7a22adeb1210d7c815151) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:91239f7d0cfd17cb4c75383ccd167898c4685b135082a1da854207f7463561c1`，服务端版本为 `0.9.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.9.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=c7f6ad7e939734847810acdbd36c2f270b2e5e7a
+sha=81148784ac150fb149e7a22adeb1210d7c815151
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-090-c7f6ad7e9397 -
+  -t ironforge:ifg-014-p1-81148784ac15 -
 ```
 
 ## 2. 注册与开关
@@ -67,6 +67,10 @@ bash scripts/e2e-docker.sh --org-projects
 bash scripts/e2e-docker.sh --ci-scopes
 bash scripts/e2e-docker.sh --org-grants
 bash scripts/e2e-docker.sh --build-provenance
+bash scripts/e2e-docker.sh --recovery
+bash scripts/e2e-docker.sh --pr-review-flow
+bash scripts/e2e-docker.sh --query-filters
+bash scripts/e2e-docker.sh --cli-automation
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -94,14 +98,21 @@ bash scripts/e2e-docker.sh --build-provenance
 
 这四组如需改用临时镜像，须同时设置 `IFG_E2E_IMAGE` 和对应的完整 `IFG_E2E_BUILD_COMMIT`。各组按单线程执行。
 
-新增四组专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
+下列专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
 
 - `--org-projects` 验证成员角色、条目可见性、转移、项目规划、草稿转换、复制和重启恢复。
 - `--org-grants` 验证同意、收窄、撤销与实际读写。当前派生会话只支持明确登记的仓库与 Issue 操作、授权仓库列表，不能管理组织项目、CI 配置或发布证明。
 - `--ci-scopes` 用内置和外部 Runner 分别验证变量及 Secret 继承、审批、重跑、遮蔽和恢复。外部 Runner 还验证排队期间审批权限撤销。
 - `--build-provenance` 用两种 Runner 从真实作业上传制品，验证组织变量、仓库覆盖、失败后重试、取消、跨仓拒绝、Release 绑定和本地严格校验。内置模式还验证签发密钥轮换与重启。密钥仅为本次测试生成，独立于发布者信任。
 
-`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+`--cli-automation`、`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+
+以下专项也由 `scripts/e2e-p2.py` 管理独立临时实例，每次核对完整构建提交与干净标记。
+
+- `--recovery` 在提交后模拟丢失响应并重启，核对写入回执、项目检索、附件、讨论锁与原子重开。
+- `--pr-review-flow` 使用真实 Git 仓库，验证提交填充、差异排除、评审人和附件组合、自定义合并消息及 fork 更新。
+- `--query-filters` 验证跨仓筛选、保存条件与默认分支文件大小。测试启动专用带标签的容器，重启后复查采样。
+- `--cli-automation` 分别用内置和外部 Runner 验证诊断重跑、尝试历史、变量导入、缓存、制品、别名与标签。在旧端验证拒写时，另指定旧的 `IFG_E2E_IMAGE`、它自报的 `IFG_E2E_BUILD_COMMIT` 并设置 `IFG_E2E_DEBUG_RUNNER=legacy`。
 
 ## 4. 安全边界
 

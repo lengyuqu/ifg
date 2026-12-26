@@ -288,3 +288,83 @@ async fn forbidden_is_auth_exit_and_idempotency_key_is_refused() {
         "{stderr}"
     );
 }
+
+#[tokio::test]
+async fn dotenv_variable_import_validates_before_writes_and_reports_only_failed_names() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for input in [
+        "A=1\nA=2\n",
+        "A=1\nBAD LINE",
+        "A=1\nCI_JOB_TOKEN=never",
+        "# empty\n",
+    ] {
+        command(&server, &home)
+            .args(["variable", "set", "--env-file", "-"])
+            .write_stdin(input)
+            .assert()
+            .code(2);
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    for (name, value, status) in [("A", "x", 201), ("B", "team green", 403)] {
+        Mock::given(method("PUT"))
+            .and(path(format!(
+                "/api/v1/repos/alice/demo/actions/variables/{name}"
+            )))
+            .and(body_json(json!({"value":value,"environment":"prod"})))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"name":name,"value":value,"message":"team green"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let result = command(&server, &home)
+        .args([
+            "variable",
+            "set",
+            "--environment",
+            "prod",
+            "--env-file",
+            "-",
+            "--json",
+        ])
+        .write_stdin("A=x\nexport B='team green'\n")
+        .assert()
+        .code(1);
+    let data: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(data["requested"], 2);
+    assert_eq!(data["succeeded"][0]["name"], "A");
+    assert_eq!(data["failed"][0]["name"], "B");
+    assert_eq!(data["partial"], true);
+    assert_eq!(data["complete"], false);
+    assert!(!data.to_string().contains("team green"));
+    assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains("team green"));
+}
+
+#[tokio::test]
+async fn dotenv_file_import_rejects_ambiguous_positionals() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let file = home.path().join("vars.env");
+    std::fs::write(&file, "LANGUAGE=rust\n").unwrap();
+    command(&server, &home)
+        .args(["variable", "set", "OTHER", "demo", "--env-file"])
+        .arg(&file)
+        .assert()
+        .code(2);
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/repos/alice/demo/actions/variables/LANGUAGE"))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({"name":"LANGUAGE","value":"rust"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    command(&server, &home)
+        .args(["variable", "set", "--env-file"])
+        .arg(&file)
+        .assert()
+        .success();
+}

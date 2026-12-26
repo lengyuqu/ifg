@@ -12,7 +12,7 @@ Work with pull requests (`checkout` fetches the head branch)
 .PP
 `pr view \-\-projects` includes personal project and item IDs. `pr create \-\-project` and `pr edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .PP
-`pr attachment` supports list, upload, view, download and delete. With \-\-comment, supply the inline review comment ID, not the PR number or the parent review ID. Deleting requires confirmation or \-\-yes.
+`pr attachment` supports list, upload, view, download and delete. Use \-\-comment with an inline review comment ID and \-\-review\-on PR with a top\-level review ID. Deleting requires confirmation or \-\-yes. Use `pr create \-\-recover` to resume a failed creation or `pr attachment resume ID` after a partial edit, comment or review.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -38,7 +38,7 @@ ifg\-pr\-create(1)
 Create a pull request (head defaults to the current branch)
 .TP
 ifg\-pr\-edit(1)
-Update a PR\*(Aqs title, body, base, milestone, labels, assignees or draft state
+Update PR metadata, requested reviewers or draft state
 .TP
 ifg\-pr\-timeline(1)
 Show a pull request\*(Aqs timeline (paginated, includes fork source)
@@ -83,7 +83,7 @@ ifg\-pr\-readiness(1)
 Show what stands between a pull request and a merge
 .TP
 ifg\-pr\-update\-branch(1)
-Merge the base branch into the pull request\*(Aqs head branch
+Update a pull request\*(Aqs source branch from its base branch
 .TP
 ifg\-pr\-review(1)
 Review a pull request

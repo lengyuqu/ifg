@@ -88,6 +88,10 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## main 分支未发布功能
+
+配合[对应的服务端构建](docs/ci-e2e-runner.md)，可使用[写入与附件恢复](docs/p1-recovery.md)、[PR 评审与源分支变基](docs/p1-pr-review-flow.md)、[高级搜索和保存筛选条件](docs/p1-query-filters.md)、[脚本与诊断重跑](docs/p1-cli-automation.md)。写入结果不确定时先核对恢复记录。仓库大小筛选按默认分支的文件字节数采样。
+
 ## v0.14.0 新增功能
 
 配合[对应的 IronForge 构建](docs/ci-e2e-runner.md)，可使用[项目关联与归档](docs/p1-project-links.md)、[Issue 关闭与 PR 讨论管理](docs/p1-issue-pr-actions.md)、[跨仓搜索与输出](docs/p1-search-output.md)及[事件订阅、CI 缓存与 Git 选项](docs/p1-automation-git.md)。

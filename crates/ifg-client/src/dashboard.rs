@@ -20,10 +20,26 @@ impl Client {
         page: u64,
         per_page: u64,
     ) -> Result<Value, Error> {
+        self.work_items_filtered_page(section, org, &[], page, per_page)
+            .await
+    }
+
+    /// A work section with a repository exclusion applied by the server.
+    pub async fn work_items_filtered_page(
+        &self,
+        section: &str,
+        org: Option<&str>,
+        exclude: &[String],
+        page: u64,
+        per_page: u64,
+    ) -> Result<Value, Error> {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.append_pair("section", section);
         if let Some(org) = org {
             query.append_pair("org", org);
+        }
+        if !exclude.is_empty() {
+            query.append_pair("exclude", &exclude.join(","));
         }
         query.append_pair("page", &page.to_string());
         query.append_pair("per_page", &per_page.to_string());

@@ -84,6 +84,7 @@ def run(image, scenario, external, stack, directory):
            if not k.startswith(("IFG_E2E_", "IRONFORGE_"))}
     env.update(IFG_E2E_URL=url, IFG_E2E_BUILD_COMMIT=os.environ["IFG_E2E_BUILD_COMMIT"],
                RUST_TEST_THREADS="1")
+    env.pop("IFG_QUERY_FILTERS_RESTART_CONTAINER", None)
     if os.getenv("IFG_E2E_ISOLATE_CARGO") == "1":
         env["IFG_E2E_ISOLATE_CARGO"] = "1"
     suffix = secrets.token_hex(8)
@@ -95,6 +96,17 @@ def run(image, scenario, external, stack, directory):
         internal = 8080
         env["IFG_E2E_CONTAINER"] = name
         options += ["--label", "dev.ironforge.test=ifg-p2-org-projects"]
+    elif scenario == "--recovery":
+        name = "ifg-p1-recovery-e2e-" + suffix
+        env["IFG_E2E_CONTAINER"] = name
+    elif scenario == "--query-filters":
+        options += ["--label", "com.openai.ifg.query-filters-test=true"]
+        env["IFG_QUERY_FILTERS_RESTART_CONTAINER"] = name
+    elif scenario == "--cli-automation":
+        mode = "external" if external else "embedded"
+        if os.getenv("IFG_E2E_DEBUG_RUNNER") == "legacy":
+            mode = "legacy"
+        env["IFG_E2E_DEBUG_RUNNER"] = mode
     elif scenario == "--org-grants":
         now = datetime.now(timezone.utc).replace(microsecond=0)
         env["IFG_E2E_GRANT_EXPIRES_AT"] = (now + timedelta(days=2)).isoformat()
@@ -109,10 +121,10 @@ def run(image, scenario, external, stack, directory):
         env["IFG_E2E_PROVENANCE_CONTAINER"] = name
         env["IFG_E2E_PROVENANCE_RUNNER"] = "external" if external else "embedded"
         setup_signers(directory, env, url)
-    else:
+    elif scenario != "--pr-review-flow":
         raise ValueError(scenario)
 
-    if scenario in ("--ci-scopes", "--build-provenance"):
+    if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation"):
         flags.append("--external-runners" if external else "--allow-host-execution")
     # The scopes test restarts the server while the runner stays up.
     # A private bridge keeps its DNS name stable across that restart.
@@ -159,7 +171,9 @@ def main(image, scenario):
     print("IronForge image:", output("docker", "image", "inspect", image, "--format", "{{.Id}}"))
     print("ifg commit:", output("git", "rev-parse", "HEAD"))
     print("ifg worktree:", "modified" if output("git", "status", "--porcelain") else "clean")
-    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance") else (False,)
+    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation") else (False,)
+    if scenario == "--cli-automation" and os.getenv("IFG_E2E_DEBUG_RUNNER") == "legacy":
+        modes = (False,)
     for external in modes:
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             result = run(image, scenario, external, stack, Path(tmp))

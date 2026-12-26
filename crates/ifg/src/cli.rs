@@ -228,7 +228,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Open the repository, issue, PR, commit, file/directory or release list in a browser
+    /// Open a repository page, file, issue, pull request or commit in a browser
     Browse {
         #[arg(long, group = "page")]
         issue: Option<i64>,
@@ -236,6 +236,23 @@ pub enum Command {
         pr: Option<i64>,
         #[arg(long, group = "page")]
         releases: bool,
+        /// Open repository settings
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        settings: bool,
+        /// Open the repository wiki
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        wiki: bool,
+        /// Open the pipeline list
+        #[arg(
+            long,
+            group = "page",
+            conflicts_with = "git_ref",
+            visible_alias = "pipelines"
+        )]
+        actions: bool,
+        /// Show line attribution for a file
+        #[arg(long, requires = "file", conflicts_with = "lines")]
+        blame: bool,
         /// Open a commit page by SHA
         #[arg(long, group = "page", value_name = "SHA")]
         commit: Option<String>,
@@ -310,6 +327,8 @@ pub enum Command {
     ///
     /// `issue attachment` supports list, upload, view, download and delete.
     /// With --comment, supply the issue comment ID instead of an issue number.
+    /// Use `issue create --recover` to resume a failed creation or
+    /// `issue attachment resume ID` for a partial edit.
     Issue {
         #[command(subcommand)]
         command: IssueCommand,
@@ -329,8 +348,10 @@ pub enum Command {
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     ///
     /// `pr attachment` supports list, upload, view, download and delete.
-    /// With --comment, supply the inline review comment ID, not the PR
-    /// number or the parent review ID. Deleting requires confirmation or --yes.
+    /// Use --comment with an inline review comment ID and --review-on PR
+    /// with a top-level review ID. Deleting requires confirmation or --yes.
+    /// Use `pr create --recover` to resume a failed creation or
+    /// `pr attachment resume ID` after a partial edit, comment or review.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -582,6 +603,11 @@ pub enum Command {
         /// (implies --all)
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
+        /// Exclude a repository from the cross-repository view (repeatable)
+        #[arg(long, value_name = "OWNER/NAME")]
+        exclude: Vec<String>,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
     },
     /// Search repositories, issues, pull requests, wiki pages and code
     ///
@@ -596,6 +622,11 @@ pub enum Command {
     /// `ifg search -- code`, or `ifg search --type issues -- code` to keep the
     /// old combined search. This is the same escape `gh search` uses for
     /// queries that start with a hyphen.
+    ///
+    /// Issue and PR searches support project links, discussion locks, comment
+    /// authors and counts, close dates, and literal matching by text field.
+    /// Code and commit searches support additional filters in bounded Git reads.
+    /// Use a search subcommand's --help to see its filters.
     Search {
         #[command(subcommand)]
         command: Option<Box<SearchCommand>>,
@@ -737,6 +768,79 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, clap::Args, Default)]
+pub struct SavedFilterArgs {
+    /// Save these filters locally under a new name after a successful query
+    #[arg(long, value_name = "NAME", conflicts_with = "use_filter")]
+    pub save_filter: Option<String>,
+    /// Reuse saved filters for this instance and account
+    #[arg(long, value_name = "NAME", conflicts_with = "save_filter")]
+    pub use_filter: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ItemSearchRefinements {
+    /// Project selector: ID, id:ID, name:NAME or exact name
+    #[arg(long, value_name = "SELECTOR", conflicts_with = "no_project")]
+    pub project: Option<String>,
+    /// Resolve --project in this organization namespace
+    #[arg(long, value_name = "ORG", requires = "project")]
+    pub project_org: Option<String>,
+    /// Only items with no project association visible to the current caller
+    #[arg(long, conflicts_with = "project")]
+    pub no_project: bool,
+    /// Discussion lock state, true or false (uses true without a value)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
+    pub locked: Option<String>,
+    /// Actual comment author (username or @me)
+    #[arg(long, value_name = "USER")]
+    pub commenter: Option<String>,
+    /// Comment count or range
+    #[arg(long, value_name = "RANGE")]
+    pub comments: Option<String>,
+    /// UTC date or date range for currently closed items
+    #[arg(long, value_name = "DATE")]
+    pub closed: Option<String>,
+    /// Match a literal in title, body and/or comments (comma-separated)
+    #[arg(long = "match", value_delimiter = ',', value_parser = ["title", "body", "comments"])]
+    pub match_fields: Vec<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CodeSearchRefinements {
+    /// File extension, with an optional leading dot
+    #[arg(long, value_name = "EXT")]
+    pub extension: Option<String>,
+    /// Raw blob size in bytes, exact or range
+    #[arg(long, value_name = "RANGE")]
+    pub size: Option<String>,
+    /// Match content, path or both and show the matching line when available
+    #[arg(long = "match", value_parser = ["content", "path", "both"])]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CommitSearchRefinements {
+    /// Exact author email, case-insensitive
+    #[arg(long, value_name = "EMAIL")]
+    pub author_email: Option<String>,
+    /// Committer name or email substring
+    #[arg(long, value_name = "NAME")]
+    pub committer: Option<String>,
+    /// UTC author date or range
+    #[arg(long, value_name = "DATE")]
+    pub author_date: Option<String>,
+    /// UTC committer date or range
+    #[arg(long, value_name = "DATE")]
+    pub committer_date: Option<String>,
+    /// Full SHA of a direct parent commit
+    #[arg(long, value_name = "SHA")]
+    pub parent: Option<String>,
+    /// Merge status, true or false (uses true without a value)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
+    pub merge: Option<String>,
+}
+
 /// `ifg search <type>` — one entry point per result type.
 ///
 /// Each variant carries only the filters that type understands, so
@@ -747,6 +851,8 @@ pub enum Command {
 pub enum SearchCommand {
     /// Search repositories
     Repos {
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text (qualifiers such as owner: are understood)
         query: Option<String>,
         /// Owner filter, a username or an organization name
@@ -755,6 +861,19 @@ pub enum SearchCommand {
         /// Star count: N, N..M, >=N, >N, <=N or <N
         #[arg(long, value_name = "RANGE")]
         stars: Option<String>,
+        /// Exact repository license identifier (case-insensitive)
+        #[arg(long, value_name = "ID")]
+        license: Option<String>,
+        /// Fork count or range
+        #[arg(long, value_name = "RANGE")]
+        forks: Option<String>,
+        /// Number of repository topics or range
+        #[arg(long, aliases = ["number-topics", "topic-count"], value_name = "RANGE")]
+        topics: Option<String>,
+        /// Observed default-branch file size in bytes, exact or range
+        #[arg(long, value_name = "RANGE")]
+        size: Option<String>,
+
         /// Repository topic
         #[arg(long, value_name = "TOPIC")]
         topic: Option<String>,
@@ -785,6 +904,10 @@ pub enum SearchCommand {
     },
     /// Search issues
     Issues {
+        #[command(flatten)]
+        refinements: ItemSearchRefinements,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
         /// Author filter: a username, or @me
@@ -842,6 +965,10 @@ pub enum SearchCommand {
     /// pull requests: `--state merged` is a merged PR, `--state closed` is a
     /// closed one that was never merged, and `--draft true` narrows to drafts.
     Prs {
+        #[command(flatten)]
+        refinements: ItemSearchRefinements,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
         /// Author filter: a username, or @me
@@ -942,6 +1069,8 @@ pub enum SearchCommand {
     /// Repeating --scope-repo opts into bounded Git-tree search across at most
     /// eight repositories, with pagination and explicit truncation reporting.
     Code {
+        #[command(flatten)]
+        refinements: CodeSearchRefinements,
         /// Query text
         query: String,
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
@@ -973,6 +1102,8 @@ pub enum SearchCommand {
     /// which uses git's own history simplification.
     /// Repeating --scope-repo opts into bounded cross-repository search.
     Commits {
+        #[command(flatten)]
+        refinements: CommitSearchRefinements,
         /// Query text matched against the commit subject
         query: Option<String>,
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
@@ -2266,6 +2397,15 @@ pub enum AliasCommand {
     List,
     /// Bind NAME to a command, e.g. ifg alias set co 'pr checkout'
     Set { name: String, expansion: String },
+    /// Import a YAML or JSON map of aliases from a file or stdin
+    Import {
+        /// Path to the alias map, or - to read stdin
+        #[arg(value_name = "FILE")]
+        file: std::path::PathBuf,
+        /// Replace existing aliases with the same name
+        #[arg(long)]
+        clobber: bool,
+    },
     /// Remove an alias
     Delete { name: String },
 }
@@ -3536,6 +3676,10 @@ pub enum IssueCommand {
     },
     /// Create an issue
     Create {
+        /// Resume the most recent failed creation or specify its recovery ID
+        #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
+            conflicts_with_all = ["label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
+        recover: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'b', long)]
@@ -3617,7 +3761,12 @@ pub enum IssueCommand {
         duplicate_of: Option<String>,
     },
     /// Reopen an issue
-    Reopen { number: i64 },
+    Reopen {
+        number: i64,
+        /// Post a comment atomically with reopening
+        #[arg(long)]
+        comment: Option<String>,
+    },
     /// Edit one or more issues (title, body, labels, assignees, milestone)
     ///
     /// Label and assignee flags distinguish three states: absent (unchanged),
@@ -3626,6 +3775,9 @@ pub enum IssueCommand {
     /// are rejected before any request. Each issue is version-guarded: a
     /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
+        /// Attach a local file to one issue (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
+        attachments: Vec<String>,
         #[arg(required = true, value_name = "NUMBER")]
         numbers: Vec<i64>,
         /// Add each issue to a project (repeatable; id:ID or name:NAME)
@@ -3707,7 +3859,12 @@ pub enum IssueCommand {
     /// Remove an issue's pinned state
     Unpin { number: i64 },
     /// Lock an issue conversation (only users with write access may comment)
-    Lock { number: i64 },
+    Lock {
+        number: i64,
+        /// Why the discussion is being locked
+        #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
+        reason: Option<String>,
+    },
     /// Unlock an issue conversation
     Unlock { number: i64 },
     /// Transfer an issue to another repository (asks for confirmation unless --yes)
@@ -3772,6 +3929,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Upload a file (repeatable flags are not accepted; one file per call)
     Upload {
@@ -3784,6 +3944,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Show one attachment's metadata
     View {
@@ -3792,6 +3955,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
     },
     /// Delete one attachment from the selected parent
     Delete {
@@ -3802,6 +3968,9 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
@@ -3819,6 +3988,17 @@ pub enum AttachmentCommand {
         /// Use an issue comment ID or an inline PR review comment ID as NUMBER
         #[arg(long)]
         comment: bool,
+        /// Use NUMBER as a top-level PR review ID belonging to this pull request
+        #[arg(long, value_name = "PR_NUMBER", conflicts_with = "comment", value_parser = clap::value_parser!(i64).range(1..))]
+        review_on: Option<i64>,
+    },
+    /// Resume remaining uploads from a partial edit, comment or review
+    Resume {
+        #[arg(value_name = "ID")]
+        id: String,
+        /// Read the original body from stdin if the comment has no receipt yet
+        #[arg(long)]
+        stdin: bool,
     },
 }
 
@@ -3956,9 +4136,19 @@ pub enum PrCommand {
         /// Print a unified patch suitable for `git apply`
         #[arg(long, conflicts_with = "name_only")]
         patch: bool,
+        /// Exclude changed paths matching this glob (repeatable)
+        #[arg(long, value_name = "GLOB")]
+        exclude: Vec<String>,
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
+        /// Resume the most recent failed creation or specify its recovery ID
+        #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
+            conflicts_with_all = ["draft", "editor", "fill-mode", "reviewer", "label", "assignee", "milestone", "projects", "attachments", "dry_run"])]
+        recover: Option<String>,
+        /// Attach a local file to the new PR (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
+        attachments: Vec<String>,
         #[arg(long)]
         base: Option<String>,
         /// Branch, or OWNER:branch for fork PRs; defaults to the current branch
@@ -3976,9 +4166,15 @@ pub enum PrCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
-        /// Fill missing title and body from local commits
-        #[arg(short = 'f', long)]
+        /// Fill missing title and body from PR commits
+        #[arg(short = 'f', long, group = "fill-mode")]
         fill: bool,
+        /// Fill missing title and body from the first PR commit
+        #[arg(long, group = "fill-mode")]
+        fill_first: bool,
+        /// Fill missing title and include the full messages of PR commits in the body
+        #[arg(long, group = "fill-mode")]
+        fill_verbose: bool,
         /// Request a reviewer by username (repeatable)
         #[arg(short = 'r', long = "reviewer", value_name = "USER")]
         reviewer: Vec<String>,
@@ -3998,12 +4194,15 @@ pub enum PrCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Update a PR's title, body, base, milestone, labels, assignees or draft state
+    /// Update PR metadata, requested reviewers or draft state
     ///
     /// Label and assignee flags are incremental: `--add-label` / `--remove-label`
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
     /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         /// Add the PR to a project (repeatable; id:ID or name:NAME)
@@ -4043,6 +4242,12 @@ pub enum PrCommand {
         /// Remove an assignee by username (repeatable)
         #[arg(long = "remove-assignee", value_name = "USER")]
         remove_assignee: Vec<String>,
+        /// Request a review by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        add_reviewer: Vec<String>,
+        /// Remove a review request by username (repeatable)
+        #[arg(long, value_name = "USER")]
+        remove_reviewer: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
         #[arg(long, conflicts_with = "draft")]
@@ -4115,9 +4320,17 @@ pub enum PrCommand {
     Reopen {
         /// PR number, URL or branch
         target: String,
+        /// Post a comment atomically with reopening
+        #[arg(long)]
+        comment: Option<String>,
     },
     /// Lock a pull request discussion
-    Lock { target: Option<String> },
+    Lock {
+        target: Option<String>,
+        /// Why the discussion is being locked
+        #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
+        reason: Option<String>,
+    },
     /// Unlock a pull request discussion
     Unlock { target: Option<String> },
     /// Add, edit or delete a general PR comment, or post an inline review comment
@@ -4130,6 +4343,9 @@ pub enum PrCommand {
     /// `--reply-to` answers an existing inline comment thread, and
     /// `--suggestion` attaches a replacement for the commented RIGHT-side range.
     Comment {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE", conflicts_with = "delete_last")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
@@ -4230,6 +4446,15 @@ pub enum PrCommand {
         /// it instead of merging the new commit.
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
+        /// Subject for an immediate merge or squash commit
+        #[arg(short = 't', long, conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        subject: Option<String>,
+        /// Body for an immediate merge or squash commit
+        #[arg(short = 'b', long, conflicts_with_all = ["body_file", "rebase", "auto", "disable_auto"])]
+        body: Option<String>,
+        /// Read the merge commit body from FILE (`-` reads stdin)
+        #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
+        body_file: Option<String>,
     },
     /// Show what stands between a pull request and a merge
     ///
@@ -4250,12 +4475,12 @@ pub enum PrCommand {
         #[arg(long, value_name = "PATH")]
         conflicts_after: Option<String>,
     },
-    /// Merge the base branch into the pull request's head branch
+    /// Update a pull request's source branch from its base branch
     ///
-    /// Built from exactly `--expected-head`; if the head moved the server
-    /// refuses with 409 REF_ADVANCED, and if the base does not merge cleanly
-    /// with 409 MERGE_CONFLICTS (see `ifg pr readiness` for the files). PRs
-    /// from forks are refused with FORK_PR_UNSUPPORTED.
+    /// The update is pinned to `--expected-head`. The default creates a merge
+    /// commit on the source branch and requires both branches in the same repo.
+    /// `--rebase` replays the source commits onto the current base and also
+    /// supports a fork source with write access to both repositories.
     UpdateBranch {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4263,12 +4488,18 @@ pub enum PrCommand {
         /// (case-insensitive), e.g. from `ifg pr readiness --json`
         #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: String,
+        /// Rebase the source branch onto the base branch
+        #[arg(long)]
+        rebase: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
     },
     /// Review a pull request
     Review {
+        /// Attach a local file (repeatable; all validated first)
+        #[arg(long = "attach", value_name = "FILE")]
+        attachments: Vec<String>,
         /// PR number, URL or branch
         target: Option<String>,
         #[arg(long, group = "verdict")]
@@ -4299,6 +4530,9 @@ pub enum PrCommand {
         /// Create or update a linked git worktree at PATH
         #[arg(long, value_name = "PATH")]
         worktree: Option<String>,
+        /// Initialize and check out nested submodules at their recorded commits
+        #[arg(long)]
+        recurse_submodules: bool,
     },
     /// Show checks for the PR head. Exits 0 on success, 1 on failure, 8 while pending
     Checks {
@@ -4690,6 +4924,10 @@ pub enum CiCommand {
     /// opens the run in the browser.
     View {
         id: i64,
+        /// Return 1 after printing a failed, canceled or blocked job/run.
+        /// A running or pending result returns 0. Use ci wait to wait for completion.
+        #[arg(long, conflicts_with = "web")]
+        exit_status: bool,
         /// Print a bounded failure summary for each failed job
         #[arg(long, conflicts_with = "web")]
         log_failed: bool,
@@ -4737,7 +4975,7 @@ pub enum CiCommand {
     },
     /// Cancel a running pipeline
     Cancel { id: i64 },
-    /// Retry a pipeline, one job, or all failed jobs
+    /// Retry a pipeline or selected jobs, optionally with runner diagnostics
     ///
     /// Without selection flags the whole pipeline is retried. `--job` reruns
     /// one job by id or unique name; `--failed` reruns each failed job
@@ -4752,7 +4990,7 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
-        /// Request debug logging (currently unsupported by the runner)
+        /// Collect runner execution diagnostics for the new attempt
         #[arg(long)]
         debug: bool,
     },
@@ -4809,10 +5047,13 @@ pub enum CiCommand {
         /// Artifact id or exact name
         #[arg(
             value_name = "ARTIFACT",
-            required_unless_present = "pattern",
+            required_unless_present_any = ["pattern", "name"],
             conflicts_with = "pattern"
         )]
         artifact: Option<String>,
+        /// Match the literal artifact name even when it looks like an ID or glob
+        #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        name: Option<String>,
         /// Download every artifact whose name matches GLOB (*, ?, [...])
         ///
         /// All matched names are validated before anything is written;
@@ -5016,12 +5257,17 @@ pub enum VariableCommand {
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
     },
-    /// Create or replace a CI variable
+    /// Set a variable or import a dotenv file after validating the complete batch
     Set {
         /// Variable name: [A-Z_][A-Z0-9_]*, at most 100 characters
-        name: String,
+        #[arg(required_unless_present = "env_file", requires = "value")]
+        name: Option<String>,
         /// Value to store
-        value: String,
+        #[arg(required_unless_present = "env_file", requires = "name")]
+        value: Option<String>,
+        /// Import NAME=VALUE entries from a file or - for stdin
+        #[arg(long,value_name="FILE",conflicts_with_all=["name","value"])]
+        env_file: Option<String>,
         /// Deployment environment scope (default: repository-wide)
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
@@ -5038,6 +5284,27 @@ pub enum VariableCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ListOrder {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum CacheSort {
+    CreatedAt,
+    LastAccessedAt,
+    #[value(alias = "size")]
+    SizeInBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum LabelSort {
+    Created,
+    Name,
 }
 
 #[derive(Debug, Subcommand)]
@@ -5058,6 +5325,21 @@ pub enum CacheCommand {
         /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
         #[arg(long, value_name = "DATE|FILTER")]
         created: Option<String>,
+        /// Filter last access with the same syntax as --created
+        #[arg(long, value_name = "DATE|FILTER")]
+        last_accessed: Option<String>,
+        /// Minimum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        min_size: Option<u64>,
+        /// Maximum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        max_size: Option<u64>,
+        /// Sort filtered entries before applying --limit (ties use ascending ID)
+        #[arg(long, short = 'S', value_enum)]
+        sort: Option<CacheSort>,
+        /// Sort direction (default desc, by last access when only --order is given)
+        #[arg(long, short = 'O', value_enum)]
+        order: Option<ListOrder>,
         /// Stop after N entries
         #[arg(long)]
         limit: Option<u64>,
@@ -5345,8 +5627,21 @@ pub enum ReleaseCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum LabelCommand {
-    /// List labels
-    List,
+    /// List labels, filtering across all pages before truncating
+    List {
+        /// Case-insensitive substring in the name or description
+        #[arg(long, short = 'S', value_name = "TEXT")]
+        search: Option<String>,
+        /// Sort matching labels (ties use ascending ID)
+        #[arg(long, value_enum)]
+        sort: Option<LabelSort>,
+        /// Sort direction (default asc, by creation time when only --order is given)
+        #[arg(long, value_enum)]
+        order: Option<ListOrder>,
+        /// Maximum number of matching labels
+        #[arg(long,short='L',value_parser=clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
     /// Create a label
     Create {
         name: String,

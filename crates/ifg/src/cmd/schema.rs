@@ -34,6 +34,7 @@ const WRITE: &[&str] = &[
     "auth switch",
     "auth setup-git",
     "config set",
+    "alias import",
     "alias set",
     "alias delete",
     "extension install",
@@ -97,6 +98,7 @@ const WRITE: &[&str] = &[
     "issue relation set-parent",
     "issue relation add-dependency",
     "issue attachment upload",
+    "issue attachment resume",
     "issue attachment download",
     "pr create",
     "pr edit",
@@ -117,6 +119,7 @@ const WRITE: &[&str] = &[
     "pr revert",
     "pr suggestion apply",
     "pr attachment upload",
+    "pr attachment resume",
     "pr attachment download",
     "commit create",
     "commit apply-patch",
@@ -475,9 +478,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn tree() -> ClapCommand {
-        let mut root = Cli::command();
-        root.build();
-        root
+        crate::on_cli_stack(|| {
+            let mut root = Cli::command();
+            root.build();
+            root
+        })
     }
 
     /// Leaf paths read straight from the clap tree, independent of the
@@ -637,6 +642,12 @@ mod tests {
                 "help": help,
             })
         };
+        let value_flag = |long: &str, name: &str, short: &str, help: &str| {
+            let mut arg = flag(long, name, Some(help));
+            arg["short"] = json!(short);
+            arg["takes_value"] = json!(true);
+            arg
+        };
         // A value-taking flag: `flag` builds boolean switches only.
         let mut expected_head = flag(
             "--expected-head",
@@ -672,6 +683,9 @@ mod tests {
                 flag("--disable-auto", "disable_auto", Some("Turn auto-merge off instead of merging")),
                 delete_branch,
                 expected_head,
+                value_flag("--subject", "subject", "-t", "Subject for an immediate merge or squash commit"),
+                value_flag("--body", "body", "-b", "Body for an immediate merge or squash commit"),
+                value_flag("--body-file", "body_file", "-F", "Read the merge commit body from FILE (`-` reads stdin)"),
             ],
             "subcommands": [],
             "json_supported": true,

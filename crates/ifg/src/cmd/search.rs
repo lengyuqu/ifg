@@ -13,8 +13,11 @@
 use ifg_client::{CommitSearchQuery, SearchQuery};
 use serde_json::Value;
 
-use crate::cli::{Cli, SearchCommand};
-use crate::cmd::{bootstrap, show};
+use crate::cli::{
+    Cli, CodeSearchRefinements, CommitSearchRefinements, ItemSearchRefinements, SavedFilterArgs,
+    SearchCommand,
+};
+use crate::cmd::{bootstrap, saved_filters, show, CommandContext};
 use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
@@ -32,9 +35,14 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             unreachable!("the dispatcher calls run_legacy for the legacy form")
         }
         Some(SearchCommand::Repos {
+            saved,
             query,
             owner,
             stars,
+            license,
+            forks,
+            topics,
+            size,
             topic,
             language,
             visibility,
@@ -55,14 +63,20 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 visibility: visibility.clone(),
                 archived: archived.clone(),
                 stars: stars.clone(),
+                license: license.clone(),
+                forks: forks.clone(),
+                topics: topics.clone(),
+                size: size.clone(),
                 topic: topic.clone(),
                 language: language.clone(),
                 owners: owner.clone().into_iter().collect(),
                 ..Default::default()
             };
-            search_global(cli, filters, *limit).await
+            search_global(cli, filters, *limit, Some(saved), None).await
         }
         Some(SearchCommand::Issues {
+            refinements,
+            saved,
             query,
             author,
             assignee,
@@ -101,9 +115,11 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 updated: updated.clone(),
                 ..Default::default()
             };
-            search_global(cli, filters, *limit).await
+            search_global(cli, filters, *limit, Some(saved), Some(refinements)).await
         }
         Some(SearchCommand::Prs {
+            refinements,
+            saved,
             query,
             author,
             assignee,
@@ -158,7 +174,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 merged: merged.clone(),
                 ..Default::default()
             };
-            search_global(cli, filters, *limit).await
+            search_global(cli, filters, *limit, Some(saved), Some(refinements)).await
         }
         Some(SearchCommand::Wiki {
             query,
@@ -175,9 +191,10 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 order: order.clone(),
                 ..Default::default()
             };
-            search_global(cli, filters, *limit).await
+            search_global(cli, filters, *limit, None, None).await
         }
         Some(SearchCommand::Code {
+            refinements,
             query,
             repos,
             page,
@@ -200,6 +217,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                         path: path.as_deref(),
                         language: language.as_deref(),
                         filename: filename.as_deref(),
+                        refinements,
                     },
                 )
                 .await;
@@ -216,11 +234,13 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 path.as_deref(),
                 language.as_deref(),
                 filename.as_deref(),
+                refinements,
                 limit,
             )
             .await
         }
         Some(SearchCommand::Commits {
+            refinements,
             query,
             repos,
             page,
@@ -245,6 +265,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                         author: author.as_deref(),
                         sort: sort.as_deref(),
                         order: order.as_deref(),
+                        refinements,
                     },
                 )
                 .await;
@@ -262,6 +283,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 author.clone(),
                 sort.clone(),
                 order.clone(),
+                refinements,
                 limit,
             )
             .await
@@ -296,7 +318,7 @@ pub async fn run_legacy(cli: &Cli, args: LegacySearch<'_>) -> Result<(), AppErro
         order: args.order.map(str::to_string),
         ..Default::default()
     };
-    search_global(cli, filters, args.limit).await
+    search_global(cli, filters, args.limit, None, None).await
 }
 
 /// Append a qualifier to the free text, keeping the text readable.
@@ -321,7 +343,8 @@ async fn resolve_search_me(
         || filters.review_requested.as_deref() == Some("@me")
         || filters.reviewed_by.as_deref() == Some("@me")
         || filters.mentions.as_deref() == Some("@me")
-        || filters.participant.as_deref() == Some("@me");
+        || filters.participant.as_deref() == Some("@me")
+        || filters.commenter.as_deref() == Some("@me");
     if !needs_me {
         return Ok(());
     }
@@ -333,6 +356,7 @@ async fn resolve_search_me(
         &mut filters.reviewed_by,
         &mut filters.mentions,
         &mut filters.participant,
+        &mut filters.commenter,
     ] {
         if slot.as_deref() == Some("@me") {
             *slot = Some(username.clone());
@@ -367,8 +391,70 @@ async fn search_global(
     cli: &Cli,
     mut filters: SearchQuery,
     limit: Option<u64>,
+    saved: Option<&SavedFilterArgs>,
+    refinements: Option<&ItemSearchRefinements>,
 ) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
+    let mut project = None;
+    if let Some(extra) = refinements {
+        filters.no_project = extra.no_project;
+        filters.locked = extra.locked.clone();
+        filters.commenter = extra.commenter.clone();
+        filters.comments = extra.comments.clone();
+        filters.closed = extra.closed.clone();
+        filters.match_fields =
+            (!extra.match_fields.is_empty()).then(|| extra.match_fields.join(","));
+        if let Some(selector) = extra.project.as_deref() {
+            project = Some((selector.to_owned(), extra.project_org.clone()));
+        }
+    }
+    if let Some(target) = cli.repo.as_deref() {
+        filters.repo = Some(resolve_repo(Some(target), &ctx.host)?.to_string());
+    }
+    let kind = match filters.kind.as_deref() {
+        Some("repos") => "repos",
+        Some("issues") => "issues",
+        Some("prs") => "prs",
+        _ => "other",
+    };
+    if let Some(name) = saved.and_then(|args| args.use_filter.as_deref()) {
+        let empty = SearchQuery {
+            kind: filters.kind.clone(),
+            ..Default::default()
+        };
+        if filters != empty || project.is_some() {
+            return Err(AppError::Usage(
+                "--use-filter cannot be combined with other search filters".into(),
+            ));
+        }
+        let path = saved_filters::path(&ctx, kind, name).await?;
+        let stored: SavedSearch = saved_filters::read(&path)?;
+        if stored.filters.kind != empty.kind {
+            return Err(AppError::Other(
+                "saved filter has an incompatible search type".into(),
+            ));
+        }
+        filters = stored.filters;
+        project = stored.project;
+    }
+    if let Some((selector, org)) = &mut project {
+        let context = super::projects::ProjectContext::new(&ctx, org.as_deref()).await?;
+        let project = super::projects::resolve_project(&context, selector).await?;
+        filters.project = Some(project.id.to_string());
+        *selector = format!("id:{}", project.id);
+    }
+    let persist = if let Some(name) = saved.and_then(|args| args.save_filter.as_deref()) {
+        let path = saved_filters::path(&ctx, kind, name).await?;
+        Some((
+            path,
+            SavedSearch {
+                filters: filters.clone(),
+                project,
+            },
+        ))
+    } else {
+        None
+    };
     for (flag, slot) in [
         ("--author", &mut filters.author),
         ("--assignee", &mut filters.assignee),
@@ -376,6 +462,7 @@ async fn search_global(
         ("--reviewed-by", &mut filters.reviewed_by),
         ("--mentions", &mut filters.mentions),
         ("--participant", &mut filters.participant),
+        ("--commenter", &mut filters.commenter),
     ] {
         if let Some(value) = slot.as_mut() {
             let trimmed = value.trim();
@@ -393,91 +480,22 @@ async fn search_global(
         ));
     }
     resolve_search_me(&ctx, &mut filters).await?;
-    // Global search stays global unless the caller explicitly chose a repo.
-    if let Some(target) = cli.repo.as_deref() {
-        filters.repo = Some(resolve_repo(Some(target), &ctx.host)?.to_string());
-    }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).max(1);
     // Fetch whole pages and stop at `limit`: clamping a single page to 100
     // used to make `--limit 200` silently return 100 hits.
     let per_page = limit.min(SERVER_PER_PAGE);
 
-    let mut hits: Vec<Value> = Vec::new();
-    let mut envelope = None;
-    // Assigned on the first iteration, which always runs before the loop can
-    // break, so the later read is definite.
-    let mut total: u64;
-    let mut page_no = 1u64;
-    loop {
-        let page = ctx
-            .client
-            .search()
-            .page(&filters, page_no, per_page)
-            .await?;
-        // A server predating the explicit P1 filters can silently ignore them.
-        // Never print unfiltered or partially filtered results as a match.
-        let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
-        let repo_qualifier = |name: &str| has_qualifier(&filters.q, name);
-        for (name, requested) in [
-            ("topic", filters.topic.is_some() || repo_qualifier("topic")),
-            (
-                "repo_language",
-                filters.language.is_some() || repo_qualifier("language"),
-            ),
-            ("stars", filters.stars.is_some() || repo_qualifier("stars")),
-            (
-                "pr_assignee",
-                filters.kind.as_deref() == Some("prs") && filters.assignee.is_some(),
-            ),
-            ("no_assignee", filters.no_assignee),
-            ("no_label", filters.no_label),
-            ("review_requested", filters.review_requested.is_some()),
-            (
-                "reviewed_by",
-                filters.reviewed_by.is_some()
-                    || repo_qualifier("reviewed-by")
-                    || repo_qualifier("reviewed_by"),
-            ),
-            (
-                "review_status",
-                filters.review_status.is_some()
-                    || repo_qualifier("review-status")
-                    || repo_qualifier("review_status"),
-            ),
-            ("checks", filters.checks.is_some()),
-            ("milestone", filters.milestone.is_some()),
-            ("mentions", filters.mentions.is_some()),
-            ("participant", filters.participant.is_some()),
-            ("archived", item_kind && filters.archived.is_some()),
-            ("owner", !filters.owners.is_empty()),
-        ] {
-            if requested
-                && !page["applied_filters"]
-                    .as_array()
-                    .is_some_and(|keys| keys.iter().any(|key| key == name))
-            {
-                return Err(AppError::Other(format!(
-                    "server did not confirm --{}; upgrade IronForge before using this filter",
-                    name.replace('_', "-")
-                )));
-            }
-        }
-        total = page["total"].as_u64().unwrap_or(0);
-        let results = page["results"].as_array().ok_or_else(|| {
-            AppError::Other("invalid search response: results must be an array".into())
-        })?;
-        let received = results.len();
-        hits.extend(results.iter().cloned());
-        if envelope.is_none() {
-            envelope = Some(page.clone());
-        }
-        let short_page = received < per_page as usize;
-        if received == 0 || short_page || hits.len() as u64 >= limit {
-            break;
-        }
-        page_no += 1;
+    let gather = collect_global_hits(&ctx, &filters, limit, per_page);
+    let (hits, envelope, total) = if needs_global_recheck(&filters) {
+        tokio::time::timeout(std::time::Duration::from_secs(60), gather)
+            .await
+            .map_err(|_| AppError::Other("advanced search exceeded its time budget".into()))??
+    } else {
+        gather.await?
+    };
+    if let Some((path, data)) = persist {
+        saved_filters::save(&path, &data)?;
     }
-    hits.truncate(limit as usize);
 
     if cli.structured() {
         match &cli.template {
@@ -530,6 +548,182 @@ async fn search_global(
     Ok(())
 }
 
+fn needs_global_recheck(filters: &SearchQuery) -> bool {
+    filters.project.is_some()
+        || filters.no_project
+        || filters.size.is_some()
+        || ["project", "no-project", "no_project", "size"]
+            .into_iter()
+            .any(|key| has_qualifier(&filters.q, key))
+}
+
+async fn collect_global_hits(
+    ctx: &CommandContext,
+    filters: &SearchQuery,
+    limit: u64,
+    per_page: u64,
+) -> Result<(Vec<Value>, Option<Value>, u64), AppError> {
+    let mut hits: Vec<Value> = Vec::new();
+    let mut envelope = None;
+    // Assigned on the first iteration, which always runs before the loop can
+    // break, so the later read is definite.
+    let mut total: u64;
+    let mut page_no = 1u64;
+    let guarded = needs_global_recheck(filters);
+    let mut checked = Vec::new();
+    loop {
+        let page = ctx.client.search().page(filters, page_no, per_page).await?;
+        // A server predating the explicit P1 filters can silently ignore them.
+        // Never print unfiltered or partially filtered results as a match.
+        let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
+        let repo_qualifier = |name: &str| has_qualifier(&filters.q, name);
+        for (name, requested) in [
+            ("topic", filters.topic.is_some() || repo_qualifier("topic")),
+            (
+                "repo_language",
+                filters.language.is_some() || repo_qualifier("language"),
+            ),
+            ("stars", filters.stars.is_some() || repo_qualifier("stars")),
+            (
+                "pr_assignee",
+                filters.kind.as_deref() == Some("prs") && filters.assignee.is_some(),
+            ),
+            ("no_assignee", filters.no_assignee),
+            ("no_label", filters.no_label),
+            ("review_requested", filters.review_requested.is_some()),
+            (
+                "reviewed_by",
+                filters.reviewed_by.is_some()
+                    || repo_qualifier("reviewed-by")
+                    || repo_qualifier("reviewed_by"),
+            ),
+            (
+                "review_status",
+                filters.review_status.is_some()
+                    || repo_qualifier("review-status")
+                    || repo_qualifier("review_status"),
+            ),
+            ("checks", filters.checks.is_some()),
+            ("milestone", filters.milestone.is_some()),
+            ("mentions", filters.mentions.is_some()),
+            ("participant", filters.participant.is_some()),
+            ("archived", item_kind && filters.archived.is_some()),
+            ("owner", !filters.owners.is_empty()),
+        ] {
+            if requested
+                && !page["applied_filters"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == name))
+            {
+                return Err(AppError::Other(format!(
+                    "server did not confirm --{}; upgrade IronForge before using this filter",
+                    name.replace('_', "-")
+                )));
+            }
+        }
+        confirm_filters(
+            &page,
+            &[
+                ("project", filters.project.is_some()),
+                ("no_project", filters.no_project),
+                ("locked", filters.locked.is_some()),
+                ("commenter", filters.commenter.is_some()),
+                ("comments", filters.comments.is_some()),
+                ("closed", filters.closed.is_some()),
+                ("match", filters.match_fields.is_some()),
+                ("license", filters.license.is_some()),
+                ("forks", filters.forks.is_some()),
+                ("topics", filters.topics.is_some()),
+                ("size", filters.size.is_some()),
+            ],
+            &filters.q,
+        )?;
+        total = page["total"].as_u64().unwrap_or(0);
+        let results = page["results"].as_array().ok_or_else(|| {
+            AppError::Other("invalid search response: results must be an array".into())
+        })?;
+        let received = results.len();
+        if guarded {
+            let expected = total.saturating_sub((page_no - 1) * per_page).min(per_page);
+            if received as u64 != expected
+                || checked
+                    .first()
+                    .is_some_and(|first: &Value| first["total"] != page["total"])
+            {
+                return Err(AppError::Other(
+                    "advanced search changed during pagination; retry the whole search".into(),
+                ));
+            }
+            checked.push(page.clone());
+        }
+
+        hits.extend(results.iter().cloned());
+        if envelope.is_none() {
+            envelope = Some(page.clone());
+        }
+        let short_page = received < per_page as usize;
+        if received == 0 || short_page || hits.len() as u64 >= limit {
+            break;
+        }
+        page_no += 1;
+    }
+    for (index, page) in checked.into_iter().enumerate() {
+        let current = ctx
+            .client
+            .search()
+            .page(filters, index as u64 + 1, per_page)
+            .await?;
+        if current != page {
+            return Err(AppError::Other(
+                "advanced search changed during recheck; retry the whole search".into(),
+            ));
+        }
+    }
+    hits.truncate(limit as usize);
+    Ok((hits, envelope, total))
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct SavedSearch {
+    filters: SearchQuery,
+    project: Option<(String, Option<String>)>,
+}
+
+fn confirm_filters(page: &Value, flags: &[(&str, bool)], query: &str) -> Result<(), AppError> {
+    for &(key, enabled) in flags {
+        if (enabled || has_qualifier(query, key) || has_qualifier(query, &key.replace('_', "-")))
+            && !page["applied_filters"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|value| value == key))
+        {
+            return Err(AppError::Other(format!(
+                "server did not confirm --{}; upgrade IronForge before using this filter",
+                key.replace('_', "-")
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn commit_refinements(args: &CommitSearchRefinements) -> ifg_client::CommitRefinements {
+    ifg_client::CommitRefinements {
+        author_email: args.author_email.clone(),
+        committer: args.committer.clone(),
+        author_date: args.author_date.clone(),
+        committer_date: args.committer_date.clone(),
+        parent: args.parent.clone(),
+        merge: args.merge.clone(),
+    }
+}
+
+fn confirm_commit_filters(raw: &Value, query: &CommitSearchQuery) -> Result<(), AppError> {
+    let enabled = query
+        .refinements
+        .params()
+        .map(|(name, value)| (name, value.is_some()));
+    confirm_filters(raw, &enabled, &query.q)
+}
+
 enum MultiSearch<'a> {
     Code {
         query: &'a str,
@@ -537,6 +731,7 @@ enum MultiSearch<'a> {
         path: Option<&'a str>,
         language: Option<&'a str>,
         filename: Option<&'a str>,
+        refinements: &'a CodeSearchRefinements,
     },
     Commits {
         query: &'a str,
@@ -545,6 +740,7 @@ enum MultiSearch<'a> {
         author: Option<&'a str>,
         sort: Option<&'a str>,
         order: Option<&'a str>,
+        refinements: &'a CommitSearchRefinements,
     },
 }
 
@@ -733,6 +929,7 @@ async fn search_multi_inner(
                 path,
                 language,
                 filename,
+                refinements,
             } => {
                 if query.trim().is_empty() {
                     return Err(AppError::Usage("ifg search code needs a query".into()));
@@ -753,6 +950,9 @@ async fn search_multi_inner(
                             path: *path,
                             language: *language,
                             filename: *filename,
+                            extension: refinements.extension.as_deref(),
+                            size: refinements.size.as_deref(),
+                            location: refinements.location.as_deref(),
                             git_tree: true,
                         },
                         8 * 1024 * 1024,
@@ -816,6 +1016,7 @@ async fn search_multi_inner(
                 author,
                 sort,
                 order,
+                refinements,
             } => {
                 let args = CommitSearchQuery {
                     q: (*query).to_string(),
@@ -827,6 +1028,7 @@ async fn search_multi_inner(
                     limit: Some(100),
                     offset: None,
                     bounded: true,
+                    refinements: commit_refinements(refinements),
                 };
                 let result = ctx
                     .client
@@ -834,6 +1036,7 @@ async fn search_multi_inner(
                     .commits_bounded(&repo.owner, &repo.name, &args, 8 * 1024 * 1024)
                     .await
                     .map_err(multi_error)?;
+                confirm_commit_filters(&result, &args)?;
                 if result["scan_bounded"].as_bool() != Some(true) {
                     return Err(AppError::Other(
                         "server did not confirm the commit scan budget; upgrade IronForge".into(),
@@ -951,6 +1154,7 @@ async fn search_code(
     path: Option<&str>,
     language: Option<&str>,
     filename: Option<&str>,
+    refinements: &CodeSearchRefinements,
     limit: u64,
 ) -> Result<(), AppError> {
     if query.trim().is_empty() {
@@ -964,6 +1168,9 @@ async fn search_code(
         filename,
         language,
         git_tree: git_ref.is_some(),
+        extension: refinements.extension.as_deref(),
+        size: refinements.size.as_deref(),
+        location: refinements.location.as_deref(),
     };
     let query_args = ifg_client::CodeSearchQuery {
         q: query.to_string(),
@@ -998,9 +1205,12 @@ async fn search_code(
             .as_str()
             .or_else(|| hit["file_name"].as_str())
             .unwrap_or("?");
+        let file = hit["line"]
+            .as_u64()
+            .map_or_else(|| file.to_owned(), |line| format!("{file}:{line}"));
         match hit["language"].as_str() {
-            Some(language) => output::line!("## {} ({language})", output::sanitize(file)),
-            None => output::line!("## {}", output::sanitize(file)),
+            Some(language) => output::line!("## {} ({language})", output::sanitize(&file)),
+            None => output::line!("## {}", output::sanitize(&file)),
         }
         if let Some(snippet) = hit["snippet"].as_str() {
             for line in snippet.lines() {
@@ -1021,6 +1231,7 @@ async fn search_commits(
     author: Option<String>,
     sort: Option<String>,
     order: Option<String>,
+    refinements: &CommitSearchRefinements,
     limit: u64,
 ) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
@@ -1035,12 +1246,14 @@ async fn search_commits(
         limit: Some(limit),
         offset: None,
         bounded: false,
+        refinements: commit_refinements(refinements),
     };
     let page = ctx
         .client
         .search()
         .commits(&repo.owner, &repo.name, &query_args)
         .await?;
+    confirm_commit_filters(&page, &query_args)?;
     if cli.structured() {
         show(cli, &page);
         return Ok(());

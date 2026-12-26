@@ -625,10 +625,12 @@ mod tests {
 
     #[test]
     fn builtin_names_are_reserved() {
-        for name in ["pr", "issue", "schema", "help", "extension"] {
-            assert!(is_builtin(name), "{name}");
-        }
-        assert!(!is_builtin("hello"));
+        crate::on_cli_stack(|| {
+            for name in ["pr", "issue", "schema", "help", "extension"] {
+                assert!(is_builtin(name), "{name}");
+            }
+            assert!(!is_builtin("hello"));
+        });
     }
 
     #[test]

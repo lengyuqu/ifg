@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use super::{bootstrap, confirm, map_ci_not_found, show};
-use crate::cli::{CacheCommand, Cli};
+use crate::cli::{CacheCommand, CacheSort, Cli, ListOrder};
 use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
@@ -22,6 +22,11 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
             name,
             branch,
             created,
+            last_accessed,
+            min_size,
+            max_size,
+            sort,
+            order,
             limit,
         } => {
             if name.is_some() {
@@ -31,10 +36,22 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                 ));
             }
             let reference = branch.as_deref().map(normalize_ref).transpose()?;
-            let range = match created {
-                Some(raw) => Some(crate::time::parse_date_filter(raw).map_err(AppError::Usage)?),
-                None => None,
-            };
+            if matches!((min_size,max_size),(Some(min),Some(max)) if min>max) {
+                return Err(AppError::Usage(
+                    "--min-size cannot exceed --max-size".into(),
+                ));
+            }
+            let range = created
+                .as_deref()
+                .map(crate::time::parse_date_filter)
+                .transpose()
+                .map_err(AppError::Usage)?;
+            let access = last_accessed
+                .as_deref()
+                .map(crate::time::parse_date_filter)
+                .transpose()
+                .map_err(AppError::Usage)?;
+            let size_filter = min_size.is_some() || max_size.is_some();
             let mut value = if let Some(reference) = reference.as_deref() {
                 let inventory = caches.inventory_raw().await.map_err(|e| {
                     map_ci_not_found(e, "`ifg cache list --ref`", "CI cache inventory")
@@ -70,26 +87,50 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                     "cache list response is not an array".into(),
                 ));
             };
-            if let Some((after, before)) = range {
+            for (range, key, flag) in [
+                (range, "created_at", "--created"),
+                (access, "last_accessed_at", "--last-accessed"),
+            ] {
+                if let Some((after, before)) = range {
+                    let mut kept = Vec::new();
+                    for item in items.drain(..) {
+                        let matched = item[key]
+                            .as_str()
+                            .and_then(|s| crate::time::in_range(s, after, before))
+                            .ok_or_else(|| {
+                                AppError::Other(format!("{flag} needs valid cache {key} metadata"))
+                            })?;
+                        if matched {
+                            kept.push(item);
+                        }
+                    }
+                    *items = kept;
+                }
+            }
+            if size_filter {
                 let mut kept = Vec::new();
                 for item in items.drain(..) {
-                    let Some(iso) = item.get("created_at").and_then(|value| value.as_str()) else {
-                        return Err(AppError::Other(
-                            "--created needs cache created_at metadata, but an entry has none; the server may predate timestamped cache entries"
-                                .into(),
-                        ));
-                    };
-                    match crate::time::in_range(iso, after, before) {
-                        Some(true) => kept.push(item),
-                        Some(false) => {}
-                        None => {
-                            return Err(AppError::Other(format!(
-                                "--created could not parse cache created_at '{iso}'"
-                            )))
-                        }
+                    let size = item["size"]
+                        .as_u64()
+                        .ok_or_else(|| AppError::Other("missing or invalid cache size".into()))?;
+                    if size >= min_size.unwrap_or(0) && size <= max_size.unwrap_or(u64::MAX) {
+                        kept.push(item);
                     }
                 }
                 *items = kept;
+            }
+            if sort.is_some() || order.is_some() {
+                let sort = sort.unwrap_or(CacheSort::LastAccessedAt);
+                let order = order.unwrap_or(ListOrder::Desc);
+                match sort {
+                    CacheSort::CreatedAt => super::list_sort::by_time(items, "created_at", order)?,
+                    CacheSort::LastAccessedAt => {
+                        super::list_sort::by_time(items, "last_accessed_at", order)?
+                    }
+                    CacheSort::SizeInBytes => {
+                        super::list_sort::by_field(items, "size", order, Value::as_u64)?
+                    }
+                }
             }
             if let Some(limit) = limit {
                 let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
@@ -100,7 +141,7 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             if items.is_empty() {
-                if range.is_some() || reference.is_some() {
+                if range.is_some() || access.is_some() || size_filter || reference.is_some() {
                     output::line!("No CI caches match that filter in {repo}.");
                 } else {
                     output::line!("No CI caches in {repo}.");

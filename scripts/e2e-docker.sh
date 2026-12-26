@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -16,8 +16,12 @@ if [[ -z "$image" ]] || ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 case "${1:-}" in
-    --org-projects|--ci-scopes|--org-grants|--build-provenance)
+    --org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation)
         if [[ "$image" == "$baseline" ]]; then
+            if [[ "$1" == --cli-automation && "${IFG_E2E_DEBUG_RUNNER:-}" == legacy ]]; then
+                echo 'Use a pre-debug IFG_E2E_IMAGE and its build commit for legacy testing.' >&2
+                exit 2
+            fi
             IFG_E2E_BUILD_COMMIT=$(sed -n 's/^ironforge_reported_commit = "\([^"]*\)"/\1/p' Cargo.toml)
         fi
         : "${IFG_E2E_BUILD_COMMIT:?Set IFG_E2E_BUILD_COMMIT for a custom IronForge image}"

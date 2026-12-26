@@ -247,6 +247,28 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("POST", "/repos/{owner}/{name}/issues/{number}/develop"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/branches"),
     ("GET", "/repos/{owner}/{name}/issues/{number}/comments"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/write-receipts/{operation}/{operation_id}",
+    ),
+    ("POST", "/repos/{owner}/{name}/issues/{number}/reopen"),
+    ("POST", "/repos/{owner}/{name}/pulls/{number}/reopen"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}",
+    ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}",
+    ),
     ("GET", "/repos/{owner}/{name}/issues/{number}/assets"),
     ("POST", "/repos/{owner}/{name}/issues/{number}/assets"),
     (
@@ -454,6 +476,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/actions/retention/expired"),
     ("DELETE", "/repos/{owner}/{name}/actions/retention/expired"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry"),
+    ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry-debug"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/cancel"),
     ("GET", "/repos/{owner}/{name}/pipelines/{id}/jobs/{job_id}"),
     (
@@ -463,6 +486,10 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     (
         "POST",
         "/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun-debug",
     ),
     (
         "POST",

@@ -22,8 +22,10 @@ pub mod collab_registry;
 pub mod commit;
 pub mod dashboard;
 pub mod deploy_key;
+mod discussion;
 pub mod distribution;
 pub mod doctor;
+mod dotenv;
 pub mod draft;
 pub mod events;
 mod events_subscription;
@@ -36,6 +38,7 @@ pub mod issue;
 mod issue_checkout;
 mod issue_relation;
 pub mod label;
+mod list_sort;
 mod local_checkout;
 pub mod mcp;
 pub mod mcp_registry;
@@ -46,6 +49,7 @@ pub mod pr;
 pub mod preferences;
 mod project_links;
 pub mod projects;
+mod recovery;
 pub mod release;
 pub mod release_attestation;
 pub mod release_download;
@@ -57,6 +61,7 @@ pub mod repo_content;
 pub mod repo_ops;
 pub mod repo_publish;
 pub mod ruleset;
+mod saved_filters;
 pub mod schema;
 pub mod search;
 pub mod secret;
@@ -191,6 +196,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr revert",
     "config list",
     "config get",
+    "alias import",
     "alias list",
     "extension list",
     "extension search",
@@ -406,14 +412,21 @@ pub(crate) fn validate_idempotency(
                 label,
                 assignee,
                 projects,
+                recover,
+                attachments,
                 ..
             },
     } = &cli.command
     {
-        if !reviewer.is_empty() || !label.is_empty() || !assignee.is_empty() || !projects.is_empty()
+        if recover.is_some()
+            || !attachments.is_empty()
+            || !reviewer.is_empty()
+            || !label.is_empty()
+            || !assignee.is_empty()
+            || !projects.is_empty()
         {
             return Err(AppError::Usage(
-                "pr create with --reviewer/--label/--assignee/--project performs follow-up requests; omit the idempotency key"
+                "pr create with --recover/--attach/--reviewer/--label/--assignee/--project can perform recovery or follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -421,6 +434,9 @@ pub(crate) fn validate_idempotency(
     if let crate::cli::Command::Pr {
         command:
             crate::cli::PrCommand::Edit {
+                attachments,
+                add_reviewer,
+                remove_reviewer,
                 add_label,
                 remove_label,
                 add_assignee,
@@ -431,7 +447,10 @@ pub(crate) fn validate_idempotency(
             },
     } = &cli.command
     {
-        if !add_label.is_empty()
+        if !attachments.is_empty()
+            || !add_reviewer.is_empty()
+            || !remove_reviewer.is_empty()
+            || !add_label.is_empty()
             || !remove_label.is_empty()
             || !add_assignee.is_empty()
             || !remove_assignee.is_empty()
@@ -439,7 +458,7 @@ pub(crate) fn validate_idempotency(
             || !remove_project.is_empty()
         {
             return Err(AppError::Usage(
-                "pr edit with label, assignee or project changes performs several writes; omit the idempotency key"
+                "pr edit with reviewer, label, assignee, project or attachment changes performs several writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -460,6 +479,7 @@ pub(crate) fn validate_idempotency(
     if let crate::cli::Command::Pr {
         command:
             crate::cli::PrCommand::Comment {
+                attachments,
                 edit_last,
                 delete_last,
                 create_if_none,
@@ -467,7 +487,7 @@ pub(crate) fn validate_idempotency(
             },
     } = &cli.command
     {
-        if *edit_last || *delete_last || *create_if_none {
+        if !attachments.is_empty() || *edit_last || *delete_last || *create_if_none {
             return Err(AppError::Usage(
                 "pr comment --edit-last/--delete-last/--create-if-none performs several requests; omit the idempotency key"
                     .into(),
@@ -509,13 +529,14 @@ pub(crate) fn validate_idempotency(
             crate::cli::IssueCommand::Create {
                 attachments,
                 projects,
+                recover,
                 ..
             },
     } = &cli.command
     {
-        if !attachments.is_empty() || !projects.is_empty() {
+        if recover.is_some() || !attachments.is_empty() || !projects.is_empty() {
             return Err(AppError::Usage(
-                "issue create with --attach or --project performs follow-up writes; omit the idempotency key"
+                "issue create with --recover/--attach/--project can perform recovery or follow-up writes; omit the idempotency key"
                     .into(),
             ));
         }
@@ -535,13 +556,18 @@ pub(crate) fn validate_idempotency(
         command:
             crate::cli::IssueCommand::Edit {
                 numbers,
+                attachments,
                 add_project,
                 remove_project,
                 ..
             },
     } = &cli.command
     {
-        if numbers.len() > 1 || !add_project.is_empty() || !remove_project.is_empty() {
+        if !attachments.is_empty()
+            || numbers.len() > 1
+            || !add_project.is_empty()
+            || !remove_project.is_empty()
+        {
             return Err(AppError::Usage(
                 "editing multiple issues or project links performs multiple writes; omit the idempotency key"
                     .into(),
@@ -559,6 +585,16 @@ pub(crate) fn validate_idempotency(
         return Err(AppError::Usage(
             "a --dry-run suggestion preview does not accept an idempotency key".into(),
         ));
+    }
+    if let crate::cli::Command::Pr {
+        command: crate::cli::PrCommand::Review { attachments, .. },
+    } = &cli.command
+    {
+        if !attachments.is_empty() {
+            return Err(AppError::Usage(
+                "pr review --attach performs several writes; omit the idempotency key".into(),
+            ));
+        }
     }
     if accepts_idempotency_key(&path) {
         return Ok(Some(key));
@@ -1074,9 +1110,11 @@ mod tests {
     }
 
     fn parsed(args: &[&str]) -> (Cli, ArgMatches) {
-        let matches = Cli::command().try_get_matches_from(args).unwrap();
-        let cli = Cli::from_arg_matches(&matches).unwrap();
-        (cli, matches)
+        crate::on_cli_stack(|| {
+            let matches = Cli::command().try_get_matches_from(args).unwrap();
+            let cli = Cli::from_arg_matches(&matches).unwrap();
+            (cli, matches)
+        })
     }
 
     #[test]
@@ -1098,6 +1136,29 @@ mod tests {
                     .contains("does not accept an idempotency key"),
                 "{err}"
             );
+        }
+    }
+
+    #[test]
+    fn multi_write_pr_edits_reject_one_shared_key() {
+        for (flag, value) in [
+            ("--attach", "note.txt"),
+            ("--add-reviewer", "bob"),
+            ("--remove-reviewer", "bob"),
+        ] {
+            let (cli, matches) = parsed(&[
+                "ifg",
+                "--idempotency-key",
+                "k-1",
+                "pr",
+                "edit",
+                "7",
+                flag,
+                value,
+            ]);
+            let error = validate_idempotency(&cli, &matches).unwrap_err();
+            assert_eq!(error.exit_code(), EXIT_USAGE);
+            assert!(error.to_string().contains("idempotency key"));
         }
     }
 

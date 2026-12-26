@@ -714,12 +714,16 @@ impl Client {
         path: &str,
         form: reqwest::multipart::Form,
         allow_idempotency: bool,
+        recovery_header: Option<&str>,
     ) -> Result<reqwest::Response, Error> {
         let url = join_path(&self.base, path)?;
         let started = std::time::Instant::now();
         let mut request = self.transfer_http.post(url.clone()).multipart(form);
         if let Some(token) = &self.token {
             request = request.bearer_auth(token.expose());
+        }
+        if let Some(header) = recovery_header {
+            request = request.header("X-Ironforge-Write-Recovery", header);
         }
         if allow_idempotency {
             if let Some(key) = &self.idempotency_key {

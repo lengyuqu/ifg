@@ -41,6 +41,8 @@ pub struct Issue {
     /// Locked conversations only accept comments from users with write access.
     #[serde(default)]
     pub is_locked: bool,
+    #[serde(default)]
+    pub lock_reason: Option<String>,
     /// First repository the issue was transferred from.
     #[serde(default)]
     pub original_repo_id: Option<i64>,

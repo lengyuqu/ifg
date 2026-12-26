@@ -61,7 +61,8 @@ pub use api::{is_reserved_request_header, ApiRequest, ApiResponse, RESERVED_REQU
 pub use api_paginate::{paginate_api, ApiPagination, ApiPaginationError, MAX_API_PAGES};
 pub use api_path::{placeholder_needs, resolve_api_path, PathNeeds, PathPlaceholders};
 pub use attachments::{
-    Attachment, AttachmentTarget, Attachments, IDEMPOTENT_UPLOAD_MAX, MAX_ATTACHMENT_SIZE,
+    Attachment, AttachmentTarget, Attachments, RecoverableUpload, IDEMPOTENT_UPLOAD_MAX,
+    MAX_ATTACHMENT_SIZE,
 };
 pub use boards::{
     Board, BoardCard, BoardCardFull, BoardColumn, BoardColumnFull, BoardFull, Boards,
@@ -122,7 +123,9 @@ pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
 pub use reqwest::Version;
 pub use retention::Retention;
-pub use search::{CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery};
+pub use search::{
+    CommitRefinements, CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery,
+};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};
 pub use skills::{SkillArchive, SkillDiscoveryQuery, Skills};

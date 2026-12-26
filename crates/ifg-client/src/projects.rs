@@ -352,6 +352,15 @@ impl<'a> Projects<'a> {
         self.send(crate::Method::DELETE, &path, None).await
     }
 
+    /// Reuse a previously resolved stable organization ID. Each request still
+    /// performs the server's current authorization and scope checks.
+    pub fn with_organization_id(&self, organization_id: Option<i64>) -> Self {
+        Self {
+            client: self.client,
+            organization_id,
+        }
+    }
+
     pub fn organization_id(&self) -> Option<i64> {
         self.organization_id
     }

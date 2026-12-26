@@ -88,6 +88,10 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## Unreleased on main
+
+Use the [matching server build](docs/ci-e2e-runner.md) for [interrupted writes and attachment recovery](docs/p1-recovery.md), [PR reviews, diffs and rebasing](docs/p1-pr-review-flow.md), [advanced search and saved filters](docs/p1-query-filters.md), and [automation and diagnostic retries](docs/p1-cli-automation.md). Read the recovery record before repeating an uncertain write. Repository size filters use sampled file bytes on the default branch.
+
 ## New in v0.14.0
 
 Use the [matching IronForge build](docs/ci-e2e-runner.md) for [project links and archives](docs/p1-project-links.md), [issue closure and PR discussion controls](docs/p1-issue-pr-actions.md), [cross-repository search and output](docs/p1-search-output.md), and [event subscriptions, CI caches and Git options](docs/p1-automation-git.md).
