@@ -4696,7 +4696,7 @@ pub enum CiCommand {
         #[arg(long)]
         clobber: bool,
     },
-    /// Manage a single pipeline artifact
+    /// View build provenance or delete a pipeline artifact
     Artifact {
         #[command(subcommand)]
         command: CiArtifactCommand,
@@ -4705,6 +4705,11 @@ pub enum CiCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum CiArtifactCommand {
+    /// Look up the recorded build source of a CI artifact
+    Provenance {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+    },
     /// Delete one pipeline artifact (by id or name); asks for --yes
     Delete {
         /// Pipeline id
@@ -5069,7 +5074,7 @@ pub enum ReleaseCommand {
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
     },
-    /// Verify a release manifest and tag source; optionally verify a trusted publisher proof
+    /// Verify a release manifest, tag source, and optional publisher and build proofs
     Verify {
         /// Ask the server to read and hash every asset without counting downloads
         #[arg(long)]
@@ -5083,6 +5088,12 @@ pub enum ReleaseCommand {
         /// Local trust config (TOML version 1) listing trusted publisher public keys
         #[arg(long, value_name = "FILE")]
         trust_file: Option<String>,
+        /// Require independently verified build provenance for all assets
+        #[arg(long)]
+        require_provenance: bool,
+        /// Local TOML file with trusted IronForge build signers
+        #[arg(long, value_name = "FILE")]
+        provenance_trust_file: Option<String>,
         /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
     },
@@ -5091,7 +5102,8 @@ pub enum ReleaseCommand {
     /// The first positional argument is treated as a tag only when it is not an
     /// existing path and more than one argument is given; pass --tag to make it
     /// explicit. Checks file integrity by default. To require a trusted publisher
-    /// signature, pass --require-attestation and --trust-file FILE.
+    /// signature, pass --require-attestation and --trust-file FILE. To require
+    /// build provenance, pass --require-provenance and --provenance-trust-file FILE.
     VerifyAsset {
         /// Compare one local file with this release asset ID, ignoring its local basename
         #[arg(long,value_parser=clap::value_parser!(i64).range(1..))]
@@ -5108,6 +5120,12 @@ pub enum ReleaseCommand {
         /// Local trust config (TOML version 1) listing trusted publisher public keys
         #[arg(long, value_name = "FILE")]
         trust_file: Option<String>,
+        /// Require independently verified build provenance for each local file
+        #[arg(long)]
+        require_provenance: bool,
+        /// Local TOML file with trusted IronForge build signers
+        #[arg(long, value_name = "FILE")]
+        provenance_trust_file: Option<String>,
         /// Optional TAG followed by local asset files
         #[arg(value_name = "TAG_OR_FILE", num_args = 1.., required = true)]
         args: Vec<String>,
@@ -5153,6 +5171,22 @@ pub enum ReleaseCommand {
     Attestations {
         /// Release tag. Defaults to the pinned stable release or the newest stable release
         tag: Option<String>,
+    },
+    /// Show the build provenance of a release asset
+    Provenance {
+        /// Release tag. Defaults to the pinned or newest stable release
+        tag: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        asset_id: i64,
+    },
+    /// Bind a successful CI artifact to a release asset containing the same bytes
+    BindProvenance {
+        /// Release tag
+        tag: String,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        asset_id: i64,
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
     },
 }
 

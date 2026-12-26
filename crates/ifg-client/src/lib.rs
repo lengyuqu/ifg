@@ -13,6 +13,7 @@ mod api_paginate;
 mod api_path;
 mod attachments;
 mod boards;
+pub mod build_provenance;
 mod caches;
 mod ci;
 mod collab;
@@ -105,7 +106,7 @@ pub use pulls::{
 };
 pub use releases::{
     Asset, CreateReleaseOptions, GenerateNotesOptions, GeneratedNotes, Release, Releases,
-    UpdateReleaseOptions,
+    TagSource, UpdateReleaseOptions,
 };
 pub use repos::{
     decode_base64, decode_repo_blob, Collaborator, CreateRepoOptions, DecodedBlob, Repo,

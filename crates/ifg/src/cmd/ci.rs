@@ -144,6 +144,9 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         CiCommand::Artifact { command } => match command {
+            CiArtifactCommand::Provenance { artifact_id } => {
+                super::release_provenance::show_artifact(&ctx, cli, &repo, *artifact_id).await
+            }
             CiArtifactCommand::Delete { id, artifact, yes } => {
                 delete_artifact(&ctx, cli, &repo, *id, artifact, *yes).await
             }

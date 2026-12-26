@@ -14,6 +14,7 @@ use super::release::{release_id, resolve_stable_release_raw};
 use super::release_attestation::{
     check_release_proof, legacy_attestation_not_checked, not_checked_proof, ProofOutcome,
 };
+use super::release_provenance::Verification;
 use crate::cli::Cli;
 use crate::context::RepoContext;
 use crate::error::AppError;
@@ -31,7 +32,7 @@ fn build_provenance_object() -> Value {
     json!({
         "status": "not_attested",
         "verified": false,
-        "detail": "A publisher signature proves control of a trusted key over the release manifest; it does not attest a CI build, source revision origin or build environment."
+        "detail": "Build provenance checks were not requested. Use --provenance-trust-file to evaluate CI build evidence."
     })
 }
 
@@ -108,6 +109,24 @@ pub(super) struct VerifyOptions {
     /// Fail unless a trusted valid attestation covers the current manifest.
     pub require_attestation: bool,
     pub trust_file: Option<String>,
+    pub require_provenance: bool,
+    pub provenance_trust_file: Option<String>,
+}
+
+impl VerifyOptions {
+    async fn build_verification<'a>(
+        &self,
+        ctx: &'a super::CommandContext,
+        repo: &'a RepoContext,
+        release: &'a Value,
+    ) -> Result<Option<Verification<'a>>, AppError> {
+        if !self.require_provenance && self.provenance_trust_file.is_none() {
+            return Ok(None);
+        }
+        Verification::start(ctx, repo, release, self.provenance_trust_file.as_deref())
+            .await
+            .map(Some)
+    }
 }
 
 pub(super) fn is_commit_sha(value: &str) -> bool {
@@ -494,6 +513,15 @@ pub(super) async fn run_verify(
     };
     let proof = evaluate_proof(ctx, repo, &release, options).await?;
     failures.extend(proof.failures);
+    let build_provenance =
+        if let Some(mut verification) = options.build_verification(ctx, repo, &release).await? {
+            for asset in assets_value.as_array().expect("validated manifest") {
+                verification.check(asset, None, true).await;
+            }
+            verification.finish(options.require_provenance, &mut failures)
+        } else {
+            build_provenance_object()
+        };
     let content_digest = content_digest_object(&manifest);
     let ok = failures.is_empty();
     let report = json!({
@@ -503,7 +531,7 @@ pub(super) async fn run_verify(
         "remote_content": {"status": remote_status, "assets": remote_rows},
         "signature_validity": proof.signature_validity,
         "publisher_trust": proof.publisher_trust_top,
-        "build_provenance": build_provenance_object(),
+        "build_provenance": build_provenance,
         "publisher_proof": proof.proof,
         "tag": tag_name,
         "release_id": id,
@@ -714,6 +742,7 @@ pub(super) async fn run_verify_asset(
     let mut failures = Vec::new();
     let mut verified = 0usize;
     let mut failed = 0usize;
+    let mut build_verification = options.build_verification(ctx, repo, &release).await?;
     for raw_path in &files {
         let path = Path::new(raw_path);
         let filename = path
@@ -800,6 +829,17 @@ pub(super) async fn run_verify_asset(
         let asset_id = asset.get("id").and_then(Value::as_i64);
         entry["asset_id"] = json!(asset_id);
         entry["size_expected"] = asset.get("size").cloned().unwrap_or(Value::Null);
+        let provenanced_hash = if let Some(verification) = &mut build_verification {
+            let hash = sha256_file_streaming(path);
+            let content = hash
+                .as_ref()
+                .ok()
+                .map(|(digest, len)| (digest.as_str(), *len));
+            verification.check(asset, content, false).await;
+            Some(hash)
+        } else {
+            None
+        };
         let digest_value = asset.get("sha256").cloned().unwrap_or(Value::Null);
         let expected = match &digest_value {
             Value::Null => Err(("missing_digest", "asset has no recorded SHA-256")),
@@ -826,7 +866,7 @@ pub(super) async fn run_verify_asset(
             }
         };
         entry["expected_sha256"] = json!(expected);
-        match sha256_file_streaming(path) {
+        match provenanced_hash.unwrap_or_else(|| sha256_file_streaming(path)) {
             Ok((actual, _len)) => {
                 entry["actual_sha256"] = json!(actual);
                 if actual.eq_ignore_ascii_case(&expected) {
@@ -857,6 +897,16 @@ pub(super) async fn run_verify_asset(
     let content_ok = failures.is_empty();
     let proof = evaluate_proof(ctx, repo, &release, options).await?;
     failures.extend(proof.failures);
+    let build_provenance = if let Some(mut verification) = build_verification {
+        for file in &file_reports {
+            if file["asset_id"].is_null() {
+                verification.unverified_file(&file["path"]);
+            }
+        }
+        verification.finish(options.require_provenance, &mut failures)
+    } else {
+        build_provenance_object()
+    };
     let content_digest = json!({
         "status": if content_ok { "verified" } else { "failed" },
         "detail": "local file SHA-256 values are compared with the release asset records returned by the same server.",
@@ -872,7 +922,7 @@ pub(super) async fn run_verify_asset(
         "content_digest": content_digest,
         "signature_validity": proof.signature_validity,
         "publisher_trust": proof.publisher_trust_top,
-        "build_provenance": build_provenance_object(),
+        "build_provenance": build_provenance,
         "publisher_proof": proof.proof,
         "digest_source": digest_source_object(),
         "attestation": proof.legacy_attestation,
