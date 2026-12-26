@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH ifg-browse 1  "ifg-browse 0.14.0"
 .SH NAME
-ifg\-browse \- Open the repository, issue, PR, commit, file/directory or release list in a browser
+ifg\-browse \- Open a repository page, file, issue, pull request or commit in a browser
 .SH SYNOPSIS
-\fBifg browse\fR [\fB\-\-issue\fR] [\fB\-\-pr\fR] [\fB\-\-releases\fR] [\fB\-\-commit\fR] [\fB\-\-file\fR] [\fB\-\-dir\fR] [\fB\-\-ref\fR] [\fB\-\-lines\fR] [\fB\-n\fR|\fB\-\-no\-browser\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
+\fBifg browse\fR [\fB\-\-issue\fR] [\fB\-\-pr\fR] [\fB\-\-releases\fR] [\fB\-\-settings\fR] [\fB\-\-wiki\fR] [\fB\-\-actions\fR] [\fB\-\-blame\fR] [\fB\-\-commit\fR] [\fB\-\-file\fR] [\fB\-\-dir\fR] [\fB\-\-ref\fR] [\fB\-\-lines\fR] [\fB\-n\fR|\fB\-\-no\-browser\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
 .SH DESCRIPTION
-Open the repository, issue, PR, commit, file/directory or release list in a browser
+Open a repository page, file, issue, pull request or commit in a browser
 .SH OPTIONS
 .TP
 \fB\-\-issue\fR \fI<ISSUE>\fR
@@ -17,6 +17,18 @@ Open the repository, issue, PR, commit, file/directory or release list in a brow
 .TP
 \fB\-\-releases\fR
 
+.TP
+\fB\-\-settings\fR
+Open repository settings
+.TP
+\fB\-\-wiki\fR
+Open the repository wiki
+.TP
+\fB\-\-actions\fR
+Open the pipeline list
+.TP
+\fB\-\-blame\fR
+Show line attribution for a file
 .TP
 \fB\-\-commit\fR \fI<SHA>\fR
 Open a commit page by SHA

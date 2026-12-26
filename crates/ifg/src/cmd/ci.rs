@@ -72,6 +72,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
         }
         CiCommand::View {
             id,
+            exit_status,
             log_failed,
             job,
             log,
@@ -88,6 +89,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
                 *log,
                 *web,
                 *attempt,
+                *exit_status,
             )
             .await
         }
@@ -115,17 +117,13 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             job,
             failed,
             debug,
-        } => {
-            if *debug {
-                return Err(AppError::Usage("debug reruns are not supported by the current IronForge runner; no retry was requested".into()));
-            }
-            retry(&ctx, cli, &repo, *id, job.as_deref(), *failed).await
-        }
+        } => retry(&ctx, cli, &repo, *id, job.as_deref(), *failed, *debug).await,
         CiCommand::Play { id, job } => play(&ctx, cli, &repo, *id, job).await,
         CiCommand::Approve { id, job } => approve(&ctx, cli, &repo, *id, job).await,
         CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
         CiCommand::Download {
             id,
+            name,
             artifact,
             pattern,
             dir,
@@ -137,6 +135,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
                 &repo,
                 *id,
                 artifact.as_deref(),
+                name.as_deref(),
                 pattern.as_deref(),
                 dir,
                 *clobber,
@@ -619,6 +618,20 @@ fn matches_filtered_pipeline(
     Ok(true)
 }
 
+fn view_outcome(enabled: bool, status: &str) -> Result<(), AppError> {
+    if !enabled {
+        return Ok(());
+    }
+    match status {
+        "pending" | "running" | "success" | "succeeded" | "skipped" => Ok(()),
+        "failed" | "failure" | "error" | "canceled" | "cancelled" | "manual"
+        | "waiting_approval" => Err(AppError::Exit(1)),
+        _ => Err(AppError::Other(
+            "unknown CI status in server response".into(),
+        )),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn view(
     ctx: &super::CommandContext,
@@ -630,6 +643,7 @@ async fn view(
     log: bool,
     web: bool,
     attempt: Option<i64>,
+    exit_status: bool,
 ) -> Result<(), AppError> {
     if web {
         let url = format!(
@@ -662,11 +676,28 @@ async fn view(
             Some(value) => value,
             None => ci.get_raw(id).await?,
         };
+        // Preserve the raw JSON, including unknown fields and attempt metadata.
+        // A job selector affects only the status for structured output.
+        let outcome = if exit_status {
+            if let Some(selector) = job_selector {
+                let detail: PipelineDetail = serde_json::from_value(value.clone())
+                    .map_err(|e| AppError::Other(format!("could not decode pipeline: {e}")))?;
+                let job = detail.select_job(selector).map_err(AppError::Usage)?;
+                view_outcome(true, &job.status)
+            } else {
+                view_outcome(
+                    true,
+                    value["pipeline"]["status"].as_str().unwrap_or_default(),
+                )
+            }
+        } else {
+            Ok(())
+        };
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
         }
-        return Ok(());
+        return outcome;
     }
     let historical = raw_attempt
         .as_ref()
@@ -695,8 +726,11 @@ async fn view(
         };
         eprintln!("{}", job_header(selected));
         print_log(&selected.log);
-        return Ok(());
+        return view_outcome(exit_status, &selected.status);
     }
+    let selected_job = job_selector
+        .map(|selector| detail.select_job(selector).map_err(AppError::Usage))
+        .transpose()?;
     let pipeline = &detail.pipeline;
     let mut summary = vec![
         vec!["id".into(), pipeline.id.to_string()],
@@ -739,8 +773,7 @@ async fn view(
     }
     output::print_table(&["FIELD", "VALUE"], &summary);
 
-    if let Some(selector) = job_selector {
-        let selected = detail.select_job(selector).map_err(AppError::Usage)?;
+    if let Some(selected) = selected_job {
         let stage_name = stage_for_job(&detail, selected.id);
         let rows = vec![
             vec!["id".into(), selected.id.to_string()],
@@ -773,7 +806,7 @@ async fn view(
             output::line!();
             render_job_failure_summary(selected);
         }
-        return Ok(());
+        return view_outcome(exit_status, &selected.status);
     }
 
     let rows: Vec<Vec<String>> = detail
@@ -800,7 +833,7 @@ async fn view(
     if log_failed {
         render_failure_summaries(id, &detail);
     }
-    Ok(())
+    view_outcome(exit_status, &pipeline.status)
 }
 
 fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
@@ -813,7 +846,7 @@ fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
 }
 
 fn source_label(source: &Value) -> String {
-    match source.get("kind").and_then(Value::as_str) {
+    let label = match source.get("kind").and_then(Value::as_str) {
         Some("initial") => "initial".into(),
         Some("pipeline_retry") => format!(
             "pipeline retry of pipeline {} (attempt {})",
@@ -842,6 +875,11 @@ fn source_label(source: &Value) -> String {
         ),
         Some(other) => output::sanitize(other),
         None => "unknown".into(),
+    };
+    if source.get("debug").and_then(Value::as_bool) == Some(true) {
+        format!("debug {label}")
+    } else {
+        label
     }
 }
 
@@ -1426,12 +1464,53 @@ async fn retry(
     id: i64,
     job: Option<&str>,
     failed: bool,
+    debug: bool,
 ) -> Result<(), AppError> {
-    if job.is_none() && !failed {
+    if job.is_none() && !failed && !debug {
         return act(ctx, cli, repo, id, "retry").await;
     }
     let ci = ctx.client.ci(&repo.owner, &repo.name);
-    let detail = ci.get(id).await?;
+    let detail: PipelineDetail = if debug {
+        let value = ci.get_raw(id).await?;
+        if value
+            .pointer("/capabilities/retry_debug_v1")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(AppError::Usage(
+                "debug retries are not supported by this IronForge server; no retry was requested"
+                    .into(),
+            ));
+        }
+        if job.is_none() && !failed {
+            let created = ci.retry_debug(id).await?;
+            if cli.structured() {
+                show(cli, &created);
+            } else {
+                let retry_id = created["id"].as_i64().ok_or_else(|| {
+                    AppError::Other("debug retry response lacks pipeline id".into())
+                })?;
+                output::line!("Debug retry requested for pipeline {id} as pipeline {retry_id}.");
+            }
+            return Ok(());
+        }
+        serde_json::from_value(value).map_err(|_| {
+            AppError::Other("invalid pipeline detail in debug capability response".into())
+        })?
+    } else {
+        ci.get(id).await?
+    };
+    let rerun = |job_id| {
+        let ci = &ci;
+        async move {
+            if debug {
+                ci.rerun_job_debug(id, job_id).await
+            } else {
+                ci.rerun_job(id, job_id).await
+            }
+        }
+    };
+    let rerun_label = if debug { "Debug rerun" } else { "Rerun" };
     if let Some(selector) = job {
         let selected = detail.select_job(selector).map_err(AppError::Usage)?;
         let (job_id, name, status) = (selected.id, selected.name.clone(), selected.status.clone());
@@ -1454,7 +1533,7 @@ async fn retry(
                 output::sanitize(&status)
             )));
         }
-        let value = ci.rerun_job(id, job_id).await.map_err(|error| {
+        let value = rerun(job_id).await.map_err(|error| {
             let kind = retry_failure_kind(&error);
             if matches!(kind, "dependency" | "state_changed") {
                 AppError::Other(format!(
@@ -1468,7 +1547,7 @@ async fn retry(
         })?;
         if !cli.structured() {
             output::line!(
-                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                "{rerun_label} requested for job {job_id} ({}) in pipeline {id}.",
                 output::sanitize(&name)
             );
         }
@@ -1486,7 +1565,7 @@ async fn retry(
     let mut succeeded: Vec<(i64, String, Value)> = Vec::new();
     let mut failures: Vec<(i64, String, &'static str, Option<u16>, String)> = Vec::new();
     for selected in failed_jobs {
-        match ci.rerun_job(id, selected.id).await {
+        match rerun(selected.id).await {
             Ok(response) => succeeded.push((selected.id, selected.name, response)),
             Err(error) => {
                 let kind = retry_failure_kind(&error);
@@ -1536,7 +1615,7 @@ async fn retry(
     } else {
         for (job_id, name, _) in &succeeded {
             output::line!(
-                "Rerun requested for job {job_id} ({}) in pipeline {id}.",
+                "{rerun_label} requested for job {job_id} ({}) in pipeline {id}.",
                 output::sanitize(name)
             );
         }
@@ -1674,13 +1753,21 @@ fn select_artifact(
             return Ok(artifact.clone());
         }
     }
+    artifact_by_name(items, selector, pipeline_id)
+}
+
+fn artifact_by_name(
+    items: &[ifg_client::Artifact],
+    selector: &str,
+    pipeline_id: i64,
+) -> Result<ifg_client::Artifact, AppError> {
     let matches: Vec<&ifg_client::Artifact> = items
         .iter()
         .filter(|artifact| artifact.name == selector)
         .collect();
     match matches.as_slice() {
         [] => Err(AppError::NotFound(format!(
-            "no artifact '{selector}' (by id or name) in pipeline {pipeline_id}"
+            "no artifact '{selector}' in pipeline {pipeline_id}"
         ))),
         [artifact] => Ok((*artifact).clone()),
         many => {
@@ -1710,6 +1797,7 @@ async fn download_artifact(
     repo: &RepoContext,
     pipeline_id: i64,
     selector: Option<&str>,
+    name: Option<&str>,
     pattern: Option<&str>,
     dir: &std::path::Path,
     clobber: bool,
@@ -1722,6 +1810,8 @@ async fn download_artifact(
     let batch = pattern.is_some();
     let selected: Vec<ifg_client::Artifact> = if let Some(selector) = selector {
         vec![select_artifact(&items, selector, pipeline_id)?]
+    } else if let Some(name) = name {
+        vec![artifact_by_name(&items, name, pipeline_id)?]
     } else {
         let pattern = pattern.unwrap_or_default();
         if pattern.is_empty() {

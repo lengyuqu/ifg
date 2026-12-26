@@ -9,3 +9,5 @@ GET /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets
 POST /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets
 GET /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}
 DELETE /repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/assets/{attachment_id}
+POST /repos/{owner}/{name}/pipelines/{id}/retry-debug
+POST /repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun-debug

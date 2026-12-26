@@ -1,4 +1,4 @@
-//! Isolated IronForge clone and unsupported debug retry acceptance.
+//! Isolated IronForge clone and subscription acceptance.
 use ifg_client::{Client, Method, Secret};
 use serde_json::{json, Value};
 use std::process::Command;
@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 #[tokio::test]
 #[ignore = "needs an isolated IronForge instance"]
-async fn clone_and_debug_retry() {
+async fn clone_and_subscribe() {
     let url = std::env::var("IFG_E2E_URL").expect("isolated URL");
     let bin = std::env::var("CARGO_BIN_EXE_ifg").expect("worktree ifg binary");
     let id = SystemTime::now()
@@ -204,7 +204,6 @@ async fn clone_and_debug_retry() {
         .env_remove("IFG_E2E_PAT")
         .output()
         .unwrap();
-    let debug = invoke(&["--no-input", "-R", &target, "ci", "retry", "1", "--debug"]);
     let authed = Client::builder(&url)
         .token(Secret::new(pat.to_owned()))
         .build()
@@ -213,7 +212,6 @@ async fn clone_and_debug_retry() {
         .raw(Method::DELETE, &format!("repos/{target}"), None)
         .await
         .unwrap();
-    assert_eq!(debug.status.code(), Some(2));
     assert!(
         clone.status.success(),
         "clone: {}",

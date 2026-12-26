@@ -344,6 +344,24 @@ async fn p2_ci_scopes_live_inheritance_and_gate() {
     let (private, private_id, private_work) = owner.create_repo(&org, "private", true);
     let (public, _, public_work) = owner.create_repo(&org, "public", false);
     let id = private_id.to_string();
+    let imported = owner.cli_json(
+        &[
+            "variable",
+            "set",
+            "--env-file",
+            "-",
+            "--org",
+            &org,
+            "--visibility",
+            "selected",
+            "--repository-id",
+            &id,
+            "--json",
+        ],
+        Some("P1_BATCH=org\nP1_OTHER=1\n"),
+    );
+    assert_eq!(imported["requested"], 2);
+    assert_eq!(imported["complete"], true);
     let org_secret = format!("{stamp}-from-org");
     let repo_secret = format!("{stamp}-from-repo");
     let env_secret = format!("{stamp}-from-env");
@@ -404,6 +422,21 @@ async fn p2_ci_scopes_live_inheritance_and_gate() {
         ],
         None,
     );
+    let imported = owner.cli_json(
+        &[
+            "-R",
+            &private,
+            "variable",
+            "set",
+            "--env-file",
+            "-",
+            "--environment",
+            "production",
+            "--json",
+        ],
+        Some("P1_BATCH=env\n"),
+    );
+    assert_eq!(imported["complete"], true);
     owner.cli_json(
         &[
             "-R",
@@ -455,7 +488,7 @@ async fn p2_ci_scopes_live_inheritance_and_gate() {
         &public,
         &public_work,
         false,
-        r#"test "$FROM_ALL" = yes && test -z "${FROM_PRIVATE:-}" && test -z "${CHOICE:-}""#,
+        r#"test -z "${P1_BATCH:-}" && test -z "${P1_OTHER:-}" && test "$FROM_ALL" = yes && test -z "${FROM_PRIVATE:-}" && test -z "${CHOICE:-}""#,
     )
     .await;
     check_log(
@@ -468,7 +501,7 @@ async fn p2_ci_scopes_live_inheritance_and_gate() {
         &private,
         &private_work,
         true,
-        r#"test "$FROM_ALL" = yes && test "$FROM_PRIVATE" = yes && test "${CHOICE##*-}" = env
+        r#"test "$P1_BATCH" = env && test "$P1_OTHER" = 1 && test "$FROM_ALL" = yes && test "$FROM_PRIVATE" = yes && test "${CHOICE##*-}" = env
       printf 'masked=%s\n' "$CHOICE""#,
     )
     .await;

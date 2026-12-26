@@ -306,3 +306,52 @@ async fn cleanup_is_pinned_to_head_and_never_runs_on_failed_merge() {
             .code(if success { 0 } else { 1 });
     }
 }
+
+#[test]
+fn browse_repository_pages_and_blame_preserve_the_selected_host() {
+    let home = TempDir::new().unwrap();
+    let base = [
+        "--host",
+        "https://forge.example.test",
+        "-R",
+        "alice/demo",
+        "browse",
+        "--no-browser",
+    ];
+    for (flag, route) in [
+        ("--settings", "settings"),
+        ("--wiki", "wiki"),
+        ("--actions", "pipelines"),
+    ] {
+        cli(&home)
+            .args(base)
+            .arg(flag)
+            .assert()
+            .success()
+            .stdout(format!("https://forge.example.test/alice/demo/{route}\n"));
+        cli(&home)
+            .args(base)
+            .args([flag, "--ref", "feature"])
+            .assert()
+            .code(2);
+        cli(&home)
+            .args(base)
+            .args([flag, "--pr", "1"])
+            .assert()
+            .code(2);
+    }
+    cli(&home)
+        .args(base)
+        .args(["--file", "src/a b.rs", "--ref", "feature/a", "--blame"])
+        .assert()
+        .success()
+        .stdout(
+            "https://forge.example.test/alice/demo/blob/src/a%20b.rs?ref=feature%2Fa&blame=1\n",
+        );
+    cli(&home).args(base).arg("--blame").assert().code(2);
+    cli(&home)
+        .args(base)
+        .args(["--blame", "--file", "file.txt", "--lines", "2"])
+        .assert()
+        .code(2);
+}

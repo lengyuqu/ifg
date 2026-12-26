@@ -476,6 +476,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/actions/retention/expired"),
     ("DELETE", "/repos/{owner}/{name}/actions/retention/expired"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry"),
+    ("POST", "/repos/{owner}/{name}/pipelines/{id}/retry-debug"),
     ("POST", "/repos/{owner}/{name}/pipelines/{id}/cancel"),
     ("GET", "/repos/{owner}/{name}/pipelines/{id}/jobs/{job_id}"),
     (
@@ -485,6 +486,10 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     (
         "POST",
         "/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/rerun-debug",
     ),
     (
         "POST",

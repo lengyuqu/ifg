@@ -25,6 +25,7 @@ pub mod deploy_key;
 mod discussion;
 pub mod distribution;
 pub mod doctor;
+mod dotenv;
 pub mod draft;
 pub mod events;
 mod events_subscription;
@@ -37,6 +38,7 @@ pub mod issue;
 mod issue_checkout;
 mod issue_relation;
 pub mod label;
+mod list_sort;
 mod local_checkout;
 pub mod mcp;
 pub mod mcp_registry;
@@ -194,6 +196,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr revert",
     "config list",
     "config get",
+    "alias import",
     "alias list",
     "extension list",
     "extension search",

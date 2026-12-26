@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 
 use super::ci_scopes::{repository_scope, require_support, validate_target};
+use super::dotenv::{batch_error_kind, import_entries, InputKind};
 use super::{
     bootstrap, confirm, map_ci_not_found, normalize_environment, show, validate_ci_name,
     validate_variable_value,
@@ -30,11 +31,24 @@ pub async fn run(command: &VariableCommand, org: Option<&str>, cli: &Cli) -> Res
         VariableCommand::Set { scope, .. } => repository_scope(org, scope)?,
         _ => None,
     };
+    let batch = if let VariableCommand::Set {
+        env_file: Some(path),
+        ..
+    } = command
+    {
+        Some(import_entries(path, InputKind::Variable)?)
+    } else {
+        None
+    };
     match command {
         VariableCommand::Get { name, .. } | VariableCommand::Delete { name, .. } => {
             validate_ci_name("variable", name)?;
         }
-        VariableCommand::Set { name, value, .. } => {
+        VariableCommand::Set {
+            name: Some(name),
+            value: Some(value),
+            ..
+        } => {
             validate_ci_name("variable", name)?;
             validate_variable_value(value)?;
         }
@@ -154,6 +168,56 @@ pub async fn run(command: &VariableCommand, org: Option<&str>, cli: &Cli) -> Res
         }
         VariableCommand::Set { name, value, .. } => {
             check_support().await?;
+            if let Some(entries) = batch {
+                let mut succeeded = Vec::new();
+                let mut failed = Vec::new();
+                for (key, input) in &entries {
+                    match variables
+                        .set_with_scope(key, input.expose(), environment.as_deref(), scope.as_ref())
+                        .await
+                    {
+                        Ok(_) => {
+                            succeeded.push(json!({"name":key}));
+                            if !structured {
+                                output::line!("Set variable {key} in {target}.");
+                            }
+                        }
+                        Err(error) => {
+                            let kind = batch_error_kind(&error);
+                            failed
+                                .push(json!({"name":key,"kind":kind,"http_status":error.status()}));
+                            if !structured {
+                                eprintln!("ifg: variable {key} failed ({kind})");
+                            }
+                        }
+                    }
+                }
+                let complete = failed.is_empty();
+                if structured {
+                    show(
+                        cli,
+                        &json!({
+                            "requested":entries.len(),"succeeded":succeeded,"failed":failed,"complete":complete,
+                            "partial": !succeeded.is_empty() && !complete,
+                            "retry":(!complete).then_some("retry failed names with the same target and scope")
+                        }),
+                    );
+                }
+                return if complete {
+                    Ok(())
+                } else {
+                    Err(AppError::Other(format!(
+                        "variable import incomplete: {} of {} failed",
+                        failed.len(),
+                        entries.len()
+                    )))
+                };
+            }
+            let (Some(name), Some(value)) = (name, value) else {
+                return Err(AppError::Usage(
+                    "provide NAME VALUE or --env-file FILE".into(),
+                ));
+            };
             let result = variables
                 .set_with_scope(name, value, environment.as_deref(), scope.as_ref())
                 .await

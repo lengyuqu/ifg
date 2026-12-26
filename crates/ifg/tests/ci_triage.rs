@@ -895,3 +895,102 @@ async fn download_pattern_refuses_same_name_artifacts_traversal_and_partial_fail
     );
     assert!(!work.path().join("out3/b.txt").exists());
 }
+
+#[tokio::test]
+async fn view_exit_status_is_opt_in_and_uses_the_requested_job_and_attempt() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let mut snapshot = detail(
+        "failed",
+        json!([
+            job(11, "compile", "success", Some(0), Value::Null),
+            job(12, "test", "failed", Some(3), json!("failed test"))
+        ]),
+    );
+    snapshot["pipeline"]["attempt"] = json!(2);
+    snapshot["historical"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .and(query_param("attempt", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot.clone()))
+        .expect(6)
+        .mount(&server)
+        .await;
+    for (args, code) in [
+        (vec![], 0),
+        (vec!["--exit-status"], 1),
+        (vec!["--exit-status", "--job", "compile"], 0),
+        (vec!["--exit-status", "--job", "12"], 1),
+    ] {
+        let check = ifg(&server, &home)
+            .args(["ci", "view", "7", "--attempt", "2", "--json"])
+            .args(args)
+            .assert()
+            .code(code);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stdout(&check)).unwrap(),
+            snapshot
+        );
+        assert!(stderr(&check).is_empty());
+    }
+    let logs = ifg(&server, &home)
+        .args([
+            "ci",
+            "view",
+            "7",
+            "--attempt",
+            "2",
+            "--job",
+            "test",
+            "--log",
+            "--exit-status",
+        ])
+        .assert()
+        .code(1);
+    assert!(stdout(&logs).contains("failed test"));
+    ifg(&server, &home)
+        .args([
+            "ci",
+            "view",
+            "7",
+            "--attempt",
+            "2",
+            "--job",
+            "missing",
+            "--exit-status",
+        ])
+        .assert()
+        .code(2)
+        .stdout("");
+    ifg(&server, &home)
+        .args(["ci", "view", "7", "--web", "--exit-status"])
+        .assert()
+        .code(2);
+}
+
+#[tokio::test]
+async fn view_exit_status_distinguishes_unfinished_canceled_and_blocked_runs() {
+    for (status, code) in [
+        ("pending", 0),
+        ("running", 0),
+        ("success", 0),
+        ("canceled", 1),
+        ("error", 1),
+        ("manual", 1),
+        ("waiting_approval", 1),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(detail(status, json!([]))))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = ifg(&server, &home)
+            .args(["ci", "view", "7", "--exit-status"])
+            .assert()
+            .code(code);
+        assert!(stdout(&result).contains(status));
+    }
+}

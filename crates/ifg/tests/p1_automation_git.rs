@@ -19,12 +19,18 @@ fn command(server: &MockServer, home: &TempDir) -> Command {
 async fn debug_retry_is_refused_before_any_write() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pipeline": {"id":7}})))
+        .expect(1)
+        .mount(&server)
+        .await;
     let output = command(&server, &home)
         .args(["ci", "retry", "7", "--debug"])
         .assert()
         .failure();
     assert!(String::from_utf8_lossy(&output.get_output().stderr).contains("not supported"));
-    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

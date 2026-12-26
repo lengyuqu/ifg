@@ -295,3 +295,30 @@ async fn old_server_404_is_reported_as_not_found_with_a_capability_hint() {
     let stderr = String::from_utf8_lossy(&result.get_output().stderr).into_owned();
     assert!(stderr.contains("predate"), "{stderr}");
 }
+
+#[tokio::test]
+async fn download_name_picks_a_literal_numeric_name_even_if_an_id_matches() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    mount_list(
+        &server,
+        json!([artifact(9, "other", 3), artifact(11, "9", 3)]),
+        1,
+    )
+    .await;
+    mock_download_body(&server, 11, b"abc", 1).await;
+    command(&server, &home, &work)
+        .args(["ci", "download", "7", "--name", "9"])
+        .assert()
+        .success();
+    assert_eq!(std::fs::read(work.path().join("9")).unwrap(), b"abc");
+    assert!(!work.path().join("other").exists());
+    for extra in [vec!["9"], vec!["--pattern", "*"]] {
+        command(&server, &home, &work)
+            .args(["ci", "download", "7", "--name", "9"])
+            .args(extra)
+            .assert()
+            .code(2);
+    }
+}

@@ -228,7 +228,7 @@ pub enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Open the repository, issue, PR, commit, file/directory or release list in a browser
+    /// Open a repository page, file, issue, pull request or commit in a browser
     Browse {
         #[arg(long, group = "page")]
         issue: Option<i64>,
@@ -236,6 +236,23 @@ pub enum Command {
         pr: Option<i64>,
         #[arg(long, group = "page")]
         releases: bool,
+        /// Open repository settings
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        settings: bool,
+        /// Open the repository wiki
+        #[arg(long, group = "page", conflicts_with = "git_ref")]
+        wiki: bool,
+        /// Open the pipeline list
+        #[arg(
+            long,
+            group = "page",
+            conflicts_with = "git_ref",
+            visible_alias = "pipelines"
+        )]
+        actions: bool,
+        /// Show line attribution for a file
+        #[arg(long, requires = "file", conflicts_with = "lines")]
+        blame: bool,
         /// Open a commit page by SHA
         #[arg(long, group = "page", value_name = "SHA")]
         commit: Option<String>,
@@ -2380,6 +2397,15 @@ pub enum AliasCommand {
     List,
     /// Bind NAME to a command, e.g. ifg alias set co 'pr checkout'
     Set { name: String, expansion: String },
+    /// Import a YAML or JSON map of aliases from a file or stdin
+    Import {
+        /// Path to the alias map, or - to read stdin
+        #[arg(value_name = "FILE")]
+        file: std::path::PathBuf,
+        /// Replace existing aliases with the same name
+        #[arg(long)]
+        clobber: bool,
+    },
     /// Remove an alias
     Delete { name: String },
 }
@@ -4898,6 +4924,10 @@ pub enum CiCommand {
     /// opens the run in the browser.
     View {
         id: i64,
+        /// Return 1 after printing a failed, canceled or blocked job/run.
+        /// A running or pending result returns 0. Use ci wait to wait for completion.
+        #[arg(long, conflicts_with = "web")]
+        exit_status: bool,
         /// Print a bounded failure summary for each failed job
         #[arg(long, conflicts_with = "web")]
         log_failed: bool,
@@ -4945,7 +4975,7 @@ pub enum CiCommand {
     },
     /// Cancel a running pipeline
     Cancel { id: i64 },
-    /// Retry a pipeline, one job, or all failed jobs
+    /// Retry a pipeline or selected jobs, optionally with runner diagnostics
     ///
     /// Without selection flags the whole pipeline is retried. `--job` reruns
     /// one job by id or unique name; `--failed` reruns each failed job
@@ -4960,7 +4990,7 @@ pub enum CiCommand {
         /// Rerun every failed job individually
         #[arg(long, conflicts_with = "job")]
         failed: bool,
-        /// Request debug logging (currently unsupported by the runner)
+        /// Collect runner execution diagnostics for the new attempt
         #[arg(long)]
         debug: bool,
     },
@@ -5017,10 +5047,13 @@ pub enum CiCommand {
         /// Artifact id or exact name
         #[arg(
             value_name = "ARTIFACT",
-            required_unless_present = "pattern",
+            required_unless_present_any = ["pattern", "name"],
             conflicts_with = "pattern"
         )]
         artifact: Option<String>,
+        /// Match the literal artifact name even when it looks like an ID or glob
+        #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+        name: Option<String>,
         /// Download every artifact whose name matches GLOB (*, ?, [...])
         ///
         /// All matched names are validated before anything is written;
@@ -5224,12 +5257,17 @@ pub enum VariableCommand {
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
     },
-    /// Create or replace a CI variable
+    /// Set a variable or import a dotenv file after validating the complete batch
     Set {
         /// Variable name: [A-Z_][A-Z0-9_]*, at most 100 characters
-        name: String,
+        #[arg(required_unless_present = "env_file", requires = "value")]
+        name: Option<String>,
         /// Value to store
-        value: String,
+        #[arg(required_unless_present = "env_file", requires = "name")]
+        value: Option<String>,
+        /// Import NAME=VALUE entries from a file or - for stdin
+        #[arg(long,value_name="FILE",conflicts_with_all=["name","value"])]
+        env_file: Option<String>,
         /// Deployment environment scope (default: repository-wide)
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
@@ -5246,6 +5284,27 @@ pub enum VariableCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ListOrder {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum CacheSort {
+    CreatedAt,
+    LastAccessedAt,
+    #[value(alias = "size")]
+    SizeInBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum LabelSort {
+    Created,
+    Name,
 }
 
 #[derive(Debug, Subcommand)]
@@ -5266,6 +5325,21 @@ pub enum CacheCommand {
         /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
         #[arg(long, value_name = "DATE|FILTER")]
         created: Option<String>,
+        /// Filter last access with the same syntax as --created
+        #[arg(long, value_name = "DATE|FILTER")]
+        last_accessed: Option<String>,
+        /// Minimum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        min_size: Option<u64>,
+        /// Maximum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        max_size: Option<u64>,
+        /// Sort filtered entries before applying --limit (ties use ascending ID)
+        #[arg(long, short = 'S', value_enum)]
+        sort: Option<CacheSort>,
+        /// Sort direction (default desc, by last access when only --order is given)
+        #[arg(long, short = 'O', value_enum)]
+        order: Option<ListOrder>,
         /// Stop after N entries
         #[arg(long)]
         limit: Option<u64>,
@@ -5553,8 +5627,21 @@ pub enum ReleaseCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum LabelCommand {
-    /// List labels
-    List,
+    /// List labels, filtering across all pages before truncating
+    List {
+        /// Case-insensitive substring in the name or description
+        #[arg(long, short = 'S', value_name = "TEXT")]
+        search: Option<String>,
+        /// Sort matching labels (ties use ascending ID)
+        #[arg(long, value_enum)]
+        sort: Option<LabelSort>,
+        /// Sort direction (default asc, by creation time when only --order is given)
+        #[arg(long, value_enum)]
+        order: Option<ListOrder>,
+        /// Maximum number of matching labels
+        #[arg(long,short='L',value_parser=clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
     /// Create a label
     Create {
         name: String,
