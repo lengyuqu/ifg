@@ -2,14 +2,17 @@
 .el .ds Aq '
 .TH ifg-variable 1  "ifg-variable 0.13.0"
 .SH NAME
-ifg\-variable \- Manage repository CI variables (plain configuration)
+ifg\-variable \- Manage repository, organization, and environment CI variables
 .SH SYNOPSIS
-\fBifg variable\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBifg variable\fR [\fB\-\-org\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-Manage repository CI variables (plain configuration)
+Manage repository, organization, and environment CI variables
 .PP
-Variables are injected as environment variables into pipeline jobs. `\-\-environment` scopes a value to jobs that name that deployment environment; an environment value overrides the repository value, and a secret with the same name overrides both at job runtime.
+Variables are injected as environment variables into pipeline jobs. `\-\-environment` scopes a value to jobs that name that deployment environment. Runtime precedence is environment, repository, organization. A secret with the same name takes precedence over a variable.
 .SH OPTIONS
+.TP
+\fB\-\-org\fR \fI<ORG>\fR
+Target an organization instead of a repository
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -17,6 +20,9 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 \fB\-V\fR, \fB\-\-version\fR
 Print version
 .SH SUBCOMMANDS
+.TP
+ifg\-variable\-effective(1)
+Show which configuration scopes would supply values (names and scopes only)
 .TP
 ifg\-variable\-list(1)
 List CI variables in every scope or one environment scope

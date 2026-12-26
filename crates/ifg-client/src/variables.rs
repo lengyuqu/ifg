@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::error::Error;
 use crate::http::Client;
 use crate::repos::repo_path;
+use crate::CiRepositoryScope;
 
 /// A CI variable as returned by the server.
 #[derive(Debug, Clone, Deserialize)]
@@ -25,8 +26,7 @@ pub struct CiVariable {
 /// Accessor for the CI variables of one repository.
 pub struct Variables<'a> {
     client: &'a Client,
-    owner: String,
-    repo: String,
+    path: String,
 }
 
 impl Client {
@@ -34,15 +34,22 @@ impl Client {
     pub fn variables(&self, owner: &str, repo: &str) -> Variables<'_> {
         Variables {
             client: self,
-            owner: owner.to_string(),
-            repo: repo.to_string(),
+            path: format!("{}/actions/variables", repo_path(owner, repo)),
+        }
+    }
+
+    /// CI variables managed by the named organization.
+    pub fn org_variables(&self, org: &str) -> Variables<'_> {
+        Variables {
+            client: self,
+            path: format!("orgs/{}/actions/variables", crate::path_segment(org)),
         }
     }
 }
 
 impl Variables<'_> {
     fn base_path(&self) -> String {
-        format!("{}/actions/variables", repo_path(&self.owner, &self.repo))
+        self.path.clone()
     }
 
     fn item_path(&self, name: &str) -> String {
@@ -80,7 +87,21 @@ impl Variables<'_> {
         value: &str,
         environment: Option<&str>,
     ) -> Result<Value, Error> {
+        self.set_with_scope(name, value, environment, None).await
+    }
+
+    /// Write a variable with an explicit organization repository access policy.
+    pub async fn set_with_scope(
+        &self,
+        name: &str,
+        value: &str,
+        environment: Option<&str>,
+        scope: Option<&CiRepositoryScope>,
+    ) -> Result<Value, Error> {
         let mut body = json!({ "value": value });
+        if let Some(scope) = scope {
+            body["scope"] = json!(scope);
+        }
         if let Some(environment) = environment {
             body["environment"] = Value::String(environment.to_string());
         }
@@ -97,7 +118,7 @@ impl Variables<'_> {
     }
 }
 
-fn with_environment(path: String, environment: Option<&str>) -> String {
+pub(crate) fn with_environment(path: String, environment: Option<&str>) -> String {
     match environment {
         Some(environment) => {
             let mut query = url::form_urlencoded::Serializer::new(String::new());

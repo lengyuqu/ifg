@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use crate::error::Error;
 use crate::http::Client;
 use crate::repos::repo_path;
-use crate::Secret;
+use crate::{CiRepositoryScope, Secret};
 
 /// A secret's metadata as returned by the server (never the value).
 #[derive(Debug, Clone, Deserialize)]
@@ -23,8 +23,7 @@ pub struct SecretEntry {
 /// Accessor for the CI secrets of one repository.
 pub struct Secrets<'a> {
     client: &'a Client,
-    owner: String,
-    repo: String,
+    path: String,
 }
 
 impl Client {
@@ -32,15 +31,34 @@ impl Client {
     pub fn secrets(&self, owner: &str, repo: &str) -> Secrets<'_> {
         Secrets {
             client: self,
-            owner: owner.to_string(),
-            repo: repo.to_string(),
+            path: format!("{}/actions/secrets", repo_path(owner, repo)),
+        }
+    }
+
+    /// CI secrets managed by the named organization.
+    pub fn org_secrets(&self, org: &str) -> Secrets<'_> {
+        Secrets {
+            client: self,
+            path: format!("orgs/{}/actions/secrets", crate::path_segment(org)),
+        }
+    }
+
+    /// CI secrets bound to one deployment environment.
+    pub fn environment_secrets(&self, owner: &str, repo: &str, environment: &str) -> Secrets<'_> {
+        Secrets {
+            client: self,
+            path: format!(
+                "{}/actions/environments/by-name/{}/secrets",
+                repo_path(owner, repo),
+                crate::path_segment(environment)
+            ),
         }
     }
 }
 
 impl Secrets<'_> {
     fn base_path(&self) -> String {
-        format!("{}/actions/secrets", repo_path(&self.owner, &self.repo))
+        self.path.clone()
     }
 
     fn item_path(&self, name: &str) -> String {
@@ -64,7 +82,20 @@ impl Secrets<'_> {
     /// `PUT …/actions/secrets/{name}` with `{"value": …}`. The response only
     /// carries metadata.
     pub async fn set_raw(&self, name: &str, value: &Secret) -> Result<Value, Error> {
-        let body = json!({ "value": value.expose() });
+        self.set_with_scope(name, value, None).await
+    }
+
+    /// Write an organization secret with an explicit repository access policy.
+    pub async fn set_with_scope(
+        &self,
+        name: &str,
+        value: &Secret,
+        scope: Option<&CiRepositoryScope>,
+    ) -> Result<Value, Error> {
+        let mut body = json!({ "value": value.expose() });
+        if let Some(scope) = scope {
+            body["scope"] = json!(scope);
+        }
         self.client
             .send(crate::Method::PUT, &self.item_path(name), Some(&body))
             .await

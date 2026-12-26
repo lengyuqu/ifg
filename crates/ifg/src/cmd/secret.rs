@@ -1,4 +1,4 @@
-//! `ifg secret …`: repository CI secrets.
+//! `ifg secret …`: organization, repository and environment CI secrets.
 //!
 //! The value is only read from a hidden terminal prompt, `--file` or stdin. It
 //! never appears in arguments, output, logs, JSON or error messages; the
@@ -8,120 +8,211 @@ use std::collections::HashSet;
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 
-use ifg_client::Secret;
+use ifg_client::{CiRepositoryScope, Secret, Secrets};
 use serde_json::json;
 
-use super::{bootstrap, confirm, map_ci_not_found, show, validate_ci_name};
+use super::ci_scopes::{repository_scope, require_support, validate_target};
+use super::{bootstrap, confirm, normalize_environment, show, validate_ci_name};
 use crate::cli::{Cli, SecretCommand};
-use crate::context::{resolve_repo, RepoContext};
+use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
 
 const MAX_SECRET_BYTES: usize = 65_536;
 
-pub async fn run(command: &SecretCommand, cli: &Cli) -> Result<(), AppError> {
+pub async fn run(
+    command: &SecretCommand,
+    org: Option<&str>,
+    environment: Option<&str>,
+    cli: &Cli,
+) -> Result<(), AppError> {
+    validate_target(org, cli.repo.as_deref(), environment)?;
+    let environment = normalize_environment(environment)?;
+    let scope = match command {
+        SecretCommand::Set { scope, .. } | SecretCommand::Import { scope, .. } => {
+            repository_scope(org, scope)?
+        }
+        _ => None,
+    };
     let ctx = bootstrap(cli)?;
-    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let structured = cli.structured();
+    let repo = if org.is_none() {
+        Some(resolve_repo(cli.repo.as_deref(), &ctx.host)?)
+    } else {
+        None
+    };
+    let (secrets, target) = if let Some(org) = org {
+        (ctx.client.org_secrets(org), format!("organization {org}"))
+    } else {
+        let repo = repo.as_ref().expect("repository target");
+        match &environment {
+            Some(env) => (
+                ctx.client.environment_secrets(&repo.owner, &repo.name, env),
+                format!("{repo} (environment {env})"),
+            ),
+            None => (
+                ctx.client.secrets(&repo.owner, &repo.name),
+                repo.to_string(),
+            ),
+        }
+    };
+    let check_support = || async {
+        if org.is_some() || environment.is_some() {
+            require_support(&ctx.client, org, repo.as_ref()).await?;
+        }
+        Ok::<_, AppError>(())
+    };
     match command {
         SecretCommand::List => {
-            let secrets = ctx.client.secrets(&repo.owner, &repo.name);
-            if structured {
-                let value = secrets
-                    .list_raw()
-                    .await
-                    .map_err(|error| map_ci_not_found(error, "`ifg secret`", "CI secrets"))?;
-                show(cli, &value);
-                return Ok(());
-            }
-            let items = secrets
-                .list()
-                .await
-                .map_err(|error| map_ci_not_found(error, "`ifg secret`", "CI secrets"))?;
-            if items.is_empty() {
-                output::line!("No CI secrets in {repo}.");
-                return Ok(());
-            }
-            let rows: Vec<Vec<String>> = items
-                .iter()
-                .map(|secret| {
-                    vec![
-                        secret.name.clone(),
-                        short_date(secret.created_at.as_deref()),
-                        short_date(secret.updated_at.as_deref()),
-                    ]
-                })
-                .collect();
-            output::print_table(&["NAME", "CREATED", "UPDATED"], &rows);
-            Ok(())
-        }
-        SecretCommand::Set { name, file, stdin } => match name {
-            Some(name) => {
-                validate_ci_name("secret", name)?;
-                let value = read_secret_value(file.as_deref(), *stdin)?;
-                let secret = Secret::new(value);
-                let result = ctx
-                    .client
-                    .secrets(&repo.owner, &repo.name)
-                    .set_raw(name, &secret)
-                    .await
-                    .map_err(|error| map_ci_not_found(error, "`ifg secret set`", "CI secrets"))?;
-                if structured {
-                    show(cli, &result);
+            check_support().await?;
+            let items = secrets.list_raw().await.map_err(safe_error)?;
+            let entries = items
+                .as_array()
+                .ok_or_else(|| AppError::Other("invalid CI Secret metadata response".into()))?;
+            if cli.structured() {
+                let entries: Vec<_> = entries.iter().cloned().map(safe_metadata).collect();
+                show(cli, &json!(entries));
+            } else if entries.is_empty() {
+                output::line!("No CI secrets in {target}.");
+            } else {
+                let rows: Vec<_> = entries
+                    .iter()
+                    .map(|secret| {
+                        let mut row = vec![secret["name"].as_str().unwrap_or_default().to_owned()];
+                        if org.is_some() {
+                            row.push(
+                                secret["scope"]["visibility"]
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            );
+                        }
+                        row.push(short_date(secret["created_at"].as_str()));
+                        row.push(short_date(secret["updated_at"].as_str()));
+                        row
+                    })
+                    .collect();
+                let columns: &[&str] = if org.is_some() {
+                    &["NAME", "VISIBILITY", "CREATED", "UPDATED"]
                 } else {
-                    output::line!("Set secret {name} in {repo}.");
-                }
-                Ok(())
-            }
-            None => {
-                let source = match (file.as_deref(), *stdin) {
-                    (Some(source), _) => source.to_string(),
-                    (None, true) => "-".to_string(),
-                    (None, false) => {
-                        return Err(AppError::Usage(
-                            "secret set needs a NAME for one value, or --file FILE/--stdin to import a dotenv file"
-                                .into(),
-                        ))
-                    }
+                    &["NAME", "CREATED", "UPDATED"]
                 };
-                batch_import(&ctx, cli, &repo, &source).await
+                output::print_table(columns, &rows);
             }
-        },
-        SecretCommand::Import { file, path } => {
-            let source = match (file.as_deref(), path.as_deref()) {
-                (Some(source), _) => source.to_string(),
-                (None, Some(path)) => path.to_string(),
-                (None, None) => {
-                    return Err(AppError::Usage(
-                        "secret import needs a dotenv file: pass --file FILE or a positional FILE ('-' reads stdin)"
-                            .into(),
-                    ))
-                }
-            };
-            batch_import(&ctx, cli, &repo, &source).await
+        }
+        SecretCommand::Set {
+            name: Some(name),
+            file,
+            stdin,
+            ..
+        } => {
+            validate_ci_name("secret", name)?;
+            let value = read_secret_value(file.as_deref(), *stdin)?;
+            check_support().await?;
+            let result = secrets
+                .set_with_scope(name, &Secret::new(value), scope.as_ref())
+                .await
+                .map_err(safe_error)?;
+            if cli.structured() {
+                show(cli, &safe_metadata(result));
+            } else {
+                output::line!("Set secret {name} in {target}.");
+            }
+        }
+        SecretCommand::Set {
+            name: None,
+            file,
+            stdin,
+            ..
+        } => {
+            let source = file.as_deref().or(stdin.then_some("-")).ok_or_else(|| {
+                AppError::Usage(
+                    "secret set needs a NAME for one value, or --file FILE/--stdin to import a dotenv file".into(),
+                )
+            })?;
+            let entries = import_entries(source)?;
+            check_support().await?;
+            batch_import(cli, &secrets, &target, scope.as_ref(), entries).await?;
+        }
+        SecretCommand::Import { file, path, .. } => {
+            let source = file.as_deref().or(path.as_deref()).ok_or_else(|| {
+                AppError::Usage(
+                    "secret import needs a dotenv file: pass --file FILE or a positional FILE ('-' reads stdin)".into(),
+                )
+            })?;
+            let entries = import_entries(source)?;
+            check_support().await?;
+            batch_import(cli, &secrets, &target, scope.as_ref(), entries).await?;
         }
         SecretCommand::Delete { name, yes } => {
             validate_ci_name("secret", name)?;
             if !yes
                 && !confirm(&format!(
-                    "Delete secret {name} from {repo}? Jobs using it will no longer receive it."
+                    "Delete secret {name} from {target}? Jobs using it will no longer receive it."
                 ))?
             {
                 output::line!("Aborted.");
                 return Ok(());
             }
-            ctx.client
-                .secrets(&repo.owner, &repo.name)
-                .delete_raw(name)
-                .await
-                .map_err(|error| map_ci_not_found(error, "`ifg secret delete`", "CI secret"))?;
-            if structured {
+            check_support().await?;
+            secrets.delete_raw(name).await.map_err(safe_error)?;
+            if cli.structured() {
                 show(cli, &json!({"deleted": true, "name": name}));
             } else {
                 output::line!("Deleted secret {name}.");
             }
-            Ok(())
         }
+    }
+    Ok(())
+}
+
+fn safe_error(error: ifg_client::Error) -> AppError {
+    let message = safe_error_message(&error);
+    if error.is_not_found() || error.status() == Some(405) {
+        AppError::NotFound(format!(
+            "{message}; the server may predate this CI Secret operation"
+        ))
+    } else if let Some(status) = error.status() {
+        AppError::Client(ifg_client::Error::Api {
+            status,
+            code: None,
+            message: "CI Secret request failed".into(),
+            request_id: None,
+            reason: None,
+            hint: None,
+            details: None,
+        })
+    } else if matches!(error, ifg_client::Error::Transport(_)) {
+        AppError::Network(message)
+    } else {
+        AppError::Other(message)
+    }
+}
+
+fn safe_error_message(error: &ifg_client::Error) -> String {
+    let reason = error.status().map_or_else(
+        || batch_error_kind(error).into(),
+        |status| format!("HTTP {status}"),
+    );
+    format!("CI Secret request failed ({reason})")
+}
+
+fn safe_metadata(mut entry: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = entry.as_object_mut() {
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "name" | "created_at" | "updated_at" | "environment" | "scope"
+            )
+        });
+        if let Some(scope) = fields
+            .get_mut("scope")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            scope.retain(|key, _| matches!(key.as_str(), "visibility" | "repository_ids"));
+        }
+        entry
+    } else {
+        serde_json::Value::Null
     }
 }
 
@@ -188,8 +279,9 @@ fn parse_dotenv(text: &str) -> Result<Vec<(String, Secret)>, AppError> {
             )));
         };
         let name = raw_name.trim();
-        validate_ci_name("secret", name)
-            .map_err(|error| AppError::Usage(format!("line {line_no}: {error}")))?;
+        validate_ci_name("secret", name).map_err(|_| {
+            AppError::Usage(format!("line {line_no}: invalid or reserved secret name"))
+        })?;
         let value = parse_dotenv_value(raw_value, line_no)?;
         if value.len() < 4 {
             return Err(AppError::Usage(format!(
@@ -286,13 +378,7 @@ fn batch_error_kind(error: &ifg_client::Error) -> &'static str {
     }
 }
 
-async fn batch_import(
-    ctx: &super::CommandContext,
-    cli: &Cli,
-    repo: &RepoContext,
-    source: &str,
-) -> Result<(), AppError> {
-    // Validate the complete input before sending anything.
+fn import_entries(source: &str) -> Result<Vec<(String, Secret)>, AppError> {
     let text = read_dotenv_source(source)?;
     let entries = parse_dotenv(&text)?;
     if entries.is_empty() {
@@ -300,23 +386,29 @@ async fn batch_import(
             "secret import input contains no NAME=VALUE entries".into(),
         ));
     }
-    let secrets = ctx.client.secrets(&repo.owner, &repo.name);
+    Ok(entries)
+}
+
+async fn batch_import(
+    cli: &Cli,
+    secrets: &Secrets<'_>,
+    target: &str,
+    scope: Option<&CiRepositoryScope>,
+    entries: Vec<(String, Secret)>,
+) -> Result<(), AppError> {
     let structured = cli.structured();
     let mut succeeded: Vec<serde_json::Value> = Vec::new();
     let mut failed: Vec<serde_json::Value> = Vec::new();
     for (name, secret) in &entries {
-        match secrets.set_raw(name, secret).await {
+        match secrets.set_with_scope(name, secret, scope).await {
             Ok(response) => {
                 if !structured {
-                    output::line!("Set secret {name} in {repo}.");
+                    output::line!("Set secret {name} in {target}.");
                 }
-                succeeded.push(json!({"name": name, "response": response}));
+                succeeded.push(json!({"name": name, "response": safe_metadata(response)}));
             }
             Err(error) => {
-                let mut message = output::sanitize(&error.to_string());
-                if error.is_not_found() || error.status() == Some(405) {
-                    message.push_str(" (the server may predate `ifg secret` CI secret support)");
-                }
+                let message = safe_error_message(&error);
                 if !structured {
                     eprintln!("Failed to set secret {name}: {message}");
                 }
@@ -338,11 +430,12 @@ async fn batch_import(
             "failed": failed,
             "complete": complete,
             "partial": partial,
+            "retry": (!complete).then_some("retry failed names with the same target and repository scope"),
         });
         show(cli, &summary);
     } else if !complete {
         eprintln!(
-            "ifg: secret import incomplete: {} of {} secret(s) failed",
+            "ifg: secret import incomplete: {} of {} secret(s) failed; retry failed names with the same target and repository scope",
             failed.len(),
             entries.len()
         );

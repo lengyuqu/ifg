@@ -401,22 +401,31 @@ pub enum Command {
         #[command(subcommand)]
         command: CiCommand,
     },
-    /// Manage repository CI secrets
+    /// Manage repository, organization, and environment CI secrets
     ///
     /// Secret values are only read from a hidden terminal prompt, `--file` or
     /// stdin; they are never accepted as arguments and never printed in
-    /// output, logs or errors. Managing secrets needs repository admin.
+    /// output, logs or errors. Managing secrets requires admin access to the scope.
     Secret {
+        /// Target an organization instead of a repository
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
+        /// Target a deployment environment in the selected repository
+        #[arg(long, global = true, value_name = "ENV")]
+        environment: Option<String>,
         #[command(subcommand)]
         command: SecretCommand,
     },
-    /// Manage repository CI variables (plain configuration)
+    /// Manage repository, organization, and environment CI variables
     ///
     /// Variables are injected as environment variables into pipeline jobs.
     /// `--environment` scopes a value to jobs that name that deployment
-    /// environment; an environment value overrides the repository value, and
-    /// a secret with the same name overrides both at job runtime.
+    /// environment. Runtime precedence is environment, repository, organization.
+    /// A secret with the same name takes precedence over a variable.
     Variable {
+        /// Target an organization instead of a repository
+        #[arg(long, global = true, value_name = "ORG")]
+        org: Option<String>,
         #[command(subcommand)]
         command: VariableCommand,
     },
@@ -4792,6 +4801,16 @@ pub enum CiRetentionCommand {
     },
 }
 
+#[derive(Debug, clap::Args)]
+pub struct CiRepositoryScopeArgs {
+    /// Repository access for an organization entry (required with --org)
+    #[arg(long, value_parser = ["all", "private", "selected"], value_name = "SCOPE")]
+    pub visibility: Option<String>,
+    /// Stable repository ID (repeatable, required with --visibility selected)
+    #[arg(long, value_name = "ID", value_parser = clap::value_parser!(i64).range(1..))]
+    pub repository_id: Vec<i64>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum SecretCommand {
     /// List CI secret names and timestamps (values are never returned)
@@ -4817,8 +4836,10 @@ pub enum SecretCommand {
         /// Read the value from stdin (with no NAME: dotenv import)
         #[arg(long, conflicts_with = "file")]
         stdin: bool,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
-    /// Import several repository secrets from a dotenv file
+    /// Import several secrets into the same scope from a dotenv file
     ///
     /// The entire file is parsed and validated before any write; values never
     /// appear in stdout, stderr, errors, URLs or logs.
@@ -4835,6 +4856,8 @@ pub enum SecretCommand {
         /// Dotenv file to import (positional form)
         #[arg(value_name = "FILE", conflicts_with = "file")]
         path: Option<String>,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
     /// Delete a CI secret (asks for confirmation unless --yes)
     Delete {
@@ -4847,6 +4870,12 @@ pub enum SecretCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum VariableCommand {
+    /// Show which configuration scopes would supply values (names and scopes only)
+    Effective {
+        /// Include configuration for this deployment environment
+        #[arg(long, value_name = "ENV")]
+        environment: Option<String>,
+    },
     /// List CI variables in every scope or one environment scope
     List {
         /// Only show variables in this deployment environment scope
@@ -4869,6 +4898,8 @@ pub enum VariableCommand {
         /// Deployment environment scope (default: repository-wide)
         #[arg(long, value_name = "ENV")]
         environment: Option<String>,
+        #[command(flatten)]
+        scope: CiRepositoryScopeArgs,
     },
     /// Delete a CI variable (asks for confirmation unless --yes)
     Delete {

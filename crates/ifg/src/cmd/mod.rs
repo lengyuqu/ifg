@@ -16,6 +16,7 @@ pub mod capabilities;
 pub mod ci;
 pub mod ci_environments;
 pub mod ci_retention;
+mod ci_scopes;
 pub mod collab;
 pub mod collab_registry;
 pub mod commit;
