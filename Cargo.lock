@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "ifg"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "assert_cmd",
  "base64 0.23.1",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "ifg-client"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "httpdate",
  "reqwest",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "ifg-e2e"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "assert_cmd",
  "ifg-client",
