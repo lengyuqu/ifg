@@ -64,7 +64,8 @@ pub struct SearchPage {
 /// (`repo:`, `state:`, …) are parsed server-side; these are the explicit
 /// spellings of the same filters, which a script can pin without building a
 /// query string.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct SearchQuery {
     /// Free text plus optional qualifiers.
     pub q: String,
@@ -123,6 +124,17 @@ pub struct SearchQuery {
     pub stars: Option<String>,
     pub topic: Option<String>,
     pub language: Option<String>,
+    pub no_project: bool,
+    pub project: Option<String>,
+    pub locked: Option<String>,
+    pub commenter: Option<String>,
+    pub comments: Option<String>,
+    pub closed: Option<String>,
+    pub match_fields: Option<String>,
+    pub license: Option<String>,
+    pub forks: Option<String>,
+    pub topics: Option<String>,
+    pub size: Option<String>,
 }
 
 impl SearchQuery {
@@ -158,6 +170,16 @@ impl SearchQuery {
             ("milestone", self.milestone.as_deref()),
             ("mentions", self.mentions.as_deref()),
             ("participant", self.participant.as_deref()),
+            ("project", self.project.as_deref()),
+            ("locked", self.locked.as_deref()),
+            ("commenter", self.commenter.as_deref()),
+            ("comments", self.comments.as_deref()),
+            ("closed", self.closed.as_deref()),
+            ("match", self.match_fields.as_deref()),
+            ("license", self.license.as_deref()),
+            ("forks", self.forks.as_deref()),
+            ("topics", self.topics.as_deref()),
+            ("size", self.size.as_deref()),
         ] {
             if let Some(value) = value {
                 pairs.push(format!("{key}={}", urlencode(value)));
@@ -165,6 +187,9 @@ impl SearchQuery {
         }
         if self.no_assignee {
             pairs.push("no_assignee=true".to_string());
+        }
+        if self.no_project {
+            pairs.push("no_project=true".to_string());
         }
         if self.no_label {
             pairs.push("no_label=true".to_string());
@@ -198,6 +223,7 @@ pub struct CommitSearchQuery {
     pub offset: Option<u64>,
     /// Ask the server to bound path-history traversal.
     pub bounded: bool,
+    pub refinements: CommitRefinements,
 }
 
 impl CommitSearchQuery {
@@ -217,6 +243,11 @@ impl CommitSearchQuery {
                 pairs.push(format!("{key}={}", urlencode(value)));
             }
         }
+        for (key, value) in self.refinements.params() {
+            if let Some(value) = value {
+                pairs.push(format!("{key}={}", urlencode(value)));
+            }
+        }
         for (key, value) in [("limit", self.limit), ("offset", self.offset)] {
             if let Some(value) = value {
                 pairs.push(format!("{key}={value}"));
@@ -226,6 +257,29 @@ impl CommitSearchQuery {
             pairs.push("bounded=true".to_string());
         }
         pairs.join("&")
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CommitRefinements {
+    pub author_email: Option<String>,
+    pub committer: Option<String>,
+    pub author_date: Option<String>,
+    pub committer_date: Option<String>,
+    pub parent: Option<String>,
+    pub merge: Option<String>,
+}
+
+impl CommitRefinements {
+    pub fn params(&self) -> [(&'static str, Option<&str>); 6] {
+        [
+            ("author_email", self.author_email.as_deref()),
+            ("committer", self.committer.as_deref()),
+            ("author_date", self.author_date.as_deref()),
+            ("committer_date", self.committer_date.as_deref()),
+            ("parent", self.parent.as_deref()),
+            ("merge", self.merge.as_deref()),
+        ]
     }
 }
 
