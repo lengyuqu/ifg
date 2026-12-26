@@ -543,6 +543,27 @@ async fn search_filters_and_explicit_cross_repository_scope() {
     )
     .await;
     let limited_pat = limited["token"].as_str().unwrap();
+    for kind in ["code", "commits"] {
+        let needle = if kind == "code" {
+            "ifg-p1c-needle"
+        } else {
+            "ifg-p1c-commit"
+        };
+        user.ifg()
+            .env("IRONFORGE_PAT", limited_pat)
+            .args([
+                "search",
+                kind,
+                needle,
+                "--ref",
+                "feature",
+                "--scope-repo",
+                &scopes[0],
+                "--json",
+            ])
+            .assert()
+            .success();
+    }
     user.ifg()
         .env("IRONFORGE_PAT", limited_pat)
         .args([

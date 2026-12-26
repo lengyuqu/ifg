@@ -747,6 +747,51 @@ async fn multi_commit_order_accepts_case_insensitive_direction() {
 }
 
 #[tokio::test]
+async fn multi_commit_query_order_controls_global_pagination() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for (owner, date) in [
+        ("alice", "2026-02-01T00:00:00Z"),
+        ("bob", "2026-01-01T00:00:00Z"),
+    ] {
+        mount_repo(&server, owner, "same").await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/repos/{owner}/same/search/commits")))
+            .and(query_param("q", "ORDER:\"ASC\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "commits":[{"sha":if owner == "alice" {"a".repeat(40)} else {"b".repeat(40)},"date":date}],
+                "total":1,"truncated":false,"scan_bounded":true,"repository_id":1,"scope_guarded":true
+            })))
+            .mount(&server).await;
+    }
+    for (page, expected) in [("1", "bob/same"), ("2", "alice/same")] {
+        let output = command(
+            &server,
+            &home,
+            &[
+                "search",
+                "commits",
+                "ORDER:\"ASC\"",
+                "--scope-repo",
+                "alice/same",
+                "--scope-repo",
+                "bob/same",
+                "--limit",
+                "1",
+                "--page",
+                page,
+                "--json",
+            ],
+        )
+        .assert()
+        .success();
+        let value: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert_eq!(value["results"][0]["repository"], expected);
+        assert_eq!(value["total"], 2);
+    }
+}
+
+#[tokio::test]
 async fn multi_commit_rejects_oversized_response_before_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();

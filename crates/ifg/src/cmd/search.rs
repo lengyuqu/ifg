@@ -635,6 +635,29 @@ fn utc_commit_time(value: &Value) -> Option<&str> {
     Some(stamp)
 }
 
+/// The server accepts order in the search text as well as in `--order`.
+/// Match its quote-aware token boundaries when merging the repository pages.
+fn query_orders_ascending(query: &str) -> bool {
+    let mut token = String::new();
+    let mut quoted = false;
+    for ch in query.chars().chain(std::iter::once(' ')) {
+        match ch {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if let Some((key, value)) = token.split_once(':') {
+                    if key.eq_ignore_ascii_case("order") && value.trim().eq_ignore_ascii_case("asc")
+                    {
+                        return true;
+                    }
+                }
+                token.clear();
+            }
+            c => token.push(c),
+        }
+    }
+    false
+}
+
 /// Bounded, fail-closed fan-out over explicitly named repositories. All output
 /// is buffered until every repository has been re-authorized.
 async fn search_multi(
@@ -861,18 +884,21 @@ async fn search_multi_inner(
             "invalid commit date in search response".into(),
         ));
     }
+    let ascending = match &query {
+        MultiSearch::Commits { query, order, .. } => order.map_or_else(
+            || query_orders_ascending(query),
+            |value| value.eq_ignore_ascii_case("asc"),
+        ),
+        MultiSearch::Code { .. } => false,
+    };
     rows.sort_by(|a, b| {
         let key = |v: &Value, field: &str| v[field].as_str().unwrap_or("").to_string();
         match &query {
             MultiSearch::Code { .. } => (key(a, "repository"), key(a, "file_path"))
                 .cmp(&(key(b, "repository"), key(b, "file_path"))),
-            MultiSearch::Commits { order, .. } => {
+            MultiSearch::Commits { .. } => {
                 let cmp = utc_commit_time(&a["date"]).cmp(&utc_commit_time(&b["date"]));
-                let cmp = if order.is_some_and(|value| value.eq_ignore_ascii_case("asc")) {
-                    cmp
-                } else {
-                    cmp.reverse()
-                };
+                let cmp = if ascending { cmp } else { cmp.reverse() };
                 cmp.then_with(|| {
                     (key(a, "repository"), key(a, "sha"))
                         .cmp(&(key(b, "repository"), key(b, "sha")))
