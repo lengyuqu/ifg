@@ -571,6 +571,13 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("PATCH", "/projects/{id}/drafts/{draft_id}"),
     ("POST", "/projects/{id}/drafts/{draft_id}/convert"),
     ("POST", "/projects/copy"),
+    ("DELETE", "/projects/{id}"),
+    ("GET", "/projects/deleted"),
+    ("POST", "/projects/{id}/restore"),
+    ("PUT", "/projects/{id}/template"),
+    ("GET", "/projects/{id}/links"),
+    ("PUT", "/projects/{id}/links"),
+    ("DELETE", "/projects/{id}/links"),
     // repository boards (Kanban): the 13 existing server operations
     ("GET", "/repos/{owner}/{name}/boards"),
     ("POST", "/repos/{owner}/{name}/boards"),

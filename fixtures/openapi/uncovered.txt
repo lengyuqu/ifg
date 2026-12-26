@@ -1,2 +1,11 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+
+# Project lifecycle operations added after IronForge 0.9.0.
+DELETE /projects/{id}
+GET /projects/deleted
+POST /projects/{id}/restore
+PUT /projects/{id}/template
+GET /projects/{id}/links
+PUT /projects/{id}/links
+DELETE /projects/{id}/links
