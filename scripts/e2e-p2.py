@@ -85,6 +85,7 @@ def run(image, scenario, external, stack, directory):
     env.update(IFG_E2E_URL=url, IFG_E2E_BUILD_COMMIT=os.environ["IFG_E2E_BUILD_COMMIT"],
                RUST_TEST_THREADS="1")
     env.pop("IFG_QUERY_FILTERS_RESTART_CONTAINER", None)
+    env.pop("CARGO_BIN_EXE_ifg", None)
     if os.getenv("IFG_E2E_ISOLATE_CARGO") == "1":
         env["IFG_E2E_ISOLATE_CARGO"] = "1"
     suffix = secrets.token_hex(8)
@@ -92,10 +93,10 @@ def run(image, scenario, external, stack, directory):
     internal = port
     options = []
     flags = []
-    if scenario == "--org-projects":
+    if scenario in ("--org-projects", "--issue-lifecycle"):
         internal = 8080
         env["IFG_E2E_CONTAINER"] = name
-        options += ["--label", "dev.ironforge.test=ifg-p2-org-projects"]
+        options += ["--label", "dev.ironforge.test=ifg-p2-" + scenario[2:]]
     elif scenario == "--recovery":
         name = "ifg-p1-recovery-e2e-" + suffix
         env["IFG_E2E_CONTAINER"] = name
@@ -121,7 +122,8 @@ def run(image, scenario, external, stack, directory):
         env["IFG_E2E_PROVENANCE_CONTAINER"] = name
         env["IFG_E2E_PROVENANCE_RUNNER"] = "external" if external else "embedded"
         setup_signers(directory, env, url)
-    elif scenario != "--pr-review-flow":
+    elif scenario not in ("--pr-review-flow", "--project-lifecycle", "--repo-merge-policy",
+                          "--release-targets"):
         raise ValueError(scenario)
 
     if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation"):

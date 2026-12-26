@@ -8,6 +8,8 @@ ifg\-issue \- Work with issues
 .SH DESCRIPTION
 Work with issues
 .PP
+Set a type (bug, feature, task) with create/edit \-\-type, clear it with edit \-\-clear\-type, and filter issue list with \-\-type. Repository admins can delete, list deleted issues, and restore.
+.PP
 `issue view \-\-projects` includes personal project and item IDs. `issue create \-\-project` and `issue edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .PP
 `issue attachment` supports list, upload, view, download and delete. With \-\-comment, supply the issue comment ID instead of an issue number. Use `issue create \-\-recover` to resume a failed creation or `issue attachment resume ID` for a partial edit.
@@ -28,6 +30,15 @@ Show or change same\-repository parent and blocking links
 .TP
 ifg\-issue\-list(1)
 List issues
+.TP
+ifg\-issue\-deleted(1)
+List deleted issues (repository admins)
+.TP
+ifg\-issue\-delete(1)
+Soft\-delete an issue (repository admins)
+.TP
+ifg\-issue\-restore(1)
+Restore an issue at its original number (repository admins)
 .TP
 ifg\-issue\-status(1)
 Show issues assigned to you across repositories

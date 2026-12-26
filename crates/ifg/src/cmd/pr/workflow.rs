@@ -311,7 +311,7 @@ pub(super) async fn merge_and_clean(
     {
         return Err(AppError::Other("PR head changed before merge".into()));
     }
-    merge(
+    let merged = execute_merge(
         ctx,
         cli,
         repo,
@@ -321,17 +321,23 @@ pub(super) async fn merge_and_clean(
         },
     )
     .await?;
-    ctx.client
-        .branches(&repo.owner, &repo.name)
-        .delete_raw(branch, Some(sha), false)
-        .await
-        .map_err(|e| {
-            AppError::Other(format!(
-                "merged PR #{} but remote branch cleanup failed: {e}",
-                pr.number
-            ))
-        })?;
-    eprintln!("Deleted {repo}:{branch}.");
+    match merged["branch_cleanup"]["status"].as_str() {
+        Some("deleted") => {}
+        Some(_) => return Ok(()),
+        None => {
+            ctx.client
+                .branches(&repo.owner, &repo.name)
+                .delete_raw(branch, Some(sha), false)
+                .await
+                .map_err(|e| {
+                    AppError::Other(format!(
+                        "merged PR #{} but remote branch cleanup failed: {e}",
+                        pr.number
+                    ))
+                })?;
+            eprintln!("Deleted {repo}:{branch}.");
+        }
+    }
     if matching_remotes(ctx, repo).is_empty() || !branch_exists(branch) {
         return Ok(());
     }

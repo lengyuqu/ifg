@@ -253,6 +253,20 @@ impl MergeStrategy {
     }
 }
 
+fn merge_request_body(strategy: Option<MergeStrategy>, expected_head_sha: Option<&str>) -> Value {
+    let mut body = serde_json::json!({
+        "strategy": strategy.unwrap_or(MergeStrategy::Merge).as_str(),
+    });
+    if strategy.is_none() {
+        // Older servers still require a strategy string and ignore the extra flag.
+        body["use_repository_default"] = Value::Bool(true);
+    }
+    if let Some(sha) = expected_head_sha {
+        body["expected_head_sha"] = Value::String(sha.to_string());
+    }
+    body
+}
+
 /// `POST …/pulls/{number}/merge` response.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MergeOutcome {
@@ -856,10 +870,27 @@ impl Pulls<'_> {
         subject: Option<&str>,
         message_body: Option<&str>,
     ) -> Result<Value, Error> {
-        let mut body = serde_json::json!({ "strategy": strategy.as_str() });
-        if let Some(sha) = expected_head_sha {
-            body["expected_head_sha"] = Value::String(sha.to_string());
-        }
+        self.merge_with_method_raw(
+            number,
+            Some(strategy),
+            expected_head_sha,
+            subject,
+            message_body,
+        )
+        .await
+    }
+
+    /// As with an explicit strategy, the server validates the chosen method.
+    /// With no strategy, use the repository default whenever available.
+    pub async fn merge_with_method_raw(
+        &self,
+        number: i64,
+        strategy: Option<MergeStrategy>,
+        expected_head_sha: Option<&str>,
+        subject: Option<&str>,
+        message_body: Option<&str>,
+    ) -> Result<Value, Error> {
+        let mut body = merge_request_body(strategy, expected_head_sha);
         if let Some(subject) = subject {
             body["subject"] = Value::String(subject.to_string());
         }
@@ -877,7 +908,7 @@ impl Pulls<'_> {
 
     /// `GET …/pulls/{number}/merge-readiness`: what stands between the pull
     /// request and a merge (conflicts, protection gates, required checks).
-    /// Read-only. `strategy` defaults to `merge` on the server;
+    /// Read-only. Omitting `strategy` selects the repository's default method;
     /// `conflicts_after` continues a cut conflict list after that path.
     pub async fn merge_readiness_raw(
         &self,
@@ -988,10 +1019,18 @@ impl Pulls<'_> {
         strategy: MergeStrategy,
         expected_head_sha: Option<&str>,
     ) -> Result<Value, Error> {
-        let mut body = serde_json::json!({ "strategy": strategy.as_str() });
-        if let Some(sha) = expected_head_sha {
-            body["expected_head_sha"] = Value::String(sha.to_string());
-        }
+        self.enqueue_merge_queue_with_method_raw(number, Some(strategy), expected_head_sha)
+            .await
+    }
+
+    /// Use the repository default when a merge strategy is omitted.
+    pub async fn enqueue_merge_queue_with_method_raw(
+        &self,
+        number: i64,
+        strategy: Option<MergeStrategy>,
+        expected_head_sha: Option<&str>,
+    ) -> Result<Value, Error> {
+        let body = merge_request_body(strategy, expected_head_sha);
         self.client
             .send(
                 crate::Method::PUT,
@@ -1116,10 +1155,18 @@ impl Pulls<'_> {
         strategy: MergeStrategy,
         expected_head_sha: Option<&str>,
     ) -> Result<Value, Error> {
-        let mut body = serde_json::json!({ "strategy": strategy.as_str() });
-        if let Some(sha) = expected_head_sha {
-            body["expected_head_sha"] = Value::String(sha.to_string());
-        }
+        self.enable_auto_merge_with_method(number, Some(strategy), expected_head_sha)
+            .await
+    }
+
+    /// Use the repository default when a merge strategy is omitted.
+    pub async fn enable_auto_merge_with_method(
+        &self,
+        number: i64,
+        strategy: Option<MergeStrategy>,
+        expected_head_sha: Option<&str>,
+    ) -> Result<Value, Error> {
+        let body = merge_request_body(strategy, expected_head_sha);
         self.client
             .send(
                 crate::Method::PUT,

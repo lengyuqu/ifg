@@ -22,6 +22,8 @@ pub struct Issue {
     pub body: Option<String>,
     /// `open` / `closed`.
     pub state: String,
+    #[serde(default)]
+    pub issue_type: Option<String>,
     pub author_id: i64,
     #[serde(default)]
     pub labels: Option<String>,
@@ -69,6 +71,7 @@ impl Issue {
 pub struct IssueListFilter {
     /// `open` / `closed` / `all`.
     pub state: Option<String>,
+    pub issue_type: Option<String>,
     /// Comma-separated label names.
     pub labels: Option<String>,
     /// Assignee username.
@@ -86,6 +89,9 @@ impl IssueListFilter {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         if let Some(state) = &self.state {
             query.append_pair("state", state);
+        }
+        if let Some(value) = &self.issue_type {
+            query.append_pair("issue_type", value);
         }
         if let Some(labels) = &self.labels {
             query.append_pair("labels", labels);
@@ -109,6 +115,8 @@ impl IssueListFilter {
 /// `POST …/issues` request body.
 #[derive(Debug, Default, Serialize)]
 pub struct CreateIssueOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_type: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
@@ -135,6 +143,9 @@ pub struct CreateIssueOptions {
 /// `PATCH …/issues/{number}` request body — close, reopen and edit.
 #[derive(Debug, Default, Serialize, Clone)]
 pub struct UpdateIssueOptions {
+    /// Set or clear the issue type. Absent keeps the current value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_type: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -366,6 +377,37 @@ impl Issues<'_> {
             format!("{}?{query}", self.issues_path())
         };
         self.client.paginate(&path)
+    }
+
+    /// List deleted issues. The server requires repository admin permission.
+    pub fn deleted_raw(&self) -> Paginator<Value> {
+        self.client
+            .paginate(format!("{}/deleted", self.issues_path()))
+    }
+
+    /// Resolve the current issue coordinate, including a soft-deleted row.
+    pub async fn lifecycle_raw(&self, number: i64) -> Result<Value, Error> {
+        let path = format!("{}/lifecycle", self.issue_path(number));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Change only the issue whose stable ID and version were reviewed.
+    pub async fn set_lifecycle_raw(
+        &self,
+        number: i64,
+        issue_id: i64,
+        updated_at: &str,
+        deleted: bool,
+    ) -> Result<Value, Error> {
+        let path = format!("{}/lifecycle", self.issue_path(number));
+        let body = serde_json::json!({
+            "expected_issue_id": issue_id,
+            "expected_updated_at": updated_at,
+            "deleted": deleted,
+        });
+        self.client
+            .send(crate::Method::PUT, &path, Some(&body))
+            .await
     }
 
     /// `GET …/issues/{number}`.

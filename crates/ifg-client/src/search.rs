@@ -67,6 +67,7 @@ pub struct SearchPage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SearchQuery {
+    pub issue_type: Option<String>,
     /// Free text plus optional qualifiers.
     pub q: String,
     /// `all` / `repos` / `issues` / `prs` / `wiki`.
@@ -160,6 +161,7 @@ impl SearchQuery {
             ("head", self.head.as_deref()),
             ("visibility", self.visibility.as_deref()),
             ("archived", self.archived.as_deref()),
+            ("issue_type", self.issue_type.as_deref()),
             ("stars", self.stars.as_deref()),
             ("topic", self.topic.as_deref()),
             ("language", self.language.as_deref()),

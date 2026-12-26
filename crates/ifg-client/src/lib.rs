@@ -36,6 +36,7 @@ mod notifications;
 mod org_grants;
 mod orgs;
 mod pagination;
+mod project_lifecycle;
 mod project_planning;
 mod projects;
 mod pulls;
@@ -101,6 +102,7 @@ pub use orgs::{
     OrgAccessSummary, OrgMember, OrgRepositoryAccess, Organization, Orgs,
 };
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
+pub use project_lifecycle::ProjectLinkKind;
 pub use project_planning::PlanningCollection;
 pub use projects::{
     AddProjectItem, ListProjectItemsOptions, ListProjectsOptions, Project, ProjectItem,

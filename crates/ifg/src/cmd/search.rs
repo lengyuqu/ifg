@@ -75,6 +75,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             search_global(cli, filters, *limit, Some(saved), None).await
         }
         Some(SearchCommand::Issues {
+            issue_type,
             refinements,
             saved,
             query,
@@ -98,6 +99,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             let filters = SearchQuery {
                 q: query.clone().unwrap_or_default(),
                 kind: Some("issues".to_string()),
+                issue_type: issue_type.clone(),
                 author: author.clone(),
                 assignee: assignee.clone(),
                 no_assignee: *no_assignee,
@@ -609,6 +611,7 @@ async fn collect_global_hits(
             ("participant", filters.participant.is_some()),
             ("archived", item_kind && filters.archived.is_some()),
             ("owner", !filters.owners.is_empty()),
+            ("issue_type", filters.issue_type.is_some()),
         ] {
             if requested
                 && !page["applied_filters"]
@@ -617,7 +620,11 @@ async fn collect_global_hits(
             {
                 return Err(AppError::Other(format!(
                     "server did not confirm --{}; upgrade IronForge before using this filter",
-                    name.replace('_', "-")
+                    if name == "issue_type" {
+                        "type".into()
+                    } else {
+                        name.replace('_', "-")
+                    }
                 )));
             }
         }

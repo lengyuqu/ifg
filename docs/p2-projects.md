@@ -1,5 +1,7 @@
 # P2 A 组 · 跨仓项目（`ifg projects` / IronForge `/projects`）
 
+See [Project associations, templates and recovery](p2-project-lifecycle.md) for project links, draft-aware copies and the recycle bin.
+
 本文描述个人项目。v0.14.0 新增的组织项目、规划与草稿见[组织项目](p2-org-projects.md)。
 
 状态：已实现（ifg 0.13.0 + IronForge 0.8.0）｜可信度：确认｜来源：`crates/ifg/src/cmd/projects.rs`、`crates/ifg-client/src/projects.rs`、IronForge `docs/design/projects.md`、`crates/rg-http/src/api/projects.rs`

@@ -142,12 +142,40 @@ impl Projects<'_> {
         name: &str,
         description: Option<&str>,
     ) -> Result<Value, Error> {
-        let body = json!({
+        self.copy_from(source_id, source_organization_id, name, description, false)
+            .await
+    }
+
+    /// Copy definitions and unconverted drafts after verifying server support.
+    pub async fn copy_with_drafts(
+        &self,
+        source_id: i64,
+        source_organization_id: Option<i64>,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<Value, Error> {
+        self.require_lifecycle().await?;
+        self.copy_from(source_id, source_organization_id, name, description, true)
+            .await
+    }
+
+    async fn copy_from(
+        &self,
+        source_id: i64,
+        source_organization_id: Option<i64>,
+        name: &str,
+        description: Option<&str>,
+        drafts: bool,
+    ) -> Result<Value, Error> {
+        let mut body = json!({
             "source_project_id": source_id,
             "source_organization_id": source_organization_id,
             "name": name,
             "description": description
         });
+        if drafts {
+            body["drafts"] = json!(true);
+        }
         let project = self
             .send(Method::POST, "projects/copy", Some(&body))
             .await?;

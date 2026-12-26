@@ -320,6 +320,10 @@ pub enum Command {
     },
     /// Work with issues
     ///
+    /// Set a type (bug, feature, task) with create/edit --type, clear it
+    /// with edit --clear-type, and filter issue list with --type.
+    /// Repository admins can delete, list deleted issues, and restore.
+    ///
     /// `issue view --projects` includes personal project and item IDs.
     /// `issue create --project` and `issue edit --add-project` /
     /// `--remove-project` manage links. Repeat the flags for multiple
@@ -910,6 +914,9 @@ pub enum SearchCommand {
         saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
+        /// Filter issue types, including untyped issues (none)
+        #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
+        issue_type: Option<String>,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -2714,6 +2721,28 @@ pub struct ApiArgs {
     pub jq_raw: bool,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct RepoMergePolicyArgs {
+    /// Default PR merge method when no method is specified
+    #[arg(long, value_parser = ["merge", "squash", "rebase"])]
+    pub default_merge_method: Option<String>,
+    /// Allow merge commits (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_merge: Option<bool>,
+    /// Allow squash merges (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_squash: Option<bool>,
+    /// Allow rebase merges (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub allow_rebase: Option<bool>,
+    /// Clean up eligible merged source branches (use =false to disable)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    pub delete_branch_on_merge: Option<bool>,
+    /// Merge policy version captured earlier from `repo view --json`
+    #[arg(long)]
+    pub expected_merge_policy_version: Option<i64>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RepoCommand {
     /// Select the default repository for this checkout
@@ -2848,6 +2877,8 @@ pub enum RepoCommand {
         /// Remove a repository topic (repeatable; validated before any write)
         #[arg(long = "remove-topic", value_name = "TOPIC", action = ArgAction::Append)]
         remove_topic: Vec<String>,
+        #[command(flatten)]
+        merge_policy: RepoMergePolicyArgs,
     },
     /// Create a repository under your account (or an organization)
     Create {
@@ -3631,6 +3662,9 @@ pub enum IssueCommand {
     },
     /// List issues
     List {
+        /// Filter issue types, including untyped issues (none)
+        #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
+        issue_type: Option<String>,
         /// open / closed / all
         #[arg(long, default_value = "open")]
         state: String,
@@ -3650,6 +3684,28 @@ pub enum IssueCommand {
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
+    },
+    /// List deleted issues (repository admins)
+    Deleted {
+        /// Stop after N entries (default 30)
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Soft-delete an issue (repository admins)
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Skip confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Restore an issue at its original number (repository admins)
+    Restore {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Skip confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Show issues assigned to you across repositories
     ///
@@ -3676,9 +3732,12 @@ pub enum IssueCommand {
     },
     /// Create an issue
     Create {
+        /// Classify the new issue
+        #[arg(long = "type", value_parser = ["bug", "feature", "task"])]
+        issue_type: Option<String>,
         /// Resume the most recent failed creation or specify its recovery ID
         #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
-            conflicts_with_all = ["label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
+            conflicts_with_all = ["issue_type", "label", "assignee", "milestone", "editor", "issue_template", "attachments", "parent", "child", "blocked_by", "blocks", "projects"])]
         recover: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
@@ -3775,6 +3834,12 @@ pub enum IssueCommand {
     /// are rejected before any request. Each issue is version-guarded: a
     /// concurrent change fails that issue with 409 instead of being overwritten.
     Edit {
+        /// Replace the issue type
+        #[arg(long = "type", value_parser = ["bug", "feature", "task"], conflicts_with = "clear_type")]
+        issue_type: Option<String>,
+        /// Clear the issue type
+        #[arg(long)]
+        clear_type: bool,
         /// Attach a local file to one issue (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
         attachments: Vec<String>,
@@ -4467,7 +4532,7 @@ pub enum PrCommand {
     Readiness {
         /// PR number, URL or branch
         target: Option<String>,
-        /// Merge strategy to evaluate: merge (default), squash or rebase
+        /// Merge strategy to evaluate (defaults to the repository's method)
         #[arg(long, value_parser = ["merge", "squash", "rebase"])]
         strategy: Option<String>,
         /// Continue a cut conflict list after this path (the `continue_with`
@@ -5440,9 +5505,12 @@ pub enum ReleaseCommand {
         #[arg(long)]
         clobber: bool,
     },
-    /// Edit a release's title, notes or flags
+    /// Edit a release's target, title, notes or flags
     Edit {
         tag: String,
+        /// Set the draft release target to a branch or reachable full commit ID
+        #[arg(long, value_name = "BRANCH_OR_SHA")]
+        target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'n', long)]
@@ -5463,6 +5531,10 @@ pub enum ReleaseCommand {
     /// Delete a release (asks for confirmation unless --yes)
     Delete {
         tag: String,
+        /// Conditionally delete the matching Git tag after deleting the release
+        /// Required for structured output from this command
+        #[arg(long)]
+        cleanup_tag: bool,
         #[arg(short = 'y', long)]
         yes: bool,
     },
@@ -5899,6 +5971,9 @@ pub enum ProjectsCommand {
     /// `--fields` and `--jq` operate on the project items in `data`. `--all`
     /// walks every page; its JSON output is an array of projects.
     List {
+        /// Show templates only
+        #[arg(long)]
+        templates: bool,
         /// Search visible project names and descriptions
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
@@ -5965,6 +6040,67 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
     },
+    /// List a project's visible repository and team associations
+    Links {
+        /// Project ID or exact name
+        project: String,
+    },
+    /// Associate a repository or organization team with a project
+    Link {
+        /// Project ID or exact name
+        project: String,
+        #[command(flatten)]
+        target: ProjectLinkTarget,
+    },
+    /// Remove a repository or organization team association from a project
+    Unlink {
+        /// Project ID or exact name
+        project: String,
+        #[command(flatten)]
+        target: ProjectLinkTarget,
+    },
+    /// Mark a project as a template
+    Template {
+        /// Project ID or exact name
+        project: String,
+        /// Clear the template marker
+        #[arg(long)]
+        unset: bool,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
+    /// Move a project to the recycle bin
+    Delete {
+        /// Project ID or exact name
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+        /// Confirm moving the project to the recycle bin
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List recoverable projects in the selected namespace
+    Deleted {
+        /// 1-based page number (default 1)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "all")]
+        page: Option<u64>,
+        /// Items per page (default 30, at most 100); with --all, the total cap
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Fetch every page
+        #[arg(long)]
+        all: bool,
+    },
+    /// Restore a recoverable project by ID
+    Restore {
+        /// Project ID from projects deleted
+        project: String,
+        /// Version last read; omit to read the current one first
+        #[arg(long, value_name = "VERSION")]
+        expected_version: Option<i64>,
+    },
     /// View and change organization project roles (requires --org)
     Role {
         #[command(subcommand)]
@@ -5995,6 +6131,9 @@ pub enum ProjectsCommand {
         /// Name of the new project
         #[arg(long)]
         name: String,
+        /// Include unconverted drafts and their planning values
+        #[arg(long)]
+        drafts: bool,
         /// Description of the new project
         #[arg(long)]
         description: Option<String>,
@@ -6004,6 +6143,21 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectsItemCommand,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ProjectLinkTarget {
+    /// Repository in OWNER/REPO form
+    #[arg(
+        long,
+        value_name = "OWNER/REPO",
+        required_unless_present = "team",
+        conflicts_with = "team"
+    )]
+    pub repo: Option<String>,
+    /// Team in ORG/TEAM form within the project's organization
+    #[arg(long, value_name = "ORG/TEAM", required_unless_present = "repo")]
+    pub team: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
