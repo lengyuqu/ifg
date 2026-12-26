@@ -244,6 +244,49 @@ impl Releases<'_> {
             .await
     }
 
+    /// Preview the exact release, tag object and commit before changing a target.
+    pub async fn preview_target_raw(&self, id: i64, target: &str) -> Result<Value, Error> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("target", target)
+            .finish();
+        let path = format!("{}/target?{query}", self.release_path(id));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Apply a target change and metadata edit using a preview's exact values.
+    pub async fn edit_target_raw(
+        &self,
+        id: i64,
+        target: &str,
+        commit_sha: &str,
+        expected: &Value,
+        options: &UpdateReleaseOptions,
+    ) -> Result<Value, Error> {
+        let mut body = to_body(options)?;
+        body["target"] = Value::String(target.into());
+        body["expected_commit_sha"] = Value::String(commit_sha.into());
+        body["expected"] = expected.clone();
+        let path = format!("{}/target", self.release_path(id));
+        self.client
+            .send(crate::Method::PATCH, &path, Some(&body))
+            .await
+    }
+
+    /// Preview release deletion and optional cleanup of its exact Git tag.
+    pub async fn preview_cleanup_raw(&self, id: i64) -> Result<Value, Error> {
+        let path = format!("{}/cleanup-tag", self.release_path(id));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
+    /// Delete the release first, then conditionally clean up the tag. The
+    /// response reports both outcomes, including partial success.
+    pub async fn delete_and_cleanup_raw(&self, id: i64, expected: &Value) -> Result<Value, Error> {
+        let path = format!("{}/cleanup-tag", self.release_path(id));
+        self.client
+            .send(crate::Method::POST, &path, Some(expected))
+            .await
+    }
+
     /// `DELETE …/releases/{id}`. Handlers may answer 204 with no body, so
     /// the response is decoded tolerantly (`null` for empty).
     pub async fn delete(&self, id: i64) -> Result<Value, Error> {

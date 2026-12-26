@@ -105,14 +105,31 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             expected_version,
             add_topic,
             remove_topic,
+            merge_policy,
         } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
             let topic_changes = !add_topic.is_empty() || !remove_topic.is_empty();
+            let policy = serde_json::json!({
+                "default_merge_method": merge_policy.default_merge_method,
+                "allow_merge": merge_policy.allow_merge,
+                "allow_squash": merge_policy.allow_squash,
+                "allow_rebase": merge_policy.allow_rebase,
+                "delete_branch_on_merge": merge_policy.delete_branch_on_merge,
+            });
+            let mut policy = policy.as_object().cloned().expect("policy is an object");
+            policy.retain(|_, value| !value.is_null());
+            let policy_changes = !policy.is_empty();
+            if merge_policy.expected_merge_policy_version.is_some() && !policy_changes {
+                return Err(AppError::Usage(
+                    "--expected-merge-policy-version requires a merge policy change".into(),
+                ));
+            }
             if description.is_none()
                 && !clear_description
                 && visibility.is_none()
                 && default_branch.is_none()
                 && !topic_changes
+                && !policy_changes
             {
                 return Err(AppError::Usage(
                     "provide at least one setting to change".into(),
@@ -124,7 +141,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 None
             };
             let repos = ctx.client.repos();
-            let fetched = if expected_version.is_none() || topic_changes {
+            let fetched = if expected_version.is_none() || topic_changes || policy_changes {
                 Some(repos.get(&repo.owner, &repo.name).await?)
             } else {
                 None
@@ -165,6 +182,21 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                     ));
                 }
                 body["topics"] = serde_json::json!(topics);
+            }
+            if policy_changes {
+                let current = fetched
+                    .as_ref()
+                    .filter(|repo| repo.supports_repo_merge_policy)
+                    .and_then(|repo| repo.merge_policy.as_ref())
+                    .ok_or_else(|| {
+                        AppError::Other(
+                            "server does not advertise repository merge policy support; upgrade IronForge before editing it".into(),
+                        )
+                    })?;
+                body["expected_merge_policy_version"] = serde_json::json!(merge_policy
+                    .expected_merge_policy_version
+                    .unwrap_or(current.version));
+                body["merge_policy"] = Value::Object(policy);
             }
             let updated = repos
                 .update_settings(&repo.owner, &repo.name, &body)
@@ -593,7 +625,7 @@ async fn view(
         return Ok(());
     }
     let info = ctx.client.repos().get(&repo.owner, &repo.name).await?;
-    let rows = vec![
+    let mut rows = vec![
         row("name", info.name.clone()),
         row("owner/repo", repo.to_string()),
         row("description", info.description.clone().unwrap_or_default()),
@@ -608,6 +640,28 @@ async fn view(
         row("created", short_date(info.created_at.as_deref())),
         row("updated", short_date(info.updated_at.as_deref())),
     ];
+    if let Some(policy) = info.merge_policy {
+        let allowed = [
+            (policy.allow_merge, "merge"),
+            (policy.allow_squash, "squash"),
+            (policy.allow_rebase, "rebase"),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, method)| enabled.then_some(method))
+        .collect::<Vec<_>>()
+        .join(", ");
+        rows.extend([
+            row(
+                "default merge method",
+                output::sanitize(&policy.default_merge_method),
+            ),
+            row("allowed merge methods", allowed),
+            row(
+                "delete branch on merge",
+                policy.delete_branch_on_merge.to_string(),
+            ),
+        ]);
+    }
     output::print_table(&["FIELD", "VALUE"], &rows);
     Ok(())
 }

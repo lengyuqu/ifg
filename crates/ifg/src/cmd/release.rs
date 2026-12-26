@@ -97,6 +97,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
         }
         ReleaseCommand::Edit {
             tag,
+            target,
             title,
             notes,
             notes_file,
@@ -109,6 +110,7 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
                 cli,
                 &repo,
                 tag,
+                target.as_deref(),
                 title.clone(),
                 notes.clone(),
                 notes_file.clone(),
@@ -118,7 +120,11 @@ pub async fn run(command: &ReleaseCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        ReleaseCommand::Delete { tag, yes } => delete(&ctx, &repo, tag, *yes).await,
+        ReleaseCommand::Delete {
+            tag,
+            yes,
+            cleanup_tag,
+        } => delete(&ctx, cli, &repo, tag, *yes, *cleanup_tag).await,
         ReleaseCommand::DeleteAsset {
             tag,
             filename,
@@ -1116,6 +1122,7 @@ async fn edit(
     cli: &Cli,
     repo: &RepoContext,
     tag: &str,
+    target: Option<&str>,
     title: Option<String>,
     notes: Option<String>,
     notes_file: Option<String>,
@@ -1140,11 +1147,15 @@ async fn edit(
         && draft.is_none()
         && prerelease.is_none()
         && latest.is_none()
+        && target.is_none()
     {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, -n/--notes-file, --draft, --prerelease or --latest"
+            "nothing to edit: pass --title, -n/--notes-file, --draft, --prerelease, --latest or --target"
                 .into(),
         ));
+    }
+    if target.is_some() {
+        super::release_refs::require_support(ctx, repo, "--target").await?;
     }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
     let release = releases
@@ -1161,8 +1172,13 @@ async fn edit(
         is_prerelease: prerelease,
         is_latest: latest,
     };
-    if cli.structured() || latest.is_some() {
-        let value = releases.update_raw(release.id, &options).await?;
+    if cli.structured() || latest.is_some() || target.is_some() {
+        let value = match target {
+            Some(target) => {
+                super::release_refs::edit_target(&releases, &release, target, &options).await?
+            }
+            None => releases.update_raw(release.id, &options).await?,
+        };
         check_latest_response(&value, latest)?;
         if !cli.structured() {
             let updated: ifg_client::Release = serde_json::from_value(value)
@@ -1215,15 +1231,23 @@ fn check_latest_response(value: &Value, requested: Option<bool>) -> Result<(), A
 /// `release delete <tag>`.
 async fn delete(
     ctx: &super::CommandContext,
+    cli: &Cli,
     repo: &RepoContext,
     tag: &str,
     yes: bool,
+    cleanup_tag: bool,
 ) -> Result<(), AppError> {
+    if cleanup_tag {
+        super::release_refs::require_support(ctx, repo, "--cleanup-tag").await?;
+    }
     let releases = ctx.client.releases(&repo.owner, &repo.name);
     let release = releases
         .get_by_tag(tag)
         .await?
         .ok_or_else(|| not_found(tag))?;
+    if cleanup_tag {
+        return super::release_refs::cleanup(cli, repo, &releases, &release, yes).await;
+    }
     if !yes {
         // --no-input refuses before prompting; don't spend a request on a
         // count that will never be shown. A failed lookup must not block the

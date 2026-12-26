@@ -40,6 +40,10 @@ pub struct Project {
     pub description: Option<String>,
     /// `open` or `closed`.
     pub state: String,
+    #[serde(default)]
+    pub is_template: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<String>,
     pub version: i64,
     #[serde(default)]
     pub created_at: Option<String>,
@@ -109,7 +113,7 @@ pub struct ListProjectsOptions {
 }
 
 impl ListProjectsOptions {
-    fn to_query(&self) -> String {
+    pub(crate) fn to_query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         if let Some(search) = &self.search {
             query.append_pair("search", search);

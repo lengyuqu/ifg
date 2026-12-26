@@ -5237,6 +5237,15 @@
             }
           },
           {
+            "name": "templates",
+            "in": "query",
+            "description": "Only show visible templates",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "search",
             "in": "query",
             "description": "Match visible project names and descriptions",
@@ -5440,6 +5449,66 @@
         }
       }
     },
+    "/projects/deleted": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_deleted",
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectListResponse"
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
     "/projects/links/{kind}/{object_id}": {
       "get": {
         "tags": [
@@ -5551,6 +5620,55 @@
               }
             }
           }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "delete_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
         }
       },
       "patch": {
@@ -7060,6 +7178,159 @@
         }
       }
     },
+    "/projects/{id}/links": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "list_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "add_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LinkKind"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkChangeResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "remove_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LinkKind"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkChangeResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
     "/projects/{id}/reopen": {
       "post": {
         "tags": [
@@ -7149,6 +7420,58 @@
               }
             }
           }
+        }
+      }
+    },
+    "/projects/{id}/restore": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "restore_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
         }
       }
     },
@@ -7304,6 +7627,58 @@
             }
           },
           "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/projects/{id}/template": {
+      "put": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "set_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
           "409": {}
         }
       }
@@ -18534,6 +18909,15 @@
             }
           },
           {
+            "name": "issue_type",
+            "in": "query",
+            "description": "bug, feature, task, or none",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "labels",
             "in": "query",
             "description": "Comma-separated label names",
@@ -19080,6 +19464,67 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/deleted": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "list_deleted",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted issues",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_IssueLifecycle"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Repository admin required"
           }
         }
       }
@@ -19970,6 +20415,123 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/lifecycle": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current issue identity and deletion state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLifecycle"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Repository admin required"
+          },
+          "404": {
+            "description": "No current issue at this coordinate"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "set",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Issue lifecycle state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLifecycle"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Repository admin required or archived repository"
+          },
+          "404": {
+            "description": "No current issue at this coordinate"
+          },
+          "409": {
+            "description": "Issue identity or version conflict"
           }
         }
       }
@@ -26694,7 +27256,7 @@
           {
             "name": "strategy",
             "in": "query",
-            "description": "merge (default), squash or rebase",
+            "description": "merge, squash or rebase; omit for the repository default",
             "required": false,
             "schema": {
               "type": "string"
@@ -29109,6 +29671,124 @@
         }
       }
     },
+    "/repos/{owner}/{name}/releases/{id}/cleanup-tag": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "preview_cleanup",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseRefSnapshot"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "delete_and_cleanup",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRefSnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/repos/{owner}/{name}/releases/{id}/pipelines": {
       "get": {
         "tags": [
@@ -29162,6 +29842,130 @@
           },
           "404": {
             "description": "Release or repository not found"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/releases/{id}/target": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "preview_target",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Releases"
+        ],
+        "operationId": "edit_target",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditTargetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -33170,6 +33974,15 @@
             }
           },
           {
+            "name": "issue_type",
+            "in": "query",
+            "description": "Issue search only: bug, feature, task, or none",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "label",
             "in": "query",
             "description": "Label filter; repeat for several",
@@ -36040,6 +36853,27 @@
         },
         "additionalProperties": false
       },
+      "ChangeRequest": {
+        "type": "object",
+        "required": [
+          "expected_issue_id",
+          "expected_updated_at",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "expected_issue_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "description": "Current RFC 3339 updated_at from the lifecycle lookup."
+          }
+        }
+      },
       "ChecklistItemBody": {
         "type": "object",
         "required": [
@@ -36079,6 +36913,50 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "CleanupResult": {
+        "type": "object",
+        "required": [
+          "release_deleted",
+          "release_id",
+          "tag_name",
+          "tag_status"
+        ],
+        "properties": {
+          "expected_tag_object_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_deleted": {
+            "type": "boolean"
+          },
+          "release_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag_http_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "tag_name": {
+            "type": "string"
+          },
+          "tag_status": {
+            "type": "string"
           }
         }
       },
@@ -36453,6 +37331,9 @@
               "string",
               "null"
             ]
+          },
+          "drafts": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"
@@ -36859,6 +37740,13 @@
               "format": "int64"
             },
             "description": "Issues whose parent becomes the new issue."
+          },
+          "issue_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "bug, feature or task. Omit to leave the type unset."
           },
           "labels": {
             "type": [
@@ -38045,6 +38933,32 @@
           }
         }
       },
+      "EditTargetRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UpdateReleaseRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "target",
+              "expected_commit_sha"
+            ],
+            "properties": {
+              "expected": {
+                "$ref": "#/components/schemas/ReleaseRefSnapshot"
+              },
+              "expected_commit_sha": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "EffectiveSource": {
         "type": "object",
         "required": [
@@ -38910,6 +39824,52 @@
           }
         }
       },
+      "IssueLifecycle": {
+        "type": "object",
+        "required": [
+          "id",
+          "repo_id",
+          "number",
+          "title",
+          "state",
+          "updated_at"
+        ],
+        "properties": {
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issue_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "IssueSummary": {
         "type": "object",
         "description": "Issue 摘要（AI 友好格式）",
@@ -39023,6 +39983,48 @@
             ],
             "format": "int64",
             "description": "Organization whose teams the group names refer to."
+          }
+        }
+      },
+      "LinkChangeResponse": {
+        "type": "object",
+        "required": [
+          "link",
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "link": {
+            "$ref": "#/components/schemas/LinkResponse"
+          }
+        }
+      },
+      "LinkKind": {
+        "type": "string",
+        "enum": [
+          "repository",
+          "team"
+        ]
+      },
+      "LinkResponse": {
+        "type": "object",
+        "required": [
+          "kind",
+          "target_id",
+          "target"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LinkKind"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -39257,9 +40259,6 @@
       },
       "MergePrRequest": {
         "type": "object",
-        "required": [
-          "strategy"
-        ],
         "properties": {
           "body": {
             "type": [
@@ -39283,8 +40282,11 @@
             "description": "The head commit the caller reviewed. If the head branch has moved since,\nnothing is merged and the answer is 409 with `reason: \"REF_ADVANCED\"`.\nThe check happens just before the merge starts; a push landing in the\ninstants between the check and the merge is not caught."
           },
           "strategy": {
-            "type": "string",
-            "description": "merge / squash / rebase"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "merge / squash / rebase. Omit to use the repository default."
           },
           "subject": {
             "type": [
@@ -39292,6 +40294,10 @@
               "null"
             ],
             "description": "Custom commit subject for an immediate merge or squash."
+          },
+          "use_repository_default": {
+            "type": "boolean",
+            "description": "Compatibility with clients that send \"merge\" as a fallback to older servers."
           }
         }
       },
@@ -39663,6 +40669,68 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RepoResponse"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
+      "PaginatedResponse_IssueLifecycle": {
+        "type": "object",
+        "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "repo_id",
+                "number",
+                "title",
+                "state",
+                "updated_at"
+              ],
+              "properties": {
+                "deleted_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "issue_type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "number": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "repo_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              }
             }
           },
           "pagination": {
@@ -40276,7 +41344,8 @@
           "project_planning",
           "project_search",
           "project_drafts",
-          "project_structure_copy"
+          "project_structure_copy",
+          "project_lifecycle"
         ],
         "properties": {
           "organization_id": {
@@ -40290,6 +41359,9 @@
             "type": "boolean"
           },
           "project_drafts": {
+            "type": "boolean"
+          },
+          "project_lifecycle": {
             "type": "boolean"
           },
           "project_planning": {
@@ -40539,6 +41611,12 @@
           "created_at": {
             "type": "string"
           },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -40548,6 +41626,9 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "is_template": {
+            "type": "boolean"
           },
           "item_count": {
             "type": "integer",
@@ -40955,6 +42036,45 @@
           }
         }
       },
+      "ReleaseRefSnapshot": {
+        "type": "object",
+        "required": [
+          "repo_id",
+          "release_id",
+          "tag_name",
+          "target_commitish",
+          "is_draft"
+        ],
+        "properties": {
+          "is_draft": {
+            "type": "boolean"
+          },
+          "release_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagObject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag_name": {
+            "type": "string"
+          },
+          "target_commitish": {
+            "type": "string"
+          }
+        }
+      },
       "RemoveDependencyBody": {
         "type": "object",
         "required": [
@@ -41122,7 +42242,8 @@
           "forks_count",
           "is_template",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "merge_policy"
         ],
         "properties": {
           "archived": {
@@ -41177,6 +42298,10 @@
               "null"
             ],
             "description": "License identifier."
+          },
+          "merge_policy": {
+            "type": "object",
+            "description": "Effective repository merge policy and its write version."
           },
           "name": {
             "type": "string"
@@ -41260,6 +42385,12 @@
             ],
             "description": "Old issue URLs remain reserved and project links follow a transfer."
           },
+          "supports_issue_type": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "supports_org_fork": {
             "type": [
               "boolean",
@@ -41287,6 +42418,20 @@
               "null"
             ],
             "description": "The release API accepts explicit latest selection and clearing."
+          },
+          "supports_release_ref_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Release targets and tag cleanup support guarded reference changes."
+          },
+          "supports_repo_merge_policy": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Repository-local merge policy is available and editable."
           },
           "supports_write_recovery": {
             "type": [
@@ -42197,6 +43342,21 @@
           }
         }
       },
+      "TagObject": {
+        "type": "object",
+        "required": [
+          "object_sha",
+          "commit_sha"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string"
+          },
+          "object_sha": {
+            "type": "string"
+          }
+        }
+      },
       "TagProtectionResponse": {
         "type": "object",
         "required": [
@@ -42261,6 +43421,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "TargetPreview": {
+        "type": "object",
+        "required": [
+          "expected",
+          "commit_sha"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/ReleaseRefSnapshot"
+          }
+        }
       },
       "TaskListResponse": {
         "type": "object",
@@ -42372,6 +43547,22 @@
             "type": "integer",
             "format": "int64",
             "description": "Send back as `expected_version` when updating."
+          }
+        }
+      },
+      "TemplateRequest": {
+        "type": "object",
+        "required": [
+          "is_template",
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_template": {
+            "type": "boolean"
           }
         }
       },
@@ -42746,6 +43937,13 @@
             ],
             "description": "Optimistic concurrency token: the issue's `updated_at` from a previous\nresponse. A mismatch returns 409 VERSION_CONFLICT."
           },
+          "issue_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "bug, feature or task; null clears; omit to preserve."
+          },
           "labels": {
             "type": [
               "array",
@@ -43048,6 +44246,43 @@
           }
         }
       },
+      "UpdateReleaseRequest": {
+        "type": "object",
+        "description": "Request body for updating a release.",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_latest": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Explicit default stable choice: true pins, false clears (falls back to\nautomatic newest-stable selection), omitted leaves it unchanged unless\nthe release becomes a draft or pre-release."
+          },
+          "is_prerelease": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateRemoteCredentialRequest": {
         "type": "object",
         "description": "Request body for changing an existing credential. The host cannot change.",
@@ -43081,7 +44316,8 @@
       "UpdateRepoSettingsRequest": {
         "type": "object",
         "required": [
-          "expected_version"
+          "expected_version",
+          "merge_policy"
         ],
         "properties": {
           "default_branch": {
@@ -43098,6 +44334,14 @@
             ],
             "description": "Omit to leave unchanged, null to clear."
           },
+          "expected_merge_policy_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Required together with merge_policy, from the repository detail response."
+          },
           "expected_version": {
             "type": "string",
             "description": "Token from the repository GET response."
@@ -43107,6 +44351,10 @@
               "boolean",
               "null"
             ]
+          },
+          "merge_policy": {
+            "type": "object",
+            "description": "Partial merge policy update; omitted flags keep their current values."
           },
           "topics": {
             "type": [

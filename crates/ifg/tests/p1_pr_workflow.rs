@@ -948,7 +948,7 @@ async fn auto_merge_binds_expected_head_and_rolls_back_when_ignored() {
     Mock::given(method("PUT"))
         .and(path("/api/v1/repos/a/r/pulls/5/auto-merge"))
         .and(body_json(
-            json!({"strategy": "merge", "expected_head_sha": NEW_SHA}),
+            json!({"strategy": "merge", "use_repository_default": true, "expected_head_sha": NEW_SHA}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "pending", "reason": null, "merge": null, "expected_head_sha": NEW_SHA

@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-包含写入恢复、评审流程、高级检索和诊断重跑的 IronForge 0.9.0 开发基线使用 [IronForge 提交 `81148784ac15`](https://github.com/lengyuqu/ironforge/commit/81148784ac150fb149e7a22adeb1210d7c815151) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:91239f7d0cfd17cb4c75383ccd167898c4685b135082a1da854207f7463561c1`，服务端版本为 `0.9.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.9.0.json`。
+包含项目与 Issue 恢复、合并策略和发布标签管理的 IronForge 0.9.0 开发基线使用 [IronForge 提交 `1e9a4137abea`](https://github.com/lengyuqu/ironforge/commit/1e9a4137abea4aa81fa7438e34548bf1e0e73e1b) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:6d97593f8af19d707ec5347e918d5694f0f43418f905d8b410ba62348fe8ecb8`，服务端版本为 `0.9.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.9.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=81148784ac150fb149e7a22adeb1210d7c815151
+sha=1e9a4137abea4aa81fa7438e34548bf1e0e73e1b
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-014-p1-81148784ac15 -
+  -t ironforge:ifg-014-p2-1e9a4137abea -
 ```
 
 ## 2. 注册与开关
@@ -71,6 +71,10 @@ bash scripts/e2e-docker.sh --recovery
 bash scripts/e2e-docker.sh --pr-review-flow
 bash scripts/e2e-docker.sh --query-filters
 bash scripts/e2e-docker.sh --cli-automation
+bash scripts/e2e-docker.sh --project-lifecycle
+bash scripts/e2e-docker.sh --repo-merge-policy
+bash scripts/e2e-docker.sh --release-targets
+bash scripts/e2e-docker.sh --issue-lifecycle
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -100,6 +104,10 @@ bash scripts/e2e-docker.sh --cli-automation
 
 下列专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
 
+- `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
+- `--repo-merge-policy` 用真实 Git 仓库验证即时合并、自动合并、队列和源分支清理。
+- `--release-targets` 验证草稿目标、轻量与附注标签的条件清理及 Git 读回。
+- `--issue-lifecycle` 验证类型筛选、软删除、重启恢复和项目可见性。仅重启带匹配标签、名称和回环端口的专用容器。
 - `--org-projects` 验证成员角色、条目可见性、转移、项目规划、草稿转换、复制和重启恢复。
 - `--org-grants` 验证同意、收窄、撤销与实际读写。当前派生会话只支持明确登记的仓库与 Issue 操作、授权仓库列表，不能管理组织项目、CI 配置或发布证明。
 - `--ci-scopes` 用内置和外部 Runner 分别验证变量及 Secret 继承、审批、重跑、遮蔽和恢复。外部 Runner 还验证排队期间审批权限撤销。

@@ -1,6 +1,7 @@
 //! `ifg issue …` (design doc §4.3).
 
 mod close;
+mod lifecycle;
 
 use ifg_client::{
     CreateIssueOptions, DevelopIssueOptions, IssueListFilter, TransferIssueOptions,
@@ -35,7 +36,15 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             super::issue_relation::run(&ctx, cli, &repo, *number, command.as_ref()).await
         }
         IssueCommand::Status { .. } => unreachable!("handled before repository resolution"),
+        IssueCommand::Deleted { limit } => lifecycle::list(&ctx, cli, &repo, *limit).await,
+        IssueCommand::Delete { number, yes } => {
+            lifecycle::set(&ctx, cli, &repo, *number, *yes, true).await
+        }
+        IssueCommand::Restore { number, yes } => {
+            lifecycle::set(&ctx, cli, &repo, *number, *yes, false).await
+        }
         IssueCommand::List {
+            issue_type,
             state,
             label,
             assignee,
@@ -54,6 +63,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 author.clone(),
                 milestone.clone(),
                 search.clone(),
+                issue_type.clone(),
                 *limit,
             )
             .await
@@ -70,6 +80,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             view(&ctx, cli, &repo, *number, *comments, *projects).await
         }
         IssueCommand::Create {
+            issue_type,
             recover,
             title,
             body,
@@ -107,6 +118,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 cli,
                 &repo,
                 CreateArgs {
+                    issue_type: issue_type.clone(),
                     title: title.clone(),
                     body: body.clone(),
                     body_file: body_file.clone(),
@@ -179,6 +191,8 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             }
         }
         IssueCommand::Edit {
+            issue_type,
+            clear_type,
             numbers,
             attachments,
             add_project,
@@ -213,6 +227,10 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 ));
             }
             let spec = EditSpec {
+                issue_type: issue_type
+                    .clone()
+                    .map(Some)
+                    .or_else(|| clear_type.then_some(None)),
                 numbers: numbers.clone(),
                 attachments: attachments.clone(),
                 add_project: add_project.clone(),
@@ -373,6 +391,7 @@ fn filter_of(
         author: author.clone(),
         milestone,
         q: search.clone(),
+        issue_type: None,
     }
 }
 
@@ -484,6 +503,7 @@ async fn list(
     author: Option<String>,
     milestone: Option<String>,
     search: Option<String>,
+    issue_type: Option<String>,
     limit: Option<u64>,
 ) -> Result<(), AppError> {
     let assignee = match assignee {
@@ -495,7 +515,11 @@ async fn list(
         None => None,
     };
     let milestone = resolve_milestone_filter(ctx, repo, &milestone).await?;
-    let filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
+    if issue_type.is_some() {
+        require_issue_capabilities(ctx, repo, false, true).await?;
+    }
+    let mut filter = filter_of(&state, &label, &assignee, &author, milestone, &search);
+    filter.issue_type = issue_type;
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     if cli.structured() {
         let items: Vec<Value> = ctx
@@ -525,6 +549,7 @@ async fn list(
             vec![
                 format!("#{}", issue.number),
                 issue.state.clone(),
+                issue.issue_type.clone().unwrap_or_else(|| "—".into()),
                 issue.title.clone(),
                 issue.label_list().join(","),
                 issue.author.clone().unwrap_or_else(|| "—".into()),
@@ -537,7 +562,7 @@ async fn list(
         return Ok(());
     }
     output::print_table(
-        &["#", "STATE", "TITLE", "LABELS", "AUTHOR", "UPDATED"],
+        &["#", "STATE", "TYPE", "TITLE", "LABELS", "AUTHOR", "UPDATED"],
         &rows,
     );
     Ok(())
@@ -580,6 +605,10 @@ async fn view(
     let rows = vec![
         vec!["title".into(), issue.title.clone()],
         vec!["state".into(), issue.state.clone()],
+        vec![
+            "type".into(),
+            issue.issue_type.clone().unwrap_or_else(|| "—".into()),
+        ],
         vec![
             "author".into(),
             issue.author.clone().unwrap_or_else(|| "—".into()),
@@ -638,6 +667,7 @@ async fn view(
 }
 
 struct CreateArgs {
+    issue_type: Option<String>,
     title: Option<String>,
     body: Option<String>,
     body_file: Option<String>,
@@ -866,13 +896,18 @@ fn recovery_quote(path: &str) -> String {
 
 // Older servers ignore unknown JSON fields and may silently apply only part
 // of a create or edit. Check support before any write, including attachments.
-async fn require_relation_writes(
+async fn require_issue_capabilities(
     ctx: &super::CommandContext,
     repo: &RepoContext,
+    relations: bool,
+    issue_type: bool,
 ) -> Result<Value, AppError> {
     let capabilities = ctx.client.repos().get_raw(&repo.owner, &repo.name).await?;
-    if capabilities["supports_issue_relation_writes"] != true {
+    if relations && capabilities["supports_issue_relation_writes"] != true {
         return Err(AppError::Other("server does not advertise issue relationship writes. Upgrade IronForge before changing relationships".into()));
+    }
+    if issue_type && capabilities["supports_issue_type"] != true {
+        return Err(AppError::Other("server does not advertise issue types. Upgrade IronForge before using --type or --clear-type".into()));
     }
     Ok(capabilities)
 }
@@ -884,6 +919,7 @@ async fn create(
     args: CreateArgs,
 ) -> Result<(), AppError> {
     let CreateArgs {
+        issue_type,
         mut title,
         mut body,
         body_file,
@@ -951,19 +987,20 @@ async fn create(
         Some(raw) => Some(resolve_milestone_id(ctx, repo, &raw).await?),
         None => None,
     };
-    let capabilities =
-        if parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty()
-        {
-            Some(require_relation_writes(ctx, repo).await?)
-        } else {
-            None
-        };
+    let relations =
+        parent.is_some() || !children.is_empty() || !blocks.is_empty() || !blocked_by.is_empty();
+    let capabilities = if relations || issue_type.is_some() {
+        Some(require_issue_capabilities(ctx, repo, relations, issue_type.is_some()).await?)
+    } else {
+        None
+    };
     let plan = if projects.is_empty() {
         None
     } else {
         Some(super::project_links::preflight(ctx, &projects, &[], "issue", None).await?)
     };
     let options = CreateIssueOptions {
+        issue_type,
         title,
         body,
         labels: (!labels.is_empty()).then_some(labels),
@@ -1502,6 +1539,7 @@ async fn set_state(
 
 /// Everything parsed from an `issue edit` invocation before any request.
 struct EditSpec {
+    issue_type: Option<Option<String>>,
     numbers: Vec<i64>,
     attachments: Vec<String>,
     add_project: Vec<String>,
@@ -1532,6 +1570,7 @@ struct EditSpec {
 
 /// Resolved per-invocation values shared by every issue in a batch.
 struct ResolvedEditSpec {
+    issue_type: Option<Option<String>>,
     numbers: Vec<i64>,
     title: Option<String>,
     body: Option<String>,
@@ -1599,6 +1638,9 @@ async fn resolve_milestone_title(
 
 fn preview_issue_changes(current: &Value, spec: &ResolvedEditSpec) -> Value {
     let mut changes = Map::new();
+    if let Some(issue_type) = &spec.issue_type {
+        changes.insert("issue_type".into(), json!(issue_type));
+    }
     if let Some(title) = &spec.title {
         changes.insert("title".into(), json!(title));
     }
@@ -1720,6 +1762,13 @@ fn verify_edit_applied(
     options: &UpdateIssueOptions,
     response: &Value,
 ) -> Result<(), AppError> {
+    if let Some(issue_type) = &options.issue_type {
+        if response.get("issue_type") != Some(&json!(issue_type)) {
+            return Err(AppError::Other(
+                "server response issue type does not match the requested edit".into(),
+            ));
+        }
+    }
     if let Some(title) = &options.title {
         if response["title"].as_str() != Some(title.as_str()) {
             return Err(AppError::Other(
@@ -1973,7 +2022,8 @@ async fn edit(
         && spec.remove_blocked_by.is_empty()
         && spec.add_blocks.is_empty()
         && spec.remove_blocks.is_empty();
-    let no_body_change = spec.title.is_none()
+    let no_body_change = spec.issue_type.is_none()
+        && spec.title.is_none()
         && spec.body.is_none()
         && spec.label.is_empty()
         && spec.add_label.is_empty()
@@ -1996,7 +2046,7 @@ async fn edit(
     }
     if no_body_change && !project_changes && spec.attachments.is_empty() {
         return Err(AppError::Usage(
-            "nothing to edit: pass --title, --body, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
+            "nothing to edit: pass --title, --body, --type/--clear-type, --label/--add-label/--remove-label/--clear-labels, --assignee/--add-assignee/--remove-assignee/--clear-assignees, --milestone/--remove-milestone or relationship flags (--parent/--remove-parent/--add-child/--add-blocked-by/--add-blocks...)"
                 .into(),
         ));
     }
@@ -2037,8 +2087,9 @@ async fn edit(
         _ => None,
     };
 
-    if !no_relation_change && !spec.dry_run {
-        require_relation_writes(ctx, repo).await?;
+    if (!no_relation_change || spec.issue_type.is_some()) && !spec.dry_run {
+        require_issue_capabilities(ctx, repo, !no_relation_change, spec.issue_type.is_some())
+            .await?;
     }
     // Resolve every issue and project before the first write in a batch.
     let mut project_plans = std::collections::HashMap::new();
@@ -2074,6 +2125,7 @@ async fn edit(
     let mut attachment_plan =
         recovery::batch::Plan::prepare(ctx, repo, &spec.attachments, true, false).await?;
     let resolved = ResolvedEditSpec {
+        issue_type: spec.issue_type,
         numbers: spec.numbers.clone(),
         title: spec.title.clone(),
         body: spec.body.clone(),
@@ -2186,6 +2238,7 @@ async fn edit(
             }
         }
         let options = UpdateIssueOptions {
+            issue_type: resolved.issue_type.clone(),
             title: resolved.title.clone(),
             body: resolved.body.clone(),
             state: None,

@@ -23,7 +23,7 @@ fn upgrade(feature: &str) -> AppError {
     ))
 }
 
-fn present(cli: &Cli, value: &Value, columns: &[(&str, &str)]) {
+pub(super) fn present(cli: &Cli, value: &Value, columns: &[(&str, &str)]) {
     if cli.structured() {
         show(cli, value);
         return;
@@ -482,19 +482,21 @@ pub(super) async fn copy(
     from_org: Option<&str>,
     name: &str,
     description: Option<&str>,
+    drafts: bool,
 ) -> Result<(), AppError> {
     require(ctx.client, "project_structure_copy").await?;
     let origin = ProjectContext::new(ctx.command, from_org).await?;
     let source = resolve_project(&origin, source).await?;
-    let copied = ctx
-        .client
-        .copy_structure(
-            source.id,
-            origin.client.organization_id(),
-            name,
-            description,
-        )
-        .await?;
+    let source_org = origin.client.organization_id();
+    let copied = if drafts {
+        ctx.client
+            .copy_with_drafts(source.id, source_org, name, description)
+            .await?
+    } else {
+        ctx.client
+            .copy_structure(source.id, source_org, name, description)
+            .await?
+    };
     present(
         cli,
         &copied,
