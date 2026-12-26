@@ -33,6 +33,7 @@ mod milestones;
 mod notifications;
 mod orgs;
 mod pagination;
+mod project_planning;
 mod projects;
 mod pulls;
 mod releases;
@@ -94,6 +95,7 @@ pub use orgs::{
     OrgAccessSummary, OrgMember, OrgRepositoryAccess, Organization, Orgs,
 };
 pub use pagination::{Page, PaginationMeta, Paginator, PER_PAGE};
+pub use project_planning::PlanningCollection;
 pub use projects::{
     AddProjectItem, ListProjectItemsOptions, ListProjectsOptions, Project, ProjectItem,
     ProjectItemsPage, ProjectStatusCounts, Projects, ProjectsPage, UpdateProjectItemOptions,

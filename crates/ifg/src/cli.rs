@@ -5420,6 +5420,9 @@ pub enum ProjectsCommand {
     /// `--fields` and `--jq` operate on the project items in `data`. `--all`
     /// walks every page; its JSON output is an array of projects.
     List {
+        /// Search visible project names and descriptions
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// open, closed or all (default)
         #[arg(long, value_name = "STATE", value_parser = ["open", "closed", "all"])]
         state: Option<String>,
@@ -5488,6 +5491,16 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectRoleCommand,
     },
+    /// Define text, single-select and date fields
+    Field {
+        #[command(subcommand)]
+        command: ProjectFieldCommand,
+    },
+    /// Plan work in named date ranges
+    Iteration {
+        #[command(subcommand)]
+        command: ProjectIterationCommand,
+    },
     /// Work with the items of a project
     Item {
         #[command(subcommand)]
@@ -5531,7 +5544,114 @@ pub enum ProjectRoleCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ProjectFieldCommand {
+    /// List field definitions
+    List { project: String },
+    /// Define a new field with a permanent key
+    Create {
+        project: String,
+        key: String,
+        /// Text, single_select or date
+        #[arg(long = "type", value_parser = ["text", "single_select", "date"])]
+        kind: String,
+        /// Display name (defaults to the key)
+        #[arg(long)]
+        name: Option<String>,
+        /// Single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Previously read project version
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Change a field label or replace its single-select options
+    Edit {
+        project: String,
+        key: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// New single-select option (repeatable)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove a field and clear its values
+    Remove {
+        project: String,
+        key: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectIterationCommand {
+    /// List iteration definitions
+    List { project: String },
+    /// Create an iteration with inclusive calendar dates
+    Create {
+        project: String,
+        name: String,
+        /// Start date (YYYY-MM-DD)
+        #[arg(long)]
+        start: String,
+        /// End date (YYYY-MM-DD)
+        #[arg(long)]
+        end: String,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Edit an iteration's name or date range
+    Edit {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
+    /// Remove an iteration and clear its assignments
+    Remove {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        iteration: i64,
+        #[arg(long)]
+        expected_version: Option<i64>,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ProjectsItemCommand {
+    /// Set or clear custom fields and iteration assignment on an item
+    Plan {
+        project: String,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        item: i64,
+        /// Assign KEY=VALUE (repeatable)
+        #[arg(long = "field", value_name = "KEY=VALUE")]
+        fields: Vec<String>,
+        /// Clear a custom field (repeatable)
+        #[arg(long = "clear-field", value_name = "KEY")]
+        clear_fields: Vec<String>,
+        /// Assign to an iteration by ID
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..), conflicts_with = "clear_iteration")]
+        iteration: Option<i64>,
+        /// Remove the iteration assignment
+        #[arg(long)]
+        clear_iteration: bool,
+        #[arg(long)]
+        expected_version: Option<i64>,
+    },
     /// Archive a project item without closing the project or source object
     Archive {
         /// Project ID or exact name
@@ -5568,6 +5688,9 @@ pub enum ProjectsItemCommand {
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
     List {
+        /// Search visible titles, notes and custom field values
+        #[arg(long, value_name = "QUERY")]
+        search: Option<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done

@@ -22,6 +22,9 @@ use crate::cli::{Cli, ProjectRoleCommand, ProjectsCommand, ProjectsItemCommand};
 use crate::error::AppError;
 use crate::output;
 
+#[path = "project_planning.rs"]
+mod planning;
+
 const DEFAULT_LIMIT: u64 = 30;
 const MAX_LIMIT: u64 = 100;
 
@@ -30,11 +33,23 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
     let ctx = ProjectContext::new(&command_ctx, org).await?;
     match command {
         ProjectsCommand::List {
+            search,
             state,
             page,
             limit,
             all,
-        } => list_projects(&ctx, cli, state.as_deref(), *page, *limit, *all).await,
+        } => {
+            list_projects(
+                &ctx,
+                cli,
+                state.as_deref(),
+                search.as_deref(),
+                *page,
+                *limit,
+                *all,
+            )
+            .await
+        }
         ProjectsCommand::View { project } => view_project(&ctx, cli, project).await,
         ProjectsCommand::Create { name, description } => {
             create_project(&ctx, cli, name, description.as_deref()).await
@@ -67,6 +82,8 @@ pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Res
         } => set_state(&ctx, cli, project, *expected_version, false).await,
         ProjectsCommand::Item { command } => run_item(&ctx, cli, command).await,
         ProjectsCommand::Role { command } => run_roles(&ctx, cli, command).await,
+        ProjectsCommand::Field { command } => planning::fields(&ctx, cli, command).await,
+        ProjectsCommand::Iteration { command } => planning::iterations(&ctx, cli, command).await,
     }
 }
 
@@ -374,14 +391,29 @@ fn print_projects_table(parsed: &[Project]) {
     );
 }
 
+async fn check_search(ctx: &ProjectContext<'_>, search: Option<&str>) -> Result<(), AppError> {
+    if let Some(query) = search {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 200 {
+            return Err(AppError::Usage(
+                "search must contain 1 to 200 characters".into(),
+            ));
+        }
+        planning::require(ctx.client, "project_search").await?;
+    }
+    Ok(())
+}
+
 async fn list_projects(
     ctx: &ProjectContext<'_>,
     cli: &Cli,
     state: Option<&str>,
+    search: Option<&str>,
     page: Option<u64>,
     limit: Option<u64>,
     all: bool,
 ) -> Result<(), AppError> {
+    check_search(ctx, search).await?;
     let structured = cli.structured();
     let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
     if all {
@@ -389,6 +421,7 @@ async fn list_projects(
         let mut next_page = 1u64;
         loop {
             let opts = ListProjectsOptions {
+                search: search.map(str::to_string),
                 state: state.map(str::to_string),
                 page: Some(next_page),
                 per_page: Some(MAX_LIMIT),
@@ -432,6 +465,7 @@ async fn list_projects(
         return Ok(());
     }
     let opts = ListProjectsOptions {
+        search: search.map(str::to_string),
         state: state.map(str::to_string),
         page: Some(page.unwrap_or(1)),
         per_page: Some(per_page),
@@ -693,6 +727,7 @@ async fn run_item(
     command: &ProjectsItemCommand,
 ) -> Result<(), AppError> {
     match command {
+        ProjectsItemCommand::Plan { .. } => planning::item_plan(ctx, cli, command).await,
         ProjectsItemCommand::Archive {
             project,
             item,
@@ -775,6 +810,7 @@ async fn run_item(
             Ok(())
         }
         ProjectsItemCommand::List {
+            search,
             project,
             status,
             kind,
@@ -791,6 +827,7 @@ async fn run_item(
                 ctx,
                 cli,
                 project,
+                search.as_deref(),
                 status.as_deref(),
                 kind.as_deref(),
                 source_repo.as_deref(),
@@ -883,6 +920,7 @@ fn print_items_table(items: &[ProjectItem]) {
 
 #[allow(clippy::too_many_arguments)]
 fn item_query(
+    search: Option<&str>,
     status: Option<&str>,
     kind: Option<&str>,
     source_repo: Option<&str>,
@@ -894,6 +932,7 @@ fn item_query(
     per_page: Option<u64>,
 ) -> ListProjectItemsOptions {
     ListProjectItemsOptions {
+        search: search.map(str::to_string),
         status: status.map(str::to_string),
         object_type: kind.map(str::to_string),
         repo: source_repo.map(str::to_string),
@@ -911,6 +950,7 @@ async fn list_items(
     ctx: &ProjectContext<'_>,
     cli: &Cli,
     project_selector: &str,
+    search: Option<&str>,
     status: Option<&str>,
     kind: Option<&str>,
     source_repo: Option<&str>,
@@ -929,6 +969,7 @@ async fn list_items(
             "assignee and label filters cannot be empty".into(),
         ));
     }
+    check_search(ctx, search).await?;
     let project = resolve_project(ctx, project_selector).await?;
     if assignee.is_some() || label.is_some() || object_state.is_some() || archived.is_some() {
         let capabilities = mapped(
@@ -950,6 +991,7 @@ async fn list_items(
         let mut next_page = 1u64;
         loop {
             let opts = item_query(
+                search,
                 status,
                 kind,
                 source_repo,
@@ -999,6 +1041,7 @@ async fn list_items(
         return Ok(());
     }
     let opts = item_query(
+        search,
         status,
         kind,
         source_repo,

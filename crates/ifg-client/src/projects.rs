@@ -101,6 +101,7 @@ pub struct ProjectItemsPage {
 /// Filters and pagination for `GET /projects`.
 #[derive(Debug, Clone, Default)]
 pub struct ListProjectsOptions {
+    pub search: Option<String>,
     /// `open`, `closed` or `all`.
     pub state: Option<String>,
     pub page: Option<u64>,
@@ -110,6 +111,9 @@ pub struct ListProjectsOptions {
 impl ListProjectsOptions {
     fn to_query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(search) = &self.search {
+            query.append_pair("search", search);
+        }
         if let Some(state) = self.state.as_deref().filter(|value| !value.is_empty()) {
             query.append_pair("state", state);
         }
@@ -126,6 +130,7 @@ impl ListProjectsOptions {
 /// Filters and pagination for `GET /projects/{id}/items`.
 #[derive(Debug, Clone, Default)]
 pub struct ListProjectItemsOptions {
+    pub search: Option<String>,
     pub status: Option<String>,
     pub object_type: Option<String>,
     /// Current `owner/name` of a source repository.
@@ -141,6 +146,9 @@ pub struct ListProjectItemsOptions {
 impl ListProjectItemsOptions {
     fn to_query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(search) = &self.search {
+            query.append_pair("search", search);
+        }
         if let Some(status) = self.status.as_deref().filter(|value| !value.is_empty()) {
             query.append_pair("status", status);
         }
@@ -436,6 +444,7 @@ impl<'a> Projects<'a> {
         let mut page = 1u64;
         loop {
             let opts = ListProjectsOptions {
+                search: None,
                 state: state.map(str::to_string),
                 page: Some(page),
                 per_page: Some(100),
