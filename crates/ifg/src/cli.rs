@@ -5064,6 +5064,27 @@ pub enum VariableCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ListOrder {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum CacheSort {
+    CreatedAt,
+    LastAccessedAt,
+    #[value(alias = "size")]
+    SizeInBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum LabelSort {
+    Created,
+    Name,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum CacheCommand {
     /// List CI cache entries for the repository (repository admin)
@@ -5082,6 +5103,21 @@ pub enum CacheCommand {
         /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
         #[arg(long, value_name = "DATE|FILTER")]
         created: Option<String>,
+        /// Filter last access with the same syntax as --created
+        #[arg(long, value_name = "DATE|FILTER")]
+        last_accessed: Option<String>,
+        /// Minimum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        min_size: Option<u64>,
+        /// Maximum size in bytes, inclusive
+        #[arg(long, value_name = "BYTES")]
+        max_size: Option<u64>,
+        /// Sort filtered entries before applying --limit (ties use ascending ID)
+        #[arg(long, short = 'S', value_enum)]
+        sort: Option<CacheSort>,
+        /// Sort direction (default desc, by last access when only --order is given)
+        #[arg(long, short = 'O', value_enum)]
+        order: Option<ListOrder>,
         /// Stop after N entries
         #[arg(long)]
         limit: Option<u64>,
@@ -5369,8 +5405,21 @@ pub enum ReleaseCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum LabelCommand {
-    /// List labels
-    List,
+    /// List labels, filtering across all pages before truncating
+    List {
+        /// Case-insensitive substring in the name or description
+        #[arg(long, short = 'S', value_name = "TEXT")]
+        search: Option<String>,
+        /// Sort matching labels (ties use ascending ID)
+        #[arg(long, value_enum)]
+        sort: Option<LabelSort>,
+        /// Sort direction (default asc, by creation time when only --order is given)
+        #[arg(long, value_enum)]
+        order: Option<ListOrder>,
+        /// Maximum number of matching labels
+        #[arg(long,short='L',value_parser=clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
     /// Create a label
     Create {
         name: String,

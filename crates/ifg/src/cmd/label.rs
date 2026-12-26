@@ -4,7 +4,7 @@
 use ifg_client::{Label, LabelOptions, LabelPatch};
 use serde_json::{json, Value};
 
-use crate::cli::{Cli, LabelCommand};
+use crate::cli::{Cli, LabelCommand, LabelSort, ListOrder};
 use crate::cmd::bootstrap;
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
@@ -14,7 +14,12 @@ pub async fn run(command: &LabelCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
-        LabelCommand::List => list(&ctx, cli, &repo).await,
+        LabelCommand::List {
+            search,
+            sort,
+            order,
+            limit,
+        } => list(&ctx, cli, &repo, search.as_deref(), *sort, *order, *limit).await,
         LabelCommand::Create {
             name,
             color,
@@ -207,20 +212,53 @@ async fn clone_labels(
     Ok(())
 }
 
-async fn list(ctx: &super::CommandContext, cli: &Cli, repo: &RepoContext) -> Result<(), AppError> {
+async fn list(
+    ctx: &super::CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    search: Option<&str>,
+    sort: Option<LabelSort>,
+    order: Option<ListOrder>,
+    limit: Option<u64>,
+) -> Result<(), AppError> {
+    let query = search.map(|s| s.trim().to_lowercase());
+    if query.as_deref() == Some("") {
+        return Err(AppError::Usage("--search must not be empty".into()));
+    }
     let labels = ctx.client.labels(&repo.owner, &repo.name);
+    let mut items = labels.list_raw().collect().await?;
+    if let Some(query) = query {
+        items.retain(|item| {
+            ["name", "description"].iter().any(|k| {
+                item[*k]
+                    .as_str()
+                    .is_some_and(|s| s.to_lowercase().contains(&query))
+            })
+        });
+    }
+    if sort.is_some() || order.is_some() {
+        let sort = sort.unwrap_or(LabelSort::Created);
+        let order = order.unwrap_or(ListOrder::Asc);
+        match sort {
+            LabelSort::Created => super::list_sort::by_time(&mut items, "created_at", order)?,
+            LabelSort::Name => super::list_sort::by_field(&mut items, "name", order, |v| {
+                Some(v.as_str()?.to_lowercase())
+            })?,
+        }
+    }
+    if let Some(n) = limit {
+        items.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+    }
     if cli.structured() {
-        let items = labels.list_raw().collect().await?;
         match &cli.template {
             Some(template) => output::print_template(&items, template),
             None => output::print_json(&serde_json::Value::Array(items)),
         }
         return Ok(());
     }
-    let rows: Vec<Vec<String>> = labels
-        .list()
-        .collect()
-        .await?
+    let typed: Vec<Label> = serde_json::from_value(Value::Array(items))
+        .map_err(|e| AppError::Other(format!("invalid label list: {e}")))?;
+    let rows: Vec<Vec<String>> = typed
         .iter()
         .map(|label| {
             vec![

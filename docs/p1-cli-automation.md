@@ -1,0 +1,27 @@
+# CI and automation commands
+
+## Exit status and artifact identity
+
+`ifg ci view 42 --exit-status` prints the requested output and exits 1 for a failed, canceled, error, manual or approval-blocked run. Successful, skipped, running or pending results exit 0. Use `ci wait` when a script must wait for completion. Without the new flag the original status behavior is unchanged.
+
+Use `--attempt N` for the specific snapshot and `--job ID_OR_NAME` for its job status. The JSON document remains the full snapshot. A missing or ambiguous job is an error. `--web` cannot report a status.
+
+```sh
+ifg ci view 42 --attempt 2 --job test --json --exit-status
+ifg ci download 42 --name 123 --dir ./out
+```
+
+A positional artifact selector resolves an ID before a name. `--name` always matches one literal name, even for a numeric name. Use only one of the positional selector, `--name` or `--pattern`. For duplicate names use the numeric artifact ID.
+
+## Cache and label lists
+
+```sh
+ifg cache list --ref main --last-accessed '>=2026-12-01' --min-size 4096 --sort size_in_bytes --order desc --limit 10
+ifg label list --search fix --sort name --order asc --limit 20 --json
+```
+
+Byte bounds are inclusive. Last-access filters use the same date syntax as `--created`. Cache sort keys are `created_at`, `last_accessed_at` and `size_in_bytes`. Explicit sorting defaults to descending, or last access when only the order is given. Labels match a case-insensitive substring of the name or description. They sort by name or creation time (`created`), ascending by default. With no explicit sort or order, lists keep server ordering. Filtering and sorting precede truncation. Ties use the ascending ID. Unknown response fields are retained in structured output.
+
+## Browser shortcuts
+
+Use `ifg browse --settings`, `--wiki` or `--actions` to open repository settings, the wiki or pipelines. Add `--no-browser` to print the destination. `ifg browse --file src/main.rs --ref main --blame` opens the file attribution view. It cannot be combined with line highlighting.
