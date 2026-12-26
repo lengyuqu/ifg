@@ -225,6 +225,10 @@ async fn reviewers_fill_diff_and_custom_commit_messages() {
     assert_eq!(pr["title"], "Explicit title");
     assert_eq!(pr["body"], "First paragraph\n\nSecond paragraph");
 
+    // Recovery-aware attachment handling must preserve the review and
+    // ready-state updates in the same pr edit result.
+    let evidence = owner.config.path().join("change.txt");
+    std::fs::write(&evidence, b"review context").unwrap();
     let edited = result(owner.cmd(work, &repo).args([
         "edit",
         &id,
@@ -233,10 +237,21 @@ async fn reviewers_fill_diff_and_custom_commit_messages() {
         "--add-reviewer",
         &reviewer.name,
         "--ready",
+        "--attach",
+        evidence.to_str().unwrap(),
         "--json",
     ]));
     assert_eq!(edited["requested_reviewers"].as_array().unwrap().len(), 1);
     assert_eq!(edited["is_draft"], false);
+    assert_eq!(edited["attachments"].as_array().unwrap().len(), 1);
+    let assets = api(
+        &owner.session,
+        Method::GET,
+        &format!("repos/{repo}/pulls/{id}/assets"),
+        None,
+    )
+    .await;
+    assert_eq!(assets[0]["id"], edited["attachments"][0]["id"]);
     let edited = result(owner.cmd(work, &repo).args([
         "edit",
         &id,

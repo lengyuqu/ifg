@@ -451,6 +451,7 @@ async fn lost_issue_response_and_partial_project_and_attachment_steps() {
             .len(),
         1
     );
+    // Both resumed links must be searchable after the service restarts.
     trial.restart().await;
     std::fs::write(&b, "changed bytes").unwrap();
     assert!(trial
@@ -462,6 +463,11 @@ async fn lost_issue_response_and_partial_project_and_attachment_steps() {
     );
     std::fs::write(&b, "original second file").unwrap();
     let recovered = trial.ok(&["issue", "create", &flag]);
+    for project in [&first_selector, &second_selector] {
+        let hits = trial.ok(&["search", "issues", "--project", project]);
+        assert_eq!(hits["total"], 1);
+        assert_eq!(hits["results"][0]["id"], trial.get("issues/1").await["id"]);
+    }
     assert_eq!(recovered["attachments"].as_array().unwrap().len(), 2);
     assert_eq!(
         trial.get("issues/1/assets").await.as_array().unwrap().len(),

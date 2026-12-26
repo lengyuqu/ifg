@@ -2,6 +2,13 @@
 
 本契约从 1.0 生效；当前版本的实现和测试提前遵循它。适用于明确支持 `--json` 的命令，以及默认输出 JSON 的协作命令。README 列出不支持结构化输出的命令。它约束 ifg 在相同参数和相同服务端响应下的转换，不冻结 IronForge 服务端 API，也不保证不同版本服务端返回相同字段或数据。
 
+## 主线增量
+
+- [恢复与附件](p1-recovery.md)使用独立的完成、失败和可恢复步骤。查看恢复命令后，仅重试未完成的操作。
+- [PR 编辑](p1-pr-review-flow.md)在变更评审人后回读 `requested_reviewers`。同一操作带附件时，保留已确认的评审人和元数据。
+- [搜索](p1-query-filters.md)保留既有字段投影语义。仓库默认分支的文件字节数来自后台采样，过期与未知样本不会按 0 参与筛选。
+- [脚本控制](p1-cli-automation.md)中的 `ci view --exit-status` 不更改 JSON 结构。`variable set --env-file` 逐项报告成功与失败名称，不返回值。调试重跑依赖服务端与 Runner 的对应能力。
+
 ## 输出和版本规则
 
 - 成功的结构化输出是 stdout 上一个完整 JSON 值；进度、警告和诊断写 stderr。`doctor` 的检查失败时可以输出 JSON 检查结果并返回非零；其他失败不保证 stdout 含 JSON。stdout 写入失败返回非零，消费者提前关闭管道的 BrokenPipe 视为正常结束。

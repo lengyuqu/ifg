@@ -134,7 +134,7 @@ pub(super) async fn run(
         && args.attachments.is_empty()
     {
         return Err(AppError::Usage(
-            "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --add-reviewer, --remove-reviewer, --draft or --ready"
+            "provide at least one of --title, --body, --body-file, --base, --milestone, --remove-milestone, --add-label, --remove-label, --add-assignee, --remove-assignee, --add-reviewer, --remove-reviewer, --add-project, --remove-project, --attach, --draft or --ready"
                 .into(),
         ));
     }
@@ -175,7 +175,7 @@ pub(super) async fn run(
     };
     if args.expected_object_id.is_some() && !project_changes && attachment_plan.is_none() {
         return Err(AppError::Usage(
-            "--expected-object-id requires a project change".into(),
+            "--expected-object-id requires a project change or attachment".into(),
         ));
     }
 

@@ -458,7 +458,7 @@ pub(crate) fn validate_idempotency(
             || !remove_project.is_empty()
         {
             return Err(AppError::Usage(
-                "pr edit with reviewer, label, assignee or project changes performs several writes; omit the idempotency key"
+                "pr edit with reviewer, label, assignee, project or attachment changes performs several writes; omit the idempotency key"
                     .into(),
             ));
         }
