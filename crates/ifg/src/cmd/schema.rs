@@ -29,6 +29,8 @@ const WRITE: &[&str] = &[
     "context index",
     "auth login",
     "auth refresh",
+    "auth grant request",
+    "auth grant narrow",
     "auth switch",
     "auth setup-git",
     "config set",
@@ -229,6 +231,7 @@ const WRITE: &[&str] = &[
 
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
+    "auth grant revoke",
     "events subscription delete",
     "issue relation clear-parent",
     "issue relation remove-dependency",

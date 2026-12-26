@@ -32,6 +32,7 @@ mod labels;
 mod mcp_registry;
 mod milestones;
 mod notifications;
+mod org_grants;
 mod orgs;
 mod pagination;
 mod project_planning;
@@ -92,6 +93,7 @@ pub use labels::{Label, LabelOptions, LabelPatch, Labels};
 pub use mcp_registry::{split_server_name, McpDiscoveryQuery, McpRegistry};
 pub use milestones::{Milestone, MilestoneOptions, Milestones};
 pub use notifications::{Notification, Notifications};
+pub use org_grants::{OrgGrantBounds, OrgGrantPermission, OrgGrants};
 pub use orgs::{
     CreateOrgOptions, OrgAccess, OrgAccessMembership, OrgAccessOrganization, OrgAccessRequest,
     OrgAccessSummary, OrgMember, OrgRepositoryAccess, Organization, Orgs,

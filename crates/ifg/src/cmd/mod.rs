@@ -135,6 +135,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "agent",
     "draft",
     "auth status",
+    "auth grant",
     "ssh-key",
     "webhook",
     "repo collaborators",
