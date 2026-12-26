@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::bootstrap;
 use crate::cli::{Cli, ReleaseCommand};
@@ -1274,17 +1274,7 @@ async fn delete(
         }
     }
     releases.delete(release.id).await?;
-    if cli.structured() {
-        super::release_refs::print_result(
-            cli,
-            &json!({
-                "release_deleted": true, "release_id": release.id, "tag_name": release.tag_name,
-                "tag_status": "retained",
-            }),
-        );
-    } else {
-        output::line!("Deleted release {}.", release.tag_name);
-    }
+    output::line!("Deleted release {}.", release.tag_name);
     Ok(())
 }
 

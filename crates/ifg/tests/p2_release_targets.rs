@@ -185,7 +185,7 @@ async fn cleanup_confirmation_and_partial_result_preserve_the_object_and_exit_st
 }
 
 #[tokio::test]
-async fn standard_delete_uses_the_legacy_route_and_reports_tag_retention() {
+async fn standard_delete_uses_the_legacy_route_and_human_output() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     mount_read(&server, RELEASE, release()).await;
@@ -195,12 +195,15 @@ async fn standard_delete_uses_the_legacy_route_and_reports_tag_retention() {
         .expect(1)
         .mount(&server)
         .await;
-    let output = command(&server, &home)
+    command(&server, &home)
         .args(["delete", "v1", "--yes", "--json"])
         .assert()
-        .success();
-    let report: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
-    assert_eq!(report["tag_status"], "retained");
-    assert_eq!(report["release_deleted"], true);
+        .code(2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+    command(&server, &home)
+        .args(["delete", "v1", "--yes"])
+        .assert()
+        .success()
+        .stdout("Deleted release v1.\n");
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }

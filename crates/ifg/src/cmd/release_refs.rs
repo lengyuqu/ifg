@@ -72,7 +72,7 @@ pub(super) async fn edit_target(
     Ok(value)
 }
 
-pub(super) fn print_result(cli: &Cli, value: &Value) {
+fn print_result(cli: &Cli, value: &Value) {
     match &cli.template {
         Some(template) => output::print_template(std::slice::from_ref(value), template),
         None => output::print_json(value),

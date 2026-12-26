@@ -5467,6 +5467,7 @@ pub enum ReleaseCommand {
     Delete {
         tag: String,
         /// Conditionally delete the matching Git tag after deleting the release
+        /// Required for structured output from this command
         #[arg(long)]
         cleanup_tag: bool,
         #[arg(short = 'y', long)]

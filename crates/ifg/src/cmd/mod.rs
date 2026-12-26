@@ -724,6 +724,12 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
             return Ok(());
         }
     }
+    if path == ["release", "delete"] && !leaf.get_flag("cleanup_tag") {
+        return Err(AppError::Usage(
+            "release delete does not support --json or --template (nor --fields, --jq, --jsonl) without --cleanup-tag"
+                .into(),
+        ));
+    }
     if !web && !template_refused && structured_output_supported(&path) {
         // A missing executable or malformed filter must not turn a successful
         // write into a failed command that the caller might retry.

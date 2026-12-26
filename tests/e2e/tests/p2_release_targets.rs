@@ -287,10 +287,10 @@ async fn cleanup_only_deletes_the_expected_tag_and_default_delete_retains_it() {
 
     let kept = h.tag("kept", &first, false);
     h.create("kept", &first, false);
-    assert_eq!(
-        h.json(&["delete", "kept", "--yes"])["tag_status"],
-        "retained"
-    );
+    h.release()
+        .args(["delete", "kept", "--yes"])
+        .assert()
+        .success();
     assert_eq!(h.read_tag("kept"), kept);
 
     h.create("absent", &second, true);
