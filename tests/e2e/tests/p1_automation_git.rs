@@ -368,6 +368,31 @@ async fn ref_scoped_cache_keeps_shared_entries() {
             .await;
     let exclusive_id = ready["planned"][0].as_i64().unwrap();
     assert_ne!(shared_id, exclusive_id);
+    let list = |flag: &str| {
+        let result = invoke(&[
+            "--no-input",
+            "--json",
+            "-R",
+            &repo,
+            "cache",
+            "list",
+            flag,
+            "main",
+        ]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Vec<Value>>(&result.stdout).unwrap()
+    };
+    let listed = list("--ref");
+    assert!(listed
+        .iter()
+        .any(|e| e["id"] == exclusive_id && e["ref_scope"] == "exclusive"));
+    assert!(listed
+        .iter()
+        .any(|e| e["id"] == shared_id && e["ref_scope"] == "shared"));
     let deleted = invoke(&[
         "--no-input",
         "--json",
@@ -387,6 +412,9 @@ async fn ref_scoped_cache_keeps_shared_entries() {
     let result: Value = serde_json::from_slice(&deleted.stdout).unwrap();
     assert_eq!(result["deleted"], json!([exclusive_id]));
     assert_eq!(result["shared"], json!([shared_id]));
+    let remaining = list("--branch");
+    assert!(!remaining.iter().any(|e| e["id"] == exclusive_id));
+    assert!(remaining.iter().any(|e| e["id"] == shared_id));
     let after = preview().unwrap();
     assert_eq!(after["shared"], json!([shared_id]));
     let authed = Client::builder(&url)

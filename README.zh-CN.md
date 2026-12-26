@@ -171,7 +171,7 @@ ifg ci retention show                                  # 制品/缓存保留策�
 ifg ci retention preview                               # 只预览过期资源不删除
 ifg ci retention set --artifact-days 30 --cache-days 14
 ifg secret import --file secrets.env                   # 先校验完整 dotenv；明文绝不输出
-ifg cache list --created 2026-12-22                    # 时间筛选；--name/--branch 因服务端不存储而明确拒绝
+ifg cache list --ref main --created 2026-12-22        # 包含独占和共享项
 ifg ci run --ref refs/heads/main --wait --timeout 600  # 触发并等待；也可传提交 SHA
 ifg ci wait 7 --timeout 600                            # 等待已有流水线
 ifg ci watch 7 --compact --timeout 600                 # stderr 纯文本进度；stdout 与 ci wait 相同输出终态 JSON；compact 省略成功 job
@@ -382,7 +382,7 @@ Variable 是普通、可见的配置。`--environment NAME` 把值限定到指�
 
 `secret import --file FILE`（或不带名称的 `secret set --file FILE`）批量导入 dotenv 文件。发请求前先完整解析并校验输入（名称、重复、引号、4-65536 字节值、大小与 UTF-8），明文绝不出现在 stdout、stderr、错误、URL 或 JSON 汇总里；请求失败按密钥逐项报告 `complete`/`partial` 并返回非零。Secret 仍是仓库级作用域（没有环境密钥作用域，传 `--environment` 会被拒绝），Variable 的仓库/环境作用域与其保持分离。
 
-`cache list` 新增 `--created`（YYYY-MM-DD、RFC 3339，或 `>=`/`>`/`<=`/`<`），在 `--limit` 之前过滤；由于 IronForge 只保存 key 的 SHA-256 且不记录分支，`--name`/`--key` 与 `--branch`/`--ref` 会明确拒绝而不是静默返回未过滤结果。`ci runs` 新增 `--user` 与 `--created`，与既有筛选一起在分页前由服务端执行；旧服务端缺少 `triggered_by_username` 时 `--user` 明确失败，`--created` 会本地过滤并提示。
+`cache list --ref main`（别名 `--branch`）查询关联分支，标签用 `refs/tags/NAME`。先按 ref 和 `--created` 过滤，再应用 `--limit`。共享项仅列出，按 ref 删除只处理独占项。跳过来源未知的条目并在 stderr 提示数量。旧服务端无 v2 库存时拒绝按 ref 查询。原始 key 不可查询。`ci runs` 新增 `--user` 与 `--created`，与既有筛选一起在分页前由服务端执行；旧服务端缺少 `triggered_by_username` 时 `--user` 明确失败，`--created` 会本地过滤并提示。
 
 `events wait`（三选一：`--pr N`、`--run ID`/`--pipeline ID`、`--release TAG`，可配 `--type` 与 `--timeout`）先取起始游标，再检查资源当前状态，然后长轮询订阅事件（默认 PR 合并/关闭、`pipeline.completed`、发布创建/发布/删除）。事件只触发复查，最终状态永远以资源当前状态为准，因此重复事件、游标过期（重新复查并重新锚定，结果 `cursor_expired: true`）与瞬时断连都安全。退出码：PR 已合并/运行成功/发布成功 0；未合并关闭、运行失败/取消、发布被删或超时 1；等待中权限被撤 4；资源不存在 8；Ctrl-C 130。`--json` 输出单个结构化结果（`resource`、`types`、`state`、`matched`、`timed_out`、`cancelled`、`already_terminal`、`cursor`、`cursor_expired`、`event`、`resource_state`、`elapsed_seconds`）。
 

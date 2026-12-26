@@ -448,6 +448,8 @@ pub enum Command {
     /// List and delete repository CI caches
     ///
     /// Cache archives are listed by opaque id and the SHA-256 of their key.
+    /// `cache list --ref main` shows shared and exclusive entries. Only
+    /// exclusive entries are eligible for `cache delete --ref main`.
     /// Both commands need repository admin; a runner token is not accepted.
     Cache {
         #[command(subcommand)]
@@ -5043,15 +5045,15 @@ pub enum CacheCommand {
     /// List CI cache entries for the repository (repository admin)
     ///
     /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
-    /// prefixed with >=, >, <= or <). Cache metadata on IronForge stores only
-    /// the SHA-256 key hash and no branch/ref, so `--name`/`--branch` are
-    /// refused explicitly instead of returning misleading unfiltered rows.
+    /// prefixed with >=, >, <= or <). --ref includes exclusive and shared
+    /// entries. Unknown history is skipped with a count on stderr. Both
+    /// filters apply before --limit. Key names are not stored.
     List {
         /// Filter by cache key name (not stored by the server; refused)
         #[arg(long = "name", alias = "key", value_name = "KEY")]
         name: Option<String>,
-        /// Filter by branch/ref (not stored by the server; refused)
-        #[arg(long = "branch", alias = "ref", value_name = "BRANCH")]
+        /// Filter by branch name or fully qualified branch/tag ref
+        #[arg(long = "branch", visible_alias = "ref", value_name = "BRANCH")]
         branch: Option<String>,
         /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
         #[arg(long, value_name = "DATE|FILTER")]
