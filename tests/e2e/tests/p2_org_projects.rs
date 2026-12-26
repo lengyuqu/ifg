@@ -511,6 +511,15 @@ async fn organization_scope_roles_transfer_and_visible_pagination() {
             0,
         );
     }
+    let exported = instance.cli(
+        &viewer,
+        &[
+            "projects", "item", "list", &selector, "--org", &alpha, "--all",
+        ],
+        0,
+    );
+    assert_eq!(exported.as_array().unwrap().len(), 2);
+    assert!(!exported.to_string().contains("private-target"));
     for page in ["1", "2"] {
         let list = instance.cli(
             &viewer,

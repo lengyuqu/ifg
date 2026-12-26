@@ -2,7 +2,7 @@
 //!
 //! Every typed request has a `*_raw` twin returning the server's JSON value for
 //! `--json` / `--jsonl` output, so unknown server fields survive unchanged.
-//! A project is owner-private; items reference issues and pull requests by
+//! Personal and organization projects reference issues and pull requests by
 //! stable repository id + object id, and the server filters them by current
 //! source visibility and the token's repository allow-list on every request.
 
@@ -441,6 +441,8 @@ impl<'a> Projects<'a> {
     /// Walk every page of the caller's projects with the given state filter.
     pub async fn list_all(&self, state: Option<&str>) -> Result<Vec<Project>, Error> {
         let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = None;
         let mut page = 1u64;
         loop {
             let opts = ListProjectsOptions {
@@ -450,6 +452,21 @@ impl<'a> Projects<'a> {
                 per_page: Some(100),
             };
             let current: ProjectsPage = self.list(&opts).await?;
+            // Name resolution must not use an incomplete or repeated page.
+            let count = all.len() as u64 + current.data.len() as u64;
+            if current.pagination.page != page
+                || total.is_some_and(|n| n != current.pagination.total)
+                || count > current.pagination.total
+                || current.pagination.has_next != (count < current.pagination.total)
+                || current.pagination.has_next != (page < current.pagination.total_pages)
+                || (current.data.is_empty() && (page > 1 || current.pagination.total > 0))
+                || current.data.iter().any(|project| !seen.insert(project.id))
+            {
+                return Err(Error::Config(
+                    "project list changed or returned an incomplete page; retry the lookup".into(),
+                ));
+            }
+            total = Some(current.pagination.total);
             all.extend(current.data);
             if !current.pagination.has_next {
                 break;

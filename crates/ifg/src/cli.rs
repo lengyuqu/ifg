@@ -108,8 +108,10 @@ pub struct Cli {
     pub output_fields: Option<String>,
     /// Filter structured JSON output with the system jq executable
     ///
-    /// Sends the same JSON document that --json would print (after --fields,
-    /// when given) to `jq -M -- EXPRESSION` on stdin. Not valid with
+    /// Sends structured output (after --fields) to `jq -M -- EXPRESSION`.
+    /// For projects list and projects item list the input is the data array:
+    /// use '.[0].id' for the first ID. Plain --json keeps the page envelope
+    /// unless --all is set. Not valid with
     /// --template or --jsonl. For `api`, this keeps the existing raw-response
     /// semantics and supports --jq-raw. Exit status is nonzero when jq is
     /// missing or fails.
@@ -2463,7 +2465,7 @@ pub enum OrgGrantCommand {
     View {
         org: String,
         id: String,
-        /// Interpret ID as an approval request UUID
+        /// Interpret ID as an approval request UUID and recover its approval URL while pending
         #[arg(long)]
         request: bool,
     },

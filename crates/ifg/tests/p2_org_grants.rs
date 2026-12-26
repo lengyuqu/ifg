@@ -204,3 +204,45 @@ async fn org_diagnosis_keeps_credential_denial_separate_from_grant_history() {
     assert_eq!(value["request_authorized"], false);
     assert_eq!(value["organization_grants"], grants);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_recovers_the_pending_approval_link_without_resubmitting() {
+    for state in ["pending", "approved", "expired", "denied"] {
+        let server = MockServer::start().await;
+        let config = TempDir::new().unwrap();
+        mock_capability(&server).await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/orgs/acme/grants/requests/{REQUEST}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id":REQUEST,"state":state,"grant_id":23})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = ifg(&server, &config)
+            .args([
+                "auth",
+                "grant",
+                "view",
+                "acme",
+                REQUEST,
+                "--request",
+                "--json",
+            ])
+            .assert()
+            .success();
+        let response: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        if state == "pending" {
+            assert_eq!(
+                response["approval_url"],
+                format!(
+                    "{}/settings/org-grants?org=acme&request={REQUEST}",
+                    server.uri()
+                )
+            );
+        } else {
+            assert!(response.get("approval_url").is_none());
+        }
+    }
+}

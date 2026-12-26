@@ -461,14 +461,14 @@ async fn schema_classifies_projects_commands() {
 async fn explicit_project_selectors_and_item_view() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
-    let pagination = |page, has_next| json!({"page": page, "per_page": 100, "total": 5, "total_pages": 2, "has_next": has_next, "has_prev": page > 1});
+    let pagination = |page, has_next| json!({"page": page, "per_page": 4, "total": 8, "total_pages": 2, "has_next": has_next, "has_prev": page > 1});
     Mock::given(method("GET")).and(path("/api/v1/projects"))
         .and(query_param("page", "1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(1,"Plan"), project(2,"1"), project(3,"01")], "pagination": pagination(1,true)})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(1,"Plan"), project(2,"1"), project(3,"01"), project(4,"重复")], "pagination": pagination(1,true)})))
         .mount(&server).await;
     Mock::given(method("GET")).and(path("/api/v1/projects"))
         .and(query_param("page", "2"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(4,"重复"), project(5,"重复"), project(6," A "), project(7,"id:1"), project(8,"name:1")], "pagination": pagination(2,false)})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [project(5,"重复"), project(6," A "), project(7,"id:1"), project(8,"name:1")], "pagination": pagination(2,false)})))
         .mount(&server).await;
     for (id, name) in [
         (1, "Plan"),
@@ -537,13 +537,13 @@ async fn issue_and_pr_view_project_memberships_use_stable_identity_and_all_pages
             .mount(&server)
             .await;
     }
-    let pagination = |page, next| json!({"page":page,"per_page":100,"total":2,"total_pages":2,"has_next":next,"has_prev":page > 1});
+    let item_pagination = |page, next| json!({"page":page,"per_page":1,"total":2,"total_pages":2,"has_next":next,"has_prev":page > 1});
     Mock::given(method("GET"))
         .and(path("/api/v1/projects"))
         .and(query_param("page", "1"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(
-                json!({"data":[project(5,"Roadmap")],"pagination":pagination(1,false)}),
+                json!({"data":[project(5,"Roadmap")],"pagination":{"page":1,"per_page":100,"total":1,"total_pages":1,"has_next":false,"has_prev":false}}),
             ),
         )
         .mount(&server)
@@ -553,7 +553,7 @@ async fn issue_and_pr_view_project_memberships_use_stable_identity_and_all_pages
     let right = item(9, 7, 1);
     for (page_number, entries, next) in [("1", vec![wrong], true), ("2", vec![right], false)] {
         Mock::given(method("GET")).and(path("/api/v1/projects/5/items")).and(query_param("page", page_number))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":entries,"pagination":pagination(page_number.parse::<u64>().unwrap(),next)}))).mount(&server).await;
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":entries,"pagination":item_pagination(page_number.parse::<u64>().unwrap(),next)}))).mount(&server).await;
     }
     let plain = ifg(
         &server,
@@ -726,4 +726,94 @@ async fn advanced_item_filters_require_server_capability() {
         ],
     )
     .success();
+}
+
+#[tokio::test]
+async fn all_rejects_a_repeated_or_incomplete_project_page_without_partial_output() {
+    for second in [
+        json!({"data":[project(2, "second")],"pagination":{"page":1,"per_page":1,"total":2,"total_pages":2,"has_next":false,"has_prev":false}}),
+        json!({"data":[project(1, "first")],"pagination":{"page":2,"per_page":1,"total":2,"total_pages":2,"has_next":false,"has_prev":true}}),
+        json!({"data":[],"pagination":{"page":2,"per_page":1,"total":2,"total_pages":2,"has_next":false,"has_prev":true}}),
+        json!({"data":[project(2,"second")]}),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        for (page, body) in [
+            (
+                "1",
+                json!({"data":[project(1,"first")],"pagination":{
+                    "page":1,"per_page":1,"total":2,"total_pages":2,"has_next":true,"has_prev":false
+                }}),
+            ),
+            ("2", second),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/api/v1/projects"))
+                .and(query_param("page", page))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let result = ifg(&server, &home, &["projects", "list", "--all", "--jsonl"]).failure();
+        assert!(result.get_output().stdout.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn documented_item_selection_reads_the_per_item_jq_array() {
+    if std::process::Command::new("jq")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(5, "Plan")))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/projects/5/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data":[item(9,7,3)], "pagination":{"page":1,"per_page":1,"total":1,"total_pages":1,"has_next":false,"has_prev":false}
+        }))).mount(&server).await;
+    let result = ifg(
+        &server,
+        &home,
+        &[
+            "projects", "item", "list", "id:5", "--limit", "1", "--json", "--jq", ".[0].id",
+        ],
+    )
+    .success();
+    assert_eq!(stdout(&result).trim(), "9");
+}
+
+#[tokio::test]
+async fn a_truncated_name_lookup_stops_before_any_project_write() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET")).and(path("/api/v1/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data":[project(5,"Roadmap")],
+            "pagination":{"page":1,"per_page":100,"total":2,"total_pages":1,"has_next":false,"has_prev":false}
+        }))).expect(1).mount(&server).await;
+    let result = ifg(
+        &server,
+        &home,
+        &[
+            "projects",
+            "edit",
+            "name:Roadmap",
+            "--name",
+            "New",
+            "--json",
+        ],
+    )
+    .failure();
+    assert!(stderr(&result).contains("retry the lookup"));
+    assert!(result.get_output().stdout.is_empty());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

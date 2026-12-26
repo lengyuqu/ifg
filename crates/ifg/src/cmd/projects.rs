@@ -421,6 +421,56 @@ async fn check_search(ctx: &ProjectContext<'_>, search: Option<&str>) -> Result<
     Ok(())
 }
 
+/// Buffer an export until all pages agree. A concurrent edit can move
+/// the same row across a page boundary. Never print a partial JSONL file
+/// or count that row twice when applying a limit.
+#[derive(Default)]
+struct ProjectExport {
+    rows: Vec<Value>,
+    seen: std::collections::HashSet<i64>,
+    total: Option<u64>,
+}
+
+impl ProjectExport {
+    fn append(
+        &mut self,
+        value: Value,
+        expected: u64,
+        limit: Option<u64>,
+    ) -> Result<bool, AppError> {
+        let page: ifg_client::Page<Value> = parse(value, "project page")?;
+        let meta = page.pagination;
+        let invalid = || {
+            AppError::Other(
+                "project list changed or returned an incomplete page; retry the export".into(),
+            )
+        };
+        let count = self.rows.len() as u64 + page.data.len() as u64;
+        if meta.page != expected
+            || meta.per_page == 0
+            || self.total.is_some_and(|total| total != meta.total)
+            || count > meta.total
+            || meta.has_next != (count < meta.total)
+            || meta.has_next != (expected < meta.total_pages)
+            || (page.data.is_empty() && (expected != 1 || meta.total != 0))
+        {
+            return Err(invalid());
+        }
+        self.total = Some(meta.total);
+        for row in page.data {
+            let id = row["id"].as_i64().ok_or_else(invalid)?;
+            if !self.seen.insert(id) {
+                return Err(invalid());
+            }
+            self.rows.push(row);
+            if Some(self.rows.len() as u64) == limit {
+                return Ok(false);
+            }
+        }
+        Ok(meta.has_next)
+    }
+}
+
 async fn list_projects(
     ctx: &ProjectContext<'_>,
     cli: &Cli,
@@ -434,7 +484,7 @@ async fn list_projects(
     let structured = cli.structured();
     let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
     if all {
-        let mut items: Vec<Value> = Vec::new();
+        let mut export = ProjectExport::default();
         let mut next_page = 1u64;
         loop {
             let opts = ListProjectsOptions {
@@ -449,29 +499,14 @@ async fn list_projects(
                 ctx.client.list_raw(&opts).await,
             )
             .await?;
-            let data = value
-                .get("data")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let empty = data.is_empty();
-            items.extend(data);
-            if limit.is_some_and(|cap| items.len() as u64 >= cap) {
-                items.truncate(limit.unwrap_or(0) as usize);
-                break;
-            }
-            let has_next = value
-                .pointer("/pagination/has_next")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if empty || !has_next {
+            if !export.append(value, next_page, limit)? {
                 break;
             }
             next_page += 1;
         }
+        let items = export.rows;
         if structured {
-            let envelope = Value::Array(items.clone());
-            show_list(cli, envelope, &items);
+            show(cli, &Value::Array(items));
             return Ok(());
         }
         let mut parsed = Vec::with_capacity(items.len());
@@ -1004,7 +1039,7 @@ async fn list_items(
     let structured = cli.structured();
     let per_page = limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
     if all {
-        let mut items: Vec<Value> = Vec::new();
+        let mut export = ProjectExport::default();
         let mut next_page = 1u64;
         loop {
             let opts = item_query(
@@ -1025,29 +1060,14 @@ async fn list_items(
                 ctx.client.items_raw(project.id, &opts).await,
             )
             .await?;
-            let data = value
-                .get("data")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let empty = data.is_empty();
-            items.extend(data);
-            if limit.is_some_and(|cap| items.len() as u64 >= cap) {
-                items.truncate(limit.unwrap_or(0) as usize);
-                break;
-            }
-            let has_next = value
-                .pointer("/pagination/has_next")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if empty || !has_next {
+            if !export.append(value, next_page, limit)? {
                 break;
             }
             next_page += 1;
         }
+        let items = export.rows;
         if structured {
-            let envelope = Value::Array(items.clone());
-            show_list(cli, envelope, &items);
+            show(cli, &Value::Array(items));
             return Ok(());
         }
         let mut parsed = Vec::with_capacity(items.len());
