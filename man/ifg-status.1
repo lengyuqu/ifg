@@ -4,7 +4,7 @@
 .SH NAME
 ifg\-status \- Show the current branch\*(Aqs pull request and recent pipeline runs, or cross\-repository work with \-\-all / \-\-org
 .SH SYNOPSIS
-\fBifg status\fR [\fB\-\-all\fR] [\fB\-\-org\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
+\fBifg status\fR [\fB\-\-all\fR] [\fB\-\-org\fR] [\fB\-\-exclude\fR] [\fB\-\-save\-filter\fR] [\fB\-\-use\-filter\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR]
 .SH DESCRIPTION
 Show the current branch\*(Aqs pull request and recent pipeline runs, or cross\-repository work with \-\-all / \-\-org
 .PP
@@ -18,6 +18,15 @@ Aggregate across every repository you can read (no checkout needed)
 .TP
 \fB\-\-org\fR \fI<ORG>\fR
 Restrict the cross\-repository view to one owner or organization (implies \-\-all)
+.TP
+\fB\-\-exclude\fR \fI<OWNER/NAME>\fR
+Exclude a repository from the cross\-repository view (repeatable)
+.TP
+\fB\-\-save\-filter\fR \fI<NAME>\fR
+Save these filters locally under a new name after a successful query
+.TP
+\fB\-\-use\-filter\fR \fI<NAME>\fR
+Reuse saved filters for this instance and account
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)

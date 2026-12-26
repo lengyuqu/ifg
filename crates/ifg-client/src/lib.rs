@@ -123,7 +123,9 @@ pub use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 pub use reqwest::Method;
 pub use reqwest::Version;
 pub use retention::Retention;
-pub use search::{CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery};
+pub use search::{
+    CommitRefinements, CommitSearchQuery, Search, SearchHit, SearchPage, SearchQuery,
+};
 pub use secret::Secret;
 pub use secrets::{SecretEntry, Secrets};
 pub use skills::{SkillArchive, SkillDiscoveryQuery, Skills};

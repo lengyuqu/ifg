@@ -116,6 +116,7 @@ async fn fetch_section(
     ctx: &CommandContext,
     name: &'static str,
     org: Option<&str>,
+    exclude: &[String],
 ) -> SectionOutcome {
     let mut items: Vec<Value> = Vec::new();
     let mut total: Option<u64> = None;
@@ -130,8 +131,25 @@ async fn fetch_section(
                 error: Some(format!("pagination exceeded {MAX_PAGES} pages")),
             };
         }
-        match ctx.client.work_items_page(name, org, page, PER_PAGE).await {
+        match ctx
+            .client
+            .work_items_filtered_page(name, org, exclude, page, PER_PAGE)
+            .await
+        {
             Ok(value) => {
+                if !exclude.is_empty()
+                    && !value["applied_filters"]
+                        .as_array()
+                        .is_some_and(|filters| filters.iter().any(|filter| filter == "exclude"))
+                {
+                    return SectionOutcome {
+                        name,
+                        status: "error",
+                        items: Vec::new(),
+                        total: None,
+                        error: Some("server did not confirm --exclude; upgrade IronForge before using this filter".into()),
+                    };
+                }
                 if total.is_none() {
                     total = value["pagination"]["total"].as_u64();
                 }
@@ -195,6 +213,15 @@ async fn fetch_section(
                 };
             }
         }
+    }
+    if !exclude.is_empty() && total != Some(items.len() as u64) {
+        return SectionOutcome {
+            name,
+            status: "error",
+            items: Vec::new(),
+            total: None,
+            error: Some("filtered work-items total changed during pagination; retry status".into()),
+        };
     }
     let total = total.or(Some(items.len() as u64));
     SectionOutcome {
@@ -426,7 +453,45 @@ pub async fn run_sections(
     org: Option<String>,
     single_section: bool,
 ) -> Result<(), AppError> {
-    let org_ref = org.as_deref();
+    let filters = DashboardFilters {
+        org,
+        exclude: Vec::new(),
+    };
+    run_filtered_sections(ctx, cli, names, &filters, single_section, None).await
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+pub(super) struct DashboardFilters {
+    pub org: Option<String>,
+    pub exclude: Vec<String>,
+}
+
+pub(super) async fn run_filtered_sections(
+    ctx: &CommandContext,
+    cli: &Cli,
+    names: &[&'static str],
+    filters: &DashboardFilters,
+    single_section: bool,
+    persist: Option<&std::path::Path>,
+) -> Result<(), AppError> {
+    let org_ref = filters.org.as_deref();
+    let exclude = filters.exclude.as_slice();
+    if exclude.len() > 32
+        || exclude.iter().any(|repo| {
+            !repo.split_once('/').is_some_and(|(owner, name)| {
+                [owner, name].into_iter().all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+                })
+            })
+        })
+    {
+        return Err(AppError::Usage(
+            "--exclude takes up to 32 OWNER/NAME repositories".into(),
+        ));
+    }
     let mut outcomes: Vec<SectionOutcome> = Vec::with_capacity(names.len());
     let mut skip_requests = false;
     for name in names {
@@ -434,7 +499,14 @@ pub async fn run_sections(
             outcomes.push(SectionOutcome::empty(name));
             continue;
         }
-        let outcome = fetch_section(ctx, name, org_ref).await;
+        let outcome = fetch_section(ctx, name, org_ref, exclude).await;
+        if !exclude.is_empty() && !outcome.is_ok() {
+            return Err(AppError::Other(
+                outcome
+                    .error
+                    .unwrap_or_else(|| "filtered work-items request failed".into()),
+            ));
+        }
         if outcome.status == "unavailable" {
             // The route is missing on this server: do not hammer it for every
             // section; mark the remaining ones unavailable and try the preview.
@@ -512,6 +584,14 @@ pub async fn run_sections(
         }
     }
 
+    if let Some(path) = persist {
+        if incomplete {
+            return Err(AppError::Other(
+                "cannot save status filters without a complete result".into(),
+            ));
+        }
+        super::saved_filters::save(path, filters)?;
+    }
     if cli.structured() {
         let mut value = aggregate(org_ref, &outcomes);
         if single_section {

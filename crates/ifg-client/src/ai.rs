@@ -45,8 +45,22 @@ pub struct CodeSearchFilters<'a> {
     pub path: Option<&'a str>,
     pub filename: Option<&'a str>,
     pub language: Option<&'a str>,
+    pub extension: Option<&'a str>,
+    pub size: Option<&'a str>,
+    pub location: Option<&'a str>,
+
     /// Opt into a bounded read of the requested tree, leaving the index untouched.
     pub git_tree: bool,
+}
+
+impl CodeSearchFilters<'_> {
+    fn advanced(&self) -> [(&'static str, Option<&str>); 3] {
+        [
+            ("extension", self.extension),
+            ("size", self.size),
+            ("match", self.location),
+        ]
+    }
 }
 
 /// One code search page: the server's JSON array plus the `x-total-count`
@@ -190,7 +204,9 @@ impl Ai<'_> {
         filters: &CodeSearchFilters<'_>,
         max_bytes: Option<usize>,
     ) -> Result<CodeSearchPage, Error> {
-        let source = if filters.git_tree {
+        let advanced = filters.advanced();
+        let requested_advanced = advanced.iter().any(|(_, value)| value.is_some());
+        let source = if filters.git_tree || requested_advanced {
             Some("git")
         } else if filters.path.is_some() || filters.filename.is_some() || filters.language.is_some()
         {
@@ -207,6 +223,9 @@ impl Ai<'_> {
                 ("filename", filters.filename.map(str::to_owned)),
                 ("path", filters.path.map(str::to_owned)),
                 ("language", filters.language.map(str::to_owned)),
+                ("extension", filters.extension.map(str::to_owned)),
+                ("size", filters.size.map(str::to_owned)),
+                ("match", filters.location.map(str::to_owned)),
                 ("ref", query.git_ref.clone()),
                 ("limit", query.limit.map(|v| v.to_string())),
                 ("offset", query.offset.map(|v| v.to_string())),
@@ -231,6 +250,18 @@ impl Ai<'_> {
                 return Err(Error::Config(
                     "code filters and explicit refs require an updated IronForge server".into(),
                 ));
+            }
+        }
+        let acknowledged = response
+            .headers()
+            .get("x-code-search-filters")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        for (name, value) in advanced {
+            if value.is_some() && !acknowledged.split(',').any(|key| key == name) {
+                return Err(Error::Config(format!(
+                    "server did not confirm --{name}; upgrade IronForge before using this filter"
+                )));
             }
         }
         let total = response

@@ -586,6 +586,11 @@ pub enum Command {
         /// (implies --all)
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
+        /// Exclude a repository from the cross-repository view (repeatable)
+        #[arg(long, value_name = "OWNER/NAME")]
+        exclude: Vec<String>,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
     },
     /// Search repositories, issues, pull requests, wiki pages and code
     ///
@@ -600,6 +605,11 @@ pub enum Command {
     /// `ifg search -- code`, or `ifg search --type issues -- code` to keep the
     /// old combined search. This is the same escape `gh search` uses for
     /// queries that start with a hyphen.
+    ///
+    /// Issue and PR searches support project links, discussion locks, comment
+    /// authors and counts, close dates, and literal matching by text field.
+    /// Code and commit searches support additional filters in bounded Git reads.
+    /// Use a search subcommand's --help to see its filters.
     Search {
         #[command(subcommand)]
         command: Option<Box<SearchCommand>>,
@@ -741,6 +751,79 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, clap::Args, Default)]
+pub struct SavedFilterArgs {
+    /// Save these filters locally under a new name after a successful query
+    #[arg(long, value_name = "NAME", conflicts_with = "use_filter")]
+    pub save_filter: Option<String>,
+    /// Reuse saved filters for this instance and account
+    #[arg(long, value_name = "NAME", conflicts_with = "save_filter")]
+    pub use_filter: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ItemSearchRefinements {
+    /// Project selector: ID, id:ID, name:NAME or exact name
+    #[arg(long, value_name = "SELECTOR", conflicts_with = "no_project")]
+    pub project: Option<String>,
+    /// Resolve --project in this organization namespace
+    #[arg(long, value_name = "ORG", requires = "project")]
+    pub project_org: Option<String>,
+    /// Only items with no project association visible to the current caller
+    #[arg(long, conflicts_with = "project")]
+    pub no_project: bool,
+    /// Discussion lock state, true or false (uses true without a value)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
+    pub locked: Option<String>,
+    /// Actual comment author (username or @me)
+    #[arg(long, value_name = "USER")]
+    pub commenter: Option<String>,
+    /// Comment count or range
+    #[arg(long, value_name = "RANGE")]
+    pub comments: Option<String>,
+    /// UTC date or date range for currently closed items
+    #[arg(long, value_name = "DATE")]
+    pub closed: Option<String>,
+    /// Match a literal in title, body and/or comments (comma-separated)
+    #[arg(long = "match", value_delimiter = ',', value_parser = ["title", "body", "comments"])]
+    pub match_fields: Vec<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CodeSearchRefinements {
+    /// File extension, with an optional leading dot
+    #[arg(long, value_name = "EXT")]
+    pub extension: Option<String>,
+    /// Raw blob size in bytes, exact or range
+    #[arg(long, value_name = "RANGE")]
+    pub size: Option<String>,
+    /// Match content, path or both and show the matching line when available
+    #[arg(long = "match", value_parser = ["content", "path", "both"])]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CommitSearchRefinements {
+    /// Exact author email, case-insensitive
+    #[arg(long, value_name = "EMAIL")]
+    pub author_email: Option<String>,
+    /// Committer name or email substring
+    #[arg(long, value_name = "NAME")]
+    pub committer: Option<String>,
+    /// UTC author date or range
+    #[arg(long, value_name = "DATE")]
+    pub author_date: Option<String>,
+    /// UTC committer date or range
+    #[arg(long, value_name = "DATE")]
+    pub committer_date: Option<String>,
+    /// Full SHA of a direct parent commit
+    #[arg(long, value_name = "SHA")]
+    pub parent: Option<String>,
+    /// Merge status, true or false (uses true without a value)
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
+    pub merge: Option<String>,
+}
+
 /// `ifg search <type>` — one entry point per result type.
 ///
 /// Each variant carries only the filters that type understands, so
@@ -751,6 +834,8 @@ pub enum Command {
 pub enum SearchCommand {
     /// Search repositories
     Repos {
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text (qualifiers such as owner: are understood)
         query: Option<String>,
         /// Owner filter, a username or an organization name
@@ -759,6 +844,19 @@ pub enum SearchCommand {
         /// Star count: N, N..M, >=N, >N, <=N or <N
         #[arg(long, value_name = "RANGE")]
         stars: Option<String>,
+        /// Exact repository license identifier (case-insensitive)
+        #[arg(long, value_name = "ID")]
+        license: Option<String>,
+        /// Fork count or range
+        #[arg(long, value_name = "RANGE")]
+        forks: Option<String>,
+        /// Number of repository topics or range
+        #[arg(long, aliases = ["number-topics", "topic-count"], value_name = "RANGE")]
+        topics: Option<String>,
+        /// Observed default-branch file size in bytes, exact or range
+        #[arg(long, value_name = "RANGE")]
+        size: Option<String>,
+
         /// Repository topic
         #[arg(long, value_name = "TOPIC")]
         topic: Option<String>,
@@ -789,6 +887,10 @@ pub enum SearchCommand {
     },
     /// Search issues
     Issues {
+        #[command(flatten)]
+        refinements: ItemSearchRefinements,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
         /// Author filter: a username, or @me
@@ -846,6 +948,10 @@ pub enum SearchCommand {
     /// pull requests: `--state merged` is a merged PR, `--state closed` is a
     /// closed one that was never merged, and `--draft true` narrows to drafts.
     Prs {
+        #[command(flatten)]
+        refinements: ItemSearchRefinements,
+        #[command(flatten)]
+        saved: SavedFilterArgs,
         /// Query text
         query: Option<String>,
         /// Author filter: a username, or @me
@@ -946,6 +1052,8 @@ pub enum SearchCommand {
     /// Repeating --scope-repo opts into bounded Git-tree search across at most
     /// eight repositories, with pagination and explicit truncation reporting.
     Code {
+        #[command(flatten)]
+        refinements: CodeSearchRefinements,
         /// Query text
         query: String,
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
@@ -977,6 +1085,8 @@ pub enum SearchCommand {
     /// which uses git's own history simplification.
     /// Repeating --scope-repo opts into bounded cross-repository search.
     Commits {
+        #[command(flatten)]
+        refinements: CommitSearchRefinements,
         /// Query text matched against the commit subject
         query: Option<String>,
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)

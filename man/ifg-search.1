@@ -11,6 +11,8 @@ Search repositories, issues, pull requests, wiki pages and code
 Without a subcommand, `ifg search QUERY` keeps its original meaning: repositories, issues and wiki pages in one table, narrowed by `\-\-type`. The subcommands add the per\-type entry points and the types the combined search deliberately leaves out (pull requests and code), each with the filters that type actually supports.
 .PP
 A query spelled like a subcommand is ambiguous: `ifg search code` means "search code", so searching for the word `code` needs the `\-\-` escape — `ifg search \-\- code`, or `ifg search \-\-type issues \-\- code` to keep the old combined search. This is the same escape `gh search` uses for queries that start with a hyphen.
+.PP
+Issue and PR searches support project links, discussion locks, comment authors and counts, close dates, and literal matching by text field. Code and commit searches support additional filters in bounded Git reads. Use a search subcommand\*(Aqs \-\-help to see its filters.
 .SH OPTIONS
 .TP
 \fB\-\-type\fR \fI<SEARCH_TYPE>\fR [default: all]

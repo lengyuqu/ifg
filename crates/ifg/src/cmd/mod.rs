@@ -59,6 +59,7 @@ pub mod repo_content;
 pub mod repo_ops;
 pub mod repo_publish;
 pub mod ruleset;
+mod saved_filters;
 pub mod schema;
 pub mod search;
 pub mod secret;

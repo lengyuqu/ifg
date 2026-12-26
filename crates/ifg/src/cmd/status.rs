@@ -10,15 +10,46 @@ use crate::output;
 use serde_json::{json, Value};
 
 pub async fn run(cli: &Cli) -> Result<(), AppError> {
-    if let Command::Status { all, org } = &cli.command {
-        if *all || org.is_some() {
+    if let Command::Status {
+        all,
+        org,
+        exclude,
+        saved,
+    } = &cli.command
+    {
+        if *all
+            || org.is_some()
+            || !exclude.is_empty()
+            || saved.save_filter.is_some()
+            || saved.use_filter.is_some()
+        {
+            use super::{dashboard, saved_filters};
             let ctx = bootstrap(cli)?;
-            return crate::cmd::dashboard::run_sections(
+            let mut filters = dashboard::DashboardFilters {
+                org: org.clone(),
+                exclude: exclude.clone(),
+            };
+            if let Some(name) = &saved.use_filter {
+                if org.is_some() || !exclude.is_empty() {
+                    return Err(AppError::Usage(
+                        "--use-filter cannot be combined with --org or --exclude".into(),
+                    ));
+                }
+                let path = saved_filters::path(&ctx, "status", name).await?;
+                filters = saved_filters::read(&path)?;
+            }
+            let persist = if let Some(name) = &saved.save_filter {
+                Some(saved_filters::path(&ctx, "status", name).await?)
+            } else {
+                None
+            };
+            return dashboard::run_filtered_sections(
                 &ctx,
                 cli,
-                crate::cmd::dashboard::ALL_SECTIONS,
-                org.clone(),
+                dashboard::ALL_SECTIONS,
+                &filters,
                 false,
+                persist.as_deref(),
             )
             .await;
         }
