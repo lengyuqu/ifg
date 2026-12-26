@@ -5440,9 +5440,12 @@ pub enum ReleaseCommand {
         #[arg(long)]
         clobber: bool,
     },
-    /// Edit a release's title, notes or flags
+    /// Edit a release's target, title, notes or flags
     Edit {
         tag: String,
+        /// Set the draft release target to a branch or reachable full commit ID
+        #[arg(long, value_name = "BRANCH_OR_SHA")]
+        target: Option<String>,
         #[arg(short = 't', long)]
         title: Option<String>,
         #[arg(short = 'n', long)]

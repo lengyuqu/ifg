@@ -505,6 +505,8 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "GET",
         "/repos/{owner}/{name}/releases/{id}/archive/{archive}",
     ),
+    ("GET", "/repos/{owner}/{name}/releases/{id}/target"),
+    ("PATCH", "/repos/{owner}/{name}/releases/{id}/target"),
     ("PATCH", "/repos/{owner}/{name}/releases/{id}"),
     ("DELETE", "/repos/{owner}/{name}/releases/{id}"),
     ("GET", "/repos/{owner}/{name}/releases/{id}"),
