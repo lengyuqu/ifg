@@ -41,13 +41,13 @@ impl Account {
             )
             .await
             .unwrap();
-        let id = registered["id"].as_i64().unwrap();
         let session = Client::builder(&url)
             .token(Secret::new(
                 registered["token"].as_str().unwrap().to_string(),
             ))
             .build()
             .unwrap();
+        let id = session.users().me().await.unwrap().id;
         let token: Value = session
             .send(
                 Method::POST,
