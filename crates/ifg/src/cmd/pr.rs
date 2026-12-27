@@ -9,7 +9,9 @@ use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
 use serde_json::{json, Value};
 mod checkout;
 mod comment;
+pub(super) mod conflicts;
 mod diff;
+mod dismiss;
 mod edit;
 mod fill;
 mod history;
@@ -29,14 +31,18 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
-    if let PrCommand::Status { all, org } = command {
+    if let PrCommand::Status {
+        all,
+        org,
+        conflict_status,
+    } = command
+    {
         if *all || org.is_some() {
-            return crate::cmd::dashboard::run_sections(
+            return crate::cmd::dashboard::run_pr_sections(
                 &ctx,
                 cli,
-                crate::cmd::dashboard::PR_SECTIONS,
                 org.clone(),
-                false,
+                *conflict_status,
             )
             .await;
         }
@@ -44,7 +50,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let selector = resolve::command_target(command);
     let repo = select_repo(&ctx, cli.repo.as_deref(), selector)?;
     match command {
-        PrCommand::Status { .. } => workflow::status(&ctx, cli, &repo).await,
+        PrCommand::Status {
+            conflict_status, ..
+        } => workflow::status(&ctx, cli, &repo, *conflict_status).await,
         PrCommand::List {
             state,
             limit,
@@ -238,6 +246,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             attachments,
             approve,
             request_changes,
+            comment,
             body,
             body_file,
         } => {
@@ -247,6 +256,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 }
                 None => body.clone(),
             };
+            if *comment && !body.as_deref().is_some_and(|body| !body.trim().is_empty()) {
+                return Err(AppError::Usage(
+                    "--comment needs a non-empty review body via -b or --body-file".into(),
+                ));
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let action = review_action(*approve, *request_changes);
             if let Some(plan) =
@@ -266,6 +280,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             }
             review(&ctx, cli, &repo, number, action, body).await
         }
+        PrCommand::DismissReview {
+            target,
+            review_id,
+            reason,
+            yes,
+        } => dismiss::run(&ctx, cli, &repo, target, *review_id, reason, *yes).await,
         PrCommand::Checkout {
             target,
             branch,
@@ -285,14 +305,20 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         PrCommand::Checks { target, options } => {
-            checks(
-                &ctx,
-                cli,
-                &repo,
-                resolve_target(&ctx, &repo, target.as_deref()).await?,
-                options,
-            )
-            .await
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            if options.web {
+                return crate::web::open(&crate::web::pr_url(&ctx.host.url, &repo, number));
+            }
+            checks(&ctx, cli, &repo, number, options).await
+        }
+        PrCommand::Ready { target, undo } => {
+            let args = edit::EditArgs {
+                target: target.clone(),
+                draft: *undo,
+                ready: !undo,
+                ..Default::default()
+            };
+            edit::run(&ctx, cli, &repo, args).await
         }
         PrCommand::Attachment { command } => {
             crate::cmd::attachment::run(
@@ -362,6 +388,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             title,
             body,
             body_file,
+            draft,
             dry_run,
         } => {
             let args = revert::RevertArgs {
@@ -372,6 +399,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 title: title.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
+                draft: *draft,
                 dry_run: *dry_run,
             };
             revert::run(&ctx, cli, &repo, args).await
@@ -433,6 +461,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             attachments,
             body,
             body_file,
+            editor,
             edit_last,
             delete_last,
             create_if_none,
@@ -445,12 +474,16 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             suggestion,
             reply_to,
         } => {
+            if *editor {
+                super::validate_comment_editor()?;
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let request = comment::CommentRequest {
                 number,
                 attachments: attachments.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
+                editor: *editor,
                 edit_last: *edit_last,
                 delete_last: *delete_last,
                 create_if_none: *create_if_none,

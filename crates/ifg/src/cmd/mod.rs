@@ -219,6 +219,8 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr merge",
     "pr review",
     "pr edit",
+    "pr ready",
+    "pr dismiss-review",
     "pr close",
     "pr reopen",
     "pr lock",
@@ -330,12 +332,14 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue relation remove-dependency",
     "pr create",
     "pr edit",
+    "pr ready",
     "pr close",
     "pr reopen",
     "pr lock",
     "pr unlock",
     "pr comment",
     "pr review",
+    "pr dismiss-review",
     "pr merge",
     "pr update-branch",
     "pr reviewers add",
@@ -734,6 +738,11 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         .flatten()
         .copied()
         .unwrap_or(false);
+    if web && path == ["pr", "checks"] {
+        return Err(AppError::Usage(
+            "pr checks --web cannot be combined with structured output (--json, --jsonl, --template, --fields or --jq)".into(),
+        ));
+    }
     // `mcp config` prints a snippet that is already JSON; a template would
     // only reshape it, so `--json` is accepted and `--template` is not.
     // `mcp doctor` prints check items like `doctor`, so it takes both.
@@ -1029,10 +1038,33 @@ pub(crate) fn compose_in_editor(
     initial_body: &str,
 ) -> Result<(String, String), AppError> {
     validate_editor()?;
-    let editor = std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .map_err(|_| AppError::Usage("--editor needs $EDITOR (or $VISUAL) to be set".into()))?;
+    let editor = editor_command()?;
     compose_with_editor(&editor, initial_title, initial_body)
+}
+
+fn editor_command() -> Result<String, AppError> {
+    std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .map_err(|_| AppError::Usage("--editor needs $EDITOR (or $VISUAL) to be set".into()))
+}
+
+pub(super) fn validate_comment_editor() -> Result<(), AppError> {
+    if crate::input::enabled() {
+        return Err(AppError::Usage(
+            "--no-input forbids --editor; pass -b/--body or --body-file instead".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn edit_comment_body() -> Result<String, AppError> {
+    validate_comment_editor()?;
+    let text = edit_text(&editor_command()?, "", std::io::stderr().into())?;
+    let text = strip_bom(&text);
+    if text.trim().is_empty() {
+        return Err(AppError::Usage("comment body must not be empty".into()));
+    }
+    Ok(text.to_owned())
 }
 
 /// The editor invocation without the environment lookup, so it can be tested
@@ -1042,35 +1074,10 @@ fn compose_with_editor(
     initial_title: &str,
     initial_body: &str,
 ) -> Result<(String, String), AppError> {
-    let parts = parse_editor(editor)?;
-    let file = tempfile::Builder::new()
-        .prefix("ifg-edit-")
-        .suffix(".md")
-        .tempfile()
-        .map_err(|e| AppError::Io(format!("could not create editor file: {e}")))?;
-    // External editors may request sharing modes incompatible with an open
-    // writable handle on Windows. Keep cleanup ownership, not the handle.
-    let temp_path = file.into_temp_path();
-    let path = &*temp_path;
     let template = format!(
         "{initial_title}\n\n{initial_body}\n\n# First line above is the title; the rest is the body.\n# Lines starting with '#' are dropped. Save an empty file to abort.\n"
     );
-    std::fs::write(path, template)
-        .map_err(|e| AppError::Other(format!("could not write {}: {e}", path.display())))?;
-    let status = std::process::Command::new(&parts[0])
-        .args(&parts[1..])
-        .arg(path)
-        .status()
-        .map_err(|e| AppError::Other(format!("could not run editor {}: {e}", parts[0])))?;
-    if !status.success() {
-        return Err(AppError::Other(format!(
-            "editor {} exited with {status}",
-            parts[0]
-        )));
-    }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| AppError::Other(format!("could not read {}: {e}", path.display())))?;
-
+    let text = edit_text(editor, &template, std::process::Stdio::inherit())?;
     let mut lines = text
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
@@ -1081,6 +1088,35 @@ fn compose_with_editor(
         return Err(AppError::Usage("empty title; nothing created".into()));
     }
     Ok((title, body))
+}
+
+fn edit_text(editor: &str, initial: &str, stdout: std::process::Stdio) -> Result<String, AppError> {
+    let parts = parse_editor(editor)?;
+    let file = tempfile::Builder::new()
+        .prefix("ifg-edit-")
+        .suffix(".md")
+        .tempfile()
+        .map_err(|e| AppError::Io(format!("could not create editor file: {e}")))?;
+    // External editors may request sharing modes incompatible with an open
+    // writable handle on Windows. Keep cleanup ownership, not the handle.
+    let temp_path = file.into_temp_path();
+    let path = &*temp_path;
+    std::fs::write(path, initial)
+        .map_err(|e| AppError::Other(format!("could not write {}: {e}", path.display())))?;
+    let status = std::process::Command::new(&parts[0])
+        .args(&parts[1..])
+        .arg(path)
+        .stdout(stdout)
+        .status()
+        .map_err(|e| AppError::Other(format!("could not run editor {}: {e}", parts[0])))?;
+    if !status.success() {
+        return Err(AppError::Other(format!(
+            "editor {} exited with {status}",
+            parts[0]
+        )));
+    }
+    std::fs::read_to_string(path)
+        .map_err(|e| AppError::Other(format!("could not read {}: {e}", path.display())))
 }
 
 /// Split an editor command into an executable and arguments without invoking a

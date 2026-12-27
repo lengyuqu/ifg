@@ -3822,6 +3822,9 @@ pub enum IssueCommand {
         /// Read the comment body from FILE (`-` for stdin)
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest comment on this issue
         #[arg(long)]
         edit_last: bool,
@@ -4197,6 +4200,9 @@ pub enum PrCommand {
         /// Restrict --all to one owner or organization
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
+        /// Check each listed PR for conflicts using its target repository's merge policy
+        #[arg(long)]
+        conflict_status: bool,
     },
     /// List pull requests
     List {
@@ -4407,6 +4413,9 @@ pub enum PrCommand {
         /// Read the revert PR body from FILE (`-` reads stdin)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Open the revert pull request as a draft
+        #[arg(long)]
+        draft: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
@@ -4462,6 +4471,9 @@ pub enum PrCommand {
         /// Read the comment body from FILE (`-` reads standard input)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest general comment on this PR
         #[arg(long, conflicts_with_all = ["delete_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
         edit_last: bool,
@@ -4565,6 +4577,14 @@ pub enum PrCommand {
         #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
         body_file: Option<String>,
     },
+    /// Mark a pull request ready for review
+    Ready {
+        /// PR number, URL or branch (defaults to the current branch's PR)
+        target: Option<String>,
+        /// Convert the pull request back to a draft
+        #[arg(long)]
+        undo: bool,
+    },
     /// Show what stands between a pull request and a merge
     ///
     /// Prints the verdict (`ready`: true, false, or null when something could
@@ -4615,11 +4635,28 @@ pub enum PrCommand {
         approve: bool,
         #[arg(long, group = "verdict")]
         request_changes: bool,
+        /// Submit a comment review
+        #[arg(short = 'c', long, group = "verdict")]
+        comment: bool,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read the review body from a file, or standard input with `-`
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+    },
+    /// Dismiss an approval or request-changes review (requires repository write access)
+    DismissReview {
+        /// PR number, URL or branch
+        target: String,
+        /// Review ID from `ifg pr reviews`
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        review_id: i64,
+        /// Reason to record in the review timeline
+        #[arg(short = 'm', long, value_name = "REASON")]
+        reason: String,
+        /// Skip the confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Fetch the PR head and check it out in this or another worktree
     ///
@@ -4664,6 +4701,9 @@ pub enum PrCommand {
 
 #[derive(Debug, clap::Args)]
 pub struct CheckOptions {
+    /// Open the PR's checks panel in the browser
+    #[arg(long, conflicts_with_all = ["watch", "fail_fast", "interval", "timeout", "required", "report_only"])]
+    pub web: bool,
     /// Wait until all checks have finished
     #[arg(long)]
     pub watch: bool,
