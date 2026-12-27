@@ -31,6 +31,8 @@
 | `issue create`（带 `--attach`） | 多步写入报告对象：`ok` 布尔、`issue`（服务端创建响应原样）、`attachments`（已上传成功的服务端附件对象数组）、`completed`（步骤名数组，如 `issue`、`attachment:NAME`）、`incomplete`（每项含 `file`、`name`、`error`，错误字段同失败错误对象）、`partial` 布尔（存在未完成项时为 true）与 `recovery`（不含凭据的 `ifg issue attachment upload` 重试命令数组）。任一上传失败仍先输出完整报告，退出码非零并在 stderr 输出错误对象。写入前校验文件存在、类型、大小与文件名。 |
 | `issue template list` | 服务端 `GET …/issue_templates` 的模板数组原样保留（含未知字段；每项含 `name`、`title`、`about`、`labels`、`assignees`、`ref`、`content`、`file_name`，表单模板可带 `form`）。旧服务端 404/HTML 明确报不支持。 |
 | `issue comment` | 普通创建、`--edit-last` 与 `--edit-last --create-if-none`（无自己的评论时创建）在未带 `--attach` 时输出服务端评论响应原样；`--delete-last` 成功输出 `{"deleted":true,"id":<comment_id>}`。带 `--attach` 时输出多步报告对象：`ok`、`action`（`created`/`updated`）、`comment`（评论响应原样）、`attachments`、`completed`（含 `comment:<action>` 与 `attachment:NAME`）、`incomplete`、`partial`、`recovery`；部分失败仍输出报告并返回非零。 |
+| `issue artifact list` | 制品元数据数组，按 ID 升序排列。每项包含 `id`、`issue_id`、`kind`、`title`、`version` 和创建、编辑者及时间。 |
+| `issue artifact create`、`issue artifact view`、`issue artifact edit` | 单个版本对象，包含列表元数据及 `body` 或 `url`。查看时可用 `--version` 读取已保存的版本。 |
 | `issue attachment list`、`issue attachment view`、`issue attachment upload`、`pr attachment list`、`pr attachment view`、`pr attachment upload` | 对应附件的服务端响应原样保留（列表/查看/上传响应）。`issue attachment` 子命令带 `--comment` 时 NUMBER 指 Issue 评论 ID，使用 `/issues/comments/{id}/assets` 路由；`pr attachment` 带 `--comment` 时使用行内评审评论 ID，走 `/pulls/comments/{id}/assets`，不使用评审 ID 或 PR 编号。 |
 | `issue attachment delete`、`pr attachment delete` | 删除前需要确认或 `--yes`，成功输出 `{"deleted":true,"id":<attachment_id>}`。 |
 | `issue attachment download`、`pr attachment download` | 对象含 `id`、`name`、`size`、`path`（实际写入的本地路径）。 |
