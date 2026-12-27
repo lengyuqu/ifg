@@ -539,15 +539,15 @@ impl<'a> Projects<'a> {
 
     pub(crate) fn check_organization(&self, project: &Value) -> Result<(), Error> {
         let actual = &project["organization_id"];
-        if match self.organization_id {
-            Some(id) => actual.as_i64() != Some(id),
-            None => !actual.is_null(),
-        } {
-            return Err(Error::Config(
-                "server returned a project outside the selected namespace".into(),
-            ));
+        match self.organization_id {
+            Some(id) if actual.as_i64() != Some(id) => Err(Error::Config(
+                "server returned a project outside the selected organization".into(),
+            )),
+            None if !actual.is_null() => Err(Error::Config(
+                "server returned a project outside the selected personal namespace".into(),
+            )),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Typed twin of [`Projects::get_raw`].
