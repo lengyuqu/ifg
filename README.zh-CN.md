@@ -97,7 +97,7 @@ cargo install --git https://github.com/lengyuqu/ifg.git ifg
 - `pr status --conflict-status` 区分冲突和待完成的检查。被撤销的批准不再计入合并门槛，详见[机器输出和旧端兼容说明](docs/json-compatibility.md)。
 - `repo view --branch` 查看指定分支。`repo fork --fork-name NAME --default-branch-only` 仅复制默认分支并设置 Fork 名称。
 - 用 `search code "retry" --owner acme` 或 `search commits "fix" --owner acme` [按用户或组织检索](docs/p2-owner-search.md)，最多覆盖 128 个可读仓库，可翻阅全局排序后的前 100 条。
-- 用 `issue artifact` 管理有版本记录的文档和链接。用 `issue develop 42 --branch-repo acme/client` 在另一个仓库创建开发分支，需要两个仓库的写权限。
+- 用 `issue artifact` 管理有版本记录的文档和链接。用 `issue develop 42 --branch-repo acme/client` 在另一个仓库创建开发分支，需要两个仓库的写权限。 配合对应的 IronForge 构建，`ifg branch rename` 改名后会更新 Issue 关联，删除分支会移除关联。开发分支名最多 255 个字符，每个路径段最多 255 个 UTF-8 字节。
 - 用 `cache list --key build-linux` 精确匹配展开后的完整缓存键，或用 `--key-hash` 匹配 SHA-256 摘要。
 
 ## v0.15.0 新增功能

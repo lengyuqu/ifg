@@ -160,3 +160,22 @@ async fn contradictory_create_response_is_a_failure() {
     assert!(stderr.contains("did not confirm"), "{stderr}");
     assert!(stderr.contains("--list"), "{stderr}");
 }
+
+#[tokio::test]
+async fn invalid_development_names_fail_locally_even_for_cross_repo_requests() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let too_long = format!("{}/{}", "a".repeat(128), "b".repeat(127));
+    let long_component = "界".repeat(86);
+    for name in ["  ", &too_long, &long_component] {
+        for target in [vec![], vec!["--branch-repo", TARGET]] {
+            let out = ifg(&server, &home)
+                .args(target)
+                .args(["--name", name])
+                .assert()
+                .code(2);
+            assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("--name"));
+        }
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

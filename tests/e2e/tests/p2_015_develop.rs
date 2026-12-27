@@ -390,4 +390,24 @@ async fn cross_repository_develop_checkout_and_revoke() {
     assert!(links
         .iter()
         .any(|entry| { entry["name"] == "topic/cross" && entry["branch_repo"] == new_target }));
+
+    // Modify the target, including after its old repository name was reused.
+    let branch = |args: &[&str]| {
+        let mut flags = vec!["-R", &new_target, "branch"];
+        flags.extend_from_slice(args);
+        success(h.run(&maintainer.pat, ws, &flags))
+    };
+    branch(&["rename", "topic/cross", "topic/renamed", "--dry-run"]);
+    assert_eq!(ok(&author.pat, ws, &["--list"]), listed);
+    branch(&["rename", "topic/cross", "topic/renamed", "--yes"]);
+    let renamed = ok(&author.pat, ws, &["--list"]);
+    assert!(renamed["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["branch_repo"] == new_target && row["name"] == "topic/renamed"));
+    branch(&["delete", "topic/renamed", "--dry-run"]);
+    assert_eq!(ok(&author.pat, ws, &["--list"]), renamed);
+    branch(&["delete", "topic/renamed", "--yes"]);
+    assert_eq!(ok(&author.pat, ws, &["--list"]), limited);
 }
