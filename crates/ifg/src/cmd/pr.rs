@@ -1546,31 +1546,49 @@ async fn execute_merge(
                 )));
             }
         }
+        // Enabling auto-merge can merge the PR immediately. Report what
+        // actually happened, including the nested cleanup result.
+        let status = value["status"].as_str();
         let method = output::sanitize(
-            value["strategy"]
+            value["merge"]["strategy"]
                 .as_str()
+                .or_else(|| value["strategy"].as_str())
                 .unwrap_or_else(|| strategy.unwrap_or(MergeStrategy::Merge).as_str()),
         );
-        // Machine-readable modes keep stdout pure: the confirmation goes to
-        // stderr, because `--json` output must parse as one JSON document.
+        let message = match status {
+            Some("merged") => {
+                let sha = short_sha(&value["merge"]["merge_commit_sha"]);
+                format!("Merged {repo}#{number} ({method}): {sha}")
+            }
+            Some("pending") => format!("Auto-merge pending for {repo}#{number} ({method})."),
+            Some("canceled") => format!("Auto-merge canceled for {repo}#{number}."),
+            Some("disabled") => format!("Auto-merge disabled for {repo}#{number}."),
+            None if value["enabled"] == true => {
+                format!("Auto-merge enabled for {repo}#{number} ({method}).")
+            }
+            _ => format!(
+                "Auto-merge for {repo}#{number}: {}.",
+                field(&value, "status", "status unavailable")
+            ),
+        };
         if cli.structured() {
-            match &cli.template {
-                Some(template) => output::print_template(std::slice::from_ref(&value), template),
-                None => output::print_json(&value),
+            show_value(cli, &value);
+            eprintln!("{message}");
+        } else {
+            output::line!("{message}");
+            if status == Some("merged") {
+                print_branch_cleanup(&value["merge"]["branch_cleanup"]);
+            } else {
+                if let Some(reason) = value["reason"].as_str().filter(|s| !s.is_empty()) {
+                    output::line!("{}", output::sanitize(reason));
+                }
+                if let Some(expected) = expected_head.filter(|_| {
+                    status == Some("pending") || (status.is_none() && value["enabled"] == true)
+                }) {
+                    output::line!("Bound to head commit {}.", short_merge_sha(expected));
+                }
             }
-            eprintln!("Auto-merge enabled for {repo}#{number} ({method}).",);
-            return Ok(value);
         }
-        output::line!("Auto-merge enabled for {repo}#{number} ({method}).");
-        if let Some(expected) = expected_head {
-            output::line!("Bound to head commit {}.", short_merge_sha(expected));
-        }
-        if value["status"].as_str() == Some("canceled") {
-            if let Some(reason) = value["reason"].as_str() {
-                output::line!("Auto-merge canceled: {}", output::sanitize(reason));
-            }
-        }
-        output::print_json(&value);
         return Ok(value);
     }
     if subject.is_some() || body.is_some() {

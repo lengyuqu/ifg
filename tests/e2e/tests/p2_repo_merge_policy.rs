@@ -220,6 +220,23 @@ async fn repository_policy_drives_real_merges_and_guarded_cleanup() {
     assert_eq!(merged["merge"]["branch_cleanup"]["status"], "deleted");
     assert!(remote_branch("automatic").is_empty());
 
+    start_branch("auto-output");
+    let pr = open_pr("auto-output");
+    let result = command(&["pr", "merge", &pr, "--auto"]).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let human = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        human.contains(&format!("Merged {repo}#{pr} (squash)")),
+        "{human}"
+    );
+    assert!(human.contains("Deleted the merged source branch auto-output."));
+    assert!(!human.contains("enabled") && !human.contains('{'));
+    assert!(remote_branch("auto-output").is_empty());
+
     start_branch("queued");
     let pr = open_pr("queued");
     let queued = run(&["pr", "queue", "add", &pr]);
