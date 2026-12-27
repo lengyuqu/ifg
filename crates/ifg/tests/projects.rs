@@ -163,6 +163,120 @@ async fn ifg_project_alias_and_ifg_board_stay_identical() {
 }
 
 #[tokio::test]
+async fn same_board_and_project_id_only_changes_the_selected_resource() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let board = |id, name: &str| {
+        json!({
+            "id":id,"repo_id":9,"name":name,"description":"old","created_by":7,
+            "created_at":"2026-12-24T00:00:00Z","updated_at":"2026-12-24T00:00:00Z"
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/boards"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([board(1, "Roadmap"), board(2, "1")])),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    for (id, name) in [(1, "Roadmap"), (2, "1")] {
+        let mut updated = board(id, name);
+        updated["description"] = json!("selected board");
+        Mock::given(method("PATCH"))
+            .and(path(format!("/api/v1/repos/alice/demo/boards/{id}")))
+            .and(body_json(json!({"description":"selected board"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(updated))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(1, "Roadmap")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/projects/1"))
+        .and(body_json(
+            json!({"description":"selected project","expected_version":2}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(project(1, "Roadmap")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let alias = ifg(
+        &server,
+        &home,
+        &[
+            "project",
+            "edit",
+            "1",
+            "-R",
+            "alice/demo",
+            "--description",
+            "selected board",
+            "--json",
+            "--no-input",
+        ],
+    )
+    .success();
+    assert_eq!(stdout_json(&alias)["id"], 1);
+    assert!(stderr(&alias).contains("repository board 'Roadmap' (#1) in alice/demo"));
+    let explicit_name = ifg(
+        &server,
+        &home,
+        &[
+            "board",
+            "edit",
+            "1",
+            "-R",
+            "alice/demo",
+            "--board-by",
+            "name",
+            "--description",
+            "selected board",
+            "--json",
+            "--no-input",
+        ],
+    )
+    .success();
+    assert_eq!(stdout_json(&explicit_name)["id"], 2);
+    ifg(
+        &server,
+        &home,
+        &[
+            "projects",
+            "edit",
+            "1",
+            "-R",
+            "alice/demo",
+            "--description",
+            "wrong context",
+            "--json",
+            "--no-input",
+        ],
+    )
+    .code(2);
+    let plural = ifg(
+        &server,
+        &home,
+        &[
+            "projects",
+            "edit",
+            "id:1",
+            "--description",
+            "selected project",
+            "--json",
+            "--no-input",
+        ],
+    )
+    .success();
+    assert_eq!(stdout_json(&plural)["id"], 1);
+}
+
+#[tokio::test]
 async fn projects_cli_json_jsonl_pagination_and_writes() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();

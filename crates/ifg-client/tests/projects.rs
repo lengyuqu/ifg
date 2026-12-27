@@ -177,6 +177,7 @@ async fn project_and_item_writes_send_expected_bodies_and_queries() {
                 name: None,
                 description: Some(None),
                 expected_version: 2,
+                ..Default::default()
             },
         )
         .await
@@ -291,6 +292,54 @@ async fn version_conflicts_surface_code_reason_and_current_version() {
         panic!("expected API error, got {error:?}");
     };
     assert_eq!(details.as_deref().unwrap()["current_version"], 4);
+}
+
+#[tokio::test]
+async fn old_servers_refuse_new_settings_and_query_before_accessing_target_routes() {
+    for response in [
+        ResponseTemplate::new(200).set_body_json(json!({"project_planning":true})),
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(200).set_body_string("<!doctype html><title>IronForge</title>"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/projects/capabilities/organization"))
+            .respond_with(response)
+            .expect(2)
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+        let projects = client.projects();
+        let update = projects
+            .update(
+                5,
+                &UpdateProjectOptions {
+                    name: Some("Would otherwise update".into()),
+                    visibility: Some("private".into()),
+                    readme: Some(None),
+                    expected_version: 2,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(update.to_string().contains("upgrade IronForge"));
+        let query_result = projects
+            .items(
+                5,
+                &ListProjectItemsOptions {
+                    query: Some(r#"is:issue label:"needs review""#.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(query_result.to_string().contains("upgrade IronForge"));
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests
+            .iter()
+            .all(|request| request.url.path().ends_with("/capabilities/organization")));
+    }
 }
 
 #[tokio::test]

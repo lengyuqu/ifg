@@ -6042,9 +6042,10 @@ pub enum ProjectsCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Change a project's name or description
+    /// Change a cross-repository project's name, description, README or visibility
     ///
-    /// Omitted fields stay unchanged. `--clear-description` sends JSON null.
+    /// Use `--org ORG` for organization projects. Use `ifg board edit` for repository boards.
+    /// Omitted fields stay unchanged. The clear flags send JSON null.
     /// The version defaults to the one just read; pass --expected-version to
     /// fail instead of acting on a project changed since you read it.
     Edit {
@@ -6059,6 +6060,15 @@ pub enum ProjectsCommand {
         /// Clear the description (sends JSON null)
         #[arg(long)]
         clear_description: bool,
+        /// Markdown README text
+        #[arg(long, conflicts_with = "clear_readme")]
+        readme: Option<String>,
+        /// Remove the project README
+        #[arg(long)]
+        clear_readme: bool,
+        /// private (role-based) or organization (members get read-only access)
+        #[arg(long, value_parser = ["private", "organization"])]
+        visibility: Option<String>,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
@@ -6459,10 +6469,20 @@ pub enum ProjectsItemCommand {
     /// prints the envelope with `data`, `pagination`, `item_count` and
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
+    /// With `--query`, counts reflect the matching visible items.
     List {
         /// Search visible titles, notes and custom field values
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
+        /// Combine item filters, e.g. 'is:issue is:open label:"needs review"'
+        #[arg(long, value_name = "QUERY")]
+        query: Option<String>,
+        /// Add a planning column by exact field name (repeatable)
+        #[arg(long = "field", value_name = "NAME")]
+        field_names: Vec<String>,
+        /// Add a planning column by stable field key (repeatable)
+        #[arg(long = "field-id", value_name = "KEY")]
+        field_ids: Vec<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done
@@ -6505,6 +6525,7 @@ pub enum ProjectsItemCommand {
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Source repository as OWNER/REPO (same instance)
+        #[arg(id = "source_repo", value_name = "REPO")]
         repo: String,
         /// issue or pr
         #[arg(long = "type", value_name = "KIND")]
