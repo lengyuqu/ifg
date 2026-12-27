@@ -86,6 +86,8 @@ def run(image, scenario, external, stack, directory):
                RUST_TEST_THREADS="1")
     env.pop("IFG_QUERY_FILTERS_RESTART_CONTAINER", None)
     env.pop("CARGO_BIN_EXE_ifg", None)
+    if "IFG_E2E_BINARY" in os.environ:
+        env["IFG_E2E_BINARY"] = os.environ["IFG_E2E_BINARY"]
     if os.getenv("IFG_E2E_ISOLATE_CARGO") == "1":
         env["IFG_E2E_ISOLATE_CARGO"] = "1"
     suffix = secrets.token_hex(8)

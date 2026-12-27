@@ -28,7 +28,18 @@ fi
 
 # `cargo test -p ifg-e2e` alone would not rebuild the `ifg` binary the tests
 # drive, so build it explicitly first.
-cargo build --manifest-path "$manifest" -p ifg --locked
+# Only an explicit release acceptance run may skip that build. Never silently
+# fall back to the debug CLI when the requested archive is missing.
+if [[ -n "${IFG_E2E_BINARY+x}" ]]; then
+    if [[ "$IFG_E2E_BINARY" != /* || ! -f "$IFG_E2E_BINARY" || ! -x "$IFG_E2E_BINARY" ]]; then
+        echo 'IFG_E2E_BINARY must be an absolute path to an executable file.' >&2
+        exit 2
+    fi
+    export CARGO_BIN_EXE_ifg="$IFG_E2E_BINARY"
+    printf 'ifg release binary: %s\n' "$CARGO_BIN_EXE_ifg" >&2
+else
+    cargo build --manifest-path "$manifest" -p ifg --locked
+fi
 
 # `ifg-e2e` does not depend on the `ifg` binary, so cargo does not set
 # CARGO_BIN_EXE_ifg for it. assert_cmd then guesses the binary from the test

@@ -17,6 +17,12 @@
 - [ ] 下载 `candidate-<完整 SHA>`，核对 macOS 和 Linux 各两种架构的 tar.gz、Windows x86_64 ZIP 及合并的 `SHA256SUMS`。确认文件名与工作区版本一致，逐个校验哈希。
 - [ ] 解包并运行 `ifg --version`，检查 man 页和基本命令。记录平台、架构、测试环境和结果。Windows 实机交互按 [Windows 验证清单](windows-verification.md) 逐项记录。
 
+对已解包并核验校验和的本机候选文件，设置 `IFG_E2E_BINARY` 为可执行文件的绝对路径。例如在仓库根目录执行以下命令，日志应显示指定的候选文件。所有 Docker 专项均支持这个入口。未设置时沿用工作区构建。
+
+```bash
+IFG_E2E_BINARY="$PWD/dist/candidate/ifg" bash scripts/e2e-docker.sh --repo-merge-policy
+```
+
 ## 3. 正式发布与交付
 
 - [ ] 确认版本与拟发布的 `v*` tag 一致，tag 指向已验收的候选 SHA。若版本调整产生新提交，对新 SHA 重跑 CI 与候选验收。
