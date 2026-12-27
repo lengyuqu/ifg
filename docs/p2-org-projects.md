@@ -52,6 +52,25 @@ repository allow-list. Drafts have no source repository and are hidden from
 repository-limited PATs. Organization project names and definitions may be
 visible to project members with a repository-limited PAT.
 
+Project managers can set a Markdown README and make an organization project
+readable by its current members. Use an unrestricted credential for these
+settings. Organization visibility adds viewer access and evaluates source
+repository access for every item. An implicit viewer can see the README
+and authorized linked items. Reading unlinked drafts requires an assigned
+or inherited role. Repository-limited PATs continue to require an assigned
+or inherited role.
+
+```sh
+ifg projects edit id:42 --org acme --readme '## Release notes' --visibility organization
+ifg projects view id:42 --org acme --json --fields id,readme,visibility
+ifg projects edit id:42 --org acme --clear-readme --visibility private
+```
+
+Personal projects always use `private` visibility. Project copies start
+private with a fresh README, and restores retain the previous settings.
+README and visibility edits require the server's `project_presentation`
+capability.
+
 ## Plan work
 
 For `projects list` and `projects item list`, plain `--json` returns a page
@@ -72,6 +91,8 @@ ifg projects item plan name:42 "$item" --org acme --iteration "$iteration" \
   --field priority=urgent --field ship_date=2027-01-15 --field 'context=Needs review'
 ifg projects item view name:42 "$item" --org acme --json --fields id,field_values,iteration_id
 ifg projects item plan name:42 "$item" --org acme --clear-field context --clear-iteration
+ifg projects item list id:42 --org acme --field-id priority \
+  --query 'assignee:@me is:issue is:open label:"needs review"'
 ```
 
 - Dates are calendar dates in `YYYY-MM-DD` format. Iteration endpoints are
@@ -94,6 +115,18 @@ ifg projects item plan name:42 "$item" --org acme --clear-field context --clear-
   and field values. Search totals reflect matching visible items. Use
   `--all --jsonl` to export the same filtered data across pages; `--fields`
   and `--jq` apply to the exported records.
+- `--query` combines project item predicates with AND and computes counts
+  over matching visible items before applying page or limit. It accepts
+  `is:issue`, `is:pr`, `is:open`, `is:closed`, `is:merged`, `status:`,
+  `assignee:`, `label:`, `source-repo:` and `archived:`. Quote values
+  containing spaces. Bare words form a text search phrase. Conflicting
+  predicates, unknown qualifiers, negation and OR produce an error.
+  Servers must advertise `project_item_query`.
+- `--field NAME` and `--field-id KEY` add planning columns to the table by
+  exact field name or stable key. Repeat either flag for additional columns.
+  Use `projects field list PROJECT` for the names and keys. The built-in
+  Status column has key `status`. JSON formats continue to expose
+  `field_values` by key.
 
 With Issue and PR commands, use `--project org:acme:name:42` on create or
 `--add-project org:acme:id:ID` and `--remove-project org:acme:id:ID` on edit.

@@ -549,21 +549,26 @@ pub enum Command {
     /// repository, resolved to its database id before the card request.
     /// `ifg project` is an alias for this command.
     Board {
+        /// Interpret the board selector as an ID or exact name
+        #[arg(long, global = true, value_enum)]
+        board_by: Option<BoardSelector>,
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Alias for `ifg board`: manage repository boards
+    /// Alias for `ifg board`: repository boards
     ///
-    /// Kept for `gh project` habits. It behaves exactly like `ifg board` and
-    /// is repository-scoped; organization-level Projects, custom fields and
-    /// cross-repository boards are not supported.
+    /// This command reads and writes the same repository-scoped boards as
+    /// `ifg board`. Use `ifg projects` for personal and organization projects.
     Project {
+        /// Interpret the repository board selector as an ID or exact name
+        #[arg(long, global = true, value_enum)]
+        board_by: Option<BoardSelector>,
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Manage personal cross-repository projects of issues and pull requests
+    /// Manage personal or organization cross-repository projects
     ///
-    /// Projects belong to your account by default. Use `--org` to select an
+    /// Use `ifg projects` for personal cross-repository projects and `--org` for an
     /// organization namespace. Add items with an explicit OWNER/REPO, `--type issue|pr` and
     /// `--number`; the repository must be on the same IronForge instance and
     /// currently readable by you (and by your token's repository allow-list).
@@ -5814,6 +5819,12 @@ pub enum MilestoneCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
+pub enum BoardSelector {
+    Id,
+    Name,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum BoardCommand {
     /// List boards in the repository
@@ -5831,7 +5842,11 @@ pub enum BoardCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Change a board's name or description
+    /// Change a repository board's name or description
+    ///
+    /// Select the repository with -R. Use --board-by id or --board-by name to
+    /// spell out how the board selector is interpreted. Use `ifg projects edit`
+    /// for personal or organization projects.
     Edit {
         /// Board id or exact board name
         board: String,
@@ -5842,7 +5857,7 @@ pub enum BoardCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Delete a board and its columns and cards (asks for confirmation)
+    /// Delete a repository board and its columns and cards (asks for confirmation)
     Delete {
         /// Board id or exact board name
         board: String,
@@ -6027,9 +6042,10 @@ pub enum ProjectsCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Change a project's name or description
+    /// Change a cross-repository project's name, description, README or visibility
     ///
-    /// Omitted fields stay unchanged. `--clear-description` sends JSON null.
+    /// Use `--org ORG` for organization projects. Use `ifg board edit` for repository boards.
+    /// Omitted fields stay unchanged. The clear flags send JSON null.
     /// The version defaults to the one just read; pass --expected-version to
     /// fail instead of acting on a project changed since you read it.
     Edit {
@@ -6044,6 +6060,15 @@ pub enum ProjectsCommand {
         /// Clear the description (sends JSON null)
         #[arg(long)]
         clear_description: bool,
+        /// Markdown README text
+        #[arg(long, conflicts_with = "clear_readme")]
+        readme: Option<String>,
+        /// Remove the project README
+        #[arg(long)]
+        clear_readme: bool,
+        /// private (role-based) or organization (members get read-only access)
+        #[arg(long, value_parser = ["private", "organization"])]
+        visibility: Option<String>,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
@@ -6444,10 +6469,20 @@ pub enum ProjectsItemCommand {
     /// prints the envelope with `data`, `pagination`, `item_count` and
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
+    /// With `--query`, counts reflect the matching visible items.
     List {
         /// Search visible titles, notes and custom field values
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
+        /// Combine item filters, e.g. 'is:issue is:open label:"needs review"'
+        #[arg(long, value_name = "QUERY")]
+        query: Option<String>,
+        /// Add a planning column by exact field name (repeatable)
+        #[arg(long = "field", value_name = "NAME")]
+        field_names: Vec<String>,
+        /// Add a planning column by stable field key (repeatable)
+        #[arg(long = "field-id", value_name = "KEY")]
+        field_ids: Vec<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done

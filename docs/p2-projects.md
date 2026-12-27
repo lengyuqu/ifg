@@ -8,11 +8,11 @@ See [Project associations, templates and recovery](p2-project-lifecycle.md) for 
 
 ## 是什么
 
-个人拥有、默认私有的跨仓项目：把同一 IronForge 实例内多个仓库的 Issue / PR 收进一个项目，用内建状态 `todo`、`in_progress`、`done` 做项目内流转。项目操作**不需要当前 Git 仓库**，不读取也不要求 `-R`。
+个人拥有、默认私有的跨仓项目：把同一 IronForge 实例内多个仓库的 Issue / PR 收进一个项目，用内建状态 `todo`、`in_progress`、`done` 做项目内流转。项目用个人命名空间或 `--org` 选择，仓库看板用 `-R` 选择。
 
 - 关联身份：`project_id + object_type + object_id`（数据库稳定 ID，不是仓库名或 Issue/PR 编号）。仓库改名、转移、删除、原路径重用都不会把旧条目挂到别的仓库上。
 - 状态只存在项目内，不回写 Issue / PR。
-- `ifg project`（单数）仍然且只是 `ifg board` 的别名，仓库看板行为、`-R` 解析、JSON 和位置语义完全未变；新入口是 `ifg projects`（复数）。外部扩展若以 `projects` 为命令名会被内置命令遮蔽（与其它内置命令一致），需改名或通过 `ifg extension exec` 调用；扩展名解析在内置命令之后，因此不会影响本命令。
+- `ifg project`（单数）是仓库看板命令 `ifg board` 的兼容别名。脚本可用 `ifg board edit -R OWNER/REPO --board-by id ID` 或 `--board-by name NAME` 显式选择看板。个人项目用 `ifg projects edit id:ID`，组织项目再加 `--org ORG`。选择数字名时可用 `name:NAME`。
 
 ## Issue 转移
 
