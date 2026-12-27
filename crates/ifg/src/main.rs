@@ -337,7 +337,9 @@ async fn run(mut cli: Cli, matches: &ArgMatches) -> i32 {
             }
         };
     }
-    if let Err(error) = cmd::validate_output(&cli, matches) {
+    if let Err(error) =
+        cmd::resolve_create_template(&mut cli).and_then(|()| cmd::validate_output(&cli, matches))
+    {
         report_error(&error, cli.machine_error_json());
         return error.exit_code();
     }

@@ -415,3 +415,53 @@ async fn a_disabled_workflow_stops_running_and_enabling_brings_it_back() {
 
     cleanup(&h, &[name]).await;
 }
+
+#[tokio::test]
+#[ignore = "needs a disposable IronForge (scripts/e2e-docker.sh --workflows)"]
+async fn piped_workflow_inputs_are_never_replaced_with_defaults() {
+    let h = harness().await;
+    let name = format!("{}-stdin", run_id());
+    let (repo, clone) = seed_workflows(&h, &name);
+    let path = ".gitea/workflows/release.yml";
+    std::fs::write(
+        clone.join(path),
+        RELEASE_WORKFLOW.replace("required: true", "default: fallback"),
+    )
+    .unwrap();
+    h.git(&clone, &["add", "-A"]);
+    h.git(&clone, &["commit", "-m", "make the input optional"]);
+    h.git(&clone, &["push", "origin", "main"]);
+    let dispatches = || {
+        let rows: Value =
+            serde_json::from_str(&h.run_ok(&["-R", &repo, "--json", "ci", "runs"])).unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["trigger_type"] == "workflow_dispatch")
+            .count()
+    };
+    let args = ["-R", &repo, "--json", "workflow", "run", path];
+    let input = r#"{"target":"from-pipe"}"#;
+    h.ifg().args(args).write_stdin(input).assert().code(2);
+    h.ifg()
+        .args(args)
+        .args(["--inputs-json", "-"])
+        .write_stdin("invalid")
+        .assert()
+        .code(2);
+    assert_eq!(dispatches(), 0);
+    let result = h
+        .ifg()
+        .args(args)
+        .args(["--inputs-json", "-"])
+        .write_stdin(input)
+        .assert()
+        .success();
+    let response: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    let id = response["id"].as_i64().unwrap().to_string();
+    h.run_ok(&["-R", &repo, "ci", "wait", &id, "--timeout", "60"]);
+    let log = h.run_ok(&["-R", &repo, "ci", "view", &id, "--log"]);
+    assert!(log.contains("target=from-pipe"), "{log}");
+    assert_eq!(dispatches(), 1);
+    cleanup(&h, &[name]).await;
+}

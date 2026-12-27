@@ -10,6 +10,8 @@
 //! definitions is refused with the paths to choose between, rather than
 //! picking one.
 
+mod inputs;
+
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 
@@ -39,19 +41,22 @@ pub async fn run(command: &WorkflowCommand, cli: &Cli) -> Result<(), AppError> {
             selector,
             ref_name,
             inputs,
+            fields,
+            inputs_json,
             wait,
             timeout,
         } => {
             if *wait && *timeout == 0 {
                 return Err(AppError::Usage("--timeout must be positive".into()));
             }
+            let values = inputs::collect(inputs, fields, inputs_json.as_deref())?;
             run_workflow(
                 &ctx,
                 cli,
                 &repo,
                 selector,
                 ref_name.as_deref(),
-                inputs,
+                &values,
                 *wait,
                 *timeout,
             )
@@ -378,7 +383,7 @@ async fn run_workflow(
     repo: &RepoContext,
     selector: &str,
     git_ref: Option<&str>,
-    inputs: &[(String, String)],
+    inputs: &BTreeMap<String, String>,
     wait: bool,
     timeout: u64,
 ) -> Result<(), AppError> {
@@ -496,19 +501,29 @@ fn check_input_value(
     input: &ifg_client::WorkflowInput,
     value: &str,
 ) -> Result<(), AppError> {
+    if value.contains('\0') {
+        return Err(AppError::Usage(format!(
+            "input '{}' contains a NUL byte",
+            input.name
+        )));
+    }
     match input.kind.as_str() {
         "boolean" if value != "true" && value != "false" => Err(AppError::Usage(format!(
-            "input '{}' of workflow '{workflow_id}' expects true or false, got '{value}'",
+            "input '{}' of workflow '{workflow_id}' expects true or false",
             input.name
         ))),
         "choice" if !input.options.iter().any(|option| option == value) => {
             Err(AppError::Usage(format!(
-                "input '{}' of workflow '{workflow_id}' must be one of [{}], got '{value}'",
+                "input '{}' of workflow '{workflow_id}' must be one of [{}]",
                 input.name,
                 input.options.join(", ")
             )))
         }
-        _ => Ok(()),
+        "string" | "boolean" | "choice" => Ok(()),
+        _ => Err(AppError::Usage(format!(
+            "unsupported type for workflow input '{}'",
+            input.name
+        ))),
     }
 }
 

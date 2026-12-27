@@ -291,6 +291,10 @@ ifg project list -R yourname/demo                       # ifg board 的兼容别
 ifg auth setup-git --host https://your-forge.example.com   # git clone/push 免密
 ```
 
+创建 Issue 时，`-T/--issue-template` 支持模板名、唯一文件名或完整仓库路径。创建 PR 时，`-T/--pr-template FILE` 读取本地文件，`--repo-template` 读取目标仓库默认分支上的模板。PR 模板与显式正文互斥，Issue 的显式正文仍可覆盖模板内容。可用 `--editor` 编辑预填内容。恢复时沿用原输入，`--recover` 不能再指定模板。
+
+这两个命令的 `--template '{{.number}}'` 与 `-q` 用于格式化输出。无占位符的歧义参数会在创建前被拒绝。如需输出固定文本，请用 `--output-template 'created'`。
+
 Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` 时，ifg 在提交前读取最新版本，仅保护这次读取之后的并发修改；若正文基于更早的读取，请从 `ifg wiki view --json` 保存版本并显式传入。`repo edit` 同样支持 `--expected-version`。旧版服务端不提供版本时，ifg 会拒绝无保护的更新。
 
 `pr comment` 不带 `--path` 时提交带正文的普通评审（`action=comment`），可通过 `pr reviews` 查看；`--edit-last`/`--delete-last` 只修改/删除本人最新的普通评论（`--delete-last` 需 `--yes` 或确认，`--no-input` 未带 `--yes` 时退出码 2），忽略他人评论与行内审查线程；`--create-if-none` 仅在还没有普通评论时创建，已存在时输出 `created:false`。带 `--path` 与 `--line`（可选 `--start-line`、`--side`/`--start-side`、`--suggestion`）时提交文件行内评论，`--reply-to` 回复已有行内评论。`pr resolve <PR> <评论ID> [--reopen]` 解决或重开线程，`pr suggestion preview|apply <PR> <评论ID>...` 在服务端预览（不写入）或应用建议；预览需要服务端提供预览路由，旧服务端返回 404 且不会应用任何内容。行内评论仍由 `pr view --comments` 查看。
@@ -589,6 +593,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 - `--ref` 从另一个提交读取定义；不带时用默认分支。无法成为流水线的文件仍会被列出并给出原因（表格里是 `invalid`，`view` 里是具体信息），而不是悄悄消失。
 - `workflow view --yaml` 按列表响应的同一个提交读取源文件字节（ref 只解析一次，分支前移不会换文件）；路径逐段编码，重名拒绝，二进制/非文本直接报错不输出，终端上会清理控制字符；不能与结构化输出参数同用。
 - `workflow run` 只接受声明了 `workflow_dispatch` 的工作流。值通过 `--input NAME=VALUE` 传入，并先按声明校验：工作流没声明的输入、不是 `true`/`false` 的 `boolean`、不在 `options` 里的 `choice`、或缺少必填输入，都会以退出码 2 失败且不发送任何请求。值以 `INPUT_<NAME>` 环境变量交给作业——绝不拼接进 shell 文本，所以 `$(rm -rf /)` 这样的值只是数据。
+- `--json` 只影响输出。用 `--inputs-json FILE` 读取 JSON 对象，或用 `--inputs-json -` 读取标准输入。字符串、布尔值和数字按文本发送。也可重复传 `--input`（`-f`、`--raw-field`）指定字面量，或用 `--field`（`-F`）指定字面量、`NAME=@FILE`、`NAME=@-`。同名输入、混用 JSON 与字段参数、未声明的管道输入均会在调度前被拒绝。自动化脚本不传输入时请关闭闲置管道。
 - `run` 打印流水线编号，`ifg ci view`、`ifg ci logs`、`ifg ci wait` 原样接受；`--wait` 会像 `ci run --wait` 一样跟到终态。
 - `workflow disable` 改变推送是否跑 CI，所以会要求确认；`--yes` 用于非交互确认，`--no-input` 且没有 `--yes` 时直接拒绝而不是当作同意。`workflow enable` 反之。两者都带上读到的版本号，并发改动会被拒绝（409）而不是覆盖；`--if-changed` 把「已经是该状态」变成空操作而不是报错。
 - 启停状态按仓库持久化，跨推送保留。停用的工作流不会在推送、拉取请求或手动运行时执行。
@@ -598,6 +603,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 ifg workflow list
 ifg workflow view .gitea/workflows/release.yml
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json
 ifg workflow run release --input target=staging --wait --timeout 600   # 之后像普通流水线一样跟进
 ifg workflow disable release            # 会先询问；脚本里用 --yes
 ifg workflow enable release

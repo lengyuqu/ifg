@@ -581,3 +581,162 @@ async fn run_wait_follows_the_dispatched_pipeline() {
     // `--wait` prints the terminal pipeline, exactly like `ci run --wait`.
     assert_eq!(value["pipeline"]["status"], "success");
 }
+
+async fn dispatch_fixture(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/workflows"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(list_body(vec![workflow(
+                ".gitea/workflows/release.yml",
+                "Release",
+                true,
+                "dispatch",
+            )])),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":42,"status":"pending"})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn input_sources_never_silently_override_or_ignore_a_pipe() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    dispatch_fixture(&server).await;
+    for (flags, stdin) in [
+        (vec!["--json"], r#"{"target":"pipe"}"#),
+        (vec!["--input", "target=x"], "not-json"),
+        (vec!["--input", "target=x", "--input", "target=y"], ""),
+        (vec!["-f", "target=x", "-F", "target=y"], ""),
+        (vec!["-F", "target=@-", "-F", "region=@-"], "text"),
+        (vec!["--input", "target=x", "--inputs-json", "-"], "{}"),
+        (
+            vec!["--inputs-json", "-"],
+            r#"{"target":"one","target":"two"}"#,
+        ),
+        (
+            vec!["--inputs-json", "-"],
+            r#"{"target":"one","dry_run":"not-a-boolean"}"#,
+        ),
+        (
+            vec!["--inputs-json", "-"],
+            r#"{"target":"one","region":"unknown"}"#,
+        ),
+        (
+            vec!["--inputs-json", "-"],
+            r#"{"target":"one","unknown":false}"#,
+        ),
+        (vec!["--inputs-json", "-"], r#"{"target":"\u0000"}"#),
+        (vec!["--inputs-json", "-"], r#"{"target":{}}"#),
+        (vec!["--inputs-json", "-"], "[]"),
+        (vec!["--inputs-json", "-"], ""),
+        (vec!["--inputs-json", "-"], "broken"),
+    ] {
+        command(&server, &home)
+            .args(["workflow", "run", "Release"])
+            .args(flags)
+            .write_stdin(stdin)
+            .assert()
+            .code(2);
+    }
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| r.method == "GET"));
+}
+
+#[tokio::test]
+async fn dispatch_json_and_fields_are_explicit_and_independent_of_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    dispatch_fixture(&server).await;
+    let file = home.path().join("inputs.json");
+    let json = r#"{"target":"from file","dry_run":true,"region":"us"}"#;
+    std::fs::write(&file, format!("\u{feff}{json}")).unwrap();
+    let arg = format!("target=@{}", file.display());
+    for (flags, stdin) in [
+        (vec!["--inputs-json", "-"], json),
+        (vec!["--inputs-json", file.to_str().unwrap()], ""),
+        (
+            vec!["--raw-field", "target=@literal", "-F", "region=@-"],
+            "eu",
+        ),
+        (vec!["--field", &arg], ""),
+        (vec!["-f", "target=raw=value"], ""),
+    ] {
+        let out = command(&server, &home)
+            .args(["--json", "workflow", "run", "Release"])
+            .args(flags)
+            .write_stdin(stdin)
+            .assert()
+            .success();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.get_output().stdout).unwrap()["id"],
+            42
+        );
+    }
+    let inputs: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body_json::<serde_json::Value>().unwrap()["inputs"].clone())
+        .collect();
+    assert_eq!(inputs.len(), 5);
+    assert_eq!(
+        inputs[0],
+        json!({"target":"from file","dry_run":"true","region":"us"})
+    );
+    assert_eq!(inputs[1], inputs[0]);
+    assert_eq!(inputs[2], json!({"target":"@literal","region":"eu"}));
+    assert_eq!(inputs[3], json!({"target":json}));
+    assert_eq!(inputs[4], json!({"target":"raw=value"}));
+}
+
+#[tokio::test]
+async fn idle_unclosed_pipe_fails_promptly_instead_of_dispatching_defaults() {
+    use std::process::{Command as Child, Stdio};
+    use std::time::{Duration, Instant};
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    dispatch_fixture(&server).await;
+    let mut child = Child::new(env!("CARGO_BIN_EXE_ifg"))
+        .env("IRONFORGE_URL", server.uri())
+        .env("IRONFORGE_PAT", "ifp_test")
+        .env("IRONFORGE_CONFIG_DIR", home.path())
+        .args([
+            "--no-input",
+            "-R",
+            "alice/demo",
+            "workflow",
+            "run",
+            "Release",
+            "--input",
+            "target=prod",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(2));
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("unused stdin stalled workflow dispatch");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

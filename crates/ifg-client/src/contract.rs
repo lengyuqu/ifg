@@ -231,6 +231,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/issues/{number}/lifecycle"),
     ("PUT", "/repos/{owner}/{name}/issues/{number}/lifecycle"),
     ("GET", "/repos/{owner}/{name}/issue_templates"),
+    ("GET", "/repos/{owner}/{name}/pull_request_template"),
     ("GET", "/repos/{owner}/{name}/issues/{number}"),
     ("PATCH", "/repos/{owner}/{name}/issues/{number}"),
     ("POST", "/repos/{owner}/{name}/issues/{number}/close"),
