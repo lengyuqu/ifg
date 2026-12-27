@@ -852,8 +852,9 @@ async fn run_roles(
             let project = resolve_scoped_project_for_write(ctx, project).await?;
             if !yes
                 && !confirm(&format!(
-                    "Remove the project role for {}?",
-                    clean(member, 80)
+                    "Remove the role for {} from {}?",
+                    clean(member, 80),
+                    ctx.identity(&project)
                 ))?
             {
                 if cli.structured() {

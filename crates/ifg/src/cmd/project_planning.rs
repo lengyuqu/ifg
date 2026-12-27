@@ -119,7 +119,13 @@ pub(super) async fn fields(
             yes,
         } => {
             let project = resolve_scoped_project_for_write(ctx, project).await?;
-            if !yes && !confirm(&format!("Remove field '{}'?", clean(key, 80)))? {
+            if !yes
+                && !confirm(&format!(
+                    "Remove field '{}' from {}?",
+                    clean(key, 80),
+                    ctx.identity(&project)
+                ))?
+            {
                 return aborted(cli);
             }
             ctx.client
@@ -206,7 +212,12 @@ pub(super) async fn iterations(
             yes,
         } => {
             let project = resolve_scoped_project_for_write(ctx, project).await?;
-            if !yes && !confirm(&format!("Remove iteration #{iteration}?"))? {
+            if !yes
+                && !confirm(&format!(
+                    "Remove iteration #{iteration} from {}?",
+                    ctx.identity(&project)
+                ))?
+            {
                 return aborted(cli);
             }
             ctx.client
@@ -420,7 +431,8 @@ pub(super) async fn drafts(
             let version = draft_version(ctx.client, project.id, *draft, *expected_version).await?;
             if !yes
                 && !confirm(&format!(
-                    "Convert draft #{draft} to an issue in {}?",
+                    "Convert draft #{draft} from {} to an issue in {}?",
+                    ctx.identity(&project),
                     clean(repo, 100)
                 ))?
             {
