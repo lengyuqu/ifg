@@ -4,7 +4,7 @@
 
 The command-line client for [IronForge](https://github.com/lengyuqu/ironforge): work with repositories, issues, PRs, CI and releases from the terminal over the REST API, the way GitHub's `gh` and Gitea's `tea` do for those services.
 
-> v0.14.0 adds organization projects, scoped CI configuration, revocable organization grants and build provenance. Use IronForge 0.9.0 for the full feature set.
+> v0.15.0 adds write recovery, repository merge policies, project and issue recovery, and guarded release tag cleanup. Use IronForge 0.10.0 for the full feature set.
 
 ## What is IronForge, and where does `ifg` fit?
 
@@ -60,7 +60,7 @@ Manual installation:
 
 ```bash
 # Download the tar.gz for your architecture and the SHA256SUMS from the same Release
-archive='ifg-0.14.0-<target>.tar.gz'  # replace with the actual file name
+archive='ifg-0.15.0-<target>.tar.gz'  # replace with the actual file name
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ifg-0.14.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.15.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw 'no unique checksum entry found; not installing' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,7 +88,9 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## Unreleased on main
+## New in v0.15.0
+
+Restore [projects and drafts](docs/p2-project-lifecycle.md) and [typed issues](docs/p2-issue-lifecycle.md). Set the default merge method with `repo edit`. Automatic source branch cleanup is off by default. [Release target edits and tag cleanup](docs/p2-release-targets.md) check Git object identity. Deleting a release keeps the tag unless you request `--cleanup-tag`.
 
 Use the [matching server build](docs/ci-e2e-runner.md) for [interrupted writes and attachment recovery](docs/p1-recovery.md), [PR reviews, diffs and rebasing](docs/p1-pr-review-flow.md), [advanced search and saved filters](docs/p1-query-filters.md), and [automation and diagnostic retries](docs/p1-cli-automation.md). Read the recovery record before repeating an uncertain write. Repository size filters use sampled file bytes on the default branch.
 
