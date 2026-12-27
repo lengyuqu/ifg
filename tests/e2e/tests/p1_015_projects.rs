@@ -1,5 +1,6 @@
 //! Real CLI coverage for project identity, presentation, and item queries.
 
+use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -56,6 +57,12 @@ impl Fixture {
 
     async fn account(&self, label: &str) -> Account {
         let username = format!("project-{}-{label}", self.nonce);
+        let entropy = RandomState::new();
+        let password = format!(
+            "Ifg!{:016x}B9#{:016x}",
+            entropy.hash_one(0),
+            entropy.hash_one(1)
+        );
         let registration: Value = Client::builder(&self.url)
             .build()
             .unwrap()
@@ -65,7 +72,7 @@ impl Fixture {
                 Some(&json!({
                     "username":username,
                     "email":format!("{username}@example.invalid"),
-                    "password":format!("Test-Phrase-{}-!B9", self.nonce),
+                    "password":password,
                 })),
             )
             .await
