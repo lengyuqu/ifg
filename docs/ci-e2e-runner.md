@@ -75,6 +75,10 @@ bash scripts/e2e-docker.sh --project-lifecycle
 bash scripts/e2e-docker.sh --repo-merge-policy
 bash scripts/e2e-docker.sh --release-targets
 bash scripts/e2e-docker.sh --issue-lifecycle
+bash scripts/e2e-docker.sh --project-presentation
+bash scripts/e2e-docker.sh --list-query
+bash scripts/e2e-docker.sh --pr-desk
+bash scripts/e2e-docker.sh --repo-tools
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -104,6 +108,10 @@ bash scripts/e2e-docker.sh --issue-lifecycle
 
 下列专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
 
+- `--project-presentation` 验证仓库看板消歧、组织项目 README、条目字段、组合条件和成员退出后的搜索可见性。
+- `--list-query` 对照普通列表、限定仓库的高级查询和混合检索，验证分页及撤权。
+- `--pr-desk` 验证冲突状态、评论编辑器、草稿切换、回退 PR 和评审撤销。撤销当前唯一的批准后，合并就绪检查必须报告零票。
+- `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
 - `--repo-merge-policy` 用真实 Git 仓库验证即时合并、自动合并、队列和源分支清理。
 - `--release-targets` 验证草稿目标、轻量与附注标签的条件清理及 Git 读回。

@@ -88,6 +88,15 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## On main since v0.15.0
+
+These commands require a build from main. Use the [matching server](docs/ci-e2e-runner.md) for new queries and writes.
+
+- Use `board` for repository boards and `projects` for personal or organization projects. The legacy `project` alias still targets boards. [Project roles and visibility](docs/p2-org-projects.md) govern project access. Source repositories are checked separately.
+- Use [advanced list queries](docs/p1-query-filters.md) with `issue list --query 'is:open author:@me'` or `pr list --query 'is:open review:approved'`. The existing `-S` still matches literal text.
+- Run `pr status --conflict-status` to distinguish conflicts from pending checks. A dismissed approval stops counting toward the required review total. See [machine output and old-server behavior](docs/json-compatibility.md).
+- Select a branch with `repo view --branch` and use `repo fork --fork-name NAME --default-branch-only` for a named fork containing only the default branch.
+
 ## New in v0.15.0
 
 Restore [projects and drafts](docs/p2-project-lifecycle.md) and [typed issues](docs/p2-issue-lifecycle.md). Set the default merge method with `repo edit`. Automatic source branch cleanup is off by default. [Release target edits and tag cleanup](docs/p2-release-targets.md) check Git object identity. Deleting a release keeps the tag unless you request `--cleanup-tag`.

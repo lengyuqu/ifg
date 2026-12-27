@@ -339,6 +339,38 @@ async fn legacy_board_targets_and_organization_query_work_through_the_cli() {
             ],
         );
     }
+    // Both list and mixed search must honor source visibility. Organization
+    // membership grants project read access, not access to the private repo.
+    let linked = fixture.json(
+        &member,
+        &[
+            "search",
+            "issues",
+            "--include-prs",
+            "--project",
+            &selector,
+            "--project-org",
+            &org,
+        ],
+    );
+    assert_eq!(linked["total"], 2);
+    assert!(linked["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["title"] != "Hidden"));
+    let unlinked = || {
+        fixture.json(
+            &member,
+            &["search", "issues", "-R", &public, "--no-project"],
+        )
+    };
+    assert_eq!(unlinked()["total"], 0);
+    let listed = fixture.json(
+        &member,
+        &["issue", "list", "-R", &public, "--query", "is:open"],
+    );
+    assert_eq!(listed.as_array().unwrap().len(), 2);
     let query = r#"is:issue is:open status:"In Progress" label:"needs review""#;
     let page = fixture.json(
         &member,
@@ -458,6 +490,8 @@ async fn legacy_board_targets_and_organization_query_work_through_the_cli() {
         4,
         true,
     );
+    // The public issues remain visible, but their project links do not.
+    assert_eq!(unlinked()["total"], 2);
     let cleared = fixture.json(
         &owner,
         &[

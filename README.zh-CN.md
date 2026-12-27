@@ -88,6 +88,15 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## main 分支未发布功能
+
+以下命令需要使用主线构建。新增查询和写入功能请配合[对应的服务端构建](docs/ci-e2e-runner.md)。
+
+- 仓库看板用 `board`，个人或组织项目用 `projects`。旧别名 `project` 仍操作仓库看板。[项目角色与可见性](docs/p2-org-projects.md)决定项目访问范围，条目还要核对源仓权限。
+- 使用 `issue list --query 'is:open author:@me'` 或 `pr list --query 'is:open review:approved'` 进行[高级列表查询](docs/p1-query-filters.md)。原有 `-S` 保留字面匹配。
+- `pr status --conflict-status` 区分冲突和待完成的检查。被撤销的批准不再计入合并门槛，详见[机器输出和旧端兼容说明](docs/json-compatibility.md)。
+- `repo view --branch` 查看指定分支。`repo fork --fork-name NAME --default-branch-only` 仅复制默认分支并设置 Fork 名称。
+
 ## v0.15.0 新增功能
 
 可恢复[项目及草稿](docs/p2-project-lifecycle.md)和[带类型的 Issue](docs/p2-issue-lifecycle.md)。用 `repo edit` 设置默认合并方式。合并后自动清理源分支默认关闭。[草稿发布目标修改和标签清理](docs/p2-release-targets.md)会核对 Git 对象身份。删除发布时默认保留标签，显式指定 `--cleanup-tag` 才会尝试清理。
@@ -119,7 +128,13 @@ ifg repo template set -R yourname/demo --enable          # 标记/取消模板�
 ifg repo read-dir -R yourname/demo --ref main              # 列出分支/标签/SHA 下目录
 ifg repo read-file -R yourname/demo "docs/a b.md" --ref refs/tags/v1 --output out.md
 ifg repo gitignore view rust                               # 模板内容（`license` 同理）
-ifg repo list --visibility public --archived=false --fork=false
+ifg repo list --visibility public --no-archived --fork=false
+ifg repo list --language Rust --no-archived             # 匹配已索引的源文件
+ifg repo view yourname/demo --branch release/next --web
+ifg repo create docs --homepage https://example.org/docs
+ifg repo edit yourname/docs --clear-homepage
+ifg repo fork group/demo --fork-name demo-fork --default-branch-only --clone
+ifg repo clone yourname/demo-fork --upstream-remote-name group
 ifg repo create demo --source . --push --remote ironforge  # 发布已有本地仓库
 ifg browse -R yourname/demo --file "docs/a b.md" --ref main --lines 3-7 --no-browser
 ifg repo rename demo2 --yes                              # 重命名并提示 git remote set-url
@@ -600,7 +615,9 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 - 这些路由需要较新的服务端。旧服务端返回 404，ifg 会提示「服务端早于 `ifg workflow`」，而不是说工作流不存在。
 
 ```sh
-ifg workflow list
+ifg workflow list --enabled true --limit 10
+ifg workflow list --all                                 # 包含已禁用的工作流
+ifg workflow view .gitea/workflows/release.yml --web
 ifg workflow view .gitea/workflows/release.yml
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
 echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json

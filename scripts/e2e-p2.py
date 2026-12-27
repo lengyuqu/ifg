@@ -125,7 +125,8 @@ def run(image, scenario, external, stack, directory):
         env["IFG_E2E_PROVENANCE_RUNNER"] = "external" if external else "embedded"
         setup_signers(directory, env, url)
     elif scenario not in ("--pr-review-flow", "--project-lifecycle", "--repo-merge-policy",
-                          "--release-targets"):
+                          "--release-targets", "--project-presentation", "--list-query",
+                          "--pr-desk", "--repo-tools"):
         raise ValueError(scenario)
 
     if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation"):

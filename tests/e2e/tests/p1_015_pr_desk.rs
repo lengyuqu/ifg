@@ -525,13 +525,11 @@ async fn dismissal_records_reason_and_respects_pr_identity_and_permissions() {
         .output()
         .unwrap();
     let current = approvals(&desk.run(&["pr", "readiness", "1"]));
-    let result = if current == 0 {
-        result.assert().success()
-    } else {
-        assert_eq!(current, 1);
-        assert!(String::from_utf8_lossy(&result.stderr).contains("still counts the approval"));
-        result.assert().code(1)
-    };
+    assert_eq!(
+        current, 0,
+        "the merge gate still counts a dismissed approval"
+    );
+    let result = result.assert().success();
     let dismissal = report(&result);
     assert_eq!(dismissal["action"], "dismiss");
     let replay = desk
@@ -541,7 +539,7 @@ async fn dismissal_records_reason_and_respects_pr_identity_and_permissions() {
         .output()
         .unwrap()
         .assert()
-        .code(i32::from(current != 0));
+        .success();
     assert_eq!(report(&replay), dismissal);
     let timeline = desk.api(Method::GET, "pulls/1/timeline", None).await;
     let events: Vec<_> = timeline
