@@ -2798,6 +2798,12 @@ pub enum RepoCommand {
             value_parser = clap::value_parser!(bool)
         )]
         archived: Option<bool>,
+        /// Show active repositories only (equivalent to --archived=false)
+        #[arg(long, conflicts_with = "archived")]
+        no_archived: bool,
+        /// Only repositories with indexed files in this language (case-insensitive)
+        #[arg(long, value_name = "LANGUAGE")]
+        language: Option<String>,
         /// Filter forks (`--fork` for only forks, `--fork=false` for non-forks)
         #[arg(
             long,
@@ -2851,8 +2857,11 @@ pub enum RepoCommand {
         /// OWNER/NAME; defaults to the current repository context
         #[arg(value_name = "OWNER/NAME")]
         target: Option<String>,
+        /// Show the README from this branch (or open the branch with --web)
+        #[arg(short = 'b', long, value_name = "BRANCH")]
+        branch: Option<String>,
         /// Open the repository page in the browser
-        #[arg(long)]
+        #[arg(short = 'w', long)]
         web: bool,
     },
     /// Update repository settings (requires repository administrator).
@@ -2864,6 +2873,12 @@ pub enum RepoCommand {
         description: Option<String>,
         #[arg(long)]
         clear_description: bool,
+        /// Project homepage (pass an empty string to clear it).
+        #[arg(long, value_name = "URL", conflicts_with = "clear_homepage")]
+        homepage: Option<String>,
+        /// Clear the project homepage.
+        #[arg(long)]
+        clear_homepage: bool,
         #[arg(long, value_parser = ["public", "private"])]
         visibility: Option<String>,
         #[arg(long)]
@@ -2885,6 +2900,9 @@ pub enum RepoCommand {
         name: String,
         #[arg(long)]
         description: Option<String>,
+        /// Absolute project homepage URL
+        #[arg(long, value_name = "URL")]
+        homepage: Option<String>,
         #[arg(long)]
         private: bool,
         #[arg(long, value_name = "ORG")]
@@ -2936,8 +2954,20 @@ pub enum RepoCommand {
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
         /// Add the fork URL as a new Git remote in the current checkout
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["clone", "remote_name"])]
         remote: Option<String>,
+        /// Use a different name for the server-side fork
+        #[arg(long, value_name = "NAME")]
+        fork_name: Option<String>,
+        /// Copy the default branch and its history without tags
+        #[arg(long)]
+        default_branch_only: bool,
+        /// Clone the fork locally and add the source as upstream
+        #[arg(long)]
+        clone: bool,
+        /// Name the fork's remote (origin in a new clone, or add it to the current checkout)
+        #[arg(long, value_name = "NAME")]
+        remote_name: Option<String>,
     },
     /// Star a repository (idempotent)
     Star {
@@ -3046,6 +3076,12 @@ pub enum RepoCommand {
         /// Name of the remote (default: origin)
         #[arg(short = 'o', long)]
         origin: Option<String>,
+        /// Do not discover or configure a fork's upstream remote
+        #[arg(long, conflicts_with = "upstream_remote_name")]
+        no_upstream: bool,
+        /// Name for the upstream remote (default: upstream, or @owner for the source owner)
+        #[arg(short = 'u', long, value_name = "NAME")]
+        upstream_remote_name: Option<String>,
     },
     /// Delete a repository (asks for confirmation unless --yes)
     Delete {

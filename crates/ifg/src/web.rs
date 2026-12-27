@@ -16,6 +16,17 @@ pub fn repo_url(base: &str, repo: &RepoContext) -> String {
     )
 }
 
+pub fn repo_ref_url(base: &str, repo: &RepoContext, git_ref: &str) -> String {
+    ref_url(repo_url(base, repo), git_ref)
+}
+
+fn ref_url(url: String, git_ref: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("ref", git_ref)
+        .finish();
+    format!("{url}?{query}")
+}
+
 pub fn issue_url(base: &str, repo: &RepoContext, number: i64) -> String {
     format!("{}/issues/{number}", repo_url(base, repo))
 }

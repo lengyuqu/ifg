@@ -119,7 +119,13 @@ ifg repo template set -R yourname/demo --enable          # mark/unmark a templat
 ifg repo read-dir -R yourname/demo --ref main              # list a directory at a branch/tag/SHA
 ifg repo read-file -R yourname/demo "docs/a b.md" --ref refs/tags/v1 --output out.md
 ifg repo gitignore view rust                               # template content (also `license`)
-ifg repo list --visibility public --archived=false --fork=false
+ifg repo list --visibility public --no-archived --fork=false
+ifg repo list --language Rust --no-archived               # matches indexed source files
+ifg repo view yourname/demo --branch release/next --web
+ifg repo create docs --homepage https://example.org/docs
+ifg repo edit yourname/docs --clear-homepage
+ifg repo fork group/demo --fork-name demo-fork --default-branch-only --clone
+ifg repo clone yourname/demo-fork --upstream-remote-name group
 ifg repo create demo --source . --push --remote ironforge  # publish an existing local repo
 ifg browse -R yourname/demo --file "docs/a b.md" --ref main --lines 3-7 --no-browser
 ifg repo rename demo2 --yes                              # rename + print git remote set-url hint
