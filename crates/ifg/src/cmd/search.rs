@@ -18,9 +18,11 @@ use crate::cli::{
     SearchCommand,
 };
 use crate::cmd::{bootstrap, saved_filters, show, CommandContext};
-use crate::context::resolve_repo;
+use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
+
+mod owner;
 
 const DEFAULT_LIMIT: u64 = 30;
 /// The server caps `per_page`; asking for more does not return more.
@@ -211,6 +213,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             refinements,
             query,
             repos,
+            owner,
             page,
             git_ref,
             path,
@@ -219,10 +222,12 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             limit,
         }) => {
             let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
-            if !repos.is_empty() {
+            if !repos.is_empty() || owner.is_some() {
                 return search_multi(
                     cli,
-                    repos,
+                    owner
+                        .as_deref()
+                        .map_or(MultiScope::Explicit(repos), MultiScope::Owner),
                     *page,
                     limit,
                     MultiSearch::Code {
@@ -238,7 +243,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             }
             if *page != 1 {
                 return Err(AppError::Usage(
-                    "--page needs an explicit --scope-repo scope".into(),
+                    "--page needs --owner or --scope-repo".into(),
                 ));
             }
             search_code(
@@ -257,6 +262,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             refinements,
             query,
             repos,
+            owner,
             page,
             git_ref,
             path,
@@ -266,10 +272,12 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             limit,
         }) => {
             let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, SERVER_PER_PAGE);
-            if !repos.is_empty() {
+            if !repos.is_empty() || owner.is_some() {
                 return search_multi(
                     cli,
-                    repos,
+                    owner
+                        .as_deref()
+                        .map_or(MultiScope::Explicit(repos), MultiScope::Owner),
                     *page,
                     limit,
                     MultiSearch::Commits {
@@ -286,7 +294,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             }
             if *page != 1 {
                 return Err(AppError::Usage(
-                    "--page needs an explicit --scope-repo scope".into(),
+                    "--page needs --owner or --scope-repo".into(),
                 ));
             }
             search_commits(
@@ -822,6 +830,12 @@ fn confirm_commit_filters(raw: &Value, query: &CommitSearchQuery) -> Result<(), 
     confirm_filters(raw, &enabled, &query.q)
 }
 
+#[derive(Clone, Copy)]
+enum MultiScope<'a> {
+    Explicit(&'a [String]),
+    Owner(&'a str),
+}
+
 enum MultiSearch<'a> {
     Code {
         query: &'a str,
@@ -865,13 +879,20 @@ fn multi_error(error: ifg_client::Error) -> AppError {
             "Git search exceeds 32 MiB; narrow the file filters",
             "Git search exceeds 10000 tree entries; use the default branch index",
         ];
+        let incomplete_history =
+            *status == 409 && code.as_deref() == Some("SCOPED_HISTORY_INCOMPLETE");
         return AppError::Client(ifg_client::Error::Api {
             status: *status,
             code: code
                 .as_deref()
-                .filter(|code| matches!(*code, "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND"))
+                .filter(|code| {
+                    matches!(*code, "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND")
+                        || incomplete_history
+                })
                 .map(str::to_owned),
-            message: if *status == 400 && safe.contains(&message.as_str()) {
+            message: if incomplete_history {
+                "cross-repository commit history could not be read completely".into()
+            } else if *status == 400 && safe.contains(&message.as_str()) {
                 message.clone()
             } else {
                 "cross-repository search failed; verify access, scope, ref and filters".into()
@@ -889,6 +910,9 @@ fn multi_error(error: ifg_client::Error) -> AppError {
     } else if matches!(&error, ifg_client::Error::Config(message) if message == "commit search response exceeded its byte budget")
     {
         AppError::Other("commit search response exceeded its byte budget".into())
+    } else if matches!(&error, ifg_client::Error::Config(message) if message == "repository discovery response exceeded its byte budget")
+    {
+        AppError::Other("repository discovery response exceeded its byte budget".into())
     } else if matches!(&error, ifg_client::Error::Config(message) if message == "code search response exceeded its byte budget")
     {
         AppError::Other("code search response exceeded its byte budget".into())
@@ -953,11 +977,11 @@ fn query_orders_ascending(query: &str) -> bool {
     false
 }
 
-/// Bounded, fail-closed fan-out over explicitly named repositories. All output
-/// is buffered until every repository has been re-authorized.
+/// Bounded fan-out. All output is buffered until every repository has been
+/// re-authorized.
 async fn search_multi(
     cli: &Cli,
-    scope: &[String],
+    scope: MultiScope<'_>,
     page: u32,
     limit: u64,
     query: MultiSearch<'_>,
@@ -974,44 +998,101 @@ async fn search_multi(
 
 async fn search_multi_inner(
     cli: &Cli,
-    scope: &[String],
+    scope: MultiScope<'_>,
     page: u32,
     limit: u64,
     query: MultiSearch<'_>,
 ) -> Result<(), AppError> {
-    if cli.repo.is_some() || scope.len() > 8 {
-        return Err(AppError::Usage(
-            "cross-repository search needs 1–8 --scope-repo values and cannot be combined with -R"
-                .into(),
-        ));
-    }
-    if u64::from(page - 1).saturating_mul(limit) >= 800 {
-        return Err(AppError::Usage(
-            "page exceeds the 800-result search budget".into(),
-        ));
-    }
-    let ctx = bootstrap(cli)?;
-    let mut repos = Vec::new();
-    for name in scope {
-        let repo = resolve_repo(Some(name), &ctx.host)?;
-        if repos.iter().any(|r: &crate::context::RepoContext| {
-            r.owner.eq_ignore_ascii_case(&repo.owner) && r.name.eq_ignore_ascii_case(&repo.name)
-        }) {
-            return Err(AppError::Usage("duplicate --scope-repo scope".into()));
+    let owner = match scope {
+        MultiScope::Owner(owner) => {
+            if cli.repo.is_some() {
+                return Err(AppError::Usage("--owner cannot be combined with -R".into()));
+            }
+            owner::validate(owner, &query)?;
+            if u64::from(page).saturating_mul(limit) > owner::RESULT_WINDOW {
+                return Err(AppError::Usage(
+                    "owner search pages must fit within the first 100 results; decrease --page or --limit".into(),
+                ));
+            }
+            Some(owner)
         }
-        repos.push(repo);
+        MultiScope::Explicit(repos) => {
+            if cli.repo.is_some() || repos.len() > 8 {
+                return Err(AppError::Usage(
+                    "cross-repository search needs 1–8 --scope-repo values and cannot be combined with -R"
+                        .into(),
+                ));
+            }
+            if u64::from(page - 1).saturating_mul(limit) >= 800 {
+                return Err(AppError::Usage(
+                    "page exceeds the 800-result search budget".into(),
+                ));
+            }
+            None
+        }
+    };
+    if matches!(&query, MultiSearch::Code { query, .. } if query.trim().is_empty()) {
+        return Err(AppError::Usage("ifg search code needs a query".into()));
     }
+
+    let ctx = bootstrap(cli)?;
+    let discovered = if let Some(name) = owner {
+        Some(owner::repositories(&ctx, name).await?)
+    } else {
+        None
+    };
+    let mut repos: Vec<(RepoContext, Option<i64>)> = Vec::new();
+    match scope {
+        MultiScope::Explicit(scope) => {
+            for name in scope {
+                let repo = resolve_repo(Some(name), &ctx.host)?;
+                if repos.iter().any(|(other, _)| {
+                    other.owner.eq_ignore_ascii_case(&repo.owner)
+                        && other.name.eq_ignore_ascii_case(&repo.name)
+                }) {
+                    return Err(AppError::Usage("duplicate --scope-repo scope".into()));
+                }
+                repos.push((repo, None));
+            }
+        }
+        MultiScope::Owner(_) => {
+            if let Some(repositories) = &discovered {
+                repos.extend(repositories.iter().map(|(id, repo)| {
+                    (
+                        RepoContext {
+                            owner: repo.owner.clone(),
+                            name: repo.name.clone(),
+                        },
+                        Some(*id),
+                    )
+                }));
+            }
+        }
+    }
+
+    let max_bytes = if owner.is_some() {
+        2 * 1024 * 1024
+    } else {
+        8 * 1024 * 1024
+    };
+    let keep = owner.map(|_| u64::from(page).saturating_mul(limit) as usize);
+    let per_repo = keep.map_or(SERVER_PER_PAGE, |count| count as u64);
     let mut rows = Vec::<Value>::new();
     let mut total = 0u64;
     let mut truncated = false;
     let mut repo_ids = Vec::with_capacity(repos.len());
-    for repo in &repos {
+    for (repo, expected_id) in &repos {
         let identity = ctx
             .client
             .repos()
-            .check_read_scoped(&repo.owner, &repo.name, 8 * 1024 * 1024)
+            .check_read_scoped(&repo.owner, &repo.name, max_bytes)
             .await
             .map_err(multi_error)?;
+        if expected_id.is_some_and(|id| id != identity.id) {
+            return Err(AppError::Other(
+                "repository identity changed during owner search".into(),
+            ));
+        }
         if repo_ids.contains(&identity.id) {
             return Err(AppError::Usage(
                 "duplicate repository in --scope-repo scope".into(),
@@ -1019,7 +1100,7 @@ async fn search_multi_inner(
         }
         repo_ids.push(identity.id);
     }
-    for (repo, repo_id) in repos.iter().zip(&repo_ids) {
+    for ((repo, _), repo_id) in repos.iter().zip(&repo_ids) {
         match &query {
             MultiSearch::Code {
                 query,
@@ -1029,9 +1110,7 @@ async fn search_multi_inner(
                 filename,
                 refinements,
             } => {
-                if query.trim().is_empty() {
-                    return Err(AppError::Usage("ifg search code needs a query".into()));
-                }
+                let allow_empty = owner.is_some() && git_ref.is_none();
                 let result = ctx
                     .client
                     .ai()
@@ -1041,8 +1120,9 @@ async fn search_multi_inner(
                         &ifg_client::CodeSearchQuery {
                             q: (*query).to_string(),
                             git_ref: git_ref.map(str::to_owned),
-                            limit: Some(100),
+                            limit: Some(per_repo),
                             offset: None,
+                            allow_empty,
                         },
                         &ifg_client::CodeSearchFilters {
                             path: *path,
@@ -1053,23 +1133,13 @@ async fn search_multi_inner(
                             location: refinements.location.as_deref(),
                             git_tree: true,
                         },
-                        8 * 1024 * 1024,
+                        max_bytes,
                     )
                     .await
                     .map_err(multi_error)?;
                 if !result.scope_guarded || result.repository_id != Some(*repo_id) {
                     return Err(AppError::Other("server did not confirm the scoped repository identity; retry or upgrade IronForge".into()));
                 }
-                let sha = result
-                    .commit_sha
-                    .filter(|sha| {
-                        matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                    .ok_or_else(|| {
-                        AppError::Other(
-                            "server did not confirm the searched commit; upgrade IronForge".into(),
-                        )
-                    })?;
                 let count = result.total.ok_or_else(|| {
                     AppError::Other("server did not report code search total".into())
                 })?;
@@ -1077,13 +1147,27 @@ async fn search_multi_inner(
                     .results
                     .as_array()
                     .ok_or_else(|| AppError::Other("invalid code search response".into()))?;
-                if hits.len() as u64 != count.min(100) {
+                if hits.len() as u64 != count.min(per_repo) {
                     return Err(AppError::Other(
                         "server returned an invalid or oversized code search page".into(),
                     ));
                 }
-                total = total.saturating_add(count);
-                truncated |= count > 100;
+                if result.empty_repository {
+                    if allow_empty && result.commit_sha.is_none() && count == 0 {
+                        continue;
+                    }
+                    return Err(AppError::Other("invalid empty repository response".into()));
+                }
+                let sha = result
+                    .commit_sha
+                    .filter(|sha| valid_sha(sha))
+                    .ok_or_else(|| {
+                        AppError::Other(
+                            "server did not confirm the searched commit; upgrade IronForge".into(),
+                        )
+                    })?;
+                total = total.checked_add(count).ok_or_else(invalid_search_total)?;
+                truncated |= owner.is_none() && count > per_repo;
                 let mut paths = std::collections::HashSet::new();
                 for mut hit in hits.iter().cloned() {
                     if !hit["file_path"]
@@ -1123,15 +1207,16 @@ async fn search_multi_inner(
                     author: author.map(str::to_owned),
                     sort: sort.map(str::to_owned),
                     order: order.map(str::to_owned),
-                    limit: Some(100),
+                    limit: Some(per_repo),
                     offset: None,
                     bounded: true,
+                    allow_empty: owner.is_some() && git_ref.is_none(),
                     refinements: commit_refinements(refinements),
                 };
                 let result = ctx
                     .client
                     .search()
-                    .commits_bounded(&repo.owner, &repo.name, &args, 8 * 1024 * 1024)
+                    .commits_bounded(&repo.owner, &repo.name, &args, max_bytes)
                     .await
                     .map_err(multi_error)?;
                 confirm_commit_filters(&result, &args)?;
@@ -1154,22 +1239,41 @@ async fn search_multi_inner(
                 let hits = result["commits"]
                     .as_array()
                     .ok_or_else(|| AppError::Other("invalid commit search response".into()))?;
-                if hits.len() as u64 != count.min(100) {
+                if hits.len() as u64 != count.min(per_repo) {
                     return Err(AppError::Other(
                         "server returned an invalid or oversized commit search page".into(),
                     ));
                 }
-                total = total.saturating_add(count);
                 let scan_truncated = result["truncated"].as_bool().ok_or_else(|| {
                     AppError::Other("missing commit search truncation status".into())
                 })?;
-                truncated |= count > 100 || scan_truncated;
+                if owner.is_some() {
+                    if scan_truncated {
+                        return Err(AppError::Other(
+                            "owner commit search exceeded the history scan budget; select a narrower path or ref".into(),
+                        ));
+                    }
+                    if result["empty_repository"].as_bool() == Some(true) {
+                        if args.allow_empty && result["commit_sha"] == "" && count == 0 {
+                            continue;
+                        }
+                        return Err(AppError::Other("invalid empty repository response".into()));
+                    }
+                    if !result["commit_sha"].as_str().is_some_and(valid_sha)
+                        || result["limit"].as_u64() != Some(per_repo)
+                        || result["offset"].as_u64() != Some(0)
+                    {
+                        return Err(AppError::Other(
+                            "invalid owner commit search response".into(),
+                        ));
+                    }
+                }
+                total = total.checked_add(count).ok_or_else(invalid_search_total)?;
+                truncated |= owner.is_none() && (count > per_repo || scan_truncated);
                 let mut hashes = std::collections::HashSet::new();
                 for mut hit in hits.iter().cloned() {
                     if !hit["sha"].as_str().is_some_and(|sha| {
-                        matches!(sha.len(), 40 | 64)
-                            && sha.bytes().all(|b| b.is_ascii_hexdigit())
-                            && hashes.insert(sha.to_ascii_lowercase())
+                        valid_sha(sha) && hashes.insert(sha.to_ascii_lowercase())
                     }) {
                         return Err(AppError::Other(
                             "invalid commit identity in search response".into(),
@@ -1178,22 +1282,41 @@ async fn search_multi_inner(
                     hit.as_object_mut()
                         .ok_or_else(|| AppError::Other("invalid commit search hit".into()))?
                         .insert("repository".into(), Value::String(repo.to_string()));
+                    if owner.is_some() && utc_commit_time(&hit["date"]).is_none() {
+                        return Err(AppError::Other(
+                            "invalid commit date in search response".into(),
+                        ));
+                    }
                     hit["repository_id"] = Value::from(*repo_id);
                     rows.push(hit);
                 }
             }
         }
+        if let Some(keep) = keep {
+            // Each server page already contains its repository's top K. No
+            // discarded row can enter the global top K after more repos merge.
+            sort_multi_rows(&mut rows, &query);
+            rows.truncate(keep);
+        }
     }
-    for (repo, repo_id) in repos.iter().zip(&repo_ids) {
+    for ((repo, _), repo_id) in repos.iter().zip(&repo_ids) {
         let identity = ctx
             .client
             .repos()
-            .check_read_scoped(&repo.owner, &repo.name, 8 * 1024 * 1024)
+            .check_read_scoped(&repo.owner, &repo.name, max_bytes)
             .await
             .map_err(multi_error)?;
         if identity.id != *repo_id {
             return Err(AppError::Other(
                 "repository identity changed during scoped search".into(),
+            ));
+        }
+    }
+    if let (Some(name), Some(original)) = (owner, discovered) {
+        let current = owner::repositories(&ctx, name).await?;
+        if !owner::same_scope(&original, &current) {
+            return Err(AppError::Other(
+                "readable repository scope changed during owner search; retry the search".into(),
             ));
         }
     }
@@ -1206,28 +1329,7 @@ async fn search_multi_inner(
             "invalid commit date in search response".into(),
         ));
     }
-    let ascending = match &query {
-        MultiSearch::Commits { query, order, .. } => order.map_or_else(
-            || query_orders_ascending(query),
-            |value| value.eq_ignore_ascii_case("asc"),
-        ),
-        MultiSearch::Code { .. } => false,
-    };
-    rows.sort_by(|a, b| {
-        let key = |v: &Value, field: &str| v[field].as_str().unwrap_or("").to_string();
-        match &query {
-            MultiSearch::Code { .. } => (key(a, "repository"), key(a, "file_path"))
-                .cmp(&(key(b, "repository"), key(b, "file_path"))),
-            MultiSearch::Commits { .. } => {
-                let cmp = utc_commit_time(&a["date"]).cmp(&utc_commit_time(&b["date"]));
-                let cmp = if ascending { cmp } else { cmp.reverse() };
-                cmp.then_with(|| {
-                    (key(a, "repository"), key(a, "sha"))
-                        .cmp(&(key(b, "repository"), key(b, "sha")))
-                })
-            }
-        }
-    });
+    sort_multi_rows(&mut rows, &query);
     let offset = (u64::from(page - 1) * limit) as usize;
     let items: Vec<_> = rows.into_iter().skip(offset).take(limit as usize).collect();
     let value = serde_json::json!({"results": items, "total": total, "page": page, "per_page": limit, "truncated": truncated});
@@ -1241,6 +1343,38 @@ async fn search_multi_inner(
         output::print_json(&value);
     }
     Ok(())
+}
+
+fn valid_sha(sha: &str) -> bool {
+    matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn invalid_search_total() -> AppError {
+    AppError::Other("invalid cross-repository search total".into())
+}
+
+fn sort_multi_rows(rows: &mut [Value], query: &MultiSearch<'_>) {
+    let ascending = match query {
+        MultiSearch::Commits { query, order, .. } => order.map_or_else(
+            || query_orders_ascending(query),
+            |value| value.eq_ignore_ascii_case("asc"),
+        ),
+        MultiSearch::Code { .. } => false,
+    };
+    fn key<'a>(value: &'a Value, field: &str) -> &'a str {
+        value[field].as_str().unwrap_or("")
+    }
+    rows.sort_by(|a, b| match query {
+        MultiSearch::Code { .. } => (key(a, "repository"), key(a, "file_path"))
+            .cmp(&(key(b, "repository"), key(b, "file_path"))),
+        MultiSearch::Commits { .. } => {
+            let cmp = utc_commit_time(&a["date"]).cmp(&utc_commit_time(&b["date"]));
+            let cmp = if ascending { cmp } else { cmp.reverse() };
+            cmp.then_with(|| {
+                (key(a, "repository"), key(a, "sha")).cmp(&(key(b, "repository"), key(b, "sha")))
+            })
+        }
+    });
 }
 
 /// `ifg search code`: repository-scoped, so `-R` (or a checkout) is required.
@@ -1275,6 +1409,7 @@ async fn search_code(
         git_ref: git_ref.map(str::to_string),
         limit: Some(limit),
         offset: None,
+        ..Default::default()
     };
     let page = ctx
         .client
@@ -1344,6 +1479,7 @@ async fn search_commits(
         limit: Some(limit),
         offset: None,
         bounded: false,
+        allow_empty: false,
         refinements: commit_refinements(refinements),
     };
     let page = ctx
@@ -1430,6 +1566,26 @@ mod tests {
             details: None,
         });
         assert!(error.to_string().contains("32 MiB"));
+    }
+
+    #[test]
+    fn incomplete_history_diagnostic_is_stable_and_redacted() {
+        let error = multi_error(ifg_client::Error::Api {
+            status: 409,
+            code: Some("SCOPED_HISTORY_INCOMPLETE".to_owned()),
+            message: "sensitive commit data".to_owned(),
+            request_id: None,
+            reason: None,
+            hint: None,
+            details: None,
+        });
+        let report = error.json_report();
+        assert_eq!(report["error"]["kind"], "conflict");
+        assert_eq!(report["error"]["http_status"], 409);
+        assert_eq!(
+            report["error"]["message"],
+            "API error (HTTP 409): cross-repository commit history could not be read completely"
+        );
     }
 
     #[test]

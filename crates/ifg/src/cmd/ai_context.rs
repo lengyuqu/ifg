@@ -64,6 +64,7 @@ pub async fn run(command: &ContextCommand, cli: &Cli) -> Result<(), AppError> {
                 git_ref: git_ref.clone(),
                 limit: *limit,
                 offset: *offset,
+                ..Default::default()
             };
             let page = ai.search_code(&repo.owner, &repo.name, &query_args).await?;
             if structured {

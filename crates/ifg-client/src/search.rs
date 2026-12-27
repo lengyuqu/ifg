@@ -256,6 +256,8 @@ pub struct CommitSearchQuery {
     pub offset: Option<u64>,
     /// Ask the server to bound path-history traversal.
     pub bounded: bool,
+    /// Accept a confirmed unborn repository in a guarded default-ref search.
+    pub allow_empty: bool,
     pub refinements: CommitRefinements,
 }
 
@@ -288,6 +290,9 @@ impl CommitSearchQuery {
         }
         if self.bounded {
             pairs.push("bounded=true".to_string());
+        }
+        if self.allow_empty {
+            pairs.push("allow_empty=true".to_string());
         }
         pairs.join("&")
     }
@@ -380,6 +385,24 @@ impl Search<'_> {
             .await
     }
 
+    /// One permission-filtered page of repository identities in an owner namespace.
+    pub async fn owner_repositories_page(
+        &self,
+        owner: &str,
+        page: u64,
+        per_page: u64,
+        max_bytes: usize,
+    ) -> Result<Value, Error> {
+        let query = SearchQuery {
+            kind: Some("repos".to_owned()),
+            owners: vec![owner.to_owned()],
+            ..Default::default()
+        };
+        let path = format!("search?{}", query.to_query_string(page, per_page));
+        self.read_bounded(&path, max_bytes, "repository discovery")
+            .await
+    }
+
     /// One page of a repository's commit search.
     pub async fn commits(
         &self,
@@ -410,21 +433,30 @@ impl Search<'_> {
         } else {
             format!("repos/{}/{}/search/commits?{qs}", seg(owner), seg(name))
         };
-        let mut response = self.client.scoped_response(&path, max_bytes).await?;
+        self.read_bounded(&path, max_bytes, "commit search").await
+    }
+
+    async fn read_bounded(
+        &self,
+        path: &str,
+        max_bytes: usize,
+        operation: &str,
+    ) -> Result<Value, Error> {
+        let mut response = self.client.scoped_response(path, max_bytes).await?;
         if response
             .content_length()
             .is_some_and(|n| n > max_bytes as u64)
         {
-            return Err(Error::Config(
-                "commit search response exceeded its byte budget".into(),
-            ));
+            return Err(Error::Config(format!(
+                "{operation} response exceeded its byte budget"
+            )));
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
             if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-                return Err(Error::Config(
-                    "commit search response exceeded its byte budget".into(),
-                ));
+                return Err(Error::Config(format!(
+                    "{operation} response exceeded its byte budget"
+                )));
             }
             bytes.extend_from_slice(&chunk);
         }
