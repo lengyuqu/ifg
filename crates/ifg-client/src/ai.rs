@@ -37,6 +37,8 @@ pub struct CodeSearchQuery {
     pub limit: Option<u64>,
     /// Results to skip (server default 0).
     pub offset: Option<u64>,
+    /// Accept a confirmed unborn repository in a guarded default-ref search.
+    pub allow_empty: bool,
 }
 
 /// File constraints, separate from the text used by the full-text index.
@@ -75,6 +77,8 @@ pub struct CodeSearchPage {
     pub repository_id: Option<i64>,
     /// Server confirmed lifecycle protection and a final permission recheck.
     pub scope_guarded: bool,
+    /// The server confirmed an unborn repository with no refs.
+    pub empty_repository: bool,
 }
 
 /// Query for `ai/repos/{owner}/{name}/issues` and `ai/repos/{owner}/{name}/prs`.
@@ -220,6 +224,7 @@ impl Ai<'_> {
                 ("q", Some(query.q.clone())),
                 ("source", source.map(str::to_owned)),
                 ("scoped", max_bytes.map(|_| "true".to_owned())),
+                ("allow_empty", query.allow_empty.then(|| "true".to_owned())),
                 ("filename", filters.filename.map(str::to_owned)),
                 ("path", filters.path.map(str::to_owned)),
                 ("language", filters.language.map(str::to_owned)),
@@ -284,6 +289,11 @@ impl Ai<'_> {
             .get("x-code-search-scoped")
             .and_then(|value| value.to_str().ok())
             == Some("true");
+        let empty_repository = response
+            .headers()
+            .get("x-code-search-empty")
+            .and_then(|value| value.to_str().ok())
+            == Some("true");
         let bytes = if let Some(max_bytes) = max_bytes {
             if response
                 .content_length()
@@ -316,6 +326,7 @@ impl Ai<'_> {
             commit_sha,
             repository_id,
             scope_guarded,
+            empty_repository,
         })
     }
 

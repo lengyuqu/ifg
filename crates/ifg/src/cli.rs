@@ -1091,13 +1091,16 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search code in one or explicitly scoped repositories
+    /// Search code in one repository, explicit repositories, or an owner namespace
     ///
     /// Use -R or a checkout. Without --ref this searches the default branch
     /// index. An explicit --ref selects a bounded case-insensitive literal
     /// search of that Git tree, without modifying the shared index.
-    /// Repeating --scope-repo opts into bounded Git-tree search across at most
-    /// eight repositories, with pagination and explicit truncation reporting.
+    /// --scope-repo searches up to 8 explicit repositories. --owner searches up
+    /// to 128 readable repositories using their Git trees at query time.
+    /// Owner searches cover the first 100 globally sorted results. A missing
+    /// ref fails the search. With the default ref, confirmed empty repositories
+    /// contribute zero results.
     Code {
         #[command(flatten)]
         refinements: CodeSearchRefinements,
@@ -1106,6 +1109,9 @@ pub enum SearchCommand {
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
         #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
         repos: Vec<String>,
+        /// Search the readable repositories of a user or organization
+        #[arg(long, value_name = "USER_OR_ORG", conflicts_with = "repos")]
+        owner: Option<String>,
         /// Cross-repository result page, 1-based
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         page: u32,
@@ -1125,12 +1131,14 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search commits in one or explicitly scoped repositories
+    /// Search commits in one repository, explicit repositories, or an owner namespace
     ///
-    /// Commit search walks one ref's history, so `-R` (or a git checkout) is
-    /// required. `--path` narrows to commits that changed a file or directory,
-    /// which uses git's own history simplification.
-    /// Repeating --scope-repo opts into bounded cross-repository search.
+    /// Commit search walks one ref's history. --path narrows results to
+    /// commits that changed a file or directory.
+    /// --scope-repo searches up to 8 explicit repositories. --owner searches up
+    /// to 128 readable repositories and covers the first 100 globally sorted
+    /// results. Missing refs and truncated history fail owner searches. With
+    /// the default ref, confirmed empty repositories contribute zero results.
     Commits {
         #[command(flatten)]
         refinements: CommitSearchRefinements,
@@ -1139,6 +1147,9 @@ pub enum SearchCommand {
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
         #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
         repos: Vec<String>,
+        /// Search the readable repositories of a user or organization
+        #[arg(long, value_name = "USER_OR_ORG", conflicts_with = "repos")]
+        owner: Option<String>,
         /// Cross-repository result page, 1-based
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         page: u32,
