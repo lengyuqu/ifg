@@ -807,6 +807,15 @@ pub struct ItemSearchRefinements {
     /// Comment count or range
     #[arg(long, value_name = "RANGE")]
     pub comments: Option<String>,
+    /// Find a complete @org/team mention in visible text
+    #[arg(long, visible_alias = "team-mention", value_name = "ORG/TEAM")]
+    pub team_mentions: Option<String>,
+    /// Issue comments plus reactions on an issue and its live comments (issues only)
+    #[arg(long, value_name = "RANGE")]
+    pub interactions: Option<String>,
+    /// Reactions on an issue and its live comments (issues only)
+    #[arg(long, value_name = "RANGE")]
+    pub reactions: Option<String>,
     /// UTC date or date range for currently closed items
     #[arg(long, value_name = "DATE")]
     pub closed: Option<String>,
@@ -922,6 +931,9 @@ pub enum SearchCommand {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
         issue_type: Option<String>,
+        /// Include pull requests and sort both types together
+        #[arg(long, conflicts_with_all = ["issue_type", "interactions", "reactions"])]
+        include_prs: bool,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -937,6 +949,9 @@ pub enum SearchCommand {
         /// Milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long, value_name = "NAME")]
         milestone: Option<String>,
+        /// Only items without a milestone (same as --milestone none)
+        #[arg(long, conflicts_with = "milestone")]
+        no_milestone: bool,
         /// Only issues mentioning this user as @name (`@me` = yourself)
         #[arg(long, value_name = "USER")]
         mentions: Option<String>,
@@ -1019,6 +1034,9 @@ pub enum SearchCommand {
         /// Milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long, value_name = "NAME")]
         milestone: Option<String>,
+        /// Only items without a milestone (same as --milestone none)
+        #[arg(long, conflicts_with = "milestone")]
+        no_milestone: bool,
         /// Only PRs mentioning this user as @name (`@me` = yourself)
         #[arg(long, value_name = "USER")]
         mentions: Option<String>,
@@ -1050,7 +1068,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Merged-date filter
-        #[arg(long, value_name = "DATE")]
+        #[arg(long, visible_alias = "merged-at", value_name = "DATE")]
         merged: Option<String>,
         /// Stop after N hits (default 30)
         #[arg(long)]
@@ -3670,9 +3688,9 @@ pub enum IssueCommand {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
         issue_type: Option<String>,
-        /// open / closed / all
-        #[arg(long, default_value = "open")]
-        state: String,
+        /// open / closed / all (ordinary lists default to open)
+        #[arg(long)]
+        state: Option<String>,
         #[arg(long)]
         label: Option<String>,
         #[arg(long)]
@@ -3683,9 +3701,15 @@ pub enum IssueCommand {
         /// Filter by milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long)]
         milestone: Option<String>,
-        /// Case-insensitive text match on the title and body
-        #[arg(short = 'S', long)]
+        /// Literal title or body substring. Use --query for search qualifiers
+        #[arg(short = 'S', long, conflicts_with_all = ["query", "mention"])]
         search: Option<String>,
+        /// Advanced repository query, e.g. 'is:open author:@me no:assignee'
+        #[arg(long, value_name = "QUERY")]
+        query: Option<String>,
+        /// Only issues mentioning this username or @me
+        #[arg(long, visible_alias = "mentions", value_name = "USER")]
+        mention: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -4176,9 +4200,12 @@ pub enum PrCommand {
     },
     /// List pull requests
     List {
-        /// open / merged / closed / all
-        #[arg(long, default_value = "open")]
-        state: String,
+        /// open / merged / closed / all (ordinary lists default to open)
+        #[arg(long)]
+        state: Option<String>,
+        /// Advanced repository query, e.g. 'is:open review:approved checks:success'
+        #[arg(long, value_name = "QUERY", conflicts_with = "search")]
+        query: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -4668,7 +4695,7 @@ pub struct PrFilters {
     pub head: Option<String>,
     #[arg(short = 'l', long)]
     pub label: Vec<String>,
-    /// Match a literal substring in the title or body
+    /// Literal title or body substring. Use --query for search qualifiers
     #[arg(short = 'S', long)]
     pub search: Option<String>,
     /// Filter by assignee username or @me

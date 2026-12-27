@@ -16,6 +16,27 @@ use serde_json::Value;
 use crate::error::Error;
 use crate::http::Client;
 
+impl Client {
+    /// Request the ordinary list row shape with advanced repository predicates.
+    /// Check the server acknowledgement before trusting a successful response.
+    pub async fn advanced_item_list_page(
+        &self,
+        (owner, repo): (&str, &str),
+        pulls: bool,
+        filters: &[(&str, &str)],
+        page: u64,
+        per_page: u64,
+    ) -> Result<Value, Error> {
+        let path = crate::repos::repo_path(owner, repo);
+        let section = if pulls { "pulls" } else { "issues" };
+        let mut path = format!("{path}/{section}?page={page}&per_page={per_page}");
+        for (key, value) in filters {
+            path.push_str(&format!("&{}={}", urlencode(key), urlencode(value)));
+        }
+        self.send(crate::Method::GET, &path, None).await
+    }
+}
+
 /// One search hit.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SearchHit {
@@ -72,6 +93,7 @@ pub struct SearchQuery {
     pub q: String,
     /// `all` / `repos` / `issues` / `prs` / `wiki`.
     pub kind: Option<String>,
+    pub include_prs: bool,
     /// Repository filter, `owner/name`.
     pub repo: Option<String>,
     /// Author filter: a username, or `@me` for the caller.
@@ -130,6 +152,9 @@ pub struct SearchQuery {
     pub locked: Option<String>,
     pub commenter: Option<String>,
     pub comments: Option<String>,
+    pub team_mentions: Option<String>,
+    pub interactions: Option<String>,
+    pub reactions: Option<String>,
     pub closed: Option<String>,
     pub match_fields: Option<String>,
     pub license: Option<String>,
@@ -176,6 +201,9 @@ impl SearchQuery {
             ("locked", self.locked.as_deref()),
             ("commenter", self.commenter.as_deref()),
             ("comments", self.comments.as_deref()),
+            ("team_mentions", self.team_mentions.as_deref()),
+            ("interactions", self.interactions.as_deref()),
+            ("reactions", self.reactions.as_deref()),
             ("closed", self.closed.as_deref()),
             ("match", self.match_fields.as_deref()),
             ("license", self.license.as_deref()),
@@ -186,6 +214,9 @@ impl SearchQuery {
             if let Some(value) = value {
                 pairs.push(format!("{key}={}", urlencode(value)));
             }
+        }
+        if self.include_prs {
+            pairs.push("include_prs=true".to_string());
         }
         if self.no_assignee {
             pairs.push("no_assignee=true".to_string());

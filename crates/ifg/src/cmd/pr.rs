@@ -48,8 +48,20 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         PrCommand::List {
             state,
             limit,
+            query,
             filters,
-        } => list(&ctx, cli, &repo, state.clone(), *limit, filters).await,
+        } => {
+            list(
+                &ctx,
+                cli,
+                &repo,
+                state.as_deref(),
+                *limit,
+                filters,
+                query.as_deref(),
+            )
+            .await
+        }
         PrCommand::View {
             target,
             web,
@@ -594,12 +606,35 @@ async fn list(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    state: String,
+    state: Option<&str>,
     limit: Option<u64>,
     filters: &PrFilters,
+    query: Option<&str>,
 ) -> Result<(), AppError> {
-    let items =
-        workflow::filtered(ctx, repo, &state, limit.unwrap_or(DEFAULT_LIMIT), filters).await?;
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    let items = if let Some(query) = query {
+        let mut args: Vec<_> = [
+            ("query", Some(query)),
+            ("state", state),
+            ("author", filters.author.as_deref()),
+            ("assignee", filters.assignee.as_deref()),
+            ("base", filters.base.as_deref()),
+            ("head", filters.head.as_deref()),
+            (
+                "draft",
+                filters
+                    .draft
+                    .map(|value| if value { "true" } else { "false" }),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+        args.extend(filters.label.iter().map(|label| ("label", label.as_str())));
+        super::list_query::collect(ctx, repo, true, limit, &args).await?
+    } else {
+        workflow::filtered(ctx, repo, state.unwrap_or("open"), limit, filters).await?
+    };
     if cli.structured() {
         show_value(cli, &Value::Array(items));
         return Ok(());
@@ -622,6 +657,7 @@ async fn list(
         })
         .collect();
     if rows.is_empty() {
+        let state = state.unwrap_or(if query.is_some() { "matching" } else { "open" });
         output::line!("No {state} pull requests in {repo}.");
         return Ok(());
     }

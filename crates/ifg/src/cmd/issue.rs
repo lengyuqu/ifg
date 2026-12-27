@@ -51,13 +51,54 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             author,
             milestone,
             search,
+            query,
+            mention,
             limit,
         } => {
+            if query.is_some() || mention.is_some() {
+                let state = state
+                    .as_deref()
+                    .or_else(|| query.is_none().then_some("open"));
+                let filters: Vec<_> = [
+                    ("query", query.as_deref()),
+                    ("mention", mention.as_deref()),
+                    ("state", state),
+                    ("labels", label.as_deref()),
+                    ("assignee", assignee.as_deref()),
+                    ("author", author.as_deref()),
+                    ("milestone", milestone.as_deref()),
+                    ("issue_type", issue_type.as_deref()),
+                ]
+                .into_iter()
+                .filter_map(|(key, value)| value.map(|value| (key, value)))
+                .collect();
+                let items = super::list_query::collect(
+                    &ctx,
+                    &repo,
+                    false,
+                    limit.unwrap_or(DEFAULT_LIMIT),
+                    &filters,
+                )
+                .await?;
+                if cli.structured() {
+                    match &cli.template {
+                        Some(template) => output::print_template(&items, template),
+                        None => output::print_json(&Value::Array(items)),
+                    }
+                    return Ok(());
+                }
+                let issues: Vec<ifg_client::Issue> = items
+                    .into_iter()
+                    .map(serde_json::from_value)
+                    .collect::<Result<_, _>>()
+                    .map_err(|error| AppError::Other(format!("could not decode issue: {error}")))?;
+                return print_list(&repo, state.unwrap_or("matching"), &issues);
+            }
             list(
                 &ctx,
                 cli,
                 &repo,
-                state.clone(),
+                state.clone().unwrap_or_else(|| "open".into()),
                 label.clone(),
                 assignee.clone(),
                 author.clone(),
@@ -544,6 +585,14 @@ async fn list(
         .limit(limit)
         .collect()
         .await?;
+    print_list(repo, &state, &issues)
+}
+
+fn print_list(
+    repo: &RepoContext,
+    state: &str,
+    issues: &[ifg_client::Issue],
+) -> Result<(), AppError> {
     let rows: Vec<Vec<String>> = issues
         .iter()
         .map(|issue| {
