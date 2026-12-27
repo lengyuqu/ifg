@@ -2040,6 +2040,15 @@
             }
           },
           {
+            "name": "allow_empty",
+            "in": "query",
+            "description": "With scoped=true and no explicit ref, return zero hits from an unborn repository without refs",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "path",
             "in": "query",
             "description": "Exact file or directory prefix",
@@ -2116,7 +2125,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Code search results; Git source returns commit and repository identity headers; scoped requests acknowledge lifecycle protection",
+            "description": "Code search results; Git source returns searched commit and repository identity headers; scoped requests acknowledge lifecycle protection; an accepted unborn repository returns x-code-search-empty: true in place of a commit",
             "content": {
               "application/json": {
                 "schema": {
@@ -19696,6 +19705,290 @@
         }
       }
     },
+    "/repos/{owner}/{name}/issues/{number}/artifacts": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_ArtifactMetadata"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "view",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "edit",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
     "/repos/{owner}/{name}/issues/{number}/assets": {
       "get": {
         "tags": [
@@ -19941,10 +20234,12 @@
         ],
         "responses": {
           "200": {
-            "description": "Linked development branches",
+            "description": "Linked branches visible to the caller",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DevelopIssueBranchesResponse"
+                }
               }
             }
           },
@@ -20383,7 +20678,7 @@
             }
           },
           "403": {
-            "description": "Write access required",
+            "description": "Write access required on both repositories and the branch",
             "content": {
               "application/json": {
                 "schema": {}
@@ -20391,7 +20686,7 @@
             }
           },
           "404": {
-            "description": "Issue or base branch not found",
+            "description": "Issue, branch repository or base branch not found",
             "content": {
               "application/json": {
                 "schema": {}
@@ -20399,7 +20694,7 @@
             }
           },
           "409": {
-            "description": "Branch already exists",
+            "description": "Branch name is occupied or already linked to the issue",
             "content": {
               "application/json": {
                 "schema": {}
@@ -30638,6 +30933,15 @@
             }
           },
           {
+            "name": "allow_empty",
+            "in": "query",
+            "description": "With bounded=true and no explicit ref, return zero hits from an unborn repository without refs",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "author_email",
             "in": "query",
             "description": "Exact author email, case-insensitive",
@@ -30721,6 +31025,14 @@
           },
           "404": {
             "description": "Repository or ref not found",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "Guarded commit history could not be read completely",
             "content": {
               "application/json": {
                 "schema": {}
@@ -36156,6 +36468,60 @@
           }
         }
       },
+      "ArtifactMetadata": {
+        "type": "object",
+        "required": [
+          "id",
+          "issue_id",
+          "kind",
+          "title",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issue_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_by": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ArtifactResponse": {
         "type": "object",
         "required": [
@@ -36201,6 +36567,30 @@
             "format": "int64"
           }
         }
+      },
+      "ArtifactVersion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ArtifactMetadata"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
       },
       "AssigneesRequest": {
         "type": "object",
@@ -37244,13 +37634,20 @@
           },
           "commit_sha": {
             "type": "string",
-            "description": "The commit that ref points at."
+            "description": "The commit that ref points at, or the empty string for an accepted unborn repository."
           },
           "commits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CommitSearchHit"
             }
+          },
+          "empty_repository": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Confirmed unborn repository with no refs, when requested by the client."
           },
           "limit": {
             "type": "integer",
@@ -37458,6 +37855,35 @@
           "name": {
             "type": "string",
             "description": "Short name; the account is called `<your username>-agent-<name>`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateArtifact": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "text, markdown or link"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -38722,6 +39148,20 @@
           }
         }
       },
+      "DevelopIssueBranchesResponse": {
+        "type": "object",
+        "required": [
+          "branches"
+        ],
+        "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedBranch"
+            }
+          }
+        }
+      },
       "DevelopIssueRequest": {
         "type": "object",
         "properties": {
@@ -38730,7 +39170,14 @@
               "string",
               "null"
             ],
-            "description": "Base branch; defaults to the repository default branch."
+            "description": "Base branch. Defaults to the branch repository's default branch."
+          },
+          "branch_repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch repository as OWNER/REPO on this instance. Defaults to the issue repository."
           },
           "name": {
             "type": [
@@ -38745,6 +39192,7 @@
         "type": "object",
         "required": [
           "issue_number",
+          "branch_repo",
           "name",
           "base",
           "sha"
@@ -38752,6 +39200,10 @@
         "properties": {
           "base": {
             "type": "string"
+          },
+          "branch_repo": {
+            "type": "string",
+            "description": "Current OWNER/REPO of the new branch."
           },
           "issue_number": {
             "type": "integer",
@@ -38974,6 +39426,37 @@
             "format": "int64"
           }
         }
+      },
+      "EditArtifact": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "EditField": {
         "type": "object",
@@ -40189,6 +40672,26 @@
           }
         }
       },
+      "LinkedBranch": {
+        "type": "object",
+        "required": [
+          "name",
+          "branch_repo",
+          "created_at"
+        ],
+        "properties": {
+          "branch_repo": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "LockRequest": {
         "type": "object",
         "properties": {
@@ -40794,6 +41297,76 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RepoResponse"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
+      "PaginatedResponse_ArtifactMetadata": {
+        "type": "object",
+        "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "issue_id",
+                "kind",
+                "title",
+                "version",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "created_by": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "issue_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_by": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
             }
           },
           "pagination": {
@@ -42528,6 +43101,19 @@
               "null"
             ],
             "description": "Branch deletion enforces expected SHA, protection and open PR checks."
+          },
+          "supports_issue_artifacts": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "supports_issue_branch_repo": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Issue development branches may have a separate branch repository."
           },
           "supports_issue_relation_writes": {
             "type": [

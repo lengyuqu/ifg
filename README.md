@@ -96,6 +96,9 @@ These commands require a build from main. Use the [matching server](docs/ci-e2e-
 - Use [advanced list queries](docs/p1-query-filters.md) with `issue list --query 'is:open author:@me'` or `pr list --query 'is:open review:approved'`. The existing `-S` still matches literal text.
 - Run `pr status --conflict-status` to distinguish conflicts from pending checks. A dismissed approval stops counting toward the required review total. See [machine output and old-server behavior](docs/json-compatibility.md).
 - Select a branch with `repo view --branch` and use `repo fork --fork-name NAME --default-branch-only` for a named fork containing only the default branch.
+- Search a user's or organization's readable repositories with `search code "retry" --owner acme` or `search commits "fix" --owner acme`. [Owner search](docs/p2-owner-search.md) covers up to 128 repositories and pages through the first 100 hits.
+- Use `issue artifact` for versioned documents and links. Use `issue develop 42 --branch-repo acme/client` to create a development branch in another repository where you have write access. Both repositories must be writable.
+- Match a complete expanded cache key with `cache list --key build-linux` or its SHA-256 digest with `--key-hash`.
 
 ## New in v0.15.0
 

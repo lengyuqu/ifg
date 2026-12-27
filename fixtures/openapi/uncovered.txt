@@ -1,8 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-
-# Issue artifacts were added after the fixed IronForge baseline.
-GET /repos/{owner}/{name}/issues/{number}/artifacts
-POST /repos/{owner}/{name}/issues/{number}/artifacts
-GET /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}
-PATCH /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}

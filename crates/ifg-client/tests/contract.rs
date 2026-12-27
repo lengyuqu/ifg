@@ -217,6 +217,31 @@ fn critical_typed_operation_fields_match_client_contract() {
             &["id", "username"],
         ),
         (
+            "/paths/~1repos~1{owner}~1{name}/get/responses/200/content/application~1json/schema",
+            &[("supports_issue_artifacts", "boolean"), ("supports_issue_branch_repo", "boolean")],
+            &[],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1develop/post/requestBody/content/application~1json/schema",
+            &[("branch_repo", "string"), ("base", "string"), ("name", "string")],
+            &[],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1develop/post/responses/201/content/application~1json/schema",
+            &[("branch_repo", "string"), ("sha", "string"), ("name", "string")],
+            &["branch_repo", "name", "sha"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1artifacts/post/requestBody/content/application~1json/schema",
+            &[("kind", "string"), ("title", "string"), ("body", "string"), ("url", "string")],
+            &["kind", "title"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1artifacts~1{artifact_id}/patch/requestBody/content/application~1json/schema",
+            &[("expected_version", "integer"), ("title", "string"), ("body", "string"), ("url", "string")],
+            &["expected_version"],
+        ),
+        (
             "/paths/~1projects~1{id}/patch/requestBody/content/application~1json/schema",
             &[("expected_version", "integer"), ("readme", "string"), ("visibility", "string")],
             &["expected_version"],
@@ -366,6 +391,21 @@ fn advanced_list_filters_remain_optional_and_typed() {
     let spec: Value =
         serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
     for (path, name, kind) in [
+        (
+            "/api/v1/ai/repos/{owner}/{name}/search/code",
+            "allow_empty",
+            "boolean",
+        ),
+        (
+            "/repos/{owner}/{name}/search/commits",
+            "allow_empty",
+            "boolean",
+        ),
+        (
+            "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}",
+            "version",
+            "integer",
+        ),
         ("/projects/{id}/items", "query", "string"),
         ("/repos/{owner}", "language", "string"),
         ("/repos/{owner}/{name}", "include_upstream", "boolean"),
@@ -385,5 +425,69 @@ fn advanced_list_filters_remain_optional_and_typed() {
                 && p["schema"]["type"] == kind),
             "GET {path} must accept optional {kind} parameter {name}"
         );
+    }
+}
+
+#[test]
+fn issue_artifact_versions_and_branch_links_have_typed_responses() {
+    let spec: Value =
+        serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
+    let issues = "/paths/~1repos~1{owner}~1{name}~1issues~1{number}";
+    for (suffix, method, status) in [
+        ("~1artifacts", "post", 201),
+        ("~1artifacts~1{artifact_id}", "get", 200),
+        ("~1artifacts~1{artifact_id}", "patch", 200),
+    ] {
+        let pointer = format!(
+            "{issues}{suffix}/{method}/responses/{status}/content/application~1json/schema"
+        );
+        let version = schema_ref(&spec, &pointer);
+        assert_eq!(
+            version, &spec["components"]["schemas"]["ArtifactVersion"],
+            "{pointer}"
+        );
+    }
+    let components = spec["components"]["schemas"]["ArtifactVersion"]["allOf"]
+        .as_array()
+        .unwrap();
+    assert!(components
+        .iter()
+        .any(|part| part["$ref"] == "#/components/schemas/ArtifactMetadata"));
+    assert!(components.iter().any(|part| check_fields(
+        part,
+        &[("url", "string"), ("body", "string")],
+        &[]
+    )
+    .is_empty()));
+    let detail = "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}";
+    assert!(spec["paths"][detail]["patch"]["responses"]["409"].is_object());
+    for (suffix, field, model, required) in [
+        (
+            "artifacts",
+            "data",
+            "ArtifactMetadata",
+            &["id", "issue_id", "kind", "title", "version"][..],
+        ),
+        (
+            "branches",
+            "branches",
+            "LinkedBranch",
+            &["branch_repo", "name"][..],
+        ),
+    ] {
+        let pointer =
+            format!("{issues}~1{suffix}/get/responses/200/content/application~1json/schema");
+        let list = schema_ref(&spec, &pointer);
+        let items = &list["properties"][field]["items"];
+        // Utoipa may inline a generic page item or use a local schema reference.
+        let item = if let Some(reference) = items["$ref"].as_str() {
+            spec.pointer(reference.strip_prefix('#').expect("local item reference"))
+                .expect("typed list item")
+        } else {
+            items
+        };
+        assert_eq!(item, &spec["components"]["schemas"][model], "{pointer}");
+        let errors = check_fields(item, &[], required);
+        assert!(errors.is_empty(), "{model}: {errors:?}");
     }
 }
