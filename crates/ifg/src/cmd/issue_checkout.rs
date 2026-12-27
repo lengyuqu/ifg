@@ -7,8 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::cmd::local_checkout;
 use crate::cmd::CommandContext;
+use crate::cmd::{local_checkout, repo::http_clone_url, repo_publish::shell_quote};
 use crate::context::RepoContext;
 use crate::error::AppError;
 
@@ -17,6 +17,7 @@ pub(crate) fn run(
     repo: &RepoContext,
     branch: &str,
     worktree: Option<&str>,
+    report: bool,
 ) -> Result<(), AppError> {
     if branch.is_empty() || branch.starts_with('-') || branch.contains('\0') {
         return Err(AppError::Usage(format!(
@@ -29,12 +30,7 @@ pub(crate) fn run(
             "server returned an unsafe branch name {branch:?}"
         )));
     }
-    let target_url = format!(
-        "{}/git/{}/{}.git",
-        ctx.host.url.trim_end_matches('/'),
-        repo.owner,
-        repo.name
-    );
+    let target_url = http_clone_url(&ctx.host.url, repo);
     let worktree_path = worktree.map(PathBuf::from);
 
     // Pre-flight before fetching so conflicts do not leave half-created state.
@@ -92,23 +88,29 @@ pub(crate) fn run(
         Some(path) => {
             if let Some(entry) = reentry {
                 update_ff(&entry.path, &fetched, branch)?;
-                crate::output::line!(
-                    "Updated branch '{branch}' in worktree '{}'.",
-                    entry.path.display()
-                );
+                if report {
+                    crate::output::line!(
+                        "Updated branch '{branch}' in worktree '{}'.",
+                        entry.path.display()
+                    );
+                }
                 return Ok(());
             }
             create_worktree(&path, branch, &fetched)?;
-            crate::output::line!(
-                "Checked out branch '{branch}' in worktree '{}'.",
-                path.display()
-            );
+            if report {
+                crate::output::line!(
+                    "Checked out branch '{branch}' in worktree '{}'.",
+                    path.display()
+                );
+            }
             Ok(())
         }
         None => {
             if local_checkout::current_branch().as_deref() == Some(branch) {
                 update_ff(Path::new("."), &fetched, branch)?;
-                crate::output::line!("Checked out branch '{branch}' (fast-forwarded).");
+                if report {
+                    crate::output::line!("Checked out branch '{branch}' (fast-forwarded).");
+                }
                 return Ok(());
             }
             if local_checkout::branch_exists(branch) {
@@ -129,7 +131,9 @@ pub(crate) fn run(
                          the working tree was left as is and nothing was reset"
                     )));
                 }
-                crate::output::line!("Checked out branch '{branch}' (fast-forwarded).");
+                if report {
+                    crate::output::line!("Checked out branch '{branch}' (fast-forwarded).");
+                }
                 return Ok(());
             }
             if let Err(error) = local_checkout::create_branch_at(branch, &fetched) {
@@ -142,7 +146,9 @@ pub(crate) fn run(
                     "could not check out '{branch}': {error}; no reset or stash was done"
                 )));
             }
-            crate::output::line!("Checked out branch '{branch}'.");
+            if report {
+                crate::output::line!("Checked out branch '{branch}'.");
+            }
             Ok(())
         }
     }
@@ -203,18 +209,16 @@ pub(crate) fn partial_error(
     worktree: Option<&str>,
     cause: AppError,
 ) -> AppError {
-    let target_url = format!(
-        "{}/git/{}/{}.git",
-        ctx.host.url.trim_end_matches('/'),
-        repo.owner,
-        repo.name
-    );
+    let target_url = shell_quote(&http_clone_url(&ctx.host.url, repo));
+    let refspec = shell_quote(&format!("refs/heads/{branch}"));
+    let quoted_branch = shell_quote(branch);
     let recovery = match worktree {
         Some(path) => format!(
-            "git fetch {target_url} refs/heads/{branch} && git worktree add -b {branch} '{path}' FETCH_HEAD"
+            "git fetch --no-tags -- {target_url} {refspec} && git worktree add -b {quoted_branch} -- {} FETCH_HEAD",
+            shell_quote(path)
         ),
         None => format!(
-            "git fetch {target_url} refs/heads/{branch} && git switch -c {branch} FETCH_HEAD"
+            "git fetch --no-tags -- {target_url} {refspec} && git switch -c {quoted_branch} FETCH_HEAD"
         ),
     };
     AppError::Other(format!(
