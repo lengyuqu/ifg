@@ -3760,7 +3760,7 @@ pub enum IssueCommand {
         #[arg(short = 'T', long = "issue-template", value_name = "NAME")]
         issue_template: Option<String>,
         /// Explicit output format, including literal text with no {{fields}}
-        #[arg(long, conflicts_with = "template", value_name = "FORMAT")]
+        #[arg(long, value_name = "FORMAT")]
         output_template: Option<String>,
         /// Attach a local file to the new issue (repeatable; all validated first)
         #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
@@ -4221,7 +4221,7 @@ pub enum PrCommand {
         #[arg(long, conflicts_with_all = ["body", "body_file", "recover"])]
         repo_template: bool,
         /// Explicit output format, including literal text with no {{fields}}
-        #[arg(long, conflicts_with = "template", value_name = "FORMAT")]
+        #[arg(long, value_name = "FORMAT")]
         output_template: Option<String>,
         /// Attach a local file to the new PR (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]

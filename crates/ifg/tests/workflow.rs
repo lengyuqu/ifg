@@ -698,3 +698,45 @@ async fn dispatch_json_and_fields_are_explicit_and_independent_of_output() {
     assert_eq!(inputs[3], json!({"target":json}));
     assert_eq!(inputs[4], json!({"target":"raw=value"}));
 }
+
+#[tokio::test]
+async fn idle_unclosed_pipe_fails_promptly_instead_of_dispatching_defaults() {
+    use std::process::{Command as Child, Stdio};
+    use std::time::{Duration, Instant};
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    dispatch_fixture(&server).await;
+    let mut child = Child::new(env!("CARGO_BIN_EXE_ifg"))
+        .env("IRONFORGE_URL", server.uri())
+        .env("IRONFORGE_PAT", "ifp_test")
+        .env("IRONFORGE_CONFIG_DIR", home.path())
+        .args([
+            "--no-input",
+            "-R",
+            "alice/demo",
+            "workflow",
+            "run",
+            "Release",
+            "--input",
+            "target=prod",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(2));
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("unused stdin stalled workflow dispatch");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
