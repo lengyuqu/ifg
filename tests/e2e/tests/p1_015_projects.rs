@@ -466,4 +466,33 @@ async fn legacy_board_targets_and_organization_query_work_through_the_cli() {
     );
     assert!(cleared["readme"].is_null());
     assert_eq!(cleared["visibility"], "private");
+
+    let draft = fixture.json(
+        &owner,
+        &[
+            "projects",
+            "draft",
+            "create",
+            &selector,
+            "Convert this",
+            "--org",
+            &org,
+        ],
+    );
+    let converted = fixture.json(
+        &owner,
+        &[
+            "projects",
+            "draft",
+            "convert",
+            &selector,
+            &draft["id"].to_string(),
+            &public,
+            "--org",
+            &org,
+            "--yes",
+        ],
+    );
+    assert_eq!(converted["repo_owner"], owner.username);
+    assert_eq!(converted["repo_name"], "public");
 }
