@@ -604,8 +604,10 @@ Supported formats are the two IronForge executes:
 - These routes need a server that has them. An older server answers 404, which ifg reports as "the server predates `ifg workflow`" rather than as a missing workflow.
 
 ```sh
-ifg workflow list
+ifg workflow list --enabled true --limit 10
+ifg workflow list --all                                 # includes disabled definitions
 ifg workflow view .gitea/workflows/release.yml
+ifg workflow view .gitea/workflows/release.yml --web
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
 echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json
 ifg workflow run release --input target=staging --wait --timeout 600   # then follow it like any pipeline

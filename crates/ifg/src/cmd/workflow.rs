@@ -29,14 +29,24 @@ pub async fn run(command: &WorkflowCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
-        WorkflowCommand::List { ref_name, enabled } => {
-            list(&ctx, cli, &repo, ref_name.as_deref(), *enabled).await
-        }
+        WorkflowCommand::List {
+            ref_name,
+            enabled,
+            all: _,
+            limit,
+        } => list(&ctx, cli, &repo, ref_name.as_deref(), *enabled, *limit).await,
         WorkflowCommand::View {
             selector,
             ref_name,
             yaml,
-        } => view(&ctx, cli, &repo, selector, ref_name.as_deref(), *yaml).await,
+            web,
+        } => {
+            if *web {
+                view_web(&ctx, cli, &repo, selector, ref_name.as_deref()).await
+            } else {
+                view(&ctx, cli, &repo, selector, ref_name.as_deref(), *yaml).await
+            }
+        }
         WorkflowCommand::Run {
             selector,
             ref_name,
@@ -108,19 +118,27 @@ async fn list(
     repo: &RepoContext,
     git_ref: Option<&str>,
     enabled_filter: Option<bool>,
+    limit: Option<usize>,
 ) -> Result<(), AppError> {
     let workflows = ctx.client.workflows(&repo.owner, &repo.name);
     if cli.structured() {
-        let value = workflows
+        let mut value = workflows
             .list_raw(git_ref)
             .await
             .map_err(|error| workflow_not_found(error, repo))?;
         // `--enabled` filters locally on the raw document too, so the JSON
         // shape is identical whether or not the flag is used.
-        let value = match enabled_filter {
-            Some(want) => filter_raw(value, want),
-            None => value,
-        };
+        if enabled_filter.is_some() || limit.is_some() {
+            let items = value["workflows"].as_array_mut().ok_or_else(|| {
+                AppError::Other("invalid workflow list: workflows must be an array".into())
+            })?;
+            if let Some(want) = enabled_filter {
+                items.retain(|item| item["enabled"].as_bool() == Some(want));
+            }
+            if let Some(limit) = limit {
+                items.truncate(limit);
+            }
+        }
         show(cli, &value);
         return Ok(());
     }
@@ -133,6 +151,7 @@ async fn list(
         .workflows
         .iter()
         .filter(|workflow| enabled_filter.is_none_or(|want| workflow.enabled == want))
+        .take(limit.unwrap_or(usize::MAX))
         .collect();
     if selected.is_empty() {
         if listed.workflows.is_empty() {
@@ -174,21 +193,6 @@ async fn list(
         short_sha(&listed.commit_sha)
     );
     Ok(())
-}
-
-/// Keep only the entries whose `enabled` matches, preserving the wrapper shape.
-fn filter_raw(value: Value, want: bool) -> Value {
-    let Value::Object(mut map) = value else {
-        return value;
-    };
-    if let Some(Value::Array(items)) = map.get("workflows").cloned() {
-        let kept: Vec<Value> = items
-            .into_iter()
-            .filter(|item| item["enabled"].as_bool() == Some(want))
-            .collect();
-        map.insert("workflows".into(), Value::Array(kept));
-    }
-    Value::Object(map)
 }
 
 fn triggers_summary(workflow: &Workflow) -> String {
@@ -285,6 +289,37 @@ async fn view(
         eprintln!("This workflow cannot run: {error}");
     }
     Ok(())
+}
+
+async fn view_web(
+    ctx: &CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    selector: &str,
+    git_ref: Option<&str>,
+) -> Result<(), AppError> {
+    if cli.structured() {
+        return Err(AppError::Usage(
+            "workflow view --web cannot be combined with structured output".into(),
+        ));
+    }
+    let (workflow, commit) = resolve_selector_with_commit(ctx, repo, selector, git_ref).await?;
+    let path = workflow
+        .path
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    validate_workflow_path(path)?;
+    if commit.is_empty() {
+        return Err(AppError::Other(
+            "workflow list has no commit SHA for the browser link".into(),
+        ));
+    }
+    crate::web::open(&crate::web::repo_blob_url(
+        &ctx.host.url,
+        repo,
+        path,
+        &commit,
+    ))
 }
 
 /// Print the workflow source bytes from the exact commit the selector was

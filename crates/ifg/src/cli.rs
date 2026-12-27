@@ -4892,6 +4892,12 @@ pub enum WorkflowCommand {
         /// Only show enabled (true) or disabled (false) workflows
         #[arg(long)]
         enabled: Option<bool>,
+        /// Include every definition, including disabled ones (the default)
+        #[arg(short = 'a', long, conflicts_with = "enabled")]
+        all: bool,
+        /// Show at most N definitions after applying the enabled filter
+        #[arg(short = 'L', long)]
+        limit: Option<usize>,
     },
     /// Show one workflow definition
     ///
@@ -4905,8 +4911,11 @@ pub enum WorkflowCommand {
         #[arg(long = "ref")]
         ref_name: Option<String>,
         /// Print the workflow source file exactly as stored at the parsed commit
-        #[arg(short = 'y', long)]
+        #[arg(short = 'y', long, conflicts_with = "web")]
         yaml: bool,
+        /// Open the workflow file at its resolved commit in a browser
+        #[arg(short = 'w', long)]
+        web: bool,
     },
     /// Run a workflow by hand and print its pipeline number
     ///

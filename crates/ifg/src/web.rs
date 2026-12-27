@@ -20,6 +20,15 @@ pub fn repo_ref_url(base: &str, repo: &RepoContext, git_ref: &str) -> String {
     ref_url(repo_url(base, repo), git_ref)
 }
 
+pub fn repo_blob_url(base: &str, repo: &RepoContext, path: &str, git_ref: &str) -> String {
+    let path = path
+        .split('/')
+        .map(ifg_client::path_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    ref_url(format!("{}/blob/{path}", repo_url(base, repo)), git_ref)
+}
+
 fn ref_url(url: String, git_ref: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("ref", git_ref)
