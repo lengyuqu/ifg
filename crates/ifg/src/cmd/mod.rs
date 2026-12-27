@@ -38,6 +38,7 @@ pub mod issue;
 mod issue_checkout;
 mod issue_relation;
 pub mod label;
+mod list_query;
 mod list_sort;
 mod local_checkout;
 pub mod mcp;
