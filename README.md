@@ -587,6 +587,7 @@ Supported formats are the two IronForge executes:
 - `--ref` reads the definitions from another commit; without it the default branch is used. A file that cannot become a pipeline is still listed, with the reason (`invalid` in the table, the message in `view`), instead of silently vanishing.
 - `workflow view --yaml` prints the workflow source bytes from the exact commit the list response was parsed from (the ref is resolved once; a branch that moves cannot change the blob). Paths are percent-encoded, duplicate names are refused, binary/non-text sources fail instead of being dumped, and on a terminal control characters are sanitized. `--yaml` cannot be combined with structured-output flags.
 - `workflow run` accepts only a workflow that declares `workflow_dispatch`. Values go through `--input NAME=VALUE` and are checked against the declaration first: an input the workflow does not declare, a `boolean` that is not `true`/`false`, a `choice` outside its `options`, or a missing required input fails with exit code 2 and sends nothing. The values reach the job as `INPUT_<NAME>` environment variables — never spliced into the shell text, so a value like `$(rm -rf /)` is data.
+- `--json` controls output only. Pass a JSON object with `--inputs-json FILE` or `--inputs-json -` for stdin. String, boolean and numeric values are sent as text. Alternatively repeat `--input` (`-f`, `--raw-field`) for literals and `--field` (`-F`) for literals or `NAME=@FILE` / `NAME=@-`. Duplicate names, mixed JSON and field flags, and unexpected piped input stop dispatch. Close unused stdin in automation.
 - `run` prints the pipeline number, which `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept unchanged; `--wait` follows it to a terminal result exactly like `ci run --wait`.
 - `workflow disable` changes whether pushes run CI, so it asks for confirmation; `--yes` confirms non-interactively and `--no-input` without `--yes` refuses rather than assuming yes. `workflow enable` is the reverse. Both send the version they read, so a concurrent change is refused (409) instead of overwriting it; `--if-changed` turns "already in that state" into a no-op instead of an error.
 - The enabled flag is stored per repository and survives pushes. A disabled workflow does not run on push, on a pull request, or by hand.
@@ -596,6 +597,7 @@ Supported formats are the two IronForge executes:
 ifg workflow list
 ifg workflow view .gitea/workflows/release.yml
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json
 ifg workflow run release --input target=staging --wait --timeout 600   # then follow it like any pipeline
 ifg workflow disable release            # asks first; --yes for scripts
 ifg workflow enable release

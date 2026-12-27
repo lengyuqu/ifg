@@ -589,6 +589,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 - `--ref` 从另一个提交读取定义；不带时用默认分支。无法成为流水线的文件仍会被列出并给出原因（表格里是 `invalid`，`view` 里是具体信息），而不是悄悄消失。
 - `workflow view --yaml` 按列表响应的同一个提交读取源文件字节（ref 只解析一次，分支前移不会换文件）；路径逐段编码，重名拒绝，二进制/非文本直接报错不输出，终端上会清理控制字符；不能与结构化输出参数同用。
 - `workflow run` 只接受声明了 `workflow_dispatch` 的工作流。值通过 `--input NAME=VALUE` 传入，并先按声明校验：工作流没声明的输入、不是 `true`/`false` 的 `boolean`、不在 `options` 里的 `choice`、或缺少必填输入，都会以退出码 2 失败且不发送任何请求。值以 `INPUT_<NAME>` 环境变量交给作业——绝不拼接进 shell 文本，所以 `$(rm -rf /)` 这样的值只是数据。
+- `--json` 只影响输出。用 `--inputs-json FILE` 读取 JSON 对象，或用 `--inputs-json -` 读取标准输入。字符串、布尔值和数字按文本发送。也可重复传 `--input`（`-f`、`--raw-field`）指定字面量，或用 `--field`（`-F`）指定字面量、`NAME=@FILE`、`NAME=@-`。同名输入、混用 JSON 与字段参数、未声明的管道输入均会在调度前被拒绝。自动化脚本不传输入时请关闭闲置管道。
 - `run` 打印流水线编号，`ifg ci view`、`ifg ci logs`、`ifg ci wait` 原样接受；`--wait` 会像 `ci run --wait` 一样跟到终态。
 - `workflow disable` 改变推送是否跑 CI，所以会要求确认；`--yes` 用于非交互确认，`--no-input` 且没有 `--yes` 时直接拒绝而不是当作同意。`workflow enable` 反之。两者都带上读到的版本号，并发改动会被拒绝（409）而不是覆盖；`--if-changed` 把「已经是该状态」变成空操作而不是报错。
 - 启停状态按仓库持久化，跨推送保留。停用的工作流不会在推送、拉取请求或手动运行时执行。
@@ -598,6 +599,7 @@ IRONFORGE_IDEMPOTENCY_KEY="retry-42" ifg -R alice/demo pr merge 7 --squash
 ifg workflow list
 ifg workflow view .gitea/workflows/release.yml
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
+echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json
 ifg workflow run release --input target=staging --wait --timeout 600   # 之后像普通流水线一样跟进
 ifg workflow disable release            # 会先询问；脚本里用 --yes
 ifg workflow enable release

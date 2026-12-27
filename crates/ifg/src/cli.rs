@@ -4863,7 +4863,8 @@ pub enum WorkflowCommand {
     /// Run a workflow by hand and print its pipeline number
     ///
     /// Only a workflow that declares `workflow_dispatch` can be run this way.
-    /// Values for its declared inputs are given with `--input`; an input the
+    /// Use `--inputs-json -` for piped JSON and `--input` for literal fields.
+    /// The global `--json` flag only formats the result. An input the
     /// workflow does not declare, or a value of the wrong type, is refused
     /// before anything runs. The printed pipeline number is the same one
     /// `ifg ci view`, `ifg ci logs` and `ifg ci wait` accept.
@@ -4873,9 +4874,15 @@ pub enum WorkflowCommand {
         /// Git ref or commit SHA to run on (default: the default branch)
         #[arg(long = "ref")]
         ref_name: Option<String>,
-        /// Declared input as NAME=VALUE; repeat for several
-        #[arg(long = "input", value_name = "NAME=VALUE", value_parser = parse_workflow_input)]
+        /// Literal NAME=VALUE input (repeatable). A leading @ stays literal.
+        #[arg(short = 'f', long = "input", visible_alias = "raw-field", value_name = "NAME=VALUE", value_parser = parse_workflow_input)]
         inputs: Vec<(String, String)>,
+        /// NAME=VALUE, NAME=@FILE or NAME=@- for standard input (repeatable)
+        #[arg(short = 'F', long = "field", value_name = "NAME=VALUE", value_parser = parse_workflow_input)]
+        fields: Vec<(String, String)>,
+        /// Read one JSON object from FILE or - for stdin. --json controls output only.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["inputs", "fields"])]
+        inputs_json: Option<String>,
         /// Wait for a terminal pipeline result
         #[arg(long)]
         wait: bool,
@@ -4912,6 +4919,11 @@ fn parse_workflow_input(raw: &str) -> Result<(String, String), String> {
     let (name, value) = raw
         .split_once('=')
         .ok_or_else(|| format!("expected NAME=VALUE, got '{raw}'"))?;
+    validate_workflow_input_name(name)?;
+    Ok((name.to_string(), value.to_string()))
+}
+
+pub(crate) fn validate_workflow_input_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("the input name is empty".into());
     }
@@ -4923,7 +4935,7 @@ fn parse_workflow_input(raw: &str) -> Result<(String, String), String> {
             "input name '{name}' may only contain letters, digits, '_' and '-'"
         ));
     }
-    Ok((name.to_string(), value.to_string()))
+    Ok(())
 }
 
 #[derive(Debug, Subcommand)]
