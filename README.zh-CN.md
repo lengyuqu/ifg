@@ -4,7 +4,7 @@
 
 [IronForge](https://github.com/lengyuqu/ironforge) 的命令行客户端：在终端里通过 REST API 操作仓库、Issue、PR、CI 和 Release，定位类似 GitHub 的 `gh`、Gitea 的 `tea`。
 
-> v0.15.0 支持写入恢复、仓库合并策略、项目与 Issue 回收站以及发布标签清理。完整功能请配合 IronForge 0.10.0 使用。
+> v0.16.0 支持按用户或组织检索代码和提交、管理 Issue 文档与链接、跨仓创建开发分支及精确匹配缓存键。完整功能请配合 IronForge 0.11.0 使用。
 
 ## IronForge 是什么？`ifg` 在其中的位置
 
@@ -60,7 +60,7 @@ SSH 克隆：`ifg repo clone OWNER/NAME --ssh`（`ssh://git@HOST:2222/...`，端
 
 ```bash
 # 下载对应架构的 tar.gz 与同一 Release 的 SHA256SUMS
-archive='ifg-0.15.0-<target>.tar.gz'  # 替换为实际文件名
+archive='ifg-0.16.0-<target>.tar.gz'  # 替换为实际文件名
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows（PowerShell）：
 
 ```powershell
-$archive = 'ifg-0.15.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.16.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw '找不到唯一的校验记录，停止安装' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,9 +88,9 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## main 分支未发布功能
+## v0.16.0 新增功能
 
-以下命令需要使用主线构建。新增查询和写入功能请配合[对应的服务端构建](docs/ci-e2e-runner.md)。
+新增查询和写入功能请配合 [IronForge 0.11.0](docs/ci-e2e-runner.md) 使用。
 
 - 仓库看板用 `board`，个人或组织项目用 `projects`。旧别名 `project` 仍操作仓库看板。[项目角色与可见性](docs/p2-org-projects.md)决定项目访问范围，条目还要核对源仓权限。
 - 使用 `issue list --query 'is:open author:@me'` 或 `pr list --query 'is:open review:approved'` 进行[高级列表查询](docs/p1-query-filters.md)。原有 `-S` 保留字面匹配。

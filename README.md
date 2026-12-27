@@ -4,7 +4,7 @@
 
 The command-line client for [IronForge](https://github.com/lengyuqu/ironforge): work with repositories, issues, PRs, CI and releases from the terminal over the REST API, the way GitHub's `gh` and Gitea's `tea` do for those services.
 
-> v0.15.0 adds write recovery, repository merge policies, project and issue recovery, and guarded release tag cleanup. Use IronForge 0.10.0 for the full feature set.
+> v0.16.0 adds owner-wide code and commit search, Issue documents and links, cross-repository development branches, and exact cache key matching. Use IronForge 0.11.0 for the full feature set.
 
 ## What is IronForge, and where does `ifg` fit?
 
@@ -60,7 +60,7 @@ Manual installation:
 
 ```bash
 # Download the tar.gz for your architecture and the SHA256SUMS from the same Release
-archive='ifg-0.15.0-<target>.tar.gz'  # replace with the actual file name
+archive='ifg-0.16.0-<target>.tar.gz'  # replace with the actual file name
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ifg-0.15.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.16.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw 'no unique checksum entry found; not installing' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,9 +88,9 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## On main since v0.15.0
+## New in v0.16.0
 
-These commands require a build from main. Use the [matching server](docs/ci-e2e-runner.md) for new queries and writes.
+For the new queries and writes, use [IronForge 0.11.0](docs/ci-e2e-runner.md).
 
 - Use `board` for repository boards and `projects` for personal or organization projects. The legacy `project` alias still targets boards. [Project roles and visibility](docs/p2-org-projects.md) govern project access. Source repositories are checked separately.
 - Use [advanced list queries](docs/p1-query-filters.md) with `issue list --query 'is:open author:@me'` or `pr list --query 'is:open review:approved'`. The existing `-S` still matches literal text.
