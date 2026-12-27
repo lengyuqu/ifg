@@ -98,6 +98,8 @@ const WRITE: &[&str] = &[
     "issue develop",
     "issue relation set-parent",
     "issue relation add-dependency",
+    "issue artifact create",
+    "issue artifact edit",
     "issue attachment upload",
     "issue attachment resume",
     "issue attachment download",

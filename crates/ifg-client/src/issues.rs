@@ -230,6 +230,9 @@ pub struct DevelopIssueOptions {
 #[derive(Debug, Clone, Deserialize)]
 pub struct IssueBranch {
     pub name: String,
+    /// Current OWNER/REPO of the branch, when supplied by the server.
+    #[serde(default)]
+    pub branch_repo: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
 }
@@ -675,6 +678,34 @@ impl Issues<'_> {
                 crate::Method::GET,
                 &format!("{}/branches", self.issue_path(number)),
                 None,
+            )
+            .await
+    }
+
+    /// Create and link a branch in an explicitly selected repository on the same host.
+    ///
+    /// Verify support on the issue repository before sending the mutation. An
+    /// older server would otherwise ignore the target and create a local branch.
+    pub async fn develop_in_repo(
+        &self,
+        number: i64,
+        options: &DevelopIssueOptions,
+        branch_repo: &str,
+    ) -> Result<Value, Error> {
+        let capability = self.client.repos().get_raw(&self.owner, &self.repo).await?;
+        if capability["supports_issue_branch_repo"] != true {
+            return Err(Error::Config(
+                "server does not support issue develop --branch-repo; upgrade IronForge. No branch was requested."
+                    .into(),
+            ));
+        }
+        let mut body = to_body(options)?;
+        body["branch_repo"] = Value::from(branch_repo);
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/develop", self.issue_path(number)),
+                Some(&body),
             )
             .await
     }

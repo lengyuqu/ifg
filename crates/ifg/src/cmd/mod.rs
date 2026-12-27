@@ -194,6 +194,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "issue transfer",
     "issue develop",
     "issue attachment",
+    "issue artifact",
     "pr list",
     "pr status",
     "pr timeline",
@@ -326,6 +327,8 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue unlock",
     "issue develop",
     "issue attachment upload",
+    "issue artifact create",
+    "issue artifact edit",
     "issue relation set-parent",
     "issue relation clear-parent",
     "issue relation add-dependency",
@@ -719,11 +722,10 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
                 ["search", "issues"] | ["search", "prs"] | ["search", "repos"] | ["search", "wiki"]
             )
             || (matches!(path.as_slice(), ["search", "code"] | ["search", "commits"])
-                && leaf
-                    .try_get_many::<String>("repos")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|mut values| values.next().is_some()));
+                && (leaf.get_one::<String>("owner").is_some()
+                    || leaf
+                        .get_many::<String>("repos")
+                        .is_some_and(|mut values| values.next().is_some())));
         if !search_listing {
             return Err(AppError::Usage(
                 "--items is only valid for search result listings (search, search issues/repos/prs/wiki)"

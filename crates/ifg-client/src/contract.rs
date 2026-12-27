@@ -8,6 +8,16 @@
 
 /// (method, path) pairs used by `ifg-client` and the CLI/e2e flows.
 pub const USED_PATHS: &[(&str, &str)] = &[
+    ("GET", "/repos/{owner}/{name}/issues/{number}/artifacts"),
+    ("POST", "/repos/{owner}/{name}/issues/{number}/artifacts"),
+    (
+        "GET",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}",
+    ),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}",
+    ),
     // Device authorization and token polling used by browser login.
     ("POST", "/oauth/device/code"),
     ("POST", "/oauth/token"),

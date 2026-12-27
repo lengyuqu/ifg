@@ -1091,13 +1091,16 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search code in one or explicitly scoped repositories
+    /// Search code in one repository, explicit repositories, or an owner namespace
     ///
     /// Use -R or a checkout. Without --ref this searches the default branch
     /// index. An explicit --ref selects a bounded case-insensitive literal
     /// search of that Git tree, without modifying the shared index.
-    /// Repeating --scope-repo opts into bounded Git-tree search across at most
-    /// eight repositories, with pagination and explicit truncation reporting.
+    /// --scope-repo searches up to 8 explicit repositories. --owner searches up
+    /// to 128 readable repositories using their Git trees at query time.
+    /// Owner searches cover the first 100 globally sorted results. A missing
+    /// ref fails the search. With the default ref, confirmed empty repositories
+    /// contribute zero results.
     Code {
         #[command(flatten)]
         refinements: CodeSearchRefinements,
@@ -1106,6 +1109,9 @@ pub enum SearchCommand {
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
         #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
         repos: Vec<String>,
+        /// Search the readable repositories of a user or organization
+        #[arg(long, value_name = "USER_OR_ORG", conflicts_with = "repos")]
+        owner: Option<String>,
         /// Cross-repository result page, 1-based
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         page: u32,
@@ -1125,12 +1131,14 @@ pub enum SearchCommand {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// Search commits in one or explicitly scoped repositories
+    /// Search commits in one repository, explicit repositories, or an owner namespace
     ///
-    /// Commit search walks one ref's history, so `-R` (or a git checkout) is
-    /// required. `--path` narrows to commits that changed a file or directory,
-    /// which uses git's own history simplification.
-    /// Repeating --scope-repo opts into bounded cross-repository search.
+    /// Commit search walks one ref's history. --path narrows results to
+    /// commits that changed a file or directory.
+    /// --scope-repo searches up to 8 explicit repositories. --owner searches up
+    /// to 128 readable repositories and covers the first 100 globally sorted
+    /// results. Missing refs and truncated history fail owner searches. With
+    /// the default ref, confirmed empty repositories contribute zero results.
     Commits {
         #[command(flatten)]
         refinements: CommitSearchRefinements,
@@ -1139,6 +1147,9 @@ pub enum SearchCommand {
         /// Explicit cross-repository scope, OWNER/NAME (repeat, max 8)
         #[arg(long = "scope-repo", value_name = "OWNER/NAME")]
         repos: Vec<String>,
+        /// Search the readable repositories of a user or organization
+        #[arg(long, value_name = "USER_OR_ORG", conflicts_with = "repos")]
+        owner: Option<String>,
         /// Cross-repository result page, 1-based
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         page: u32,
@@ -3705,6 +3716,11 @@ pub enum IssueRelationCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum IssueCommand {
+    /// Manage versioned text documents and links on an issue
+    Artifact {
+        #[command(subcommand)]
+        command: IssueArtifactCommand,
+    },
     /// Discover issue templates defined on the repository default branch
     Template {
         #[command(subcommand)]
@@ -4022,11 +4038,14 @@ pub enum IssueCommand {
     },
     /// Manage development branches linked to an issue
     ///
-    /// Without --list, creates a branch from --base (default: the repository
-    /// default branch) and links it to the issue. The default branch name is
-    /// `issue-<number>-<slug of title>`. Fails if the branch already exists.
+    /// Without --list, creates and links a branch in the issue repository or
+    /// the repository selected by --branch-repo. The base defaults to that
+    /// repository's default branch. The default name is `issue-<number>-<slug of title>`.
     Develop {
         number: i64,
+        /// Repository in which to create the branch (defaults to the issue repository)
+        #[arg(long, value_name = "OWNER/REPO", conflicts_with = "list")]
+        branch_repo: Option<String>,
         /// Base branch to create the development branch from
         #[arg(long)]
         base: Option<String>,
@@ -4048,6 +4067,71 @@ pub enum IssueCommand {
         #[command(subcommand)]
         command: AttachmentCommand,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IssueArtifactCommand {
+    /// Create one document or link
+    #[command(alias = "new")]
+    Create {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Artifact title
+        #[arg(long, visible_alias = "name")]
+        title: String,
+        #[command(flatten)]
+        input: IssueArtifactInput,
+        /// Document format (default: text)
+        #[arg(long, value_parser = ["text", "markdown"], conflicts_with = "url")]
+        format: Option<String>,
+    },
+    /// List artifact metadata in ID order
+    #[command(alias = "ls")]
+    List {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        /// Maximum number of artifacts to return
+        #[arg(short = 'L', long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
+    /// Read the current artifact or an earlier version
+    View {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Historical version to read
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        version: Option<i64>,
+    },
+    /// Save a new version of an artifact
+    Edit {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Required current version, read with `issue artifact view`
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_version: i64,
+        /// New artifact title
+        #[arg(long, visible_alias = "name")]
+        title: Option<String>,
+        #[command(flatten)]
+        input: IssueArtifactInput,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct IssueArtifactInput {
+    /// UTF-8 document text
+    #[arg(short = 'b', long, conflicts_with_all = ["body_file", "url"])]
+    pub body: Option<String>,
+    /// Read UTF-8 document text from a file (- for stdin)
+    #[arg(short = 'F', long, conflicts_with = "url")]
+    pub body_file: Option<String>,
+    /// HTTP(S) address for a link
+    #[arg(long)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -5519,12 +5603,22 @@ pub enum CacheCommand {
     ///
     /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
     /// prefixed with >=, >, <= or <). --ref includes exclusive and shared
-    /// entries. Unknown history is skipped with a count on stderr. Both
-    /// filters apply before --limit. Key names are not stored.
+    /// entries. Unknown history is skipped with a count on stderr. All
+    /// filters apply before --limit. The runner stores only the SHA-256 of
+    /// the expanded cache key, so prefix matching is unavailable.
     List {
-        /// Filter by cache key name (not stored by the server; refused)
-        #[arg(long = "name", alias = "key", value_name = "KEY")]
-        name: Option<String>,
+        /// Match the exact expanded cache key (hashed locally, 1-512 UTF-8 bytes)
+        #[arg(
+            long,
+            short = 'k',
+            visible_alias = "name",
+            value_name = "KEY",
+            conflicts_with = "key_hash"
+        )]
+        key: Option<String>,
+        /// Match the full SHA-256 digest of the expanded cache key (64 hex digits)
+        #[arg(long, value_name = "SHA256")]
+        key_hash: Option<String>,
         /// Filter by branch name or fully qualified branch/tag ref
         #[arg(long = "branch", visible_alias = "ref", value_name = "BRANCH")]
         branch: Option<String>,

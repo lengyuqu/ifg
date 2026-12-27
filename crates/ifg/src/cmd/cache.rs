@@ -5,12 +5,33 @@
 //! by the original key (only its SHA-256 is stored).
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::{bootstrap, confirm, map_ci_not_found, show};
 use crate::cli::{CacheCommand, CacheSort, Cli, ListOrder};
 use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn key_filter(key: Option<&str>, digest: Option<&str>) -> Result<Option<String>, AppError> {
+    if let Some(key) = key {
+        // Match IronForge runner's cache_spec after job environment expansion.
+        if !(1..=512).contains(&key.len()) {
+            return Err(AppError::Usage("--key requires 1-512 UTF-8 bytes".into()));
+        }
+        return Ok(Some(format!("{:x}", Sha256::digest(key.as_bytes()))));
+    }
+    if digest.is_some_and(|value| !valid_digest(value)) {
+        return Err(AppError::Usage(
+            "--key-hash requires a full SHA-256 digest (64 hex digits)".into(),
+        ));
+    }
+    Ok(digest.map(str::to_ascii_lowercase))
+}
 
 pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
@@ -19,7 +40,8 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
     let caches = ctx.client.caches(&repo.owner, &repo.name);
     match command {
         CacheCommand::List {
-            name,
+            key,
+            key_hash,
             branch,
             created,
             last_accessed,
@@ -29,12 +51,7 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
             order,
             limit,
         } => {
-            if name.is_some() {
-                return Err(AppError::Other(
-                    "cache entries are stored by SHA-256 key hash only; IronForge does not retain the cache key name, so --name/--key cannot be filtered. Omit the flag or filter by id/time."
-                        .into(),
-                ));
-            }
+            let digest = key_filter(key.as_deref(), key_hash.as_deref())?;
             let reference = branch.as_deref().map(normalize_ref).transpose()?;
             if matches!((min_size,max_size),(Some(min),Some(max)) if min>max) {
                 return Err(AppError::Usage(
@@ -87,6 +104,19 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                     "cache list response is not an array".into(),
                 ));
             };
+            if let Some(expected) = &digest {
+                if items
+                    .iter()
+                    .any(|row| !row["key_hash"].as_str().is_some_and(valid_digest))
+                {
+                    return Err(AppError::Other("missing or invalid cache key_hash".into()));
+                }
+                items.retain(|row| {
+                    row["key_hash"]
+                        .as_str()
+                        .is_some_and(|hash| hash.eq_ignore_ascii_case(expected))
+                });
+            }
             for (range, key, flag) in [
                 (range, "created_at", "--created"),
                 (access, "last_accessed_at", "--last-accessed"),
@@ -141,7 +171,12 @@ pub async fn run(command: &CacheCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             if items.is_empty() {
-                if range.is_some() || access.is_some() || size_filter || reference.is_some() {
+                if range.is_some()
+                    || access.is_some()
+                    || size_filter
+                    || digest.is_some()
+                    || reference.is_some()
+                {
                     output::line!("No CI caches match that filter in {repo}.");
                 } else {
                     output::line!("No CI caches in {repo}.");

@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-IronForge 0.10.0 发布后的 P1 开发基线使用 [IronForge 提交 `43134a7928e2`](https://github.com/lengyuqu/ironforge/commit/43134a7928e20eaeaff8c61cd47c2a3e58bb9cd7) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:6a235d22dac031eeecc13713ba81806b9fffb409065a7fe0d1ffabab5bef389e`，服务端版本为 `0.10.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.10.0.json`。
+IronForge 0.10.0 发布后的 P2 开发基线使用 [IronForge 提交 `8b9ce5a05ca0`](https://github.com/lengyuqu/ironforge/commit/8b9ce5a05ca0606ad5e45fc5af4ef4703e45ca52) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:50db3b5091c20d0b352f21e09f3c8d28fecdf7d3bdfcb60b03e6c7fef0e8cdfa`，服务端版本为 `0.10.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.10.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=43134a7928e20eaeaff8c61cd47c2a3e58bb9cd7
+sha=8b9ce5a05ca0606ad5e45fc5af4ef4703e45ca52
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-015-p1-43134a7928e2 -
+  -t ironforge:ifg-015-p2-8b9ce5a05ca0 -
 ```
 
 ## 2. 注册与开关
@@ -79,6 +79,10 @@ bash scripts/e2e-docker.sh --project-presentation
 bash scripts/e2e-docker.sh --list-query
 bash scripts/e2e-docker.sh --pr-desk
 bash scripts/e2e-docker.sh --repo-tools
+bash scripts/e2e-docker.sh --owner-search
+bash scripts/e2e-docker.sh --issue-artifacts
+bash scripts/e2e-docker.sh --issue-develop
+bash scripts/e2e-docker.sh --cache-key
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -111,6 +115,10 @@ bash scripts/e2e-docker.sh --repo-tools
 - `--project-presentation` 验证仓库看板消歧、组织项目 README、条目字段、组合条件和成员退出后的搜索可见性。
 - `--list-query` 对照普通列表、限定仓库的高级查询和混合检索，验证分页及撤权。
 - `--pr-desk` 验证冲突状态、评论编辑器、草稿切换、回退 PR 和评审撤销。撤销当前唯一的批准后，合并就绪检查必须报告零票。
+- `--owner-search` 验证用户与组织跨仓检索、空仓和扫描截断。
+- `--issue-artifacts` 验证 Issue 文档与链接、历史版本及访问范围。
+- `--issue-develop` 验证双仓读写、目标分支检出、撤权和重试。
+- `--cache-key` 分别使用内置与外部 Runner，验证变量展开后的精确缓存键与摘要匹配。
 - `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
 - `--repo-merge-policy` 用真实 Git 仓库验证即时合并、自动合并、队列和源分支清理。
@@ -121,7 +129,7 @@ bash scripts/e2e-docker.sh --repo-tools
 - `--ci-scopes` 用内置和外部 Runner 分别验证变量及 Secret 继承、审批、重跑、遮蔽和恢复。外部 Runner 还验证排队期间审批权限撤销。
 - `--build-provenance` 用两种 Runner 从真实作业上传制品，验证组织变量、仓库覆盖、失败后重试、取消、跨仓拒绝、Release 绑定和本地严格校验。内置模式还验证签发密钥轮换与重启。密钥仅为本次测试生成，独立于发布者信任。
 
-`--cli-automation`、`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+`--cli-automation`、`--cache-key`、`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 以下专项也由 `scripts/e2e-p2.py` 管理独立临时实例，每次核对完整构建提交与干净标记。
 

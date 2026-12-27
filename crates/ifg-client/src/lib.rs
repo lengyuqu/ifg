@@ -28,6 +28,7 @@ mod error;
 mod events;
 mod http;
 mod idempotency;
+mod issue_artifacts;
 mod issues;
 mod labels;
 mod mcp_registry;
@@ -88,6 +89,7 @@ pub use error::Error;
 pub use events::Events;
 pub use http::{Client, ClientBuilder, DEFAULT_BACKOFF, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT};
 pub use idempotency::{IdempotencyKey, InvalidIdempotencyKey};
+pub use issue_artifacts::IssueArtifacts;
 pub use issues::{
     Comment, CreateIssueOptions, DevelopIssueOptions, Issue, IssueBranch, IssueBranches,
     IssueListFilter, Issues, RelationChange, TransferIssueOptions, UpdateIssueOptions,
