@@ -385,6 +385,16 @@ impl Pulls<'_> {
         format!("{}/pulls/{number}", repo_path(&self.owner, &self.repo))
     }
 
+    /// Default PR template on the repository default branch. A 204 maps to null.
+    pub async fn template_raw(&self) -> Result<Value, Error> {
+        let route = format!(
+            "{}/pull_request_template",
+            repo_path(&self.owner, &self.repo)
+        );
+        let bytes = self.client.raw(crate::Method::GET, &route, None).await?;
+        crate::error::json_or_null(&bytes)
+    }
+
     pub async fn update_raw(&self, number: i64, options: &UpdatePrOptions) -> Result<Value, Error> {
         self.client
             .send(

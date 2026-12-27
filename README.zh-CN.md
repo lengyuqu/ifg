@@ -291,6 +291,10 @@ ifg project list -R yourname/demo                       # ifg board 的兼容别
 ifg auth setup-git --host https://your-forge.example.com   # git clone/push 免密
 ```
 
+创建 Issue 时，`-T/--issue-template` 支持模板名、唯一文件名或完整仓库路径。创建 PR 时，`-T/--pr-template FILE` 读取本地文件，`--repo-template` 读取目标仓库默认分支上的模板。PR 模板与显式正文互斥，Issue 的显式正文仍可覆盖模板内容。可用 `--editor` 编辑预填内容。恢复时沿用原输入，`--recover` 不能再指定模板。
+
+这两个命令的 `--template '{{.number}}'` 与 `-q` 用于格式化输出。无占位符的歧义参数会在创建前被拒绝。如需输出固定文本，请用 `--output-template 'created'`。
+
 Wiki 编辑要求服务端支持版本保护。未指定 `--expected-version` 时，ifg 在提交前读取最新版本，仅保护这次读取之后的并发修改；若正文基于更早的读取，请从 `ifg wiki view --json` 保存版本并显式传入。`repo edit` 同样支持 `--expected-version`。旧版服务端不提供版本时，ifg 会拒绝无保护的更新。
 
 `pr comment` 不带 `--path` 时提交带正文的普通评审（`action=comment`），可通过 `pr reviews` 查看；`--edit-last`/`--delete-last` 只修改/删除本人最新的普通评论（`--delete-last` 需 `--yes` 或确认，`--no-input` 未带 `--yes` 时退出码 2），忽略他人评论与行内审查线程；`--create-if-none` 仅在还没有普通评论时创建，已存在时输出 `created:false`。带 `--path` 与 `--line`（可选 `--start-line`、`--side`/`--start-side`、`--suggestion`）时提交文件行内评论，`--reply-to` 回复已有行内评论。`pr resolve <PR> <评论ID> [--reopen]` 解决或重开线程，`pr suggestion preview|apply <PR> <评论ID>...` 在服务端预览（不写入）或应用建议；预览需要服务端提供预览路由，旧服务端返回 404 且不会应用任何内容。行内评论仍由 `pr view --comments` 查看。

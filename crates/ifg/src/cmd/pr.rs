@@ -79,6 +79,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         PrCommand::Create {
+            output_template: _,
+            pr_template,
+            repo_template,
             recover,
             attachments,
             base,
@@ -116,6 +119,8 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 .await;
             }
             let args = CreateArgs {
+                pr_template: pr_template.clone(),
+                repo_template: *repo_template,
                 attachments: attachments.clone(),
                 base: base.clone(),
                 head: head.clone(),
@@ -791,6 +796,8 @@ fn check_text(check: &Value, key: &str) -> String {
 /// `pr create` flags, bundled to keep the handler signature sane.
 #[derive(Debug, Clone)]
 struct CreateArgs {
+    pr_template: Option<String>,
+    repo_template: bool,
     attachments: Vec<String>,
     base: Option<String>,
     head: Option<String>,
@@ -823,23 +830,36 @@ async fn create(
     if args.editor {
         super::validate_editor()?;
     }
-    let body = match (args.body.clone(), args.body_file.as_deref()) {
-        (Some(_), Some(_)) => {
-            return Err(AppError::Usage(
-                "-b/--body and --body-file are mutually exclusive".into(),
-            ))
+    let body = if args.repo_template {
+        let template = ctx
+            .client
+            .pulls(&repo.owner, &repo.name)
+            .template_raw()
+            .await?;
+        if template.is_null() {
+            return Err(AppError::NotFound(format!(
+                "no default PR template in {repo}"
+            )));
         }
-        (Some(body), None) => Some(body),
-        (None, Some("-")) => {
-            let text = super::read_input("-", "PR body")?;
-            Some(super::strip_bom(&text).to_string())
-        }
-        (None, Some(file)) => {
-            let text = super::read_input(file, "PR body")?;
-            Some(super::strip_bom(&text).to_string())
-        }
-        (None, None) => None,
+        Some(
+            template["content"]
+                .as_str()
+                .ok_or_else(|| {
+                    AppError::Other("invalid PR template response: missing content".into())
+                })?
+                .to_owned(),
+        )
+    } else if let Some(file) = args.pr_template.as_deref().or(args.body_file.as_deref()) {
+        let text = super::read_input(file, "PR body")?;
+        Some(super::strip_bom(&text).to_owned())
+    } else {
+        args.body.clone()
     };
+    if (args.pr_template.is_some() || args.repo_template)
+        && body.as_deref().is_none_or(|text| text.trim().is_empty())
+    {
+        return Err(AppError::Usage("the selected PR template is empty".into()));
+    }
     let mut reviewers: Vec<String> = Vec::new();
     for raw in &args.reviewers {
         let name = raw.trim();
@@ -1040,7 +1060,13 @@ async fn create(
             repo,
             scope,
             request,
-            args.body_file.as_deref(),
+            // An editor may change the template. In that case recover the
+            // composed body, not the file that originally seeded it.
+            if args.editor {
+                None
+            } else {
+                args.body_file.as_deref().or(args.pr_template.as_deref())
+            },
             follow_ups,
         )
         .await;

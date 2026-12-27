@@ -80,6 +80,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             view(&ctx, cli, &repo, *number, *comments, *projects).await
         }
         IssueCommand::Create {
+            output_template: _,
             issue_type,
             recover,
             title,
@@ -813,9 +814,18 @@ async fn select_issue_template(
     let templates = value.as_array().ok_or_else(|| {
         AppError::Other("invalid issue template response: expected an array".into())
     })?;
-    if let Some(found) = templates.iter().find(|item| {
-        item["name"].as_str() == Some(wanted) || item["file_name"].as_str() == Some(wanted)
-    }) {
+    let mut matching = templates.iter().filter(|item| {
+        item["name"].as_str() == Some(wanted)
+            || item["file_name"]
+                .as_str()
+                .is_some_and(|file| file == wanted || file.rsplit('/').next() == Some(wanted))
+    });
+    if let Some(found) = matching.next() {
+        if matching.next().is_some() {
+            return Err(AppError::Usage(format!(
+                "ambiguous issue template '{wanted}'; pass the full repository path from `ifg issue template list --json`"
+            )));
+        }
         return Ok(found.clone());
     }
     let names: Vec<String> = templates

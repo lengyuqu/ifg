@@ -611,6 +611,39 @@ pub(crate) fn validate_idempotency(
     )))
 }
 
+/// On creation a literal --template could be a file or an Issue template
+/// name, not an output format. Refuse that ambiguity before any writes.
+pub(crate) fn resolve_create_template(cli: &mut Cli) -> Result<(), AppError> {
+    use crate::cli::{Command, IssueCommand, PrCommand};
+    let (explicit, input_help) = match &mut cli.command {
+        Command::Issue {
+            command: IssueCommand::Create {
+                output_template, ..
+            },
+        } => (output_template, "-T/--issue-template NAME"),
+        Command::Pr {
+            command: PrCommand::Create {
+                output_template, ..
+            },
+        } => (output_template, "-T/--pr-template FILE or --repo-template"),
+        _ => return Ok(()),
+    };
+    if let Some(format) = cli.template.as_deref() {
+        if explicit.is_some()
+            || !format
+                .split_once("{{")
+                .is_some_and(|(_, rest)| rest.contains("}}"))
+        {
+            return Err(AppError::Usage(format!(
+                "--template/-q formats output only. Use {input_help} for input, or --output-template FORMAT for literal output"
+            )));
+        }
+    } else {
+        cli.template = explicit.take();
+    }
+    Ok(())
+}
+
 /// Commands that produce documents, invoke git, or open a browser cannot
 /// silently accept structured-output flags. Validate before any side effect.
 /// `matches` is the parse result behind `cli`; it gives the leaf command path.

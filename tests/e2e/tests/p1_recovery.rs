@@ -837,3 +837,86 @@ async fn reopening_and_lock_reasons_commit_once_and_clear_metadata() {
         1
     );
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated IronForge with issue and pull request templates"]
+async fn creation_templates_seed_real_bodies_and_survive_lost_responses() {
+    let trial = Trial::start().await;
+    for (path, content) in [
+        (
+            ".github/ISSUE_TEMPLATE/bug.md",
+            "---\nname: Bug Report\nabout: Report bugs\n---\n### Steps\n",
+        ),
+        (
+            ".github/PULL_REQUEST_TEMPLATE.md",
+            "### Review steps\n- [ ] tested\n",
+        ),
+    ] {
+        trial
+            .direct
+            .raw(
+                Method::POST,
+                &format!("repos/{}/contents/{path}", trial.repo),
+                Some(&json!({"content":content,"message":"add template"})),
+            )
+            .await
+            .unwrap();
+    }
+    trial.write_file_on_branch("feature").await;
+    // Do not add --json here: it conflicts with --template even on older versions.
+    for args in [
+        vec!["issue", "create", "-t", "wrong", "--template", "Bug Report"],
+        vec![
+            "pr",
+            "create",
+            "-t",
+            "wrong",
+            "--head",
+            "feature",
+            "--base",
+            "main",
+            "--template",
+            "PULL_REQUEST_TEMPLATE.md",
+        ],
+    ] {
+        let result = Command::new(std::env::var_os("CARGO_BIN_EXE_ifg").unwrap())
+            .env("IRONFORGE_URL", &trial.proxy.endpoint)
+            .env("IRONFORGE_PAT", &trial.pat)
+            .env("IRONFORGE_CONFIG_DIR", trial.config.path())
+            .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
+            .args(["--no-input", "-R", &trial.repo])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+    }
+    let issue = trial.ok(&["issue", "create", "-t", "typed", "-T", "Bug Report"]);
+    assert_eq!(issue["number"], 1);
+    assert_eq!(trial.get("issues/1").await["body"], "### Steps\n");
+    trial.proxy.fail(
+        &format!("repos/{}/pulls", trial.repo),
+        0,
+        Failure::DropCommittedResponse,
+    );
+    let failure = trial.fail(&[
+        "pr",
+        "create",
+        "--head",
+        "feature",
+        "--base",
+        "main",
+        "-t",
+        "PR",
+        "--repo-template",
+    ]);
+    trial.ok(&[
+        "pr",
+        "create",
+        &format!("--recover={}", recover_id(&failure)),
+    ]);
+    assert_eq!(
+        trial.get("pulls/1").await["body"],
+        "### Review steps\n- [ ] tested\n"
+    );
+    assert_eq!(trial.count_events("pull_request.opened").await, 1);
+}

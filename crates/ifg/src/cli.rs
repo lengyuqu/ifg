@@ -3756,9 +3756,12 @@ pub enum IssueCommand {
         /// Compose the title and body in $EDITOR (first line = title)
         #[arg(long)]
         editor: bool,
-        /// Use a discovered issue template by name (prefills title, body, labels, assignees)
-        #[arg(long = "issue-template", value_name = "NAME")]
+        /// Prefill from an issue template by name, unique filename or repository path
+        #[arg(short = 'T', long = "issue-template", value_name = "NAME")]
         issue_template: Option<String>,
+        /// Explicit output format, including literal text with no {{fields}}
+        #[arg(long, conflicts_with = "template", value_name = "FORMAT")]
+        output_template: Option<String>,
         /// Attach a local file to the new issue (repeatable; all validated first)
         #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
         attachments: Vec<String>,
@@ -4211,6 +4214,15 @@ pub enum PrCommand {
         #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "latest",
             conflicts_with_all = ["draft", "editor", "fill-mode", "reviewer", "label", "assignee", "milestone", "projects", "attachments", "dry_run"])]
         recover: Option<String>,
+        /// Start the PR body from a local file. Use --repo-template for the default branch.
+        #[arg(short = 'T', long, value_name = "FILE", conflicts_with_all = ["body", "body_file", "repo_template", "recover"])]
+        pr_template: Option<String>,
+        /// Start the PR body from the target repository's default PR template
+        #[arg(long, conflicts_with_all = ["body", "body_file", "recover"])]
+        repo_template: bool,
+        /// Explicit output format, including literal text with no {{fields}}
+        #[arg(long, conflicts_with = "template", value_name = "FORMAT")]
+        output_template: Option<String>,
         /// Attach a local file to the new PR (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
         attachments: Vec<String>,
