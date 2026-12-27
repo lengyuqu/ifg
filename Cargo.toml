@@ -18,9 +18,9 @@ repository = "https://github.com/lengyuqu/ifg"
 # The commit below is reported by its capability endpoint (not an OCI label).
 # Replacing this baseline requires a fresh snapshot and an e2e run.
 [workspace.metadata.ifg]
-ironforge_image_id = "sha256:98775e2c8a5650011eca9ecbdc5789813dfbf2d1428289cd3165f71ed22bfdfe"
-ironforge_version = "0.9.0"
-ironforge_reported_commit = "4694fe2222efd2575ed1105d2b300fbbf7930460"
+ironforge_image_id = "sha256:adb6033582cee56902547b7ded7604479e0f8e3ef4b5d8fcfe0bdde5cab6d41b"
+ironforge_version = "0.10.0"
+ironforge_reported_commit = "ad4b47d80e9220a92dfe878c9f16fb440e92bda2"
 
 [workspace.dependencies]
 ifg-client = { path = "crates/ifg-client" }
