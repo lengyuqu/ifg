@@ -33,6 +33,13 @@ IFG_E2E_BINARY="$PWD/dist/candidate/ifg" bash scripts/e2e-docker.sh --repo-merge
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.15.0 发布验收
+
+- [ifg v0.15.0](https://github.com/lengyuqu/ifg/releases/tag/v0.15.0) 指向 `2aed6e9e5fc7fe6cfcb85f3c7c7d34202cdb2d27`，配套 [IronForge v0.10.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.10.0) 指向 `ad4b47d80e9220a92dfe878c9f16fb440e92bda2`。
+- [候选打包](https://github.com/lengyuqu/ifg/actions/runs/52071421402) 跳过发布，[正式构建](https://github.com/lengyuqu/ifg/actions/runs/52083222403) 发布五个归档和 SHA256SUMS。两批均下载并独立核验哈希、可执行文件和每包 44 份手册。Windows runner 验证了解压、版本和 schema，未在 Windows 桌面实装 Scoop。
+- [GHCR 发布](https://github.com/lengyuqu/ironforge/actions/runs/52077230533) 的多架构摘要为 `sha256:d93aa41e791785b8ea4ad40e29eac654177ceeb5046fda36df3aa62800eef07b`。AMD64 和 ARM64 镜像自报构建提交与版本一致，认证 OpenAPI 快照共 434 条路径。解包后的候选和正式 ifg 都在该镜像上通过 34 组共 78 项 E2E。三库从 v0.9.0 升级并重启后保留历史数据。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/9c2588845d94325b2e829b99218fcd6a356e4cd8) 在隔离的 Apple Silicon 前缀完成安装和测试，二进制与正式包一致。[Scoop](https://github.com/lengyuqu/scoop-ifg/commit/871c68c6544d5c29f31a401499289459437c2a49) 的下载地址和 SHA-256 与正式 ZIP 匹配。
+
 ## v0.13.0 发布验收（2026-12-25）
 
 - [ifg v0.13.0](https://github.com/lengyuqu/ifg/releases/tag/v0.13.0) 指向 `0108089aeb18d6bb62dcfb9c65ecf5a993f9db80`。[主线 Linux 检查](https://github.com/lengyuqu/ifg/actions/runs/51764705231) 通过，可选自托管 E2E 跳过。配套的 [IronForge v0.8.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.8.0) 先发布，提交为 `0b1decd786120eb716df2e8aeb9c309f03953bda`。[镜像工作流](https://github.com/lengyuqu/ironforge/actions/runs/51769851736) 覆盖 Linux amd64 与 arm64。
