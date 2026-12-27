@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use super::pr::conflicts;
 use crate::cli::Cli;
 use crate::cmd::CommandContext;
 use crate::error::AppError;
@@ -383,10 +384,11 @@ fn human_item(item: &Value, section: &str) -> String {
     }
     if let Some(number) = item["number"].as_i64() {
         let state = item["state"].as_str().unwrap_or("");
+        let conflict = conflicts::suffix(item);
         if state.is_empty() {
-            format!("#{number}  {title}")
+            format!("#{number}  {title}{conflict}")
         } else {
-            format!("#{number} [{state}] {title}")
+            format!("#{number} [{state}] {title}{conflict}")
         }
     } else if let Some(id) = item["id"].as_i64() {
         let status = item["status"].as_str().unwrap_or("");
@@ -439,6 +441,18 @@ fn print_human(org: Option<&str>, outcomes: &[SectionOutcome]) {
                     section_label(outcome.name),
                     output::sanitize(detail)
                 );
+                for item in &outcome.items {
+                    if item.get("conflict_status").is_some() {
+                        let owner = item["owner"].as_str().unwrap_or("");
+                        let repo = item["repo"].as_str().unwrap_or("");
+                        output::line!(
+                            "  {}/{} {}",
+                            output::sanitize(owner),
+                            output::sanitize(repo),
+                            human_item(item, outcome.name)
+                        );
+                    }
+                }
             }
         }
     }
@@ -457,7 +471,29 @@ pub async fn run_sections(
         org,
         exclude: Vec::new(),
     };
-    run_filtered_sections(ctx, cli, names, &filters, single_section, None).await
+    run_filtered_sections(ctx, cli, names, &filters, single_section, None, false).await
+}
+
+pub(super) async fn run_pr_sections(
+    ctx: &CommandContext,
+    cli: &Cli,
+    org: Option<String>,
+    conflict_status: bool,
+) -> Result<(), AppError> {
+    let filters = DashboardFilters {
+        org,
+        ..Default::default()
+    };
+    run_filtered_sections(
+        ctx,
+        cli,
+        PR_SECTIONS,
+        &filters,
+        false,
+        None,
+        conflict_status,
+    )
+    .await
 }
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
@@ -473,6 +509,7 @@ pub(super) async fn run_filtered_sections(
     filters: &DashboardFilters,
     single_section: bool,
     persist: Option<&std::path::Path>,
+    conflict_status: bool,
 ) -> Result<(), AppError> {
     let org_ref = filters.org.as_deref();
     let exclude = filters.exclude.as_slice();
@@ -592,8 +629,25 @@ pub(super) async fn run_filtered_sections(
         }
         super::saved_filters::save(path, filters)?;
     }
+    let conflicts_complete = if conflict_status {
+        let evaluated = conflicts::enrich(
+            ctx,
+            None,
+            outcomes
+                .iter_mut()
+                .map(|outcome| outcome.items.as_mut_slice()),
+        )
+        .await;
+        Some(!incomplete && evaluated)
+    } else {
+        None
+    };
     if cli.structured() {
         let mut value = aggregate(org_ref, &outcomes);
+        if let Some(complete) = conflicts_complete {
+            value["conflict_status_complete"] = json!(complete);
+            value["complete"] = json!(complete);
+        }
         if single_section {
             if let Some(outcome) = outcomes.first() {
                 if let Value::Object(map) = &mut value {
@@ -619,9 +673,8 @@ pub(super) async fn run_filtered_sections(
             }
         }
         super::show(cli, &value);
-        return Ok(());
+    } else {
+        print_human(org_ref, &outcomes);
     }
-
-    print_human(org_ref, &outcomes);
-    Ok(())
+    conflicts::finish(conflicts_complete)
 }

@@ -290,6 +290,7 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         | PrCommand::Readiness { target, .. }
         | PrCommand::UpdateBranch { target, .. }
         | PrCommand::Review { target, .. }
+        | PrCommand::Ready { target, .. }
         | PrCommand::Checks { target, .. } => target.as_deref(),
         PrCommand::Reopen { target, .. }
         | PrCommand::Resolve { target, .. }

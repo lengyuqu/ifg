@@ -9,6 +9,7 @@ use ifg_client::{CreatePrOptions, MergeStrategy, ReviewAction, UpdatePrOptions};
 use serde_json::{json, Value};
 mod checkout;
 mod comment;
+pub(super) mod conflicts;
 mod diff;
 mod edit;
 mod fill;
@@ -29,14 +30,18 @@ const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
-    if let PrCommand::Status { all, org } = command {
+    if let PrCommand::Status {
+        all,
+        org,
+        conflict_status,
+    } = command
+    {
         if *all || org.is_some() {
-            return crate::cmd::dashboard::run_sections(
+            return crate::cmd::dashboard::run_pr_sections(
                 &ctx,
                 cli,
-                crate::cmd::dashboard::PR_SECTIONS,
                 org.clone(),
-                false,
+                *conflict_status,
             )
             .await;
         }
@@ -44,7 +49,9 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
     let selector = resolve::command_target(command);
     let repo = select_repo(&ctx, cli.repo.as_deref(), selector)?;
     match command {
-        PrCommand::Status { .. } => workflow::status(&ctx, cli, &repo).await,
+        PrCommand::Status {
+            conflict_status, ..
+        } => workflow::status(&ctx, cli, &repo, *conflict_status).await,
         PrCommand::List {
             state,
             limit,
@@ -273,14 +280,20 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         PrCommand::Checks { target, options } => {
-            checks(
-                &ctx,
-                cli,
-                &repo,
-                resolve_target(&ctx, &repo, target.as_deref()).await?,
-                options,
-            )
-            .await
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            if options.web {
+                return crate::web::open(&crate::web::pr_url(&ctx.host.url, &repo, number));
+            }
+            checks(&ctx, cli, &repo, number, options).await
+        }
+        PrCommand::Ready { target, undo } => {
+            let args = edit::EditArgs {
+                target: target.clone(),
+                draft: *undo,
+                ready: !undo,
+                ..Default::default()
+            };
+            edit::run(&ctx, cli, &repo, args).await
         }
         PrCommand::Attachment { command } => {
             crate::cmd::attachment::run(
@@ -350,6 +363,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             title,
             body,
             body_file,
+            draft,
             dry_run,
         } => {
             let args = revert::RevertArgs {
@@ -360,6 +374,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 title: title.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
+                draft: *draft,
                 dry_run: *dry_run,
             };
             revert::run(&ctx, cli, &repo, args).await

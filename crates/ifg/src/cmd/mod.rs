@@ -218,6 +218,7 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "pr merge",
     "pr review",
     "pr edit",
+    "pr ready",
     "pr close",
     "pr reopen",
     "pr lock",
@@ -329,6 +330,7 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue relation remove-dependency",
     "pr create",
     "pr edit",
+    "pr ready",
     "pr close",
     "pr reopen",
     "pr lock",
@@ -733,6 +735,11 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
         .flatten()
         .copied()
         .unwrap_or(false);
+    if web && path == ["pr", "checks"] {
+        return Err(AppError::Usage(
+            "pr checks --web cannot be combined with structured output (--json, --jsonl, --template, --fields or --jq)".into(),
+        ));
+    }
     // `mcp config` prints a snippet that is already JSON; a template would
     // only reshape it, so `--json` is accepted and `--template` is not.
     // `mcp doctor` prints check items like `doctor`, so it takes both.

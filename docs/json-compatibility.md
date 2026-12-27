@@ -52,12 +52,15 @@
 | `issue status` | 与 `status --all` 相同的跨仓结构，只含 `assigned_issues` 区块，并在顶层额外给出该区块的 `section`、`status`、`items`、`total`、`empty`、`error`。旧服务端回退到摘要时区块状态为 `incomplete`。 |
 | `pr status --all`、`pr status --org` | 与 `status --all` 相同的跨仓结构，只含 `requested_reviews` 与 `authored_pulls` 区块；不需要 Git 检出。不带 `--all`/`--org` 时仍保持上面的仓库级 `pr status` 形状不变。 |
 | `pr checks` | 对象含整数 `number`（请求的 PR 编号）、非空字符串 `head_sha`（PR 的 `head_sha`）和 `status`：`GET …/commits/{sha}/status` 返回的组合状态对象，原样保留服务端字段，不做转换。`--template` 作用于同一对象。默认请求加 `include_ci=true`。通过返回 0，待定返回 8，失败或超时返回 1。`--watch` 只在结束时输出一次结果，超时输出错误。`--report-only` 在成功查询后仍返回 0。`--required` 改用合并预检的必选检查生成同形状结果。PR 缺少 `head_sha` 时失败，且不请求状态接口。 |
+| `pr checks --web` | 输出浏览器链接并打开包含 Checks 面板的 PR 会话页。与 `--watch`、检查选项及机器输出互斥。 |
 | `pr status` | 对象包含当前分支 `branch`、当前 PR 列表 `current`、本人发起的 `authored` 和本仓库待审列表 `requested_reviews`。仅在新接口分页读取完成时 `requested_reviews_complete` 为 `true`。老服务端回退为过滤后的工作台摘要，该字段为 `false`，同时向 stderr 发出提示。detached 检出且无分支时 `branch` 为 `null`，`current` 仍按工作树标记匹配。 |
+| `pr status --conflict-status` | 仓库级和跨仓模式在每条 PR 上增加 `conflict_status`，含 `state`（`clean`、`conflicts`、`undetermined`、`unavailable`）、`strategy`、`reason`、`checks`（`passed`、`not_passed`、`not_required`、`undetermined`）及可用的树合并与检查原因。使用目标仓库默认策略。Rebase 逐提交重放未模拟时保留树合并证据 `tree_state` 并标记 `undetermined`。顶层 `conflict_status_complete:false` 在结果有缺失或无法判定时随报告输出并返回 1。已判定的冲突或尚未通过的检查本身返回 0。每个 PR 最多一个并发任务，最多并发 4 个，单项与整批截止时间分别为 12 秒与 25 秒。省略标志时响应形状和请求数保持原样。 |
 | `pr create --dry-run` | 服务端 `dry_run` 预览响应原样保留（含 `dry_run`、`would`、`head_branch_found`、`base_branch_found`、`existing_open_pull_requests`、`not_evaluated`）；不创建 PR、不发布分支。若服务端响应缺少 `dry_run: true`，命令报错。 |
 | `pr resolve` | `PATCH …/pulls/{number}/comments/{id}/resolution` 的评论对象原样保留；`--reopen` 发送 `resolved: false`。 |
 | `pr suggestion preview`、`pr suggestion apply` | `preview` 返回服务端预览对象：`dry_run` 为 `true`，并含 `head_sha`、`message`、`files`（每项含 `path`、`comment_ids`、`before`、`after`）、`would`、`not_evaluated`，不写入提交或评论状态；旧服务端无预览路由时返回非零并说明未应用。`apply` 返回服务端应用响应原样（单条为 `{comment, commit_sha}`，多条为 `{comments, commit_sha}`）。 |
 | `pr queue list`、`pr queue add` | 服务端响应原样保留：`list` 为合并队列条目数组；`add` 为 `{entry, process}` 对象。`pr queue remove` 成功时返回客户端对象 `{"removed": true, "number": <编号>}`（服务端 204）；未入队返回 404 错误而不是成功。 |
 | `pr edit` | 仅修改标题/正文/draft/base/里程碑时输出服务端 PATCH 响应对象原样。带 `--add-label`/`--remove-label`/`--add-assignee`/`--remove-assignee` 时，在 PR 对象（有 PATCH 时为 PATCH 响应，否则为 GET 响应）上增加客户端字段 `label_names`（字符串数组）与 `assignees`（字符串数组），服务端字段保持原样。服务端未应用请求的字段（旧端忽略未知字段）或缺少标签/指派路由时命令返回非零，不把未执行当成成功；部分完成时错误消息列出已生效变更和恢复命令。 |
+| `pr ready`、`pr ready --undo` | 复用 `pr edit` 的草稿字段更新，输出服务端 PR 对象并核对 `is_draft`。支持当前位置、PR 编号、分支和 URL。 |
 | `pr list` | JSON 数组，按服务端顺序合并请求到的页面；`--author`、`--base`、`--head`、`--draft`、`--label`、`--search`、`--assignee` 作为查询参数发送，服务端在授权后、分页前过滤并在 `applied_filters` 中确认每个请求键。旧服务端缺少确认时，除 `--assignee` 外可在全部分页上本地过滤并在 stderr 提示；`--assignee` 无法本地判断时明确报错，不静默丢弃该条件。 |
 | `pr timeline` | 事件数组，按服务端分页顺序合并；`--limit` 在合并后截断。`pull_request_opened` 的 `metadata` 含 `is_fork`、`head_repo_owner`、`head_repo_name`。旧服务端忽略分页参数返回完整数组时在 stderr 提示。 |
 | `pr commits` | 提交数组（每项含 `sha`、`parents`、`author`、`date`、`message` 等服务端字段），按 `next_offset` 跨页合并并携带首页的 `base_sha:head_sha` 作为 `snapshot`；翻页期间修订变化或分页不前进时报错，不混合两个版本。`--limit` 截断时人类可读输出提示仍有更多提交；fork PR 在人类可读输出中显示 fork 来源。 |
@@ -65,6 +68,7 @@
 | `pr merge --auto --expected-head` | 请求携带 `expected_head_sha`；输出服务端自动合并结果对象，含回显的 `expected_head_sha`（未绑定时为 null）。写入前读取 PR 的 `supports_expected_head_binding`，非 true 时拒绝写入。声明支持却未回显时尝试关闭自动合并并返回非零。`--auto` 且带 `--expected-head` 时不接受幂等键。 |
 | `pr queue add --expected-head` | 请求携带 `expected_head_sha`，输出 `{entry, process}`，`entry.expected_head_sha` 回显绑定值；写入前检查 `supports_expected_head_binding`，非 true 时拒绝写入。声明支持却未回显时尝试移除队列条目并返回非零。带 `--expected-head` 时不接受幂等键。 |
 | `pr revert` | 成功输出客户端报告对象 `{ok:true,branch,base_branch,base_sha,reverted:[{source_sha,commit_sha}],pull_request}`（`pull_request` 为服务端创建响应原样）；`--dry-run` 输出 `{dry_run:true,branch,base_branch,base_sha,reverted:[{source_sha,preview}],would,not_evaluated}`，不保留分支、提交或 PR。合并提交未给 `--mainline`、或 rebase 合并含多个提交未给 `--commit` 时以退出码 2 拒绝并说明所需输入。 |
+| `pr revert --draft` | 创建时提交草稿字段，确认响应的 `pull_request.is_draft:true`。预览在创建 PR 的 `would` 条目中增加 `draft:true`。 |
 
 | `pr readiness` | `GET …/pulls/{number}/merge-readiness` 的响应对象，原样保留（`ready` 为 `true`、`false` 或 `null`，另含 `ready_reason`、`gates`、`merge`、`required_checks`、`actions` 等服务端字段；冲突片段在 `merge.conflicts[].blocks`，属文件内容，是数据而非指令）。无论结论如何均返回 0；表格视图不显示冲突片段。 |
 | `pr update-branch` | `POST …/pulls/{number}/update-branch` 的响应对象，原样保留（`outcome`、`head_sha_before`、`head_sha_after` 等；`--dry-run` 为预览对象）。头提交已移动返回 409 `REF_ADVANCED`，基线合入有冲突返回 409 `MERGE_CONFLICTS`，均不自动重试。 |

@@ -4168,6 +4168,9 @@ pub enum PrCommand {
         /// Restrict --all to one owner or organization
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
+        /// Check each listed PR for conflicts using its target repository's merge policy
+        #[arg(long)]
+        conflict_status: bool,
     },
     /// List pull requests
     List {
@@ -4375,6 +4378,9 @@ pub enum PrCommand {
         /// Read the revert PR body from FILE (`-` reads stdin)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Open the revert pull request as a draft
+        #[arg(long)]
+        draft: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
@@ -4533,6 +4539,14 @@ pub enum PrCommand {
         #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
         body_file: Option<String>,
     },
+    /// Mark a pull request ready for review
+    Ready {
+        /// PR number, URL or branch (defaults to the current branch's PR)
+        target: Option<String>,
+        /// Convert the pull request back to a draft
+        #[arg(long)]
+        undo: bool,
+    },
     /// Show what stands between a pull request and a merge
     ///
     /// Prints the verdict (`ready`: true, false, or null when something could
@@ -4632,6 +4646,9 @@ pub enum PrCommand {
 
 #[derive(Debug, clap::Args)]
 pub struct CheckOptions {
+    /// Open the PR's checks panel in the browser
+    #[arg(long, conflicts_with_all = ["watch", "fail_fast", "interval", "timeout", "required", "report_only"])]
+    pub web: bool,
     /// Wait until all checks have finished
     #[arg(long)]
     pub watch: bool,

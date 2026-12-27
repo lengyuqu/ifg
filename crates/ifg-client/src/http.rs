@@ -313,6 +313,12 @@ pub(crate) fn join_path(base: &url::Url, path: &str) -> Result<url::Url, Error> 
 }
 
 impl Client {
+    /// Reuse this client's configuration and pool with automatic retries disabled.
+    pub fn without_retries(mut self) -> Self {
+        self.retry.max_retries = 0;
+        self
+    }
+
     pub(crate) fn base(&self) -> &url::Url {
         &self.base
     }

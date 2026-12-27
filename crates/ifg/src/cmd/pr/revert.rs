@@ -27,6 +27,7 @@ pub(super) struct RevertArgs {
     pub title: Option<String>,
     pub body: Option<String>,
     pub body_file: Option<String>,
+    pub draft: bool,
     pub dry_run: bool,
 }
 
@@ -264,7 +265,7 @@ pub(super) async fn run(
         if sources.len() > 1 {
             not_evaluated.push("later_revert_commits");
         }
-        let report = json!({
+        let mut report = json!({
             "dry_run": true,
             "branch": branch,
             "base_branch": base_branch,
@@ -277,6 +278,9 @@ pub(super) async fn run(
             ],
             "not_evaluated": not_evaluated,
         });
+        if args.draft {
+            report["would"][2]["draft"] = json!(true);
+        }
         if cli.structured() {
             super::show_value(cli, &report);
             return Ok(());
@@ -293,6 +297,9 @@ pub(super) async fn run(
             output::sanitize(&sources[0]),
             output::sanitize(&branch)
         );
+        if args.draft {
+            output::line!("would open a draft pull request");
+        }
         if sources.len() > 1 {
             output::line!(
                 "later commits ({}) were not previewed; they run sequentially after the first",
@@ -406,18 +413,20 @@ pub(super) async fn run(
         body: Some(body),
         head: branch.clone(),
         base: base_branch.clone(),
-        draft: false,
+        draft: args.draft,
         milestone_id: None,
         dry_run: false,
     };
+    let draft_option = if args.draft { " --draft" } else { "" };
     let created_pr = pulls.create_raw(&options).await.map_err(|error| {
         AppError::Other(format!(
-            "branch '{branch}' and {} revert commit(s) were created, but opening the revert pull request failed: {error}; recover with `ifg -R {repo} pr create --head {branch} --base {base_branch} --title <title>`",
+            "branch '{branch}' and {} revert commit(s) were created. Check for an existing PR from '{branch}' before recovering with `ifg -R {repo} pr create --head {branch} --base {base_branch} --title <title>{draft_option}`: {error}",
             reverted.len()
         ))
     })?;
+    let draft_confirmed = !args.draft || created_pr["is_draft"] == true;
     let report = json!({
-        "ok": true,
+        "ok": draft_confirmed,
         "branch": branch,
         "base_branch": base_branch,
         "base_sha": tip,
@@ -426,16 +435,24 @@ pub(super) async fn run(
     });
     if cli.structured() {
         super::show_value(cli, &report);
-        return Ok(());
     }
     let pr_number = created_pr["number"].as_i64().unwrap_or(0);
+    if !draft_confirmed {
+        return Err(AppError::Other(format!(
+            "the server did not confirm that the revert pull request for '{branch}' is a draft. Inspect the existing pull request before retrying"
+        )));
+    }
+    if cli.structured() {
+        return Ok(());
+    }
     output::line!(
         "Reverted {repo}#{number} on branch {} ({} commit(s)).",
         output::sanitize(&branch),
         reverted.len()
     );
     output::line!(
-        "Opened revert pull request {repo}#{pr_number}: {}",
+        "Opened {}revert pull request {repo}#{pr_number}: {}",
+        if args.draft { "draft " } else { "" },
         output::sanitize(&title)
     );
     Ok(())
