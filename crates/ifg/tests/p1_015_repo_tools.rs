@@ -193,3 +193,26 @@ async fn workflow_limit_follows_state_filter_and_preserves_wrapper() {
         );
     }
 }
+
+#[test]
+fn workflow_run_reports_pipe_and_timeout_usage_before_host_configuration() {
+    let home = TempDir::new().unwrap();
+    let command = || {
+        let mut cmd = Command::cargo_bin("ifg").unwrap();
+        cmd.current_dir(home.path())
+            .env("IRONFORGE_CONFIG_DIR", home.path())
+            .env_remove("IRONFORGE_URL")
+            .env_remove("IRONFORGE_PAT")
+            .args(["workflow", "run", "release"]);
+        cmd
+    };
+    let output = command().write_stdin("unexpected bytes").assert().code(2);
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("unexpected workflow stdin"), "{stderr}");
+    let output = command()
+        .args(["--wait", "--timeout", "0"])
+        .assert()
+        .code(2);
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(stderr.contains("--timeout must be positive"), "{stderr}");
+}

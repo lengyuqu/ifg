@@ -26,6 +26,36 @@ use crate::output;
 use super::{bootstrap, confirm, show, CommandContext};
 
 pub async fn run(command: &WorkflowCommand, cli: &Cli) -> Result<(), AppError> {
+    if let WorkflowCommand::Run {
+        selector,
+        ref_name,
+        inputs,
+        fields,
+        inputs_json,
+        wait,
+        timeout,
+    } = command
+    {
+        // Diagnose local usage errors before reading host configuration or
+        // building an HTTP client, including when a pipe has not reached EOF.
+        if *wait && *timeout == 0 {
+            return Err(AppError::Usage("--timeout must be positive".into()));
+        }
+        let values = inputs::collect(inputs, fields, inputs_json.as_deref())?;
+        let ctx = bootstrap(cli)?;
+        let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+        return run_workflow(
+            &ctx,
+            cli,
+            &repo,
+            selector,
+            ref_name.as_deref(),
+            &values,
+            *wait,
+            *timeout,
+        )
+        .await;
+    }
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
@@ -47,31 +77,7 @@ pub async fn run(command: &WorkflowCommand, cli: &Cli) -> Result<(), AppError> {
                 view(&ctx, cli, &repo, selector, ref_name.as_deref(), *yaml).await
             }
         }
-        WorkflowCommand::Run {
-            selector,
-            ref_name,
-            inputs,
-            fields,
-            inputs_json,
-            wait,
-            timeout,
-        } => {
-            if *wait && *timeout == 0 {
-                return Err(AppError::Usage("--timeout must be positive".into()));
-            }
-            let values = inputs::collect(inputs, fields, inputs_json.as_deref())?;
-            run_workflow(
-                &ctx,
-                cli,
-                &repo,
-                selector,
-                ref_name.as_deref(),
-                &values,
-                *wait,
-                *timeout,
-            )
-            .await
-        }
+        WorkflowCommand::Run { .. } => unreachable!(),
         WorkflowCommand::Enable {
             selector,
             if_changed,
