@@ -8,7 +8,7 @@ resolver = "2"
 
 # Shared package metadata, inherited by every crate via `*.workspace = true`.
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 license = "MIT"
 authors = ["Yu Qu <zdz945244799@yeah.net>"]
@@ -18,9 +18,9 @@ repository = "https://github.com/lengyuqu/ifg"
 # The commit below is reported by its capability endpoint (not an OCI label).
 # Replacing this baseline requires a fresh snapshot and an e2e run.
 [workspace.metadata.ifg]
-ironforge_image_id = "sha256:68f7acd8dfdc4aee1fbef2296db6096c4b0ff8e66d6952f615f53dfecfce5d92"
-ironforge_version = "0.10.0"
-ironforge_reported_commit = "ce4dce8c09610e5f3fa9ebc5000d4ec7d50d41d3"
+ironforge_image_id = "sha256:b6cd7550d069980448c97130958d027484f42a96187812e51b13a60e3f0bff2f"
+ironforge_version = "0.11.0"
+ironforge_reported_commit = "c81e991394bef5c885ac8d929539503d0c0844f7"
 
 [workspace.dependencies]
 ifg-client = { path = "crates/ifg-client" }
