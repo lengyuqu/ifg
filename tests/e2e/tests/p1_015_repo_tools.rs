@@ -275,6 +275,35 @@ async fn repository_homepage_branch_and_workflow_reads() {
     );
     assert_eq!(active["workflows"].as_array().unwrap().len(), 1);
     assert_eq!(active["workflows"][0]["name"], "beta");
+    #[cfg(unix)]
+    {
+        let bin = fake_browser(ws);
+        let branch = h
+            .ifg(&owner, ws)
+            .env("PATH", &bin)
+            .args(["repo", "view", &repo, "--branch", "topic/demo", "--web"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            checked(branch, &["repo", "view", "--web"]).trim(),
+            format!("{}/{repo}?ref=refs%2Fheads%2Ftopic%2Fdemo", h.url)
+        );
+        let commit = h.git(&owner, &source, &["rev-parse", "trunk"]);
+        let workflow = h
+            .ifg(&owner, ws)
+            .env("PATH", bin)
+            .args(["-R", &repo, "workflow", "view", "beta", "--web"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            checked(workflow, &["workflow", "view", "--web"]).trim(),
+            format!(
+                "{}/{repo}/blob/.gitea/workflows/beta.yml?ref={}",
+                h.url,
+                commit.trim()
+            )
+        );
+    }
     h.api(
         Some(&owner.pat),
         Method::POST,
@@ -521,6 +550,63 @@ async fn fork_scope_upstream_conflicts_and_local_recovery() {
 
     #[cfg(unix)]
     verify_remote_write_recovery(&h, &owner, &forker, &source, &source_repo);
+
+    // A fork is still readable after the upstream goes private. Its upstream
+    // name is omitted for a forker who lacks a grant on the source.
+    h.cli(
+        &owner,
+        ws,
+        &["repo", "edit", &source_repo, "--visibility", "private"],
+    );
+    let blocked = h
+        .api(
+            Some(&forker.pat),
+            Method::GET,
+            &format!("repos/{limited}?include_upstream=true"),
+            None,
+        )
+        .await;
+    assert_eq!(blocked.get("upstream"), Some(&Value::Null));
+    refused(
+        h.ifg(&forker, ws)
+            .args([
+                "repo",
+                "clone",
+                &limited,
+                "no-access",
+                "--upstream-remote-name",
+                "parent",
+            ])
+            .output()
+            .unwrap(),
+        "cannot read this fork's upstream",
+    );
+    h.cli(
+        &owner,
+        ws,
+        &[
+            "repo",
+            "clone",
+            &source_repo,
+            "private-checkout",
+            "--no-upstream",
+        ],
+    );
+    assert!(ws.join("private-checkout").join("README.md").is_file());
+}
+
+#[cfg(unix)]
+fn fake_browser(work: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = work.join("browser");
+    std::fs::create_dir(&bin).unwrap();
+    for name in ["open", "xdg-open"] {
+        let launcher = bin.join(name);
+        std::fs::write(&launcher, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
 }
 
 #[cfg(unix)]
