@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::CommandContext;
 use crate::cli::{Cli, RepoTemplateViewCommand};
-use crate::context::resolve_repo;
+use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
 
@@ -55,6 +55,98 @@ fn validate_path(path: &str) -> Result<(), AppError> {
         return Err(AppError::Usage(
             "repository path must not contain control characters".into(),
         ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn view_branch(
+    ctx: &CommandContext,
+    cli: &Cli,
+    repo: &RepoContext,
+    branch: &str,
+    web: bool,
+) -> Result<(), AppError> {
+    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    validate_ref(Some(branch))?;
+    let repos = ctx.client.repos();
+    let branches = repos.list_branches(&repo.owner, &repo.name).await?;
+    let git_ref = format!("refs/heads/{branch}");
+    if !branches
+        .iter()
+        .any(|value| value == branch || *value == git_ref)
+    {
+        return Err(AppError::NotFound(format!(
+            "{repo} has no branch '{}'",
+            output::sanitize(branch)
+        )));
+    }
+    let url = crate::web::repo_ref_url(&ctx.host.url, repo, &git_ref);
+    if web {
+        return crate::web::open(&url);
+    }
+    let mut value = repos.get_raw(&repo.owner, &repo.name).await?;
+    let tree = repos
+        .tree_raw(&repo.owner, &repo.name, Some(&git_ref), None)
+        .await
+        .map_err(|error| content_error(error, "branch tree reading"))?;
+    let entries = tree["entries"]
+        .as_array()
+        .ok_or_else(|| AppError::Other("invalid branch tree: entries must be an array".into()))?;
+    let readme_entry = entries
+        .iter()
+        .filter_map(|entry| {
+            let path = entry["path"].as_str()?;
+            (entry["kind"] == "blob"
+                && path
+                    .split('.')
+                    .next()
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case("readme")))
+            .then_some((path, entry["sha"].as_str()))
+        })
+        .min_by_key(|(path, _)| !path.eq_ignore_ascii_case("README.md"));
+    let readme = if let Some((path, expected_sha)) = readme_entry {
+        let blob = repos
+            .blob_raw(&repo.owner, &repo.name, path, Some(&git_ref))
+            .await?;
+        let blob = ifg_client::decode_repo_blob(&blob)
+            .map_err(|error| AppError::Other(format!("cannot read branch README: {error}")))?;
+        if expected_sha.is_some_and(|expected| expected != blob.sha) {
+            return Err(AppError::Other(
+                "branch README changed while reading; run repo view again".into(),
+            ));
+        }
+        if blob.is_binary {
+            return Err(AppError::Other("branch README is binary".into()));
+        }
+        Some(
+            String::from_utf8(blob.bytes)
+                .map_err(|_| AppError::Other("branch README is not valid UTF-8".into()))?,
+        )
+    } else {
+        None
+    };
+    let fields = value
+        .as_object_mut()
+        .ok_or_else(|| AppError::Other("invalid repository details".into()))?;
+    fields.insert("branch".into(), serde_json::json!(branch));
+    fields.insert("url".into(), serde_json::json!(url));
+    fields.insert(
+        "readme_path".into(),
+        serde_json::json!(readme_entry.map(|(path, _)| path)),
+    );
+    fields.insert("readme".into(), serde_json::json!(readme));
+    if cli.structured() {
+        super::show(cli, &value);
+    } else {
+        output::line!("{repo} · {}", output::sanitize(branch));
+        output::line!("{url}");
+        if let Some(description) = value["description"].as_str() {
+            output::print_document(&output::sanitize(description));
+        }
+        if let Some(readme) = readme {
+            output::line!();
+            output::print_document(&output::sanitize(&readme));
+        }
     }
     Ok(())
 }

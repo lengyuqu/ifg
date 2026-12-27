@@ -17,6 +17,8 @@ pub struct Repo {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub site: Option<String>,
     pub is_private: bool,
     #[serde(default)]
     pub archived: bool,
@@ -25,6 +27,8 @@ pub struct Repo {
     pub settings_version: Option<String>,
     #[serde(default)]
     pub supports_repo_merge_policy: bool,
+    #[serde(default)]
+    pub supports_repo_homepage: bool,
     #[serde(default)]
     pub merge_policy: Option<MergePolicy>,
     #[serde(default)]
@@ -65,6 +69,8 @@ pub struct CreateRepoOptions {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_private: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +144,22 @@ impl Repos<'_> {
                 crate::Method::POST,
                 &format!("{}/fork", repo_path(owner, name)),
                 Some(&serde_json::json!({ "org": org })),
+            )
+            .await
+    }
+
+    /// Request fork options only after the repository advertises support.
+    pub async fn fork_with_options(
+        &self,
+        owner: &str,
+        name: &str,
+        options: &Value,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/fork", repo_path(owner, name)),
+                Some(options),
             )
             .await
     }
@@ -581,6 +603,12 @@ impl Repos<'_> {
             .await
     }
 
+    /// Request the readable fork source in addition to the repository details.
+    pub async fn get_with_upstream(&self, owner: &str, name: &str) -> Result<Value, Error> {
+        let path = format!("{}?include_upstream=true", repo_path(owner, name));
+        self.client.send(crate::Method::GET, &path, None).await
+    }
+
     /// `GET …/commits/{sha}/status` — combined commit status, returned as the
     /// server's JSON object. The OpenAPI snapshot does not publish its
     /// response schema, so no typed twin exists.
@@ -749,6 +777,8 @@ pub struct RepoListFilter {
     pub fork: Option<bool>,
     /// Exact topic matched by the server before counting and pagination.
     pub topic: Option<String>,
+    /// Language present in the repository code index.
+    pub language: Option<String>,
 }
 
 impl RepoListFilter {
@@ -757,6 +787,7 @@ impl RepoListFilter {
             && self.archived.is_none()
             && self.fork.is_none()
             && self.topic.is_none()
+            && self.language.is_none()
     }
 
     fn requested_keys(&self) -> Vec<&'static str> {
@@ -772,6 +803,9 @@ impl RepoListFilter {
         }
         if self.topic.is_some() {
             keys.push("topic");
+        }
+        if self.language.is_some() {
+            keys.push("language");
         }
         keys
     }
@@ -789,6 +823,9 @@ impl RepoListFilter {
         }
         if let Some(topic) = &self.topic {
             serializer.append_pair("topic", topic);
+        }
+        if let Some(language) = &self.language {
+            serializer.append_pair("language", language);
         }
         serializer.finish()
     }
@@ -1039,7 +1076,6 @@ impl Repos<'_> {
         };
         let mut items: Vec<Value> = Vec::new();
         let mut page = 1u64;
-        let mut confirmed = requested.is_empty();
         loop {
             let mut query = String::new();
             if !filter_query.is_empty() {
@@ -1053,7 +1089,7 @@ impl Repos<'_> {
                 body_snippet: crate::error::snippet(&bytes),
                 source,
             })?;
-            if !confirmed {
+            if !requested.is_empty() {
                 let applied = value
                     .get("applied_filters")
                     .and_then(Value::as_array)
@@ -1069,7 +1105,6 @@ impl Repos<'_> {
                         )));
                     }
                 }
-                confirmed = true;
             }
             let data = value.get("data").and_then(Value::as_array).ok_or_else(|| {
                 Error::Config("invalid repository list response: data must be an array".into())
