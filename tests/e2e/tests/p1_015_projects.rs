@@ -56,7 +56,7 @@ impl Fixture {
     }
 
     async fn account(&self, label: &str) -> Account {
-        let username = format!("project-{}-{label}", self.nonce);
+        let username = format!("pa-{}-{label}", self.nonce);
         let entropy = RandomState::new();
         let password = format!(
             "Ifg!{:016x}B9#{:016x}",
