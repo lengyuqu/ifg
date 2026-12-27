@@ -5603,12 +5603,22 @@ pub enum CacheCommand {
     ///
     /// `--created` filters by creation time (YYYY-MM-DD, RFC 3339, or a value
     /// prefixed with >=, >, <= or <). --ref includes exclusive and shared
-    /// entries. Unknown history is skipped with a count on stderr. Both
-    /// filters apply before --limit. Key names are not stored.
+    /// entries. Unknown history is skipped with a count on stderr. All
+    /// filters apply before --limit. The runner stores only the SHA-256 of
+    /// the expanded cache key, so prefix matching is unavailable.
     List {
-        /// Filter by cache key name (not stored by the server; refused)
-        #[arg(long = "name", alias = "key", value_name = "KEY")]
-        name: Option<String>,
+        /// Match the exact expanded cache key (hashed locally, 1-512 UTF-8 bytes)
+        #[arg(
+            long,
+            short = 'k',
+            visible_alias = "name",
+            value_name = "KEY",
+            conflicts_with = "key_hash"
+        )]
+        key: Option<String>,
+        /// Match the full SHA-256 digest of the expanded cache key (64 hex digits)
+        #[arg(long, value_name = "SHA256")]
+        key_hash: Option<String>,
         /// Filter by branch name or fully qualified branch/tag ref
         #[arg(long = "branch", visible_alias = "ref", value_name = "BRANCH")]
         branch: Option<String>,
