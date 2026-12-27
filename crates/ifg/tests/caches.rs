@@ -6,7 +6,7 @@ use assert_cmd::Command;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use wiremock::{
-    matchers::{method, path},
+    matchers::{method, path, query_param},
     Mock, MockServer, ResponseTemplate,
 };
 
@@ -208,6 +208,7 @@ async fn cache_key_validation_prevents_requests_and_bad_metadata_prevents_partia
     let home = TempDir::new().unwrap();
     for args in [
         vec!["--key", ""],
+        vec!["--key-prefix", "build-"],
         vec!["--name", &"界".repeat(171)],
         vec!["--key-hash", &"z".repeat(64)],
         vec!["--key-hash", &"a".repeat(63)],
@@ -217,7 +218,7 @@ async fn cache_key_validation_prevents_requests_and_bad_metadata_prevents_partia
             .args(["cache", "list"])
             .args(args)
             .assert()
-            .failure();
+            .code(2);
     }
     assert!(server.received_requests().await.unwrap().is_empty());
     let digest = "d".repeat(64);
@@ -249,13 +250,17 @@ async fn digest_combines_with_ref_size_time_and_jsonl() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     let digest = "a".repeat(64);
+    let unknown_digest = "c".repeat(64);
+    let mut unknown = entry(2, &unknown_digest, 14);
+    unknown["refs"] = Value::Null;
     let mut matched = entry(1, &digest, 13);
     matched["refs"] = json!(["refs/heads/main", "refs/heads/topic"]);
     Mock::given(method("GET"))
         .and(path("/api/v1/repos/alice/demo/actions/caches"))
+        .and(query_param("inventory", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "inventory_version":2, "repo_id":7,
-            "entries":[{"id":2,"refs":null},matched,
+            "entries":[unknown,matched,
                 {"id":3,"refs":["refs/heads/main"],"key_hash":"b".repeat(64)}]
         })))
         .mount(&server)
@@ -282,4 +287,18 @@ async fn digest_combines_with_ref_size_time_and_jsonl() {
     assert_eq!(row["ref_scope"], "shared");
     assert_eq!(row["id"], 1);
     assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("1 cache"));
+    let skipped = command(&server, &home)
+        .args([
+            "cache",
+            "list",
+            "--ref",
+            "main",
+            "--key-hash",
+            &unknown_digest,
+            "--jsonl",
+        ])
+        .assert()
+        .success()
+        .stdout("");
+    assert!(String::from_utf8_lossy(&skipped.get_output().stderr).contains("1 cache"));
 }
