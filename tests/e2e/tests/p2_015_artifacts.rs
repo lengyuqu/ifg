@@ -12,7 +12,7 @@ async fn request(client: &Client, method: Method, path: &str, body: Option<&Valu
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn register(anonymous: &Client, url: &str, user: &str) -> String {
+async fn register(anonymous: &Client, url: &str, user: &str) -> (String, Client) {
     let session = request(
         anonymous,
         Method::POST,
@@ -28,7 +28,7 @@ async fn register(anonymous: &Client, url: &str, user: &str) -> String {
         .token(Secret::new(session["token"].as_str().unwrap().to_owned()))
         .build()
         .unwrap();
-    request(
+    let pat = request(
         &client,
         Method::POST,
         "users/tokens",
@@ -37,7 +37,8 @@ async fn register(anonymous: &Client, url: &str, user: &str) -> String {
     .await["token"]
         .as_str()
         .unwrap()
-        .to_owned()
+        .to_owned();
+    (pat, client)
 }
 
 struct Fixture<'a> {
@@ -103,12 +104,10 @@ async fn versioned_artifacts_follow_the_issue_and_enforce_permissions() {
         % 100_000_000;
     let owner = format!("art-owner-{suffix}");
     let reader = format!("art-reader-{suffix}");
-    let owner_pat = register(&anonymous, &url, &owner).await;
-    let reader_pat = register(&anonymous, &url, &reader).await;
-    let signed_in = Client::builder(&url)
-        .token(Secret::new(owner_pat.clone()))
-        .build()
-        .unwrap();
+    // Global build capability discovery requires the administrator's session.
+    // Exercise every CLI operation with the narrower repository PAT.
+    let (owner_pat, signed_in) = register(&anonymous, &url, &owner).await;
+    let (reader_pat, _) = register(&anonymous, &url, &reader).await;
     check_build(&signed_in, &sha).await.unwrap();
     eprintln!("isolated server build_commit={sha} build_dirty=false");
 
