@@ -11,6 +11,7 @@ mod checkout;
 mod comment;
 pub(super) mod conflicts;
 mod diff;
+mod dismiss;
 mod edit;
 mod fill;
 mod history;
@@ -233,6 +234,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             attachments,
             approve,
             request_changes,
+            comment,
             body,
             body_file,
         } => {
@@ -242,6 +244,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
                 }
                 None => body.clone(),
             };
+            if *comment && !body.as_deref().is_some_and(|body| !body.trim().is_empty()) {
+                return Err(AppError::Usage(
+                    "--comment needs a non-empty review body via -b or --body-file".into(),
+                ));
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let action = review_action(*approve, *request_changes);
             if let Some(plan) =
@@ -261,6 +268,12 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             }
             review(&ctx, cli, &repo, number, action, body).await
         }
+        PrCommand::DismissReview {
+            target,
+            review_id,
+            reason,
+            yes,
+        } => dismiss::run(&ctx, cli, &repo, target, *review_id, reason, *yes).await,
         PrCommand::Checkout {
             target,
             branch,
@@ -436,6 +449,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             attachments,
             body,
             body_file,
+            editor,
             edit_last,
             delete_last,
             create_if_none,
@@ -448,12 +462,16 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             suggestion,
             reply_to,
         } => {
+            if *editor {
+                super::validate_comment_editor()?;
+            }
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let request = comment::CommentRequest {
                 number,
                 attachments: attachments.clone(),
                 body: body.clone(),
                 body_file: body_file.clone(),
+                editor: *editor,
                 edit_last: *edit_last,
                 delete_last: *delete_last,
                 create_if_none: *create_if_none,

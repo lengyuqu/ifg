@@ -295,6 +295,7 @@ pub(crate) fn command_target(command: &crate::cli::PrCommand) -> Option<&str> {
         PrCommand::Reopen { target, .. }
         | PrCommand::Resolve { target, .. }
         | PrCommand::Revert { target, .. }
+        | PrCommand::DismissReview { target, .. }
         | PrCommand::Checkout { target, .. } => Some(target.as_str()),
         PrCommand::Suggestion { command } => match command {
             PrSuggestionCommand::Preview { target, .. }

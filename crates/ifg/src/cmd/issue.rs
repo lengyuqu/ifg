@@ -142,18 +142,24 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             number,
             body,
             body_file,
+            editor,
             edit_last,
             delete_last,
             create_if_none,
             attachments,
             yes,
         } => {
+            let body = if *editor {
+                Some(super::edit_comment_body()?)
+            } else {
+                body.clone()
+            };
             comment(
                 &ctx,
                 cli,
                 &repo,
                 *number,
-                body.clone(),
+                body,
                 body_file.clone(),
                 *edit_last,
                 *delete_last,

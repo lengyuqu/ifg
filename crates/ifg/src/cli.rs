@@ -3793,6 +3793,9 @@ pub enum IssueCommand {
         /// Read the comment body from FILE (`-` for stdin)
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest comment on this issue
         #[arg(long)]
         edit_last: bool,
@@ -4436,6 +4439,9 @@ pub enum PrCommand {
         /// Read the comment body from FILE (`-` reads standard input)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest general comment on this PR
         #[arg(long, conflicts_with_all = ["delete_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
         edit_last: bool,
@@ -4597,11 +4603,28 @@ pub enum PrCommand {
         approve: bool,
         #[arg(long, group = "verdict")]
         request_changes: bool,
+        /// Submit a comment review
+        #[arg(short = 'c', long, group = "verdict")]
+        comment: bool,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read the review body from a file, or standard input with `-`
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+    },
+    /// Dismiss an approval or request-changes review (requires repository write access)
+    DismissReview {
+        /// PR number, URL or branch
+        target: String,
+        /// Review ID from `ifg pr reviews`
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        review_id: i64,
+        /// Reason to record in the review timeline
+        #[arg(short = 'm', long, value_name = "REASON")]
+        reason: String,
+        /// Skip the confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Fetch the PR head and check it out in this or another worktree
     ///
