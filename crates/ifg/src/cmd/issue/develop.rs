@@ -62,6 +62,18 @@ pub(super) async fn run(
         return Ok(());
     }
 
+    if let Some(name) = options.name.as_deref() {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > 255
+            || name.split('/').any(|part| part.len() > 255)
+        {
+            return Err(AppError::Usage(
+                "--name must be 1–255 characters, with at most 255 UTF-8 bytes per component"
+                    .into(),
+            ));
+        }
+    }
     let target = options
         .branch_repo
         .map(|value| branch_repo(ctx, value))

@@ -4049,7 +4049,7 @@ pub enum IssueCommand {
         /// Base branch to create the development branch from
         #[arg(long)]
         base: Option<String>,
-        /// Name of the branch to create
+        /// Development branch name (up to 255 characters, 255 bytes per component)
         #[arg(short = 'n', long)]
         name: Option<String>,
         /// List branches already linked to the issue instead of creating one
