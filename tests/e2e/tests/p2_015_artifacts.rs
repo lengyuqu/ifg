@@ -113,7 +113,7 @@ async fn versioned_artifacts_follow_the_issue_and_enforce_permissions() {
     eprintln!("isolated server build_commit={sha} build_dirty=false");
 
     let run = |args: &[&str]| fixture.run(&owner_pat, None, args);
-    run(&["repo", "create", "source", "--public", "--init"]);
+    run(&["repo", "create", "source", "--init"]);
     run(&["repo", "create", "destination", "--private", "--init"]);
     let source = format!("{owner}/source");
     let destination = format!("{owner}/destination");
@@ -271,6 +271,26 @@ async fn versioned_artifacts_follow_the_issue_and_enforce_permissions() {
         .assert()
         .failure();
 
+    let create_on_target = || {
+        fixture.run(
+            &owner_pat,
+            Some(&destination),
+            &[
+                "issue",
+                "artifact",
+                "create",
+                &target_number,
+                "--title",
+                "Persistent link",
+                "--url",
+                "https://example.org/after-transfer",
+                "--idempotency-key",
+                "persistent-link",
+            ],
+        )
+    };
+    let link_on_target = create_on_target();
+    assert_eq!(link_on_target["version"], 1);
     if let Ok(container) = std::env::var("IFG_E2E_ARTIFACT_CONTAINER") {
         assert!(container.starts_with("ifg-p2-artifacts-e2e-"));
         let port = std::process::Command::new("docker")
@@ -295,6 +315,7 @@ async fn versioned_artifacts_follow_the_issue_and_enforce_permissions() {
         }
         check_build(&signed_in, &sha).await.unwrap();
         assert_eq!(view_target()["body"], first["body"]);
-        eprintln!("verified artifact history after restarting the same container");
+        assert_eq!(create_on_target(), link_on_target);
+        eprintln!("verified artifact history and durable create replay after restarting the same container");
     }
 }
