@@ -18,7 +18,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use super::{bootstrap, confirm, show, CommandContext};
-use crate::cli::{Cli, ProjectRoleCommand, ProjectsCommand, ProjectsItemCommand};
+use crate::cli::{
+    Cli, ProjectDraftCommand, ProjectRoleCommand, ProjectsCommand, ProjectsItemCommand,
+};
 use crate::error::AppError;
 use crate::output;
 
@@ -35,11 +37,19 @@ const DEFAULT_LIMIT: u64 = 30;
 const MAX_LIMIT: u64 = 100;
 
 pub async fn run(command: &ProjectsCommand, cli: &Cli, org: Option<&str>) -> Result<(), AppError> {
-    // The link subcommands use --repo for the association target.
+    // Clap also supplies the local repository argument under the global ID
+    // for these subcommands. Their repositories are association or item targets.
     if cli.repo.is_some()
         && !matches!(
             command,
-            ProjectsCommand::Link { .. } | ProjectsCommand::Unlink { .. }
+            ProjectsCommand::Link { .. }
+                | ProjectsCommand::Unlink { .. }
+                | ProjectsCommand::Item {
+                    command: ProjectsItemCommand::Add { .. }
+                }
+                | ProjectsCommand::Draft {
+                    command: ProjectDraftCommand::Convert { .. }
+                }
         )
     {
         return Err(AppError::Usage(

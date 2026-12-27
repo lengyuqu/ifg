@@ -6525,7 +6525,6 @@ pub enum ProjectsItemCommand {
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Source repository as OWNER/REPO (same instance)
-        #[arg(id = "source_repo", value_name = "REPO")]
         repo: String,
         /// issue or pr
         #[arg(long = "type", value_name = "KIND")]
