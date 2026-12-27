@@ -99,6 +99,10 @@ def run(image, scenario, external, stack, directory):
         internal = 8080
         env["IFG_E2E_CONTAINER"] = name
         options += ["--label", "dev.ironforge.test=ifg-p2-" + scenario[2:]]
+    elif scenario == "--issue-artifacts":
+        internal = 8080
+        name = "ifg-p2-artifacts-e2e-" + suffix
+        env["IFG_E2E_ARTIFACT_CONTAINER"] = name
     elif scenario == "--recovery":
         name = "ifg-p1-recovery-e2e-" + suffix
         env["IFG_E2E_CONTAINER"] = name
@@ -126,10 +130,11 @@ def run(image, scenario, external, stack, directory):
         setup_signers(directory, env, url)
     elif scenario not in ("--pr-review-flow", "--project-lifecycle", "--repo-merge-policy",
                           "--release-targets", "--project-presentation", "--list-query",
-                          "--pr-desk", "--repo-tools"):
+                          "--pr-desk", "--repo-tools", "--owner-search", "--issue-artifacts",
+                          "--issue-develop", "--cache-key"):
         raise ValueError(scenario)
 
-    if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation"):
+    if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key"):
         flags.append("--external-runners" if external else "--allow-host-execution")
     # The scopes test restarts the server while the runner stays up.
     # A private bridge keeps its DNS name stable across that restart.
@@ -176,7 +181,7 @@ def main(image, scenario):
     print("IronForge image:", output("docker", "image", "inspect", image, "--format", "{{.Id}}"))
     print("ifg commit:", output("git", "rev-parse", "HEAD"))
     print("ifg worktree:", "modified" if output("git", "status", "--porcelain") else "clean")
-    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation") else (False,)
+    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key") else (False,)
     if scenario == "--cli-automation" and os.getenv("IFG_E2E_DEBUG_RUNNER") == "legacy":
         modes = (False,)
     for external in modes:
