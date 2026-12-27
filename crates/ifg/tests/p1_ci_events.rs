@@ -941,7 +941,7 @@ async fn secret_batch_import_validates_first_and_never_leaks_values() {
 }
 
 #[tokio::test]
-async fn cache_filters_refuse_unstored_dimensions_and_filter_time_locally() {
+async fn cache_filters_validate_digests_and_filter_time_locally() {
     let server = MockServer::start().await;
     let home = TempDir::new().unwrap();
     let entry = |id: i64, created: &str| {
@@ -954,13 +954,11 @@ async fn cache_filters_refuse_unstored_dimensions_and_filter_time_locally() {
             "expires_at": "2026-12-30T00:00:00Z"
         })
     };
-    for (args, needle) in [
-        (vec!["cache", "list", "--name", "my-key"], "SHA-256"),
-        (vec!["cache", "list", "--key", "my-key"], "SHA-256"),
-    ] {
-        let out = ifg(&server, &home).args(args).assert().code(1);
-        assert!(stderr(&out).contains(needle), "{}", stderr(&out));
-    }
+    let out = ifg(&server, &home)
+        .args(["cache", "list", "--key-hash", "bad"])
+        .assert()
+        .failure();
+    assert!(stderr(&out).contains("SHA-256"));
     assert!(server.received_requests().await.unwrap().is_empty());
 
     Mock::given(method("GET"))

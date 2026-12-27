@@ -159,3 +159,127 @@ async fn list_404_hints_at_older_servers_and_idempotency_key_is_refused() {
         "{stderr}"
     );
 }
+
+#[tokio::test]
+async fn exact_cache_key_filters_locally_before_limit_and_never_sends_key() {
+    use sha2::{Digest, Sha256};
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let key = " ci-版本-alpha ";
+    let digest = format!("{:x}", Sha256::digest(key.as_bytes()));
+    let mut rows: Vec<_> = (1..=125)
+        .map(|id| entry(id, &format!("{id:064x}"), 1000))
+        .collect();
+    rows.push(entry(126, &digest, 1024));
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/actions/caches"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rows))
+        .mount(&server)
+        .await;
+    for (flag, value, found) in [
+        ("--key", key, true),
+        ("--name", key, true),
+        ("--key-hash", &digest.to_uppercase(), true),
+        ("-k", key.trim(), false),
+        ("--key", " ci-版本", false),
+    ] {
+        let out = command(&server, &home)
+            .args(["cache", "list", flag, value, "--limit", "1", "--json"])
+            .assert()
+            .success();
+        let output = out.get_output();
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(key));
+        let rows: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if found {
+            assert_eq!(rows, json!([entry(126, &digest, 1024)]));
+        } else {
+            assert_eq!(rows, json!([]));
+        }
+    }
+    for request in server.received_requests().await.unwrap() {
+        assert!(request.url.query().is_none() && request.body.is_empty());
+        assert!(!format!("{:?}", request.headers).contains(key));
+    }
+}
+
+#[tokio::test]
+async fn cache_key_validation_prevents_requests_and_bad_metadata_prevents_partial_output() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    for args in [
+        vec!["--key", ""],
+        vec!["--name", &"界".repeat(171)],
+        vec!["--key-hash", &"z".repeat(64)],
+        vec!["--key-hash", &"a".repeat(63)],
+        vec!["--key-hash", &"a".repeat(64), "--key", "other"],
+    ] {
+        command(&server, &home)
+            .args(["cache", "list"])
+            .args(args)
+            .assert()
+            .failure();
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let digest = "d".repeat(64);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/actions/caches"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([entry(1, &digest, 10), entry(2, "broken", 20)])),
+        )
+        .mount(&server)
+        .await;
+    command(&server, &home)
+        .args([
+            "cache",
+            "list",
+            "--key-hash",
+            &digest,
+            "--limit",
+            "1",
+            "--jsonl",
+        ])
+        .assert()
+        .failure()
+        .stdout("");
+}
+
+#[tokio::test]
+async fn digest_combines_with_ref_size_time_and_jsonl() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let digest = "a".repeat(64);
+    let mut matched = entry(1, &digest, 13);
+    matched["refs"] = json!(["refs/heads/main", "refs/heads/topic"]);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/actions/caches"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "inventory_version":2, "repo_id":7,
+            "entries":[{"id":2,"refs":null},matched,
+                {"id":3,"refs":["refs/heads/main"],"key_hash":"b".repeat(64)}]
+        })))
+        .mount(&server)
+        .await;
+    let out = command(&server, &home)
+        .args([
+            "cache",
+            "list",
+            "--ref",
+            "main",
+            "--key-hash",
+            &digest,
+            "--min-size",
+            "10",
+            "--created",
+            "2026-01-01",
+            "--sort",
+            "size_in_bytes",
+            "--jsonl",
+        ])
+        .assert()
+        .success();
+    let row: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(row["ref_scope"], "shared");
+    assert_eq!(row["id"], 1);
+    assert!(String::from_utf8_lossy(&out.get_output().stderr).contains("1 cache"));
+}
