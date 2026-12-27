@@ -1,5 +1,6 @@
 //! `ifg issue …` (design doc §4.3).
 
+mod artifact;
 mod close;
 mod lifecycle;
 
@@ -31,6 +32,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
     }
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     match command {
+        IssueCommand::Artifact { command } => artifact::run(&ctx, cli, &repo, command).await,
         IssueCommand::Template { command } => template_command(&ctx, cli, &repo, command).await,
         IssueCommand::Relation { number, command } => {
             super::issue_relation::run(&ctx, cli, &repo, *number, command.as_ref()).await
