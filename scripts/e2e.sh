@@ -14,9 +14,9 @@ cd "$(dirname "$0")/.."
 # Fork-mirror recovery runs separately from the default suite.
 # Select it explicitly so a baseline pass never claims this extra coverage.
 case "${1:-}" in
-    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle) unset IFG_E2E_FORK_MIRROR ;;
+    ""|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools) unset IFG_E2E_FORK_MIRROR ;;
     --fork-mirror) export IFG_E2E_FORK_MIRROR=1 ;;
-    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/e2e.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools]' >&2; exit 2 ;;
 esac
 
 # The self-hosted checkout can be inside a user's home directory. Cargo
@@ -59,6 +59,15 @@ if [[ -z "${CARGO_BIN_EXE_ifg:-}" ]]; then
 fi
 
 case "${1:-}" in
+    --project-presentation|--list-query|--pr-desk|--repo-tools)
+        case "$1" in
+            --project-presentation) suite=projects ;;
+            --list-query) suite=query ;;
+            --pr-desk) suite=pr_desk ;;
+            --repo-tools) suite=repo_tools ;;
+        esac
+        exec cargo test --manifest-path "$manifest" -p ifg-e2e --test "p1_015_$suite" --locked -- --ignored --nocapture --test-threads=1
+        ;;
     --project-links|--issue-pr-actions|--search-output|--automation-git|--recovery|--pr-review-flow|--query-filters|--cli-automation)
         suite=${1#--}
         exec cargo test --manifest-path "$manifest" -p ifg-e2e --test "p1_${suite//-/_}" --locked -- --ignored --nocapture --test-threads=1

@@ -222,7 +222,7 @@ pub(crate) struct PublishOutcome {
     pub failure_message: Option<String>,
 }
 
-fn shell_quote(value: &str) -> String {
+pub(super) fn shell_quote(value: &str) -> String {
     let safe = !value.is_empty()
         && value
             .chars()

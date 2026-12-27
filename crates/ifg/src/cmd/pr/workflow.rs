@@ -118,6 +118,7 @@ pub(super) async fn status(
     ctx: &CommandContext,
     cli: &Cli,
     repo: &RepoContext,
+    conflict_status: bool,
 ) -> Result<(), AppError> {
     let me = ctx.client.users().me().await?;
     let branch = crate::cmd::local_checkout::current_branch();
@@ -129,20 +130,40 @@ pub(super) async fn status(
         .list_raw(Some("open"))
         .collect()
         .await?;
-    let current: Vec<_> = open
+    let mut current: Vec<_> = open
         .iter()
         .filter(|p| super::resolve::matches_checkout(p, checkout, branch.as_deref()))
+        .cloned()
         .collect();
-    let authored: Vec<_> = open.iter().filter(|p| p["author_id"] == me.id).collect();
-    let (requests, complete) = requested_reviews(ctx, repo).await?;
+    let mut authored: Vec<_> = open
+        .into_iter()
+        .filter(|p| p["author_id"] == me.id)
+        .collect();
+    let (mut requests, complete) = requested_reviews(ctx, repo).await?;
+    let conflicts_complete = if conflict_status {
+        let evaluated = conflicts::enrich(
+            ctx,
+            Some(repo),
+            [
+                current.as_mut_slice(),
+                authored.as_mut_slice(),
+                requests.as_mut_slice(),
+            ],
+        )
+        .await;
+        Some(complete && evaluated)
+    } else {
+        None
+    };
     if cli.structured() {
-        show_value(
-            cli,
-            &json!({
-                "branch": branch, "current": current, "authored": authored,
-                "requested_reviews": requests, "requested_reviews_complete": complete
-            }),
-        );
+        let mut value = json!({
+            "branch": branch, "current": current, "authored": authored,
+            "requested_reviews": requests, "requested_reviews_complete": complete
+        });
+        if let Some(complete) = conflicts_complete {
+            value["conflict_status_complete"] = json!(complete);
+        }
+        show_value(cli, &value);
     } else {
         for (title, items) in [
             ("Current branch", current),
@@ -153,16 +174,21 @@ pub(super) async fn status(
                 } else {
                     "Review requests in dashboard preview"
                 },
-                requests.iter().collect(),
+                requests,
             ),
         ] {
             output::line!("{title} ({})", items.len());
             for p in items {
-                output::line!("  #{}  {}", p["number"], check_text(p, "title"));
+                output::line!(
+                    "  #{}  {}{}",
+                    p["number"],
+                    check_text(&p, "title"),
+                    conflicts::suffix(&p)
+                );
             }
         }
     }
-    Ok(())
+    conflicts::finish(conflicts_complete)
 }
 
 fn required_status(report: &Value, sha: &str) -> Result<Value, AppError> {

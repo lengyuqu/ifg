@@ -1,6 +1,9 @@
 //! `ifg repo …` (design doc §4.2): list, view, create, clone.
 //! `--ssh` and credential injection land with `auth git-credential` in M3.
 
+#[path = "repo_local.rs"]
+mod local;
+
 use serde_json::Value;
 
 use super::{bootstrap, repo_content, repo_publish, CommandContext};
@@ -49,6 +52,8 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             limit,
             visibility,
             archived,
+            no_archived,
+            language,
             fork,
             topic,
         } => {
@@ -58,7 +63,8 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 owner.clone(),
                 *limit,
                 visibility.as_deref(),
-                *archived,
+                if *no_archived { Some(false) } else { *archived },
+                language.as_deref(),
                 *fork,
                 topic.as_deref(),
             )
@@ -89,8 +95,15 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
         RepoCommand::License { command } => {
             repo_content::template_view(&ctx, cli, "licenses", command).await
         }
-        RepoCommand::View { target, web } => {
+        RepoCommand::View {
+            target,
+            branch,
+            web,
+        } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
+            if let Some(branch) = branch {
+                return repo_content::view_branch(&ctx, cli, &repo, branch, *web).await;
+            }
             if *web {
                 return crate::web::open(&crate::web::repo_url(&ctx.host.url, &repo));
             }
@@ -100,6 +113,8 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             description,
             clear_description,
+            homepage,
+            clear_homepage,
             visibility,
             default_branch,
             expected_version,
@@ -108,6 +123,11 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             merge_policy,
         } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
+            let homepage = match (homepage.as_deref(), clear_homepage) {
+                (Some(""), _) | (_, true) => Some(Value::Null),
+                (Some(site), _) => Some(Value::String(validate_homepage(site)?.to_owned())),
+                _ => None,
+            };
             let topic_changes = !add_topic.is_empty() || !remove_topic.is_empty();
             let policy = serde_json::json!({
                 "default_merge_method": merge_policy.default_merge_method,
@@ -126,6 +146,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             }
             if description.is_none()
                 && !clear_description
+                && homepage.is_none()
                 && visibility.is_none()
                 && default_branch.is_none()
                 && !topic_changes
@@ -141,11 +162,24 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 None
             };
             let repos = ctx.client.repos();
-            let fetched = if expected_version.is_none() || topic_changes || policy_changes {
+            let fetched = if expected_version.is_none()
+                || topic_changes
+                || policy_changes
+                || homepage.is_some()
+            {
                 Some(repos.get(&repo.owner, &repo.name).await?)
             } else {
                 None
             };
+            if homepage.is_some()
+                && !fetched
+                    .as_ref()
+                    .is_some_and(|repo| repo.supports_repo_homepage)
+            {
+                return Err(AppError::Other(
+                    "server does not advertise homepage settings; upgrade IronForge before using --homepage".into(),
+                ));
+            }
             let version = match expected_version {
                 Some(v) => v.clone(),
                 None => fetched
@@ -158,6 +192,9 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                     })?,
             };
             let mut body = serde_json::json!({"expected_version": version});
+            if let Some(site) = homepage.as_ref() {
+                body["site"] = site.clone();
+            }
             if *clear_description {
                 body["description"] = Value::Null;
             }
@@ -201,6 +238,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             let updated = repos
                 .update_settings(&repo.owner, &repo.name, &body)
                 .await?;
+            verify_homepage(&updated, homepage.as_ref().map(Value::as_str))?;
             if cli.structured() {
                 super::show(cli, &updated);
             } else {
@@ -211,6 +249,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
         RepoCommand::Create {
             name,
             description,
+            homepage,
             private,
             org,
             init,
@@ -227,6 +266,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             let args = CreateArgs {
                 name: name.clone(),
                 description: description.clone(),
+                homepage: homepage.clone(),
                 private: *private,
                 org: org.clone(),
                 init: *init,
@@ -246,9 +286,25 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             org,
             remote,
+            fork_name,
+            default_branch_only,
+            clone,
+            remote_name,
         } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
-            fork(&ctx, cli, &repo, org.as_deref(), remote.as_deref()).await
+            local::fork(
+                &ctx,
+                cli,
+                &repo,
+                local::ForkArgs {
+                    org: org.as_deref(),
+                    remote: remote.as_deref().or(remote_name.as_deref()),
+                    name: fork_name.as_deref(),
+                    default_branch_only: *default_branch_only,
+                    clone: *clone,
+                },
+            )
+            .await
         }
         RepoCommand::Star { target } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
@@ -293,18 +349,27 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             no_checkout,
             no_tags,
             origin,
-        } => clone(
-            &ctx,
-            target,
-            dir.as_deref(),
-            *ssh,
-            *depth,
-            branch.as_deref(),
-            *single_branch,
-            *no_checkout,
-            *no_tags,
-            origin.as_deref(),
-        ),
+            no_upstream,
+            upstream_remote_name,
+        } => {
+            local::clone(
+                &ctx,
+                target,
+                dir.as_deref(),
+                local::CloneArgs {
+                    ssh: *ssh,
+                    depth: *depth,
+                    branch: branch.as_deref(),
+                    single_branch: *single_branch,
+                    no_checkout: *no_checkout,
+                    no_tags: *no_tags,
+                    origin: origin.as_deref(),
+                    no_upstream: *no_upstream,
+                    upstream_name: upstream_remote_name.as_deref(),
+                },
+            )
+            .await
+        }
         RepoCommand::Delete { target, yes } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
             delete(&ctx, &repo, *yes).await
@@ -463,6 +528,7 @@ fn show_collaborator(cli: &Cli, value: &Value) {
 struct CreateArgs {
     name: String,
     description: Option<String>,
+    homepage: Option<String>,
     private: bool,
     org: Option<String>,
     init: bool,
@@ -512,6 +578,7 @@ async fn list(
     limit: Option<u64>,
     visibility_filter: Option<&str>,
     archived: Option<bool>,
+    language: Option<&str>,
     fork: Option<bool>,
     topic: Option<&str>,
 ) -> Result<(), AppError> {
@@ -530,11 +597,20 @@ async fn list(
             ));
         }
     }
+    let language = language.map(str::trim);
+    if language.is_some_and(|language| {
+        language.is_empty() || language.len() > 64 || language.chars().any(char::is_control)
+    }) {
+        return Err(AppError::Usage(
+            "provide a non-empty language without control characters".into(),
+        ));
+    }
     let filter = ifg_client::RepoListFilter {
         visibility: visibility_filter.map(str::to_string),
         archived,
         fork,
         topic: topic.map(str::to_string),
+        language: language.map(str::to_string),
     };
     let repos: Vec<ifg_client::Repo> = if filter.is_empty() {
         if cli.structured() {
@@ -640,6 +716,9 @@ async fn view(
         row("created", short_date(info.created_at.as_deref())),
         row("updated", short_date(info.updated_at.as_deref())),
     ];
+    if let Some(site) = &info.site {
+        rows.push(row("homepage", output::sanitize(site)));
+    }
     if let Some(policy) = info.merge_policy {
         let allowed = [
             (policy.allow_merge, "merge"),
@@ -666,10 +745,44 @@ async fn view(
     Ok(())
 }
 
+fn validate_homepage(raw: &str) -> Result<&str, AppError> {
+    let valid = raw.len() <= 2048
+        && !raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        && (raw.starts_with("http://") || raw.starts_with("https://"))
+        && url::Url::parse(raw).is_ok_and(|url| {
+            url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
+        });
+    if valid {
+        Ok(raw)
+    } else {
+        Err(AppError::Usage(
+            "--homepage must be an absolute HTTP(S) URL without credentials".into(),
+        ))
+    }
+}
+
+/// Compare the persisted value returned by the write with the requested value.
+fn verify_homepage(repo: &Value, expected: Option<Option<&str>>) -> Result<(), AppError> {
+    if let Some(expected) = expected {
+        let actual = repo.get("site");
+        let matched = match expected {
+            Some(site) => actual.and_then(Value::as_str) == Some(site),
+            None => actual == Some(&Value::Null),
+        };
+        if !matched {
+            return Err(AppError::Other(
+                "repository write completed, but the returned homepage did not match; check repo view before retrying".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<(), AppError> {
     let CreateArgs {
         name,
         description,
+        homepage,
         private,
         org,
         init,
@@ -683,6 +796,12 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         remote,
         clone,
     } = args.clone();
+    let site = homepage.as_deref().map(validate_homepage).transpose()?;
+    if site.is_some() && ctx.client.health().await?["supports_repo_homepage"] != true {
+        return Err(AppError::Other(
+            "server does not advertise homepage creation; upgrade IronForge before using --homepage".into(),
+        ));
+    }
     let publish = repo_publish::PublishRequest {
         source: source.clone(),
         push,
@@ -745,6 +864,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
     let options = ifg_client::CreateRepoOptions {
         name: name.to_string(),
         description,
+        site: site.map(str::to_owned),
         is_private: Some(private),
         org: org.clone(),
         auto_init: Some(auto_init),
@@ -757,6 +877,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
     };
     if let Some(plan) = publish_plan {
         let value = ctx.client.repos().create_raw(&options).await?;
+        verify_homepage(&value, site.map(Some))?;
         let owner = publish_owner.ok_or_else(|| {
             AppError::Other("repository owner could not be determined for publishing".into())
         })?;
@@ -777,6 +898,7 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
     }
     if cli.structured() {
         let value = ctx.client.repos().create_raw(&options).await?;
+        verify_homepage(&value, site.map(Some))?;
         match &cli.template {
             Some(template) => output::print_template(std::slice::from_ref(&value), template),
             None => output::print_json(&value),
@@ -784,6 +906,12 @@ async fn create(ctx: &CommandContext, cli: &Cli, args: &CreateArgs) -> Result<()
         return Ok(());
     }
     let repo = ctx.client.repos().create(&options).await?;
+    if site.is_some() && repo.site.as_deref() != site {
+        return Err(AppError::Other(format!(
+            "repository {} was created, but its returned homepage did not match; check repo view before retrying",
+            output::sanitize(&repo.name)
+        )));
+    }
     // The owner name is display-only. Resolving it must never gate the create:
     // a token with `repo` but not `user` scope is enough to create a
     // repository, and `/users/me` would answer 403.
@@ -843,246 +971,12 @@ async fn display_owner(ctx: &CommandContext, org: Option<&str>) -> Owner {
     }
 }
 
-async fn fork(
-    ctx: &CommandContext,
-    cli: &Cli,
-    source: &RepoContext,
-    org: Option<&str>,
-    remote: Option<&str>,
-) -> Result<(), AppError> {
-    if let Some(org) = org {
-        if org.trim().is_empty()
-            || org.trim() != org
-            || org.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(AppError::Usage("provide a valid organization name".into()));
-        }
-    }
-    let remote_account = if let Some(remote) = remote {
-        validate_new_remote(remote)?;
-        if org.is_none() {
-            Some(ctx.client.users().me().await?)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let value = match org {
-        Some(org) => {
-            // Older servers ignore the request body and create a personal
-            // fork. Checking org_id after the POST cannot undo that write.
-            let capabilities = ctx
-                .client
-                .repos()
-                .get_raw(&source.owner, &source.name)
-                .await?;
-            if capabilities["supports_org_fork"] != true {
-                return Err(AppError::Other(
-                    "server does not advertise organization forks; upgrade IronForge before using --org (no fork was requested)".into()
-                ));
-            }
-            ctx.client
-                .repos()
-                .fork_into(&source.owner, &source.name, org)
-                .await?
-        }
-        None => ctx.client.repos().fork(&source.owner, &source.name).await?,
-    };
-    let name = value["name"].as_str().ok_or_else(|| {
-        AppError::Other("fork was accepted, but its response lacks a name".into())
-    })?;
-    // An older server ignores the `org` body field and silently forks into the
-    // caller's account. Never report that as an organization fork.
-    if let Some(org) = org {
-        if value["org_id"].as_i64().is_none() {
-            return Err(AppError::Other(format!(
-                "server did not place the fork in organization '{}' (org_id missing; older IronForge ignores --org); check where the fork landed and delete it if needed",
-                output::sanitize(org)
-            )));
-        }
-    }
-
-    if let Some(remote) = remote {
-        let target = if let Some(org) = org {
-            resolve_repo(Some(&format!("{org}/{name}")), &ctx.host)?
-        } else {
-            let account = remote_account.ok_or_else(|| {
-                AppError::Other("authenticated account was not resolved for the fork".into())
-            })?;
-            if value["owner_id"].as_i64() != Some(account.id) {
-                return Err(AppError::Other(
-                    "fork was accepted, but its response does not identify the authenticated account"
-                        .into(),
-                ));
-            }
-            resolve_repo(Some(&format!("{}/{name}", account.username)), &ctx.host)?
-        };
-        let url = http_clone_url(&ctx.host.url, &target);
-        let status = crate::git::command()
-            .args(["remote", "add", "--", remote, &url])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .map_err(|error| {
-                AppError::Other(format!(
-                    "fork {target} was created, but git remote add could not run: {error}"
-                ))
-            })?;
-        if !status.success() {
-            return Err(AppError::Other(format!(
-                "fork {target} was created, but adding Git remote '{}' failed",
-                output::sanitize(remote)
-            )));
-        }
-        if !cli.structured() {
-            output::line!(
-                "Created fork {target} and added remote {}.",
-                output::sanitize(remote)
-            );
-        }
-    } else if !cli.structured() {
-        if let Some(org) = org {
-            output::line!(
-                "Created fork {}/{}.",
-                output::sanitize(org),
-                output::sanitize(name)
-            );
-        } else {
-            match display_owner(ctx, None).await {
-                Owner::Known(owner) => output::line!(
-                    "Created fork {}/{}.",
-                    output::sanitize(&owner),
-                    output::sanitize(name)
-                ),
-                Owner::Unknown => {
-                    output::line!("Created fork {} in your account.", output::sanitize(name))
-                }
-            }
-        }
-    }
-    if cli.structured() {
-        super::show(cli, &value);
-    }
-    Ok(())
-}
-
-fn validate_new_remote(name: &str) -> Result<(), AppError> {
-    let valid = crate::git::command()
-        .args(["check-ref-format", &format!("refs/remotes/{name}/HEAD")])
-        .output()
-        .map_err(|error| AppError::Other(format!("could not check Git remote name: {error}")))?;
-    if name.starts_with('-') || !valid.status.success() {
-        return Err(AppError::Usage("provide a valid Git remote name".into()));
-    }
-    let remotes = crate::git::command()
-        .arg("remote")
-        .output()
-        .map_err(|error| AppError::Other(format!("could not list Git remotes: {error}")))?;
-    if !remotes.status.success() {
-        return Err(AppError::Usage(
-            "--remote requires a local Git checkout".into(),
-        ));
-    }
-    if String::from_utf8_lossy(&remotes.stdout)
-        .lines()
-        .any(|remote| remote == name)
-    {
-        return Err(AppError::Usage(format!(
-            "Git remote '{}' already exists",
-            output::sanitize(name)
-        )));
-    }
-    Ok(())
-}
-
 pub(crate) fn http_clone_url(host: &str, repo: &RepoContext) -> String {
-    format!("{host}/git/{repo}.git")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn clone(
-    ctx: &CommandContext,
-    target: &str,
-    dir: Option<&str>,
-    ssh: bool,
-    depth: Option<u32>,
-    branch: Option<&str>,
-    single_branch: bool,
-    no_checkout: bool,
-    no_tags: bool,
-    origin: Option<&str>,
-) -> Result<(), AppError> {
-    let repo = resolve_repo(Some(target), &ctx.host)?;
-    let use_ssh = ctx
-        .host
-        .name
-        .as_ref()
-        .and_then(|k| ctx.config.hosts.get(k))
-        .and_then(|h| h.git_protocol.as_deref())
-        == Some("ssh");
-    let url = if ssh || use_ssh {
-        ssh_clone_url(&ctx.host.url, &repo)?
-    } else {
-        http_clone_url(&ctx.host.url, &repo)
-    };
-    output::line!("Cloning {url}");
-    let mut command = crate::git::command();
-    command.arg("clone");
-    if let Some(depth) = depth {
-        command.arg(format!("--depth={depth}"));
-    }
-    if let Some(branch) = branch {
-        command.arg(format!("--branch={branch}"));
-    }
-    if single_branch {
-        command.arg("--single-branch");
-    }
-    if no_checkout {
-        command.arg("--no-checkout");
-    }
-    if no_tags {
-        command.arg("--no-tags");
-    }
-    if let Some(origin) = origin {
-        command.arg(format!("--origin={origin}"));
-    }
-    command.arg("--").arg(&url);
-    if let Some(dir) = dir {
-        command.arg(dir);
-    }
-    let status = command
-        .status()
-        .map_err(|e| AppError::Other(format!("could not run git clone: {e}")))?;
-    if !status.success() {
-        return Err(AppError::Other(format!("git clone failed for {url}")));
-    }
-    Ok(())
-}
-
-/// `ssh://git@HOST:PORT/OWNER/NAME` — the server's SSH clone form
-/// (IronForge serves git over SSH with the `git` user; port defaults to
-/// 2222, override with `IRONFORGE_SSH_PORT`).
-fn ssh_clone_url(host_url: &str, repo: &RepoContext) -> Result<String, AppError> {
-    let parsed = url::Url::parse(host_url)
-        .map_err(|e| AppError::Other(format!("invalid host URL {host_url}: {e}")))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| AppError::Other("host URL has no host".into()))?;
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]") // IPv6 literal
-    } else {
-        host.to_string()
-    };
-    let port = std::env::var("IRONFORGE_SSH_PORT").unwrap_or_else(|_| "2222".into());
-    let port_part = if port.is_empty() {
-        String::new()
-    } else {
-        format!(":{port}")
-    };
-    Ok(format!(
-        "ssh://git@{host}{port_part}/{}/{}",
-        repo.owner, repo.name
-    ))
+    crate::cmd::repo_publish::clone_url(
+        host,
+        &ifg_client::path_segment(&repo.owner),
+        &ifg_client::path_segment(&repo.name),
+    )
 }
 
 /// `repo delete`: the server soft-deletes and the name becomes reusable.

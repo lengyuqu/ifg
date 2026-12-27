@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-IronForge 0.10.0 验收基线使用 [IronForge 提交 `ad4b47d80e92`](https://github.com/lengyuqu/ironforge/commit/ad4b47d80e9220a92dfe878c9f16fb440e92bda2) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:adb6033582cee56902547b7ded7604479e0f8e3ef4b5d8fcfe0bdde5cab6d41b`，服务端版本为 `0.10.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.10.0.json`。
+IronForge 0.10.0 发布后的 P1 开发基线使用 [IronForge 提交 `43134a7928e2`](https://github.com/lengyuqu/ironforge/commit/43134a7928e20eaeaff8c61cd47c2a3e58bb9cd7) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:6a235d22dac031eeecc13713ba81806b9fffb409065a7fe0d1ffabab5bef389e`，服务端版本为 `0.10.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.10.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=ad4b47d80e9220a92dfe878c9f16fb440e92bda2
+sha=43134a7928e20eaeaff8c61cd47c2a3e58bb9cd7
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-010-ad4b47d80e92 -
+  -t ironforge:ifg-015-p1-43134a7928e2 -
 ```
 
 ## 2. 注册与开关
@@ -75,6 +75,10 @@ bash scripts/e2e-docker.sh --project-lifecycle
 bash scripts/e2e-docker.sh --repo-merge-policy
 bash scripts/e2e-docker.sh --release-targets
 bash scripts/e2e-docker.sh --issue-lifecycle
+bash scripts/e2e-docker.sh --project-presentation
+bash scripts/e2e-docker.sh --list-query
+bash scripts/e2e-docker.sh --pr-desk
+bash scripts/e2e-docker.sh --repo-tools
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -104,6 +108,10 @@ bash scripts/e2e-docker.sh --issue-lifecycle
 
 下列专项由 `scripts/e2e-p2.py` 启动，依赖 Python 3 和支持 Ed25519 的 OpenSSL。使用自定义镜像时同时设置 `IFG_E2E_IMAGE` 与 `IFG_E2E_BUILD_COMMIT`。每组在临时实例上检查实际提交和干净构建标记。所有端口只绑定回环地址。
 
+- `--project-presentation` 验证仓库看板消歧、组织项目 README、条目字段、组合条件和成员退出后的搜索可见性。
+- `--list-query` 对照普通列表、限定仓库的高级查询和混合检索，验证分页及撤权。
+- `--pr-desk` 验证冲突状态、评论编辑器、草稿切换、回退 PR 和评审撤销。撤销当前唯一的批准后，合并就绪检查必须报告零票。
+- `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
 - `--repo-merge-policy` 用真实 Git 仓库验证即时合并、自动合并、队列和源分支清理。
 - `--release-targets` 验证草稿目标、轻量与附注标签的条件清理及 Git 读回。

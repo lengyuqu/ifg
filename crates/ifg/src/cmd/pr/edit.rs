@@ -12,6 +12,7 @@ use crate::context::RepoContext;
 use crate::error::AppError;
 use ifg_client::UpdatePrOptions;
 
+#[derive(Default)]
 pub(super) struct EditArgs {
     pub target: Option<String>,
     pub attachments: Vec<String>,

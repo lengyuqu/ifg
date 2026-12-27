@@ -249,7 +249,7 @@ async fn list_view_and_templates_keep_stable_ids_and_raw_fields() {
         .assert()
         .code(8);
     assert!(
-        stderr(&missing_name).contains("no board 'Nope'"),
+        stderr(&missing_name).contains("no repository board 'Nope'"),
         "{}",
         stderr(&missing_name)
     );
@@ -391,7 +391,8 @@ async fn board_create_edit_delete_confirm_and_impact() {
     )
     .assert()
     .success();
-    assert!(stdout(&human).contains("Created board 'New' (#5) with 3 default columns."));
+    assert!(stdout(&human)
+        .contains("Created repository board 'New' (#5) in alice/demo with 3 default columns."));
     let recorded = server.received_requests().await.unwrap();
     assert_eq!(
         requests(&recorded, "POST", "/api/v1/repos/alice/demo/boards")
@@ -422,7 +423,7 @@ async fn board_create_edit_delete_confirm_and_impact() {
     )
     .assert()
     .success();
-    assert!(stdout(&edited).contains("Updated board 'Renamed' (#1)."));
+    assert!(stdout(&edited).contains("Updated repository board 'Renamed' (#1) in alice/demo."));
 
     // Delete needs confirmation, tells which cards are affected, and honours
     // --no-input without assuming yes or sending DELETE.
@@ -1167,7 +1168,10 @@ async fn project_alias_matches_board_commands_and_explains_scope_in_help() {
         .success();
     let out = stdout(&help_project);
     assert!(out.contains("Alias for `ifg board`"), "{out}");
-    assert!(out.contains("organization-level Projects"), "{out}");
+    assert!(
+        out.contains("Use `ifg projects` for personal and organization projects"),
+        "{out}"
+    );
 
     let server = MockServer::start().await;
     let listed = json!([board(1, "Sprint")]);

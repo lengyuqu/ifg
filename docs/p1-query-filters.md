@@ -16,6 +16,24 @@ ifg search issues --closed '2026-12-01..2026-12-07' --items --jsonl
 - `--match title,body,comments` 要求有查询文本。任一选定字段包含该字面文本即命中。空正文不匹配，`%`、`_` 按普通字符处理。省略选项沿用本来使用的全文和标题/正文检索。显式字段匹配对 Unicode 文本按数据库的大小写折叠规则比较。
 - 不同选项取交集，`--project` 与 `--no-project` 互斥。服务端在统计、排序和分页前执行条件。分页对象中的总数是过滤后的总数，无匹配时结果数组为空。项目检索还会复查各页，发现结果变化时以非零退出，调用者可重试完整命令。
 
+## 仓库高级列表与混合搜索
+
+```sh
+ifg issue list -R example/api --query 'is:open author:@me no:assignee label:"needs triage" no:milestone' --json
+ifg issue list -R example/api --mention @me
+ifg pr list -R example/api --query 'is:open review:approved checks:success' --json
+ifg search issues 'is:open' --include-prs --team-mentions example/platform --no-milestone --json
+ifg search issues --interactions '>=3'
+ifg search prs --merged-at '>=2026-12-01' --no-milestone
+```
+
+- `issue list -S TEXT` 与 `pr list -S TEXT` 保留标题和正文的字面匹配。查询限定符用 `--query`，例如将 `-S 'is:open'` 改为 `--query 'is:open'`。普通列表默认查询打开的项目。显式高级查询由 `is:` 或 `--state` 选择状态，省略时涵盖所有状态。单独使用 `issue list --mention` 仍默认打开状态。仓库由 `-R` 或当前检出决定，查询中的 `repo:`、`owner:` 等范围限定符会被拒绝。
+- 高级列表复用服务端搜索谓词和普通列表的完整行字段。默认结构化输出仍为数组，支持字段选择、模板、`--jq` 与 JSON Lines。HTTP 列表仍返回 `data` 与 `pagination`，高级响应还带稳定 `repository_id` 和 `applied_filters: ["advanced_query_v1"]`。旧服务端未确认条件、页不完整、权限已撤销或超时均使整个命令失败。服务端高级列表每页最多 30 秒，客户端整次最多 60 秒。超出前 1000 个结果的分页窗口时，请缩小查询。
+- `--include-prs` 让 Issue 和 PR 共同参与计数、排序与分页。只接受两类对象共有的条件。默认按创建时间降序，可选 `--sort updated` 和 `--order asc`。时间相同时按结果类型与稳定对象 ID 打破平局，保留同号 Issue 和 PR。全局搜索仍输出原有分页对象，显式 `--items` 时输出数组。
+- `--team-mentions ORG/TEAM` 在可见对象的标题、正文和讨论中匹配完整的 `@org/team` 文本标记，忽略 ASCII 大小写。该条件不读取团队名册或推导团队成员，历史文本提及仍可匹配。
+- Issue 的 `--reactions` 读取 Issue 本身及仍存在的评论上的反应数量。`--interactions` 是该数量与实际评论条数之和。零表示可见 Issue 没有相应记录。软删除 Issue 和无法读取的私有仓库在计数前排除。PR 缺少反应数据，单独搜索 PR 或混合搜索时使用这两个条件会报错。PR 可以独立使用 `--comments`。
+- `--no-milestone` 等价于 `--milestone none`。高级查询中的 `no:milestone` 与 `no:assignee` 同样可用。`--merged-at` 是 `--merged` 的别名。
+
 ## 仓库、代码和提交
 
 ```sh

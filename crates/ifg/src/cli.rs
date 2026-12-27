@@ -549,21 +549,26 @@ pub enum Command {
     /// repository, resolved to its database id before the card request.
     /// `ifg project` is an alias for this command.
     Board {
+        /// Interpret the board selector as an ID or exact name
+        #[arg(long, global = true, value_enum)]
+        board_by: Option<BoardSelector>,
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Alias for `ifg board`: manage repository boards
+    /// Alias for `ifg board`: repository boards
     ///
-    /// Kept for `gh project` habits. It behaves exactly like `ifg board` and
-    /// is repository-scoped; organization-level Projects, custom fields and
-    /// cross-repository boards are not supported.
+    /// This command reads and writes the same repository-scoped boards as
+    /// `ifg board`. Use `ifg projects` for personal and organization projects.
     Project {
+        /// Interpret the repository board selector as an ID or exact name
+        #[arg(long, global = true, value_enum)]
+        board_by: Option<BoardSelector>,
         #[command(subcommand)]
         command: BoardCommand,
     },
-    /// Manage personal cross-repository projects of issues and pull requests
+    /// Manage personal or organization cross-repository projects
     ///
-    /// Projects belong to your account by default. Use `--org` to select an
+    /// Use `ifg projects` for personal cross-repository projects and `--org` for an
     /// organization namespace. Add items with an explicit OWNER/REPO, `--type issue|pr` and
     /// `--number`; the repository must be on the same IronForge instance and
     /// currently readable by you (and by your token's repository allow-list).
@@ -802,6 +807,15 @@ pub struct ItemSearchRefinements {
     /// Comment count or range
     #[arg(long, value_name = "RANGE")]
     pub comments: Option<String>,
+    /// Find a complete @org/team mention in visible text
+    #[arg(long, visible_alias = "team-mention", value_name = "ORG/TEAM")]
+    pub team_mentions: Option<String>,
+    /// Issue comments plus reactions on an issue and its live comments (issues only)
+    #[arg(long, value_name = "RANGE")]
+    pub interactions: Option<String>,
+    /// Reactions on an issue and its live comments (issues only)
+    #[arg(long, value_name = "RANGE")]
+    pub reactions: Option<String>,
     /// UTC date or date range for currently closed items
     #[arg(long, value_name = "DATE")]
     pub closed: Option<String>,
@@ -917,6 +931,9 @@ pub enum SearchCommand {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
         issue_type: Option<String>,
+        /// Include pull requests and sort both types together
+        #[arg(long, conflicts_with_all = ["issue_type", "interactions", "reactions"])]
+        include_prs: bool,
         /// Author filter: a username, or @me
         #[arg(long, value_name = "USER")]
         author: Option<String>,
@@ -932,6 +949,9 @@ pub enum SearchCommand {
         /// Milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long, value_name = "NAME")]
         milestone: Option<String>,
+        /// Only items without a milestone (same as --milestone none)
+        #[arg(long, conflicts_with = "milestone")]
+        no_milestone: bool,
         /// Only issues mentioning this user as @name (`@me` = yourself)
         #[arg(long, value_name = "USER")]
         mentions: Option<String>,
@@ -1014,6 +1034,9 @@ pub enum SearchCommand {
         /// Milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long, value_name = "NAME")]
         milestone: Option<String>,
+        /// Only items without a milestone (same as --milestone none)
+        #[arg(long, conflicts_with = "milestone")]
+        no_milestone: bool,
         /// Only PRs mentioning this user as @name (`@me` = yourself)
         #[arg(long, value_name = "USER")]
         mentions: Option<String>,
@@ -1045,7 +1068,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Merged-date filter
-        #[arg(long, value_name = "DATE")]
+        #[arg(long, visible_alias = "merged-at", value_name = "DATE")]
         merged: Option<String>,
         /// Stop after N hits (default 30)
         #[arg(long)]
@@ -2798,6 +2821,12 @@ pub enum RepoCommand {
             value_parser = clap::value_parser!(bool)
         )]
         archived: Option<bool>,
+        /// Show active repositories only (equivalent to --archived=false)
+        #[arg(long, conflicts_with = "archived")]
+        no_archived: bool,
+        /// Only repositories with indexed files in this language (case-insensitive)
+        #[arg(long, value_name = "LANGUAGE")]
+        language: Option<String>,
         /// Filter forks (`--fork` for only forks, `--fork=false` for non-forks)
         #[arg(
             long,
@@ -2851,8 +2880,11 @@ pub enum RepoCommand {
         /// OWNER/NAME; defaults to the current repository context
         #[arg(value_name = "OWNER/NAME")]
         target: Option<String>,
+        /// Show the README from this branch (or open the branch with --web)
+        #[arg(short = 'b', long, value_name = "BRANCH")]
+        branch: Option<String>,
         /// Open the repository page in the browser
-        #[arg(long)]
+        #[arg(short = 'w', long)]
         web: bool,
     },
     /// Update repository settings (requires repository administrator).
@@ -2864,6 +2896,12 @@ pub enum RepoCommand {
         description: Option<String>,
         #[arg(long)]
         clear_description: bool,
+        /// Project homepage (pass an empty string to clear it).
+        #[arg(long, value_name = "URL", conflicts_with = "clear_homepage")]
+        homepage: Option<String>,
+        /// Clear the project homepage.
+        #[arg(long)]
+        clear_homepage: bool,
         #[arg(long, value_parser = ["public", "private"])]
         visibility: Option<String>,
         #[arg(long)]
@@ -2885,6 +2923,9 @@ pub enum RepoCommand {
         name: String,
         #[arg(long)]
         description: Option<String>,
+        /// Absolute project homepage URL
+        #[arg(long, value_name = "URL")]
+        homepage: Option<String>,
         #[arg(long)]
         private: bool,
         #[arg(long, value_name = "ORG")]
@@ -2936,8 +2977,20 @@ pub enum RepoCommand {
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
         /// Add the fork URL as a new Git remote in the current checkout
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["clone", "remote_name"])]
         remote: Option<String>,
+        /// Use a different name for the server-side fork
+        #[arg(long, value_name = "NAME")]
+        fork_name: Option<String>,
+        /// Copy the default branch and its history without tags
+        #[arg(long)]
+        default_branch_only: bool,
+        /// Clone the fork locally and add the source as upstream
+        #[arg(long)]
+        clone: bool,
+        /// Name the fork's remote (origin in a new clone, or add it to the current checkout)
+        #[arg(long, value_name = "NAME")]
+        remote_name: Option<String>,
     },
     /// Star a repository (idempotent)
     Star {
@@ -3046,6 +3099,12 @@ pub enum RepoCommand {
         /// Name of the remote (default: origin)
         #[arg(short = 'o', long)]
         origin: Option<String>,
+        /// Do not discover or configure a fork's upstream remote
+        #[arg(long, conflicts_with = "upstream_remote_name")]
+        no_upstream: bool,
+        /// Name for the upstream remote (default: upstream, or @owner for the source owner)
+        #[arg(short = 'u', long, value_name = "NAME")]
+        upstream_remote_name: Option<String>,
     },
     /// Delete a repository (asks for confirmation unless --yes)
     Delete {
@@ -3665,9 +3724,9 @@ pub enum IssueCommand {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
         issue_type: Option<String>,
-        /// open / closed / all
-        #[arg(long, default_value = "open")]
-        state: String,
+        /// open / closed / all (ordinary lists default to open)
+        #[arg(long)]
+        state: Option<String>,
         #[arg(long)]
         label: Option<String>,
         #[arg(long)]
@@ -3678,9 +3737,15 @@ pub enum IssueCommand {
         /// Filter by milestone title, `none` (no milestone) or `*` (any milestone)
         #[arg(long)]
         milestone: Option<String>,
-        /// Case-insensitive text match on the title and body
-        #[arg(short = 'S', long)]
+        /// Literal title or body substring. Use --query for search qualifiers
+        #[arg(short = 'S', long, conflicts_with_all = ["query", "mention"])]
         search: Option<String>,
+        /// Advanced repository query, e.g. 'is:open author:@me no:assignee'
+        #[arg(long, value_name = "QUERY")]
+        query: Option<String>,
+        /// Only issues mentioning this username or @me
+        #[arg(long, visible_alias = "mentions", value_name = "USER")]
+        mention: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -3793,6 +3858,9 @@ pub enum IssueCommand {
         /// Read the comment body from FILE (`-` for stdin)
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest comment on this issue
         #[arg(long)]
         edit_last: bool,
@@ -4168,12 +4236,18 @@ pub enum PrCommand {
         /// Restrict --all to one owner or organization
         #[arg(long, value_name = "ORG")]
         org: Option<String>,
+        /// Check each listed PR for conflicts using its target repository's merge policy
+        #[arg(long)]
+        conflict_status: bool,
     },
     /// List pull requests
     List {
-        /// open / merged / closed / all
-        #[arg(long, default_value = "open")]
-        state: String,
+        /// open / merged / closed / all (ordinary lists default to open)
+        #[arg(long)]
+        state: Option<String>,
+        /// Advanced repository query, e.g. 'is:open review:approved checks:success'
+        #[arg(long, value_name = "QUERY", conflicts_with = "search")]
+        query: Option<String>,
         /// Stop after N entries (default 30)
         #[arg(long)]
         limit: Option<u64>,
@@ -4375,6 +4449,9 @@ pub enum PrCommand {
         /// Read the revert PR body from FILE (`-` reads stdin)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Open the revert pull request as a draft
+        #[arg(long)]
+        draft: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
@@ -4430,6 +4507,9 @@ pub enum PrCommand {
         /// Read the comment body from FILE (`-` reads standard input)
         #[arg(long, value_name = "FILE", conflicts_with = "body")]
         body_file: Option<String>,
+        /// Compose the comment in $VISUAL or $EDITOR
+        #[arg(long, conflicts_with_all = ["body", "body_file", "delete_last"])]
+        editor: bool,
         /// Edit your latest general comment on this PR
         #[arg(long, conflicts_with_all = ["delete_last", "create_if_none", "path", "line", "side", "start_line", "start_side", "suggestion", "reply_to"])]
         edit_last: bool,
@@ -4533,6 +4613,14 @@ pub enum PrCommand {
         #[arg(short = 'F', long, value_name = "FILE", conflicts_with_all = ["rebase", "auto", "disable_auto"])]
         body_file: Option<String>,
     },
+    /// Mark a pull request ready for review
+    Ready {
+        /// PR number, URL or branch (defaults to the current branch's PR)
+        target: Option<String>,
+        /// Convert the pull request back to a draft
+        #[arg(long)]
+        undo: bool,
+    },
     /// Show what stands between a pull request and a merge
     ///
     /// Prints the verdict (`ready`: true, false, or null when something could
@@ -4583,11 +4671,28 @@ pub enum PrCommand {
         approve: bool,
         #[arg(long, group = "verdict")]
         request_changes: bool,
+        /// Submit a comment review
+        #[arg(short = 'c', long, group = "verdict")]
+        comment: bool,
         #[arg(short = 'b', long, conflicts_with = "body_file")]
         body: Option<String>,
         /// Read the review body from a file, or standard input with `-`
         #[arg(long, value_name = "FILE")]
         body_file: Option<String>,
+    },
+    /// Dismiss an approval or request-changes review (requires repository write access)
+    DismissReview {
+        /// PR number, URL or branch
+        target: String,
+        /// Review ID from `ifg pr reviews`
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        review_id: i64,
+        /// Reason to record in the review timeline
+        #[arg(short = 'm', long, value_name = "REASON")]
+        reason: String,
+        /// Skip the confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Fetch the PR head and check it out in this or another worktree
     ///
@@ -4632,6 +4737,9 @@ pub enum PrCommand {
 
 #[derive(Debug, clap::Args)]
 pub struct CheckOptions {
+    /// Open the PR's checks panel in the browser
+    #[arg(long, conflicts_with_all = ["watch", "fail_fast", "interval", "timeout", "required", "report_only"])]
+    pub web: bool,
     /// Wait until all checks have finished
     #[arg(long)]
     pub watch: bool,
@@ -4663,7 +4771,7 @@ pub struct PrFilters {
     pub head: Option<String>,
     #[arg(short = 'l', long)]
     pub label: Vec<String>,
-    /// Match a literal substring in the title or body
+    /// Literal title or body substring. Use --query for search qualifiers
     #[arg(short = 'S', long)]
     pub search: Option<String>,
     /// Filter by assignee username or @me
@@ -4856,6 +4964,12 @@ pub enum WorkflowCommand {
         /// Only show enabled (true) or disabled (false) workflows
         #[arg(long)]
         enabled: Option<bool>,
+        /// Include every definition, including disabled ones (the default)
+        #[arg(short = 'a', long, conflicts_with = "enabled")]
+        all: bool,
+        /// Show at most N definitions after applying the enabled filter
+        #[arg(short = 'L', long)]
+        limit: Option<usize>,
     },
     /// Show one workflow definition
     ///
@@ -4869,8 +4983,11 @@ pub enum WorkflowCommand {
         #[arg(long = "ref")]
         ref_name: Option<String>,
         /// Print the workflow source file exactly as stored at the parsed commit
-        #[arg(short = 'y', long)]
+        #[arg(short = 'y', long, conflicts_with = "web")]
         yaml: bool,
+        /// Open the workflow file at its resolved commit in a browser
+        #[arg(short = 'w', long)]
+        web: bool,
     },
     /// Run a workflow by hand and print its pipeline number
     ///
@@ -5814,6 +5931,12 @@ pub enum MilestoneCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
+pub enum BoardSelector {
+    Id,
+    Name,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum BoardCommand {
     /// List boards in the repository
@@ -5831,7 +5954,11 @@ pub enum BoardCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Change a board's name or description
+    /// Change a repository board's name or description
+    ///
+    /// Select the repository with -R. Use --board-by id or --board-by name to
+    /// spell out how the board selector is interpreted. Use `ifg projects edit`
+    /// for personal or organization projects.
     Edit {
         /// Board id or exact board name
         board: String,
@@ -5842,7 +5969,7 @@ pub enum BoardCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Delete a board and its columns and cards (asks for confirmation)
+    /// Delete a repository board and its columns and cards (asks for confirmation)
     Delete {
         /// Board id or exact board name
         board: String,
@@ -6027,9 +6154,10 @@ pub enum ProjectsCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Change a project's name or description
+    /// Change a cross-repository project's name, description, README or visibility
     ///
-    /// Omitted fields stay unchanged. `--clear-description` sends JSON null.
+    /// Use `--org ORG` for organization projects. Use `ifg board edit` for repository boards.
+    /// Omitted fields stay unchanged. The clear flags send JSON null.
     /// The version defaults to the one just read; pass --expected-version to
     /// fail instead of acting on a project changed since you read it.
     Edit {
@@ -6044,6 +6172,15 @@ pub enum ProjectsCommand {
         /// Clear the description (sends JSON null)
         #[arg(long)]
         clear_description: bool,
+        /// Markdown README text
+        #[arg(long, conflicts_with = "clear_readme")]
+        readme: Option<String>,
+        /// Remove the project README
+        #[arg(long)]
+        clear_readme: bool,
+        /// private (role-based) or organization (members get read-only access)
+        #[arg(long, value_parser = ["private", "organization"])]
+        visibility: Option<String>,
         /// Version last read; omit to read the current one first
         #[arg(long, value_name = "VERSION")]
         expected_version: Option<i64>,
@@ -6444,10 +6581,20 @@ pub enum ProjectsItemCommand {
     /// prints the envelope with `data`, `pagination`, `item_count` and
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
+    /// With `--query`, counts reflect the matching visible items.
     List {
         /// Search visible titles, notes and custom field values
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
+        /// Combine item filters, e.g. 'is:issue is:open label:"needs review"'
+        #[arg(long, value_name = "QUERY")]
+        query: Option<String>,
+        /// Add a planning column by exact field name (repeatable)
+        #[arg(long = "field", value_name = "NAME")]
+        field_names: Vec<String>,
+        /// Add a planning column by stable field key (repeatable)
+        #[arg(long = "field-id", value_name = "KEY")]
+        field_ids: Vec<String>,
         /// Project ID or exact name; use id:ID or name:NAME to disambiguate
         project: String,
         /// Filter by status: todo, in_progress or done

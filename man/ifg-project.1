@@ -2,14 +2,27 @@
 .el .ds Aq '
 .TH ifg-project 1  "ifg-project 0.15.0"
 .SH NAME
-ifg\-project \- Alias for `ifg board`: manage repository boards
+ifg\-project \- Alias for `ifg board`: repository boards
 .SH SYNOPSIS
-\fBifg project\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+\fBifg project\fR [\fB\-\-board\-by\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-Alias for `ifg board`: manage repository boards
+Alias for `ifg board`: repository boards
 .PP
-Kept for `gh project` habits. It behaves exactly like `ifg board` and is repository\-scoped; organization\-level Projects, custom fields and cross\-repository boards are not supported.
+This command reads and writes the same repository\-scoped boards as `ifg board`. Use `ifg projects` for personal and organization projects.
 .SH OPTIONS
+.TP
+\fB\-\-board\-by\fR \fI<BOARD_BY>\fR
+Interpret the repository board selector as an ID or exact name
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+id
+.IP \(bu 2
+name
+.RE
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -28,10 +41,10 @@ ifg\-project\-create(1)
 Create a board (the server also creates To Do, In Progress and Done)
 .TP
 ifg\-project\-edit(1)
-Change a board\*(Aqs name or description
+Change a repository board\*(Aqs name or description
 .TP
 ifg\-project\-delete(1)
-Delete a board and its columns and cards (asks for confirmation)
+Delete a repository board and its columns and cards (asks for confirmation)
 .TP
 ifg\-project\-column(1)
 Work with the columns of a board

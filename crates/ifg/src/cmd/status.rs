@@ -50,6 +50,7 @@ pub async fn run(cli: &Cli) -> Result<(), AppError> {
                 &filters,
                 false,
                 persist.as_deref(),
+                false,
             )
             .await;
         }

@@ -38,6 +38,10 @@ pub struct Project {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub readme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
     /// `open` or `closed`.
     pub state: String,
     #[serde(default)]
@@ -80,6 +84,8 @@ pub struct ProjectItem {
     pub status: String,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub field_values: std::collections::BTreeMap<String, String>,
     /// Archive flag when supported by the server.
     #[serde(default)]
     pub archived: bool,
@@ -135,6 +141,8 @@ impl ListProjectsOptions {
 #[derive(Debug, Clone, Default)]
 pub struct ListProjectItemsOptions {
     pub search: Option<String>,
+    /// Server-side combination of item predicates with matching counts.
+    pub query: Option<String>,
     pub status: Option<String>,
     pub object_type: Option<String>,
     /// Current `owner/name` of a source repository.
@@ -150,6 +158,9 @@ pub struct ListProjectItemsOptions {
 impl ListProjectItemsOptions {
     fn to_query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(value) = &self.query {
+            query.append_pair("query", value);
+        }
         if let Some(search) = &self.search {
             query.append_pair("search", search);
         }
@@ -196,6 +207,11 @@ pub struct UpdateProjectOptions {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<Option<String>>,
+    /// Omit to leave unchanged or send null to clear.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readme: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
     pub expected_version: i64,
 }
 
@@ -274,6 +290,16 @@ impl<'a> Projects<'a> {
                 Ok(serde_json::json!({}))
             }
             result => result,
+        }
+    }
+
+    async fn require_capability(&self, capability: &str, operation: &str) -> Result<(), Error> {
+        match self.capabilities(None).await {
+            Ok(caps) if caps[capability] == true => Ok(()),
+            Ok(_) | Err(Error::Api { status: 404, .. }) => Err(Error::Config(format!(
+                "server does not support {operation}; upgrade IronForge"
+            ))),
+            Err(error) => Err(error),
         }
     }
 
@@ -429,24 +455,17 @@ impl<'a> Projects<'a> {
         let page: Value = self
             .send(crate::Method::GET, &self.list_path(opts), None)
             .await?;
-        if self.organization_id.is_some() {
-            let data = page["data"].as_array().ok_or_else(|| {
-                Error::Config("server did not return a scoped project list".into())
-            })?;
-            for project in data {
-                self.check_organization(project)?;
-            }
+        let data = page["data"]
+            .as_array()
+            .ok_or_else(|| Error::Config("server did not return a scoped project list".into()))?;
+        for project in data {
+            self.check_organization(project)?;
         }
         Ok(page)
     }
 
     /// Typed twin of [`Projects::list_raw`] (one page).
     pub async fn list(&self, opts: &ListProjectsOptions) -> Result<ProjectsPage, Error> {
-        if self.organization_id.is_none() {
-            return self
-                .send(crate::Method::GET, &self.list_path(opts), None)
-                .await;
-        }
         let raw = self.list_raw(opts).await?;
         from_raw(raw)
     }
@@ -506,22 +525,29 @@ impl<'a> Projects<'a> {
 
     /// `GET /projects/{id}`.
     pub async fn get_raw(&self, project_id: i64) -> Result<Value, Error> {
-        let project = self
+        let project: Value = self
             .send(crate::Method::GET, &self.project_path(project_id), None)
             .await?;
+        if project.get("id").and_then(Value::as_i64) != Some(project_id) {
+            return Err(Error::Config(
+                "server returned a different project ID".into(),
+            ));
+        }
         self.check_organization(&project)?;
         Ok(project)
     }
 
     pub(crate) fn check_organization(&self, project: &Value) -> Result<(), Error> {
-        if let Some(id) = self.organization_id {
-            if project["organization_id"].as_i64() != Some(id) {
-                return Err(Error::Config(
-                    "server returned a project outside the selected organization".into(),
-                ));
-            }
+        let actual = &project["organization_id"];
+        match self.organization_id {
+            Some(id) if actual.as_i64() != Some(id) => Err(Error::Config(
+                "server returned a project outside the selected organization".into(),
+            )),
+            None if !actual.is_null() => Err(Error::Config(
+                "server returned a project outside the selected personal namespace".into(),
+            )),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Typed twin of [`Projects::get_raw`].
@@ -535,6 +561,13 @@ impl<'a> Projects<'a> {
         project_id: i64,
         opts: &UpdateProjectOptions,
     ) -> Result<Value, Error> {
+        if opts.readme.is_some() || opts.visibility.is_some() {
+            self.require_capability(
+                "project_presentation",
+                "project README and visibility edits",
+            )
+            .await?;
+        }
         let body = to_body(opts)?;
         self.send(
             crate::Method::PATCH,
@@ -550,12 +583,7 @@ impl<'a> Projects<'a> {
         project_id: i64,
         opts: &UpdateProjectOptions,
     ) -> Result<Project, Error> {
-        self.send(
-            crate::Method::PATCH,
-            &self.project_path(project_id),
-            Some(&to_body(opts)?),
-        )
-        .await
+        from_raw(self.update_raw(project_id, opts).await?)
     }
 
     /// `POST /projects/{id}/close`.
@@ -606,6 +634,10 @@ impl<'a> Projects<'a> {
         project_id: i64,
         opts: &ListProjectItemsOptions,
     ) -> Result<Value, Error> {
+        if opts.query.is_some() {
+            self.require_capability("project_item_query", "project item queries")
+                .await?;
+        }
         self.send(
             crate::Method::GET,
             &self.items_list_path(project_id, opts),
@@ -620,12 +652,7 @@ impl<'a> Projects<'a> {
         project_id: i64,
         opts: &ListProjectItemsOptions,
     ) -> Result<ProjectItemsPage, Error> {
-        self.send(
-            crate::Method::GET,
-            &self.items_list_path(project_id, opts),
-            None,
-        )
-        .await
+        from_raw(self.items_raw(project_id, opts).await?)
     }
 
     /// `POST /projects/{id}/items`.

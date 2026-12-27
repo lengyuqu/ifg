@@ -21,6 +21,7 @@ pub(super) struct CommentRequest {
     pub attachments: Vec<String>,
     pub body: Option<String>,
     pub body_file: Option<String>,
+    pub editor: bool,
     pub edit_last: bool,
     pub delete_last: bool,
     pub create_if_none: bool,
@@ -124,6 +125,7 @@ pub(super) async fn run(
         (None, Some(file)) => Some(
             super::super::strip_bom(&super::super::read_input(file, "comment body")?).to_string(),
         ),
+        (None, None) if req.editor => Some(super::super::edit_comment_body()?),
         (None, None) => None,
     };
     if req.edit_last && body.is_none() {

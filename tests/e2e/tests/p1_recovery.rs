@@ -249,10 +249,12 @@ impl Trial {
             .env("IRONFORGE_PAT", pat)
             .env("IRONFORGE_CONFIG_DIR", self.config.path())
             .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
-            .args(["--no-input", "--json", "-R", repo])
-            .args(args)
-            .output()
-            .unwrap()
+            .args(["--no-input", "--json"]);
+        // Personal and organization projects have their own namespace.
+        if args.first() != Some(&"projects") {
+            command.args(["-R", repo]);
+        }
+        command.args(args).output().unwrap()
     }
 
     fn run(&self, args: &[&str]) -> Output {

@@ -183,7 +183,7 @@ fn critical_typed_operation_fields_match_client_contract() {
         ),
         (
             "/paths/~1repos~1{owner}~1{name}/patch/requestBody/content/application~1json/schema",
-            &[("expected_version", "string"), ("description", "string"), ("is_private", "boolean"), ("default_branch", "string")],
+            &[("expected_version", "string"), ("description", "string"), ("site", "string"), ("is_private", "boolean"), ("default_branch", "string")],
             &["expected_version"],
         ),
         (
@@ -217,6 +217,26 @@ fn critical_typed_operation_fields_match_client_contract() {
             &["id", "username"],
         ),
         (
+            "/paths/~1projects~1{id}/patch/requestBody/content/application~1json/schema",
+            &[("expected_version", "integer"), ("readme", "string"), ("visibility", "string")],
+            &["expected_version"],
+        ),
+        (
+            "/paths/~1projects~1{id}/get/responses/200/content/application~1json/schema",
+            &[("readme", "string"), ("visibility", "string")],
+            &["visibility"],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1fork/post/requestBody/content/application~1json/schema",
+            &[("org", "string"), ("name", "string"), ("default_branch_only", "boolean")],
+            &[],
+        ),
+        (
+            "/paths/~1repos~1{owner}~1{name}~1fork/post/responses/202/content/application~1json/schema",
+            &[("name", "string"), ("default_branch_only", "boolean"), ("supports_fork_options", "boolean"), ("supports_repo_homepage", "boolean")],
+            &["name"],
+        ),
+        (
             "/paths/~1repos/post/requestBody/content/application~1json/schema",
             &[
                 ("name", "string"),
@@ -230,6 +250,7 @@ fn critical_typed_operation_fields_match_client_contract() {
                 ("license", "string"),
                 ("readme", "string"),
                 ("issue_labels", "string"),
+                ("site", "string"),
             ],
             &["name"],
         ),
@@ -338,4 +359,31 @@ fn code_filters_and_card_link_updates_remain_explicit() {
     assert!(!patch["required"]
         .as_array()
         .is_some_and(|fields| fields.contains(&serde_json::json!("issue_id"))));
+}
+
+#[test]
+fn advanced_list_filters_remain_optional_and_typed() {
+    let spec: Value =
+        serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
+    for (path, name, kind) in [
+        ("/projects/{id}/items", "query", "string"),
+        ("/repos/{owner}", "language", "string"),
+        ("/repos/{owner}/{name}", "include_upstream", "boolean"),
+        ("/repos/{owner}/{name}/issues", "query", "string"),
+        ("/repos/{owner}/{name}/issues", "mention", "string"),
+        ("/repos/{owner}/{name}/pulls", "query", "string"),
+        ("/search", "include_prs", "boolean"),
+        ("/search", "team_mentions", "string"),
+        ("/search", "reactions", "string"),
+        ("/search", "interactions", "string"),
+    ] {
+        let params = spec["paths"][path]["get"]["parameters"].as_array().unwrap();
+        assert!(
+            params.iter().any(|p| p["in"] == "query"
+                && p["name"] == name
+                && p["required"] != true
+                && p["schema"]["type"] == kind),
+            "GET {path} must accept optional {kind} parameter {name}"
+        );
+    }
 }

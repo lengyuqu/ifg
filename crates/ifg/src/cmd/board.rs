@@ -18,16 +18,43 @@ use ifg_client::{
 use serde_json::{json, Value};
 
 use super::{bootstrap, confirm, show};
-use crate::cli::{BoardCardCommand, BoardColumnCommand, BoardCommand, Cli};
+use crate::cli::{BoardCardCommand, BoardColumnCommand, BoardCommand, BoardSelector, Cli};
 use crate::context::{resolve_repo, RepoContext};
 use crate::error::AppError;
 use crate::output;
 
-pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
+#[derive(Clone, Copy)]
+struct BoardSelection {
+    by: Option<BoardSelector>,
+    legacy_alias: bool,
+    write: bool,
+}
+
+pub async fn run(
+    command: &BoardCommand,
+    cli: &Cli,
+    by: Option<BoardSelector>,
+    legacy_alias: bool,
+) -> Result<(), AppError> {
     validate(command)?;
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
     let structured = cli.structured();
+    let selection = BoardSelection {
+        by,
+        legacy_alias,
+        write: !matches!(
+            command,
+            BoardCommand::List
+                | BoardCommand::View { .. }
+                | BoardCommand::Column {
+                    command: BoardColumnCommand::List { .. }
+                }
+                | BoardCommand::Card {
+                    command: BoardCardCommand::List { .. }
+                }
+        ),
+    };
     let boards = ctx.client.boards(&repo.owner, &repo.name);
     match command {
         BoardCommand::List => {
@@ -55,7 +82,7 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         BoardCommand::View { board } => {
-            let (_, raw, full) = load_board(&ctx, &repo, board).await?;
+            let (_, raw, full) = load_board(&ctx, &repo, board, selection).await?;
             if structured {
                 show(cli, &raw);
                 return Ok(());
@@ -64,6 +91,12 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             Ok(())
         }
         BoardCommand::Create { name, description } => {
+            if legacy_alias {
+                eprintln!(
+                    "ifg project creates repository board '{}' in {repo}; use ifg projects for cross-repository projects.",
+                    clean(name, 80)
+                );
+            }
             let value = boards.create_raw(name, description.as_deref()).await?;
             if structured {
                 show(cli, &value);
@@ -71,9 +104,8 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             }
             let created = parse::<Board>(value)?;
             output::line!(
-                "Created board '{}' (#{}) with 3 default columns.",
-                clean(&created.name, 80),
-                created.id
+                "Created {} with 3 default columns.",
+                identity(&repo, &created)
             );
             Ok(())
         }
@@ -82,7 +114,7 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             name,
             description,
         } => {
-            let existing = find_board(&ctx, &repo, board).await?;
+            let existing = find_board(&ctx, &repo, board, selection).await?;
             let options = UpdateBoardOptions {
                 name: name.clone(),
                 description: description.clone(),
@@ -93,15 +125,11 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
                 return Ok(());
             }
             let updated = parse::<Board>(value)?;
-            output::line!(
-                "Updated board '{}' (#{}).",
-                clean(&updated.name, 80),
-                updated.id
-            );
+            output::line!("Updated {}.", identity(&repo, &updated));
             Ok(())
         }
         BoardCommand::Delete { board, yes } => {
-            let (board, _, full) = load_board(&ctx, &repo, board).await?;
+            let (board, _, full) = load_board(&ctx, &repo, board, selection).await?;
             let cards: Vec<String> = full
                 .columns
                 .iter()
@@ -115,9 +143,8 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             let columns_count = full.columns.len();
             let cards_count = cards.len();
             warn_impact(&format!(
-                "deleting board '{}' (#{}) from {repo} also deletes {} column(s) and {} card(s):",
-                clean(&board.name, 80),
-                board.id,
+                "deleting {} also deletes {} column(s) and {} card(s):",
+                identity(&repo, &board),
                 columns_count,
                 cards_count
             ));
@@ -126,9 +153,8 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             }
             if !yes
                 && !confirm(&format!(
-                    "Delete board '{}' (#{}) with {} column(s) and {} card(s) from {repo}?",
-                    clean(&board.name, 80),
-                    board.id,
+                    "Delete {} with {} column(s) and {} card(s)?",
+                    identity(&repo, &board),
                     columns_count,
                     cards_count
                 ))?
@@ -154,8 +180,8 @@ pub async fn run(command: &BoardCommand, cli: &Cli) -> Result<(), AppError> {
             }
             Ok(())
         }
-        BoardCommand::Column { command } => run_column(&ctx, &repo, cli, structured, command).await,
-        BoardCommand::Card { command } => run_card(&ctx, &repo, cli, structured, command).await,
+        BoardCommand::Column { command } => run_column(&ctx, &repo, cli, command, selection).await,
+        BoardCommand::Card { command } => run_card(&ctx, &repo, cli, command, selection).await,
     }
 }
 
@@ -195,13 +221,14 @@ async fn run_column(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     cli: &Cli,
-    structured: bool,
     command: &BoardColumnCommand,
+    selection: BoardSelection,
 ) -> Result<(), AppError> {
+    let structured = cli.structured();
     let boards = ctx.client.boards(&repo.owner, &repo.name);
     match command {
         BoardColumnCommand::List { board } => {
-            let (_, raw, full) = load_board(ctx, repo, board).await?;
+            let (_, raw, full) = load_board(ctx, repo, board, selection).await?;
             if structured {
                 let columns = raw.get("columns").cloned().unwrap_or_else(|| json!([]));
                 show(cli, &columns);
@@ -232,7 +259,7 @@ async fn run_column(
             Ok(())
         }
         BoardColumnCommand::Create { board, name, color } => {
-            let board = find_board(ctx, repo, board).await?;
+            let board = find_board(ctx, repo, board, selection).await?;
             let value = boards
                 .create_column_raw(board.id, name, color.as_deref())
                 .await?;
@@ -257,7 +284,7 @@ async fn run_column(
             name,
             color,
         } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let existing = resolve_column(&full, column)?;
             let options = UpdateColumnOptions {
                 name: name.clone(),
@@ -279,7 +306,7 @@ async fn run_column(
             Ok(())
         }
         BoardColumnCommand::Delete { board, column, yes } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let existing = resolve_column(&full, column)?;
             let column_full = full
                 .columns
@@ -305,12 +332,11 @@ async fn run_column(
             }
             if !yes
                 && !confirm(&format!(
-                    "Delete column '{}' (#{}) and its {} card(s) from board '{}' (#{})?",
+                    "Delete column '{}' (#{}) and its {} card(s) from {}?",
                     clean(&existing.name, 80),
                     existing.id,
                     cards_count,
-                    clean(&full.board.name, 80),
-                    full.board.id
+                    identity(repo, &full.board)
                 ))?
             {
                 return aborted(cli, structured);
@@ -340,13 +366,14 @@ async fn run_card(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     cli: &Cli,
-    structured: bool,
     command: &BoardCardCommand,
+    selection: BoardSelection,
 ) -> Result<(), AppError> {
+    let structured = cli.structured();
     let boards = ctx.client.boards(&repo.owner, &repo.name);
     match command {
         BoardCardCommand::List { board, column } => {
-            let (_, raw, full) = load_board(ctx, repo, board).await?;
+            let (_, raw, full) = load_board(ctx, repo, board, selection).await?;
             if structured {
                 let raw_columns = raw
                     .get("columns")
@@ -435,7 +462,7 @@ async fn run_card(
             note,
             issue,
         } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let target = resolve_column(&full, column)?;
             let issue_id = match issue {
                 Some(number) => Some(resolve_issue_id(ctx, repo, *number).await?),
@@ -465,7 +492,7 @@ async fn run_card(
             issue,
             clear_issue,
         } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let location = resolve_card(&full, card)?;
             let issue_id = if let Some(number) = issue {
                 Some(Some(resolve_issue_id(ctx, repo, *number).await?))
@@ -500,7 +527,7 @@ async fn run_card(
             column,
             position,
         } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let location = resolve_card(&full, card)?;
             let target = resolve_column(&full, column)?;
             let target_entry = full
@@ -542,7 +569,7 @@ async fn run_card(
             column,
             cards,
         } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let target = resolve_column(&full, column)?;
             let entry = full
                 .columns
@@ -600,14 +627,13 @@ async fn run_card(
             Ok(())
         }
         BoardCardCommand::Delete { board, card, yes } => {
-            let (_, _, full) = load_board(ctx, repo, board).await?;
+            let (_, _, full) = load_board(ctx, repo, board, selection).await?;
             let location = resolve_card(&full, card)?;
             let summary = card_summary(&location.column, &location.card);
             if !yes
                 && !confirm(&format!(
-                    "Delete {summary} from board '{}' (#{})?",
-                    clean(&full.board.name, 80),
-                    full.board.id
+                    "Delete {summary} from {}?",
+                    identity(repo, &full.board)
                 ))?
             {
                 return aborted(cli, structured);
@@ -639,26 +665,72 @@ async fn find_board(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     selector: &str,
+    selection: BoardSelection,
 ) -> Result<Board, AppError> {
     let boards = ctx.client.boards(&repo.owner, &repo.name).list().await?;
-    if let Ok(id) = selector.parse::<i64>() {
-        if id > 0 {
-            if let Some(board) = boards.iter().find(|board| board.id == id) {
-                return Ok(board.clone());
+    let board = select_board(&boards, repo, selector, selection)?;
+    if selection.legacy_alias && selection.write {
+        eprintln!(
+            "ifg project targets {}; use ifg projects for cross-repository projects.",
+            identity(repo, board)
+        );
+    }
+    Ok(board.clone())
+}
+
+fn identity(repo: &RepoContext, board: &Board) -> String {
+    format!(
+        "repository board '{}' (#{}) in {repo}",
+        clean(&board.name, 80),
+        board.id
+    )
+}
+
+fn select_board<'a>(
+    boards: &'a [Board],
+    repo: &RepoContext,
+    selector: &str,
+    selection: BoardSelection,
+) -> Result<&'a Board, AppError> {
+    use std::io::IsTerminal;
+
+    let numeric = selector.parse::<i64>().ok().filter(|id| *id > 0);
+    if selection.by == Some(BoardSelector::Id) && numeric.is_none() {
+        return Err(AppError::Usage(
+            "--board-by id requires a positive board ID".into(),
+        ));
+    }
+    if let Some(id) = numeric.filter(|_| selection.by != Some(BoardSelector::Name)) {
+        let board = boards.iter().find(|board| board.id == id).ok_or_else(|| {
+            AppError::NotFound(format!(
+                "repository board #{id} not found in {repo}; run `ifg board list`"
+            ))
+        })?;
+        if selection.by.is_none()
+            && selection.write
+            && !crate::input::enabled()
+            && std::io::stdin().is_terminal()
+        {
+            if let Some(other) = boards
+                .iter()
+                .find(|other| other.name == selector && other.id != id)
+            {
+                return Err(AppError::Usage(format!(
+                    "'{}' selects {} by ID and also matches {} by name; pass --board-by id or --board-by name",
+                    clean(selector, 80), identity(repo, board), identity(repo, other)
+                )));
             }
-            return Err(AppError::NotFound(format!(
-                "board #{id} not found in {repo}; run `ifg board list`"
-            )));
         }
+        return Ok(board);
     }
     let matches: Vec<&Board> = boards
         .iter()
         .filter(|board| board.name == selector)
         .collect();
     match matches.as_slice() {
-        [board] => Ok((*board).clone()),
+        [board] => Ok(*board),
         [] => Err(AppError::NotFound(format!(
-            "no board '{}' in {repo}; run `ifg board list`",
+            "no repository board '{}' in {repo}; run `ifg board list`",
             clean(selector, 80)
         ))),
         many => {
@@ -667,7 +739,7 @@ async fn find_board(
                 .map(|board| format!("#{} '{}'", board.id, clean(&board.name, 80)))
                 .collect();
             Err(AppError::Usage(format!(
-                "board name '{}' is ambiguous in {repo}: candidates {}; pass the numeric id",
+                "repository board name '{}' is ambiguous in {repo}: candidates {}; pass --board-by id and a numeric id",
                 clean(selector, 80),
                 candidates.join(", ")
             )))
@@ -679,8 +751,9 @@ async fn load_board(
     ctx: &super::CommandContext,
     repo: &RepoContext,
     selector: &str,
+    selection: BoardSelection,
 ) -> Result<(Board, Value, BoardFull), AppError> {
-    let board = find_board(ctx, repo, selector).await?;
+    let board = find_board(ctx, repo, selector, selection).await?;
     let raw = ctx
         .client
         .boards(&repo.owner, &repo.name)

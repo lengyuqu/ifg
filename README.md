@@ -88,6 +88,15 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## On main since v0.15.0
+
+These commands require a build from main. Use the [matching server](docs/ci-e2e-runner.md) for new queries and writes.
+
+- Use `board` for repository boards and `projects` for personal or organization projects. The legacy `project` alias still targets boards. [Project roles and visibility](docs/p2-org-projects.md) govern project access. Source repositories are checked separately.
+- Use [advanced list queries](docs/p1-query-filters.md) with `issue list --query 'is:open author:@me'` or `pr list --query 'is:open review:approved'`. The existing `-S` still matches literal text.
+- Run `pr status --conflict-status` to distinguish conflicts from pending checks. A dismissed approval stops counting toward the required review total. See [machine output and old-server behavior](docs/json-compatibility.md).
+- Select a branch with `repo view --branch` and use `repo fork --fork-name NAME --default-branch-only` for a named fork containing only the default branch.
+
 ## New in v0.15.0
 
 Restore [projects and drafts](docs/p2-project-lifecycle.md) and [typed issues](docs/p2-issue-lifecycle.md). Set the default merge method with `repo edit`. Automatic source branch cleanup is off by default. [Release target edits and tag cleanup](docs/p2-release-targets.md) check Git object identity. Deleting a release keeps the tag unless you request `--cleanup-tag`.
@@ -119,7 +128,13 @@ ifg repo template set -R yourname/demo --enable          # mark/unmark a templat
 ifg repo read-dir -R yourname/demo --ref main              # list a directory at a branch/tag/SHA
 ifg repo read-file -R yourname/demo "docs/a b.md" --ref refs/tags/v1 --output out.md
 ifg repo gitignore view rust                               # template content (also `license`)
-ifg repo list --visibility public --archived=false --fork=false
+ifg repo list --visibility public --no-archived --fork=false
+ifg repo list --language Rust --no-archived               # matches indexed source files
+ifg repo view yourname/demo --branch release/next --web
+ifg repo create docs --homepage https://example.org/docs
+ifg repo edit yourname/docs --clear-homepage
+ifg repo fork group/demo --fork-name demo-fork --default-branch-only --clone
+ifg repo clone yourname/demo-fork --upstream-remote-name group
 ifg repo create demo --source . --push --remote ironforge  # publish an existing local repo
 ifg browse -R yourname/demo --file "docs/a b.md" --ref main --lines 3-7 --no-browser
 ifg repo rename demo2 --yes                              # rename + print git remote set-url hint
@@ -598,8 +613,10 @@ Supported formats are the two IronForge executes:
 - These routes need a server that has them. An older server answers 404, which ifg reports as "the server predates `ifg workflow`" rather than as a missing workflow.
 
 ```sh
-ifg workflow list
+ifg workflow list --enabled true --limit 10
+ifg workflow list --all                                 # includes disabled definitions
 ifg workflow view .gitea/workflows/release.yml
+ifg workflow view .gitea/workflows/release.yml --web
 ifg workflow run release --ref refs/heads/main --input target=staging --input dry_run=true
 echo '{"target":"staging","dry_run":true}' | ifg workflow run release --inputs-json - --json
 ifg workflow run release --input target=staging --wait --timeout 600   # then follow it like any pipeline

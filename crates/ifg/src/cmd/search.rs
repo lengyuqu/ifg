@@ -76,6 +76,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
         }
         Some(SearchCommand::Issues {
             issue_type,
+            include_prs,
             refinements,
             saved,
             query,
@@ -84,6 +85,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             no_assignee,
             no_label,
             milestone,
+            no_milestone,
             mentions,
             participant,
             archived,
@@ -100,11 +102,16 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 q: query.clone().unwrap_or_default(),
                 kind: Some("issues".to_string()),
                 issue_type: issue_type.clone(),
+                include_prs: *include_prs,
                 author: author.clone(),
                 assignee: assignee.clone(),
                 no_assignee: *no_assignee,
                 no_label: *no_label,
-                milestone: milestone.clone(),
+                milestone: if *no_milestone {
+                    Some("none".to_owned())
+                } else {
+                    milestone.clone()
+                },
                 mentions: mentions.clone(),
                 participant: participant.clone(),
                 archived: archived.clone(),
@@ -135,6 +142,7 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
             checks,
             no_label,
             milestone,
+            no_milestone,
             mentions,
             participant,
             archived,
@@ -162,7 +170,11 @@ pub async fn run(command: Option<&SearchCommand>, cli: &Cli) -> Result<(), AppEr
                 review_status: review_status.clone(),
                 checks: checks.clone(),
                 no_label: *no_label,
-                milestone: milestone.clone(),
+                milestone: if *no_milestone {
+                    Some("none".to_owned())
+                } else {
+                    milestone.clone()
+                },
                 mentions: mentions.clone(),
                 participant: participant.clone(),
                 archived: archived.clone(),
@@ -373,11 +385,17 @@ fn has_qualifier(query: &str, name: &str) -> bool {
     let mut token = String::new();
     let mut quoted = false;
     let prefix = format!("{name}:");
+    let matches = |token: &str| {
+        token
+            .to_ascii_lowercase()
+            .strip_prefix(&prefix)
+            .is_some_and(|value| !value.trim().is_empty())
+    };
     for ch in query.chars().chain(std::iter::once(' ')) {
         match ch {
             '"' => quoted = !quoted,
             c if c.is_whitespace() && !quoted => {
-                if token.to_ascii_lowercase().starts_with(&prefix) {
+                if matches(&token) {
                     return true;
                 }
                 token.clear();
@@ -385,7 +403,7 @@ fn has_qualifier(query: &str, name: &str) -> bool {
             c => token.push(c),
         }
     }
-    token.to_ascii_lowercase().starts_with(&prefix)
+    matches(&token)
 }
 
 /// Page through the global search and render it.
@@ -403,6 +421,9 @@ async fn search_global(
         filters.locked = extra.locked.clone();
         filters.commenter = extra.commenter.clone();
         filters.comments = extra.comments.clone();
+        filters.team_mentions = extra.team_mentions.clone();
+        filters.interactions = extra.interactions.clone();
+        filters.reactions = extra.reactions.clone();
         filters.closed = extra.closed.clone();
         filters.match_fields =
             (!extra.match_fields.is_empty()).then(|| extra.match_fields.join(","));
@@ -438,6 +459,13 @@ async fn search_global(
         }
         filters = stored.filters;
         project = stored.project;
+    }
+    if (filters.kind.as_deref() == Some("prs") || filters.include_prs)
+        && (filters.interactions.is_some() || filters.reactions.is_some())
+    {
+        return Err(AppError::Usage(
+            "--interactions and --reactions require issue-only search because pull request reaction data is unavailable".into(),
+        ));
     }
     if let Some((selector, org)) = &mut project {
         let context = super::projects::ProjectContext::new(&ctx, org.as_deref()).await?;
@@ -551,12 +579,29 @@ async fn search_global(
 }
 
 fn needs_global_recheck(filters: &SearchQuery) -> bool {
-    filters.project.is_some()
+    needs_item_query_recheck(filters)
+        || filters.project.is_some()
         || filters.no_project
         || filters.size.is_some()
         || ["project", "no-project", "no_project", "size"]
             .into_iter()
             .any(|key| has_qualifier(&filters.q, key))
+}
+
+fn needs_item_query_recheck(filters: &SearchQuery) -> bool {
+    filters.include_prs
+        || filters.team_mentions.is_some()
+        || filters.interactions.is_some()
+        || filters.reactions.is_some()
+        || [
+            "team-mentions",
+            "team-mention",
+            "team_mentions",
+            "interactions",
+            "reactions",
+        ]
+        .into_iter()
+        .any(|key| has_qualifier(&filters.q, key))
 }
 
 async fn collect_global_hits(
@@ -572,7 +617,9 @@ async fn collect_global_hits(
     let mut total: u64;
     let mut page_no = 1u64;
     let guarded = needs_global_recheck(filters);
+    let item_query = needs_item_query_recheck(filters);
     let mut checked = Vec::new();
+    let mut identities = std::collections::HashSet::new();
     loop {
         let page = ctx.client.search().page(filters, page_no, per_page).await?;
         // A server predating the explicit P1 filters can silently ignore them.
@@ -580,6 +627,7 @@ async fn collect_global_hits(
         let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
         let repo_qualifier = |name: &str| has_qualifier(&filters.q, name);
         for (name, requested) in [
+            ("include_prs", filters.include_prs),
             ("topic", filters.topic.is_some() || repo_qualifier("topic")),
             (
                 "repo_language",
@@ -590,6 +638,7 @@ async fn collect_global_hits(
                 "pr_assignee",
                 filters.kind.as_deref() == Some("prs") && filters.assignee.is_some(),
             ),
+            ("no_qualifier", repo_qualifier("no")),
             ("no_assignee", filters.no_assignee),
             ("no_label", filters.no_label),
             ("review_requested", filters.review_requested.is_some()),
@@ -602,6 +651,7 @@ async fn collect_global_hits(
             (
                 "review_status",
                 filters.review_status.is_some()
+                    || repo_qualifier("review")
                     || repo_qualifier("review-status")
                     || repo_qualifier("review_status"),
             ),
@@ -636,6 +686,12 @@ async fn collect_global_hits(
                 ("locked", filters.locked.is_some()),
                 ("commenter", filters.commenter.is_some()),
                 ("comments", filters.comments.is_some()),
+                (
+                    "team_mentions",
+                    filters.team_mentions.is_some() || has_qualifier(&filters.q, "team-mention"),
+                ),
+                ("interactions", filters.interactions.is_some()),
+                ("reactions", filters.reactions.is_some()),
                 ("closed", filters.closed.is_some()),
                 ("match", filters.match_fields.is_some()),
                 ("license", filters.license.is_some()),
@@ -649,6 +705,41 @@ async fn collect_global_hits(
         let results = page["results"].as_array().ok_or_else(|| {
             AppError::Other("invalid search response: results must be an array".into())
         })?;
+        if item_query {
+            if page["page"].as_u64() != Some(page_no)
+                || page["per_page"].as_u64() != Some(per_page)
+                || page["total"].as_u64().is_none()
+            {
+                return Err(AppError::Other("invalid advanced search pagination".into()));
+            }
+            for row in results {
+                let kind = row["result_type"].as_str();
+                let allowed = match filters.kind.as_deref() {
+                    Some("issues") if filters.include_prs => matches!(kind, Some("issue" | "pull")),
+                    Some("issues") => kind == Some("issue"),
+                    Some("prs") => kind == Some("pull"),
+                    _ => matches!(kind, Some("issue" | "pull")),
+                };
+                let id = row["id"].as_i64().filter(|id| *id > 0);
+                if !allowed
+                    || !id.is_some_and(|id| {
+                        identities.insert((kind.unwrap_or_default().to_owned(), id))
+                    })
+                    || filters.repo.as_ref().is_some_and(|repo| {
+                        let actual = format!(
+                            "{}/{}",
+                            row["repo_owner"].as_str().unwrap_or_default(),
+                            row["repo_name"].as_str().unwrap_or_default()
+                        );
+                        !actual.eq_ignore_ascii_case(repo)
+                    })
+                {
+                    return Err(AppError::Other(
+                        "invalid or duplicate advanced search result".into(),
+                    ));
+                }
+            }
+        }
         let received = results.len();
         if guarded {
             let expected = total.saturating_sub((page_no - 1) * per_page).min(per_page);

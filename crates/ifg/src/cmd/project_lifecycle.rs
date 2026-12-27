@@ -146,11 +146,7 @@ pub(super) async fn delete(
 ) -> Result<(), AppError> {
     ctx.client.require_lifecycle().await?;
     let project = resolve_scoped_project_for_write(ctx, project).await?;
-    let question = format!(
-        "Move project '{}' (#{}) to the recycle bin?",
-        clean(&project.name, 80),
-        project.id
-    );
+    let question = format!("Move {} to the recycle bin?", ctx.identity(&project));
     if !yes && !confirm(&question)? {
         if cli.structured() {
             show(cli, &json!({"aborted": true, "project_id": project.id}));

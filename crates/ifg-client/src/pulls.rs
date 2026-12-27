@@ -450,6 +450,33 @@ impl Pulls<'_> {
             .await
     }
 
+    /// Read a review only if it belongs to this repository and pull request.
+    pub async fn get_review_raw(&self, number: i64, review_id: i64) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::GET,
+                &format!("{}/reviews/{review_id}", self.pull_path(number)),
+                None,
+            )
+            .await
+    }
+
+    /// Dismiss the specified review and record the reason in the PR timeline.
+    pub async fn dismiss_review_raw(
+        &self,
+        number: i64,
+        review_id: i64,
+        reason: &str,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/reviews/{review_id}/dismiss", self.pull_path(number)),
+                Some(&serde_json::json!({"message": reason})),
+            )
+            .await
+    }
+
     pub async fn request_reviewer(&self, number: i64, username: &str) -> Result<Value, Error> {
         self.client
             .send(

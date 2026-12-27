@@ -200,12 +200,28 @@ pub fn git_remotes() -> Vec<(String, Remote)> {
 /// the caller's environment (`existing_count`) are kept by appending after
 /// them.
 pub fn bearer_header_env(token: &str, existing_count: Option<&str>) -> Vec<(String, String)> {
+    git_config_header_env(token, existing_count, "http.extraheader".into())
+}
+
+pub(crate) fn scoped_bearer_header_env(
+    token: &str,
+    existing_count: Option<&str>,
+    url: &str,
+) -> Vec<(String, String)> {
+    git_config_header_env(token, existing_count, format!("http.{url}.extraHeader"))
+}
+
+fn git_config_header_env(
+    token: &str,
+    existing_count: Option<&str>,
+    config_key: String,
+) -> Vec<(String, String)> {
     let index: usize = existing_count
         .and_then(|count| count.trim().parse().ok())
         .unwrap_or(0);
     vec![
         ("GIT_CONFIG_COUNT".into(), (index + 1).to_string()),
-        (format!("GIT_CONFIG_KEY_{index}"), "http.extraheader".into()),
+        (format!("GIT_CONFIG_KEY_{index}"), config_key),
         (
             format!("GIT_CONFIG_VALUE_{index}"),
             format!("Authorization: Bearer {token}"),
