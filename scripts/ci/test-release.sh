@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/scripts" "$tmp/dist/previous" "$tmp/tools"
-cp scripts/release.sh "$tmp/scripts/"
+cp scripts/release.sh scripts/e2e.sh "$tmp/scripts/"
 cp -R Cargo.toml man "$tmp/"
 cd "$tmp"
 export PATH="$tmp/tools:$PATH" CARGO_TARGET_DIR="$tmp/custom target"
@@ -40,3 +40,21 @@ if FAIL_BUILD=1 bash scripts/release.sh >/dev/null; then exit 1; fi
 test -f dist/previous/evidence
 cmp expected dist/SHA256SUMS
 (cd dist && shasum -a 256 -c SHA256SUMS)
+
+# A selected candidate must take precedence over any stale test binary.
+cat > tools/cargo <<'CARGO'
+#!/usr/bin/env bash
+set -eu
+test "$1" = test
+test "$CARGO_BIN_EXE_ifg" = "$EXPECTED_BINARY"
+"$CARGO_BIN_EXE_ifg"
+CARGO
+export EXPECTED_BINARY="$tmp/candidate ifg"
+printf '#!/usr/bin/env bash\necho candidate\n' >"$EXPECTED_BINARY"
+chmod +x "$EXPECTED_BINARY"
+test "$(IFG_E2E_BINARY="$EXPECTED_BINARY" CARGO_BIN_EXE_ifg=stale bash scripts/e2e.sh --repo-merge-policy)" = candidate
+for invalid in '' relative "$tmp/missing" "$tmp"; do
+    rc=0
+    IFG_E2E_BINARY="$invalid" bash scripts/e2e.sh --issue-lifecycle 2>/dev/null || rc=$?
+    test "$rc" = 2
+done
