@@ -70,16 +70,16 @@ pub(crate) async fn view_branch(
     validate_ref(Some(branch))?;
     let repos = ctx.client.repos();
     let branches = repos.list_branches(&repo.owner, &repo.name).await?;
+    let git_ref = format!("refs/heads/{branch}");
     if !branches
         .iter()
-        .any(|value| crate::git::matches_branch_ref(value, branch))
+        .any(|value| value == branch || *value == git_ref)
     {
         return Err(AppError::NotFound(format!(
             "{repo} has no branch '{}'",
             output::sanitize(branch)
         )));
     }
-    let git_ref = format!("refs/heads/{branch}");
     let url = crate::web::repo_ref_url(&ctx.host.url, repo, &git_ref);
     if web {
         return crate::web::open(&url);
