@@ -4022,11 +4022,14 @@ pub enum IssueCommand {
     },
     /// Manage development branches linked to an issue
     ///
-    /// Without --list, creates a branch from --base (default: the repository
-    /// default branch) and links it to the issue. The default branch name is
-    /// `issue-<number>-<slug of title>`. Fails if the branch already exists.
+    /// Without --list, creates and links a branch in the issue repository or
+    /// the repository selected by --branch-repo. The base defaults to that
+    /// repository's default branch. The default name is `issue-<number>-<slug of title>`.
     Develop {
         number: i64,
+        /// Repository in which to create the branch (defaults to the issue repository)
+        #[arg(long, value_name = "OWNER/REPO", conflicts_with = "list")]
+        branch_repo: Option<String>,
         /// Base branch to create the development branch from
         #[arg(long)]
         base: Option<String>,
