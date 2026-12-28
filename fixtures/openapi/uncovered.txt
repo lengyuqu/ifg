@@ -1,12 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-
-DELETE /orgs/{name}/branches/protection/{id}
-DELETE /repos/{owner}/{name}/pulls/{number}/team-reviewers/{organization}/{team}
-GET /orgs/{name}/branches/protection
-GET /repos/{owner}/{name}/branches/protection/effective
-GET /repos/{owner}/{name}/branches/protection/inherited
-PATCH /orgs/{name}/branches/protection/{id}
-PATCH /repos/{owner}/{name}/pulls/{number}/maintainer-edit
-POST /orgs/{name}/branches/protection
-POST /repos/{owner}/{name}/pulls/{number}/team-reviewers

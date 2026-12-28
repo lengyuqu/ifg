@@ -422,6 +422,25 @@ fn advanced_list_filters_remain_optional_and_typed() {
         ("/repos/{owner}/{name}/issues", "query", "string"),
         ("/repos/{owner}/{name}/issues", "mention", "string"),
         ("/repos/{owner}/{name}/pulls", "query", "string"),
+        ("/search", "visibility", "string"),
+        ("/search", "language", "string"),
+        ("/repos/{owner}/{name}/search/commits", "hash", "string"),
+        ("/repos/{owner}/{name}/search/commits", "tree", "string"),
+        (
+            "/repos/{owner}/{name}/search/commits",
+            "author_name",
+            "string",
+        ),
+        (
+            "/repos/{owner}/{name}/search/commits",
+            "committer_name",
+            "string",
+        ),
+        (
+            "/repos/{owner}/{name}/search/commits",
+            "committer_email",
+            "string",
+        ),
         ("/search", "include_prs", "boolean"),
         ("/search", "team_mentions", "string"),
         ("/search", "reactions", "string"),
@@ -560,4 +579,115 @@ fn issue_artifact_lifecycle_writes_require_versions_and_return_revisions() {
         &["operation"],
     );
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn project_queries_and_repository_features_are_discoverable() {
+    let spec: Value =
+        serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
+    let repo = schema_ref(
+        &spec,
+        "/paths/~1repos~1{owner}~1{name}/get/responses/200/content/application~1json/schema",
+    );
+    let errors = check_fields(
+        repo,
+        &[
+            ("supports_pr_team_reviewers", "boolean"),
+            ("issues_enabled", "boolean"),
+            ("wiki_enabled", "boolean"),
+            ("feature_settings_version", "integer"),
+        ],
+        &[],
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let projects = schema_ref(&spec, "/paths/~1projects~1capabilities~1organization/get/responses/200/content/application~1json/schema");
+    let errors = check_fields(
+        projects,
+        &[
+            ("project_number_fields", "boolean"),
+            ("project_item_boolean_query", "boolean"),
+        ],
+        &["project_number_fields", "project_item_boolean_query"],
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let field = schema_ref(
+        &spec,
+        "/paths/~1projects~1{id}~1fields/post/requestBody/content/application~1json/schema",
+    );
+    let kind = field["properties"]["kind"]["$ref"]
+        .as_str()
+        .unwrap()
+        .strip_prefix('#')
+        .unwrap();
+    assert!(spec.pointer(kind).unwrap()["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k == "number"));
+}
+
+#[test]
+fn team_review_and_maintainer_edit_have_distinct_typed_contracts() {
+    let spec: Value =
+        serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
+    let pr = "/paths/~1repos~1{owner}~1{name}~1pulls~1{number}";
+    let grant = format!("{pr}~1maintainer-edit/patch");
+    let team = format!("{pr}~1team-reviewers/post");
+    let check = |path: &str, body: &str, fields: &[(&str, &str)], required: &[&str]| {
+        let schema = schema_ref(
+            &spec,
+            &format!("{path}/{body}/content/application~1json/schema"),
+        );
+        let errors = check_fields(schema, fields, required);
+        assert!(errors.is_empty(), "{path} {body}: {errors:?}");
+    };
+    check(
+        &team,
+        "requestBody",
+        &[("organization", "string"), ("team", "string")],
+        &["organization", "team"],
+    );
+    for response in ["responses/200", "responses/201"] {
+        check(
+            &team,
+            response,
+            &[("team_id", "integer"), ("eligible_member_count", "integer")],
+            &["team_id", "eligible_member_count"],
+        );
+    }
+    check(
+        &grant,
+        "requestBody",
+        &[("enabled", "boolean"), ("expected_version", "integer")],
+        &["enabled", "expected_version"],
+    );
+    check(
+        &grant,
+        "responses/200",
+        &[
+            ("maintainer_can_modify", "boolean"),
+            ("maintainer_edit_version", "integer"),
+        ],
+        &["maintainer_can_modify", "maintainer_edit_version"],
+    );
+    check(
+        &format!("{pr}~1update-branch/post"),
+        "requestBody",
+        &[
+            ("expected_head_sha", "string"),
+            ("expected_base_sha", "string"),
+            ("maintainer_edit", "boolean"),
+        ],
+        &["expected_head_sha"],
+    );
+    check(
+        "/paths/~1repos~1{owner}~1{name}/patch",
+        "requestBody",
+        &[
+            ("expected_feature_settings_version", "integer"),
+            ("issues_enabled", "boolean"),
+            ("wiki_enabled", "boolean"),
+        ],
+        &[],
+    );
 }
