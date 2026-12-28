@@ -93,6 +93,8 @@
 | `cache list [--created FILTER] [--ref REF]` | 默认返回原缓存数组。指定 `--ref` 或 `--branch` 时使用 v2 库存，保留 `refs` 并增加 `ref_scope`（`exclusive` 或 `shared`）。跳过历史未知项并在 stderr 报告数量。先筛选后截断。旧端不支持时明确失败。原始 key 不可查询。 |
 | `events wait` | 单个结构化结果对象：`resource`（`kind` 及 `number`/`id`/`tag`）、`types`、`state`（`merged`/`closed`/`success`/`failure`/…/`published`/`deleted`/`timeout`/`cancelled`）、`matched`、`timed_out`、`cancelled`、`already_terminal`、`cursor`、`cursor_expired`、`event`（触发事件原样或 `null`）、`resource_state`（复查时的资源原样或 `null`）、`elapsed_seconds`。退出码：0 成功终态，1 失败终态或超时，4 权限被拒，8 资源不存在，130 Ctrl-C；等待失败/超时/取消时仍先输出完整结果对象，再在 stderr 输出错误。 |
 | `ci watch` | stdout 是终态流水线详情对象，与 `ci wait` 相同；进度快照只写 stderr。退出码与 `ci wait` 一致（成功 0，失败/取消/阻塞/未知/超时非零）。`--compact` 只改变 stderr 进度内容。 |
+| `run watch` | stdout 和进度快照与 `ci watch` 一致。`--exit-status` 将失败或取消的终态变成非零退出码。人工门禁、请求失败、未知状态和超时始终返回非零，超时、请求失败和未知状态时 stdout 为空。 |
+| `run list`、`run view`、`run rerun`、`run cancel`、`run delete`、`run download` | 分别沿用 `ci runs/view/retry/cancel/delete/download` 的输出。`run view --verbose` 增加人类可读的作业明细，结构化输出仍为原始流水线对象。 |
 | `ci retry <id>`、`ci retry <id> --job`、`ci play`、`ci approve` | 对应服务端写接口的响应对象，原样保留。 |
 | `ci retry <id> --failed` | 客户端汇总对象：`pipeline_id`、`requested`、`succeeded`（每项 `job_id`/`name`/`response`）、`failed`（每项 `job_id`/`name`/`kind`/`http_status`/`message`，`kind` 含 `dependency`、`state_changed` 等）、`complete`、`partial`。任一项失败时命令返回非零，但完整汇总仍先写到 stdout。 |
 | `ci download`（单制品） | 结果对象含 `id`、`job_id`、`name`、`size`、`pipeline_id`、`path`、`created_at`、`expires_at`。 |
