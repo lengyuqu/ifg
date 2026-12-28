@@ -115,13 +115,39 @@ ifg projects item list id:42 --org acme --field-id priority \
   and field values. Search totals reflect matching visible items. Use
   `--all --jsonl` to export the same filtered data across pages; `--fields`
   and `--jq` apply to the exported records.
-- `--query` combines project item predicates with AND and computes counts
-  over matching visible items before applying page or limit. It accepts
-  `is:issue`, `is:pr`, `is:open`, `is:closed`, `is:merged`, `status:`,
-  `assignee:`, `label:`, `source-repo:` and `archived:`. Quote values
-  containing spaces. Bare words form a text search phrase. Conflicting
-  predicates, unknown qualifiers, negation and OR produce an error.
-  Servers must advertise `project_item_query`.
+- `--query` accepts `is:issue`, `is:pr`, `is:open`, `is:closed`,
+  `is:merged`, `status:`, `assignee:`, `label:`, `source-repo:`, and
+  `archived:`. Quote values with spaces using single or double quotes.
+  A backslash escapes the next character. The original implicit AND query
+  joins bare words into a search phrase. It requires `project_item_query`.
+- Boolean queries support uppercase `OR`, explicit `AND`, and prefix
+  `-` on a single condition. Negation binds first, then implicit or
+  explicit AND, then OR. Quote adjacent words to search for a phrase.
+  The grammar has no parentheses for grouping. Counts and page totals
+  use the visible matching item set, with one entry for each matching
+  item. `--archived true|false` applies to the whole query, and an
+  `archived:` condition applies to its OR branch. With neither filter,
+  both active and archived items are candidates. Other standalone filters
+  apply to the whole result. Queries allow up to 1000 characters and
+  advanced queries allow up to 32 terms and operators. Boolean and numeric
+  queries require `project_item_boolean_query`.
+- Use `field create --type number` for exact decimal fields and
+  `item plan --field estimate=-2.5` or `draft edit --field estimate=-2.5`
+  to write values. Number strings allow at most 18 integer digits and 9
+  fractional digits, with optional minus. Values are normalized without
+  rounding. Zero is a value, including input such as `-0.000`. Use
+  `--clear-field estimate` for a missing value. Read values under
+  `field_values` in `item view --json` or `draft view --json`, or select
+  the field as a column. Number field creation requires
+  `project_number_fields`.
+- Query by stable field key with `field:estimate:2.5` or compare with
+  `=`, `<`, `<=`, `>` and `>=`. For example,
+  `--query 'field:estimate:-2.5..10 OR status:done'` accepts both range
+  endpoints. `field:estimate:empty` matches missing values. Missing
+  values fail numeric comparisons, so a negated comparison includes
+  them. A numeric query against an unknown or non-number field returns
+  an error. Quoting the full shell argument keeps comparison operators
+  from being interpreted by the shell.
 - `--field NAME` and `--field-id KEY` add planning columns to the table by
   exact field name or stable key. Repeat either flag for additional columns.
   Use `projects field list PROJECT` for the names and keys. The built-in
@@ -169,6 +195,7 @@ ifg projects iteration list "Next quarter" --org platform
 
 Copy creates an open project with the name and optional description you supply.
 It copies field definitions, current options and iteration name/date ranges.
+See `projects copy --drafts` for copying unconverted drafts with their planning values.
 Items, drafts, assignments, notes, members and role grants stay with the
 source. The destination's organization managers inherit access as usual.
 

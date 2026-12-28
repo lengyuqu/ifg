@@ -85,6 +85,7 @@ def run(image, scenario, external, stack, directory):
     env.update(IFG_E2E_URL=url, IFG_E2E_BUILD_COMMIT=os.environ["IFG_E2E_BUILD_COMMIT"],
                RUST_TEST_THREADS="1")
     env.pop("IFG_QUERY_FILTERS_RESTART_CONTAINER", None)
+    env.pop("TEAM_REVIEW_TEST_LEGACY", None)
     env.pop("CARGO_BIN_EXE_ifg", None)
     if "IFG_E2E_BINARY" in os.environ:
         env["IFG_E2E_BINARY"] = os.environ["IFG_E2E_BINARY"]
@@ -131,7 +132,8 @@ def run(image, scenario, external, stack, directory):
     elif scenario not in ("--pr-review-flow", "--project-lifecycle", "--repo-merge-policy",
                           "--release-targets", "--project-presentation", "--list-query",
                           "--pr-desk", "--repo-tools", "--owner-search", "--issue-artifacts",
-                          "--issue-develop", "--cache-key", "--script-compat", "--issue-pr-inputs"):
+                          "--issue-develop", "--cache-key", "--script-compat", "--issue-pr-inputs",
+                          "--exact-search", "--team-review", "--numeric-projects", "--repo-governance"):
         raise ValueError(scenario)
 
     if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key", "--run-compat"):

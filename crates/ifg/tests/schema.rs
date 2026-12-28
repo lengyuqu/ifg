@@ -207,3 +207,24 @@ fn schema_keeps_version_values_in_the_full_tree_and_subtrees() {
         );
     }
 }
+
+#[test]
+fn project_number_type_and_query_are_discoverable() {
+    let home = TempDir::new().unwrap();
+    let create = bare_ifg(&home)
+        .args(["schema", "projects", "field", "create"])
+        .output()
+        .unwrap();
+    assert!(create.status.success());
+    let create: Value = serde_json::from_slice(&create.stdout).unwrap();
+    assert!(create.to_string().contains("\"number\""));
+
+    let query = bare_ifg(&home)
+        .args(["projects", "item", "list", "--help"])
+        .output()
+        .unwrap();
+    assert!(query.status.success());
+    let help = String::from_utf8(query.stdout).unwrap();
+    assert!(help.contains("then OR"));
+    assert!(help.contains("field:KEY:empty"));
+}

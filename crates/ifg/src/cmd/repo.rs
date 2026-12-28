@@ -120,6 +120,8 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             expected_version,
             add_topic,
             remove_topic,
+            enable_issues,
+            enable_wiki,
             merge_policy,
         } => {
             let repo = resolve_target(cli, &ctx, target.clone())?;
@@ -129,6 +131,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 _ => None,
             };
             let topic_changes = !add_topic.is_empty() || !remove_topic.is_empty();
+            let feature_changes = enable_issues.is_some() || enable_wiki.is_some();
             let policy = serde_json::json!({
                 "default_merge_method": merge_policy.default_merge_method,
                 "allow_merge": merge_policy.allow_merge,
@@ -151,6 +154,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 && default_branch.is_none()
                 && !topic_changes
                 && !policy_changes
+                && !feature_changes
             {
                 return Err(AppError::Usage(
                     "provide at least one setting to change".into(),
@@ -166,6 +170,7 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 || topic_changes
                 || policy_changes
                 || homepage.is_some()
+                || feature_changes
             {
                 Some(repos.get(&repo.owner, &repo.name).await?)
             } else {
@@ -180,6 +185,34 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                     "server does not advertise homepage settings; upgrade IronForge before using --homepage".into(),
                 ));
             }
+            if let Some(current) = &fetched {
+                for (flag, required, supported) in [
+                    (
+                        "--enable-issues",
+                        enable_issues.is_some(),
+                        current.issues_enabled.is_some(),
+                    ),
+                    (
+                        "--enable-wiki",
+                        enable_wiki.is_some(),
+                        current.wiki_enabled.is_some(),
+                    ),
+                ] {
+                    if required && !supported {
+                        return Err(AppError::Other(format!(
+                            "server does not advertise support for {flag}; upgrade IronForge before editing repository features"
+                        )));
+                    }
+                }
+            }
+            let feature_version = if feature_changes {
+                Some(fetched.as_ref().and_then(|repo| repo.feature_settings_version)
+                    .ok_or_else(|| AppError::Other(
+                        "server does not expose a version for repository features; upgrade IronForge".into(),
+                    ))?)
+            } else {
+                None
+            };
             let version = match expected_version {
                 Some(v) => v.clone(),
                 None => fetched
@@ -203,6 +236,15 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
             }
             if let Some(visibility) = visibility {
                 body["is_private"] = serde_json::json!(visibility == "private");
+            }
+            if let Some(version) = feature_version {
+                body["expected_feature_settings_version"] = serde_json::json!(version);
+            }
+            if let Some(enabled) = enable_issues {
+                body["issues_enabled"] = serde_json::json!(enabled);
+            }
+            if let Some(enabled) = enable_wiki {
+                body["wiki_enabled"] = serde_json::json!(enabled);
             }
             if let Some(branch) = default_branch {
                 body["default_branch"] = serde_json::json!(branch);
@@ -239,6 +281,18 @@ pub async fn run(command: &RepoCommand, cli: &Cli) -> Result<(), AppError> {
                 .update_settings(&repo.owner, &repo.name, &body)
                 .await?;
             verify_homepage(&updated, homepage.as_ref().map(Value::as_str))?;
+            for (field, expected) in [
+                ("issues_enabled", *enable_issues),
+                ("wiki_enabled", *enable_wiki),
+            ] {
+                if let Some(expected) = expected {
+                    if updated[field].as_bool() != Some(expected) {
+                        return Err(AppError::Other(format!(
+                            "repository update did not confirm {field}={expected}; run `ifg repo view --json` to check the current settings"
+                        )));
+                    }
+                }
+            }
             if cli.structured() {
                 super::show(cli, &updated);
             } else {
@@ -718,6 +772,14 @@ async fn view(
     ];
     if let Some(site) = &info.site {
         rows.push(row("homepage", output::sanitize(site)));
+    }
+    for (feature, enabled) in [("issues", info.issues_enabled), ("wiki", info.wiki_enabled)] {
+        if let Some(enabled) = enabled {
+            rows.push(row(
+                feature,
+                if enabled { "enabled" } else { "disabled" }.into(),
+            ));
+        }
     }
     if let Some(policy) = info.merge_policy {
         let allowed = [

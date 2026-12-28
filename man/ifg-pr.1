@@ -15,6 +15,8 @@ Work with pull requests (`checkout` fetches the head branch)
 `pr view \-\-projects` includes personal project and item IDs. `pr create \-\-project` and `pr edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .PP
 `pr attachment` supports list, upload, view, download and delete. Use \-\-comment with an inline review comment ID and \-\-review\-on PR with a top\-level review ID. Deleting requires confirmation or \-\-yes. Use `pr create \-\-recover` to resume a failed creation or `pr attachment resume ID` after a partial edit, comment or review.
+.PP
+A fork administrator can grant or revoke PR\-specific maintainer editing with `pr edit \-\-allow\-maintainer\-edit[=false]`. An upstream writer can use the grant with `pr update\-branch \-\-rebase \-\-maintainer\-edit`.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -76,7 +78,7 @@ ifg\-pr\-reviews(1)
 List PR reviews and their general comments
 .TP
 ifg\-pr\-reviewers(1)
-Manage requested reviewers
+Manage personal and team review requests
 .TP
 ifg\-pr\-merge(1)
 Merge a pull request

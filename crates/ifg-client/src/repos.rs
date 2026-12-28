@@ -30,6 +30,12 @@ pub struct Repo {
     #[serde(default)]
     pub supports_repo_homepage: bool,
     #[serde(default)]
+    pub issues_enabled: Option<bool>,
+    #[serde(default)]
+    pub wiki_enabled: Option<bool>,
+    #[serde(default)]
+    pub feature_settings_version: Option<i64>,
+    #[serde(default)]
     pub merge_policy: Option<MergePolicy>,
     #[serde(default)]
     pub topics: Option<Vec<String>>,

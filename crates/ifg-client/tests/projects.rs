@@ -361,3 +361,95 @@ async fn name_lookup_stops_on_a_repeated_project_before_requesting_more_pages() 
     assert!(err.to_string().contains("retry the lookup"));
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn older_server_keeps_implicit_and_queries_and_rejects_new_project_features() {
+    use ifg_client::PlanningCollection;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/capabilities/organization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project_item_query": true,
+            "project_planning": true
+        })))
+        .expect(6)
+        .mount(&server)
+        .await;
+    let legacy = r#"is:issue label:"use OR and field:quotes" archived:false"#;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items"))
+        .and(query_param("query", legacy))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client_for(&server);
+    let projects = client.projects();
+    let opts = |query: &str| ListProjectItemsOptions {
+        query: Some(query.into()),
+        ..Default::default()
+    };
+    projects.items_raw(5, &opts(legacy)).await.unwrap();
+    for enhanced in [
+        "is:issue OR is:pr",
+        "is:issue AND is:open",
+        "-status:done",
+        "field:estimate:>=2",
+    ] {
+        let error = projects.items_raw(5, &opts(enhanced)).await.unwrap_err();
+        assert!(error.to_string().contains("upgrade IronForge"), "{error}");
+    }
+    let error = projects
+        .create_planning_definition(
+            5,
+            PlanningCollection::Fields,
+            &json!({"key": "estimate", "kind": "number"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("number project fields"),
+        "{error}"
+    );
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 7);
+}
+
+#[tokio::test]
+async fn negotiated_query_keeps_operators_and_decimal_digits_in_the_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/capabilities/organization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project_item_query": true,
+            "project_item_boolean_query": true
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let query = "field:estimate:>=9007199254740993.000000001 OR -status:done";
+    Mock::given(method("GET"))
+        .and(path("/api/v1/projects/5/items"))
+        .and(query_param("query", query))
+        .and(query_param("archived", "false"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client_for(&server);
+    client
+        .projects()
+        .items_raw(
+            5,
+            &ListProjectItemsOptions {
+                query: Some(query.into()),
+                archived: Some(false),
+                page: Some(2),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}

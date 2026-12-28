@@ -200,7 +200,7 @@
 
 组合使用 `--fields` 和 `--jq` 时，包含 `api` 在内的命令先投影再执行过滤器。带 `--jq` 的写操作会先检查 jq 是否可启动并编译表达式。过滤器仍可能因实际数据而执行失败，遇到这种情况请先核对服务端状态，避免重复写入。
 
-`search` 使用新增条件（`no_assignee`、`no_label`、`review_requested`、`checks`、`milestone`、`mentions`、`participant`、`archived`、`owner`）时，客户端在每一页核对服务端的 `applied_filters`，避免旧实例忽略参数后返回错误结果。
+`search` 使用新增条件（`no_assignee`、`no_label`、`review_requested`、`checks`、`milestone`、`mentions`、`participant`、`archived`、`owner`）时，客户端在每一页核对服务端的 `applied_filters`，避免旧实例忽略参数后返回错误结果。Issue、PR 和混合检索使用 `--visibility` 或 `--language` 时分别确认 `visibility` 或 `repo_language`，并在输出前复核各页。提交搜索的精确过滤分别确认 `hash`、`tree`、`author_name`、`committer_name` 和 `committer_email`。输出形状沿用上表。
 
 ## 失败时的错误对象
 

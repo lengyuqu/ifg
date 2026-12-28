@@ -3938,6 +3938,189 @@
         }
       }
     },
+    "/orgs/{name}/branches/protection": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProtectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/orgs/{name}/branches/protection/{id}": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "Organizations"
+        ],
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProtectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
     "/orgs/{name}/grants": {
       "get": {
         "tags": [
@@ -6367,7 +6550,7 @@
           {
             "name": "query",
             "in": "query",
-            "description": "Combine item filters with AND and quoted values. Negation and OR are rejected. Counts reflect matches.",
+            "description": "Combine predicates with OR, implicit or explicit AND, and prefix negation (-). Negation binds first, then AND, then OR. Use field:KEY:VALUE for number comparisons, inclusive ranges or empty. Maximum 1000 characters and 32 terms and operators for advanced queries. Counts reflect visible matches before pagination.",
             "required": false,
             "schema": {
               "type": "string"
@@ -11270,6 +11453,92 @@
               }
             }
           }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/branches/protection/effective": {
+      "get": {
+        "tags": [
+          "Repositories"
+        ],
+        "operationId": "effective",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/repos/{owner}/{name}/branches/protection/inherited": {
+      "get": {
+        "tags": [
+          "Repositories"
+        ],
+        "operationId": "inherited",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {}
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
         }
       }
     },
@@ -27732,6 +28001,65 @@
         }
       }
     },
+    "/repos/{owner}/{name}/pulls/{number}/maintainer-edit": {
+      "patch": {
+        "tags": [
+          "Pull Requests"
+        ],
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantResponse"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/repos/{owner}/{name}/pulls/{number}/merge": {
       "post": {
         "tags": [
@@ -28153,13 +28481,27 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "include_teams",
+            "in": "query",
+            "description": "Include team requests visible to the caller",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewerListEntry"
+                  }
+                }
               }
             }
           }
@@ -28925,6 +29267,150 @@
                 "schema": {}
               }
             }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/team-reviewers": {
+      "post": {
+        "tags": [
+          "Reviews"
+        ],
+        "operationId": "request_team_reviewer",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestTeamReviewer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The request already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamReviewerResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Requested a team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamReviewerResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid handle or the team does not cover this repository"
+          },
+          "403": {
+            "description": "Repository or discussion is read-only for this actor"
+          },
+          "404": {
+            "description": "Repository, pull request or team not visible"
+          },
+          "409": {
+            "description": "Team name is ambiguous"
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{name}/pulls/{number}/team-reviewers/{organization}/{team}": {
+      "delete": {
+        "tags": [
+          "Reviews"
+        ],
+        "operationId": "remove_team_reviewer",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The team is no longer requested"
+          },
+          "403": {
+            "description": "Repository or discussion is read-only for this actor"
+          },
+          "404": {
+            "description": "Repository, pull request or team not visible"
+          },
+          "409": {
+            "description": "Team name is ambiguous"
           }
         }
       }
@@ -31279,6 +31765,51 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "hash",
+            "in": "query",
+            "description": "Full commit object ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tree",
+            "in": "query",
+            "description": "Full root tree object ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "author_name",
+            "in": "query",
+            "description": "Exact author name, case-insensitive",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "committer_name",
+            "in": "query",
+            "description": "Exact committer name, case-insensitive",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "committer_email",
+            "in": "query",
+            "description": "Exact committer email, case-insensitive",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -34685,6 +35216,15 @@
             "name": "topic",
             "in": "query",
             "description": "Repository topic",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "description": "Repository visibility for repositories, issues and PRs: public or private",
             "required": false,
             "schema": {
               "type": "string"
@@ -38795,6 +39335,58 @@
           }
         }
       },
+      "CreateProtectionRequest": {
+        "type": "object",
+        "required": [
+          "branch_name"
+        ],
+        "properties": {
+          "allow_force_push": {
+            "type": "boolean"
+          },
+          "allowed_push_user_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "branch_name": {
+            "type": "string"
+          },
+          "require_approval": {
+            "type": "boolean"
+          },
+          "require_pr": {
+            "type": "boolean"
+          },
+          "require_signed_commits": {
+            "type": "boolean"
+          },
+          "require_status_check": {
+            "type": "boolean"
+          },
+          "required_approvals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "required_status_checks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "CreateQuestionRequest": {
         "type": "object",
         "required": [
@@ -40349,7 +40941,8 @@
             "type": "string"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "Field type: text, single_select, date or number."
           },
           "name": {
             "type": "string"
@@ -40366,7 +40959,8 @@
         "enum": [
           "text",
           "single_select",
-          "date"
+          "date",
+          "number"
         ]
       },
       "FileOperationResponse": {
@@ -40553,6 +41147,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "GrantRequest": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "expected_version"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GrantResponse": {
+        "type": "object",
+        "required": [
+          "maintainer_can_modify",
+          "maintainer_edit_version"
+        ],
+        "properties": {
+          "maintainer_can_modify": {
+            "type": "boolean"
+          },
+          "maintainer_edit_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "GrantSummary": {
         "type": "object",
@@ -42513,7 +43140,9 @@
           "project_structure_copy",
           "project_lifecycle",
           "project_presentation",
-          "project_item_query"
+          "project_item_query",
+          "project_number_fields",
+          "project_item_boolean_query"
         ],
         "properties": {
           "organization_id": {
@@ -42529,11 +43158,19 @@
           "project_drafts": {
             "type": "boolean"
           },
+          "project_item_boolean_query": {
+            "type": "boolean",
+            "description": "OR, prefix negation, explicit AND and numeric conditions in item queries."
+          },
           "project_item_query": {
             "type": "boolean"
           },
           "project_lifecycle": {
             "type": "boolean"
+          },
+          "project_number_fields": {
+            "type": "boolean",
+            "description": "Number planning fields with exact decimal string values."
           },
           "project_planning": {
             "type": "boolean"
@@ -42585,6 +43222,7 @@
               "object",
               "null"
             ],
+            "description": "Custom values by key, with number values encoded as exact decimal strings.",
             "additionalProperties": {
               "type": "string"
             },
@@ -43462,6 +44100,14 @@
               "null"
             ]
           },
+          "feature_settings_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Version for an update that changes Issues or Wiki."
+          },
           "fork_id": {
             "type": [
               "integer",
@@ -43483,6 +44129,12 @@
           "is_template": {
             "type": "boolean",
             "description": "Whether this repository can be used as a template for new ones."
+          },
+          "issues_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "license": {
             "type": [
@@ -43624,6 +44276,13 @@
             ],
             "description": "Top-level pull-request reviews and general comments can own assets."
           },
+          "supports_pr_team_reviewers": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Pull requests accept team review requests."
+          },
           "supports_recoverable_attachments": {
             "type": [
               "boolean",
@@ -43697,6 +44356,12 @@
               "null"
             ],
             "description": "The current viewer's repository write grant. Branch rules are evaluated on each write."
+          },
+          "wiki_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -43820,6 +44485,21 @@
         },
         "additionalProperties": false
       },
+      "RequestTeamReviewer": {
+        "type": "object",
+        "required": [
+          "organization",
+          "team"
+        ],
+        "properties": {
+          "organization": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          }
+        }
+      },
       "RequestView": {
         "type": "object",
         "required": [
@@ -43876,6 +44556,37 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestedReviewerResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "reviewer_id",
+          "username",
+          "requested_by_id",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requested_by_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviewer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
             "type": "string"
           }
         }
@@ -43999,6 +44710,16 @@
             }
           }
         }
+      },
+      "ReviewerListEntry": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RequestedReviewerResponse"
+          },
+          {
+            "$ref": "#/components/schemas/TeamReviewerResponse"
+          }
+        ]
       },
       "RunnerInfoResponse": {
         "type": "object",
@@ -44805,6 +45526,47 @@
           }
         }
       },
+      "TeamReviewerResponse": {
+        "type": "object",
+        "required": [
+          "team_id",
+          "organization",
+          "team",
+          "handle",
+          "requested_by_id",
+          "created_at",
+          "eligible_member_count"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eligible_member_count": {
+            "type": "integer",
+            "description": "Current active human team members who can read the repository, excluding the PR author.",
+            "minimum": 0
+          },
+          "handle": {
+            "type": "string",
+            "description": "The current ORG/TEAM handle."
+          },
+          "organization": {
+            "type": "string"
+          },
+          "requested_by_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "TemplateRequest": {
         "type": "object",
         "required": [
@@ -45002,6 +45764,10 @@
             "type": "string",
             "description": "The head commit the caller looked at. The update is built from exactly\nthis commit, or it does not happen (409 `REF_ADVANCED`)."
           },
+          "maintainer_edit": {
+            "type": "boolean",
+            "description": "Use the explicit fork permission for this PR. Requires rebase."
+          },
           "strategy": {
             "$ref": "#/components/schemas/UpdateBranchStrategy",
             "description": "Update the source by merging the base (default) or rebasing onto it."
@@ -45075,6 +45841,7 @@
           },
           "field_values": {
             "type": "object",
+            "description": "Values keyed by field key. Number values are decimal strings. Null clears a field.",
             "additionalProperties": {
               "type": [
                 "string",
@@ -45303,6 +46070,7 @@
           },
           "field_values": {
             "type": "object",
+            "description": "Values keyed by field key. Number values are decimal strings (up to 18 integer\ndigits and 9 fractional digits). Null clears a field.",
             "additionalProperties": {
               "type": [
                 "string",
@@ -45484,6 +46252,67 @@
           }
         }
       },
+      "UpdateProtectionRequest": {
+        "type": "object",
+        "properties": {
+          "allow_force_push": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "allowed_push_user_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "require_approval": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "require_pr": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "require_signed_commits": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "require_status_check": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "required_approvals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "required_status_checks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "UpdatePushMirrorRequest": {
         "type": "object",
         "description": "Request body for changing a push target. Adds the pause/resume switch.",
@@ -45603,6 +46432,14 @@
             ],
             "description": "Omit to leave unchanged, null to clear."
           },
+          "expected_feature_settings_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Required when changing Issues or Wiki. Obtain it from repository detail."
+          },
           "expected_merge_policy_version": {
             "type": [
               "integer",
@@ -45616,6 +46453,12 @@
             "description": "Token from the repository GET response."
           },
           "is_private": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "issues_enabled": {
             "type": [
               "boolean",
               "null"
@@ -45641,6 +46484,12 @@
               "type": "string"
             },
             "description": "Replace the repository topics (normalized to lowercase, deduplicated)."
+          },
+          "wiki_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

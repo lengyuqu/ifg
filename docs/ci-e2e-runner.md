@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-IronForge 0.11.0 发布后的 P1 开发基线使用 [IronForge 提交 `b6fce5c337de`](https://github.com/lengyuqu/ironforge/commit/b6fce5c337de9330d5c83aff6d0bce96f6fc44f4) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:bb4b8a171d6fdb0f31286d91b8cfe5112e4e3dd12f9e0373f2d112e865cf1adb`，服务端版本为 `0.11.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.11.0.json`。
+IronForge 0.11.0 发布后的 P2 开发基线使用 [IronForge 提交 `86a9e30a7fed`](https://github.com/lengyuqu/ironforge/commit/86a9e30a7fedaa5b684ebefbfb8af5c1e85437d9) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:dea51d1a57667dfff008cad2c3d36583ff618e20a4ee469c54ad35e10baa1307`，服务端版本为 `0.11.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.11.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=b6fce5c337de9330d5c83aff6d0bce96f6fc44f4
+sha=86a9e30a7fedaa5b684ebefbfb8af5c1e85437d9
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-016-p1-b6fce5c337de -
+  -t ironforge:ifg-016-p2-86a9e30a7fed -
 ```
 
 ## 2. 注册与开关
@@ -87,6 +87,10 @@ bash scripts/e2e-docker.sh --script-compat
 bash scripts/e2e-docker.sh --issue-pr-inputs
 bash scripts/e2e-docker.sh --run-compat
 bash scripts/e2e-docker.sh --artifact-lifecycle
+bash scripts/e2e-docker.sh --exact-search
+bash scripts/e2e-docker.sh --team-review
+bash scripts/e2e-docker.sh --numeric-projects
+bash scripts/e2e-docker.sh --repo-governance
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -126,6 +130,10 @@ bash scripts/e2e-docker.sh --artifact-lifecycle
 - `--issue-pr-inputs` 验证 Issue URL 与关系参数及列表入口。
 - `--run-compat` 分别使用内置和外部 Runner 验证 run 命令。
 - `--artifact-lifecycle` 验证文档下载、版本、删除及恢复。
+- `--exact-search` 验证提交和目录树的精确检索、跨仓可见性与索引语言、保存和重放。
+- `--team-review` 验证团队与个人评审并存、组织审批门槛、批准去重与撤销。
+- `--numeric-projects` 验证数值精度、布尔查询、分页计数、源仓关闭 Issue 后的搜索和项目可见性、复制和草稿转换。
+- `--repo-governance` 验证组织规则继承、Git 写入、合并检查、Issue 和 Wiki 开关以及 Fork 授权。
 - `--cache-key` 分别使用内置与外部 Runner，验证变量展开后的精确缓存键与摘要匹配。
 - `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。

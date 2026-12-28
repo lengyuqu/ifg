@@ -319,9 +319,10 @@ async fn complete(
         let reviewers = if steps.reviewers_done || steps.reviewers.is_empty() {
             Vec::new()
         } else {
-            let existing = pulls.reviewers(object.number).await?;
-            missing_names(&steps.reviewers, &existing, "username")?
+            crate::cmd::pr::reviewers::missing(&pulls, object.number, &steps.reviewers).await?
         };
+        crate::cmd::pr::reviewers::require_team_support(&ctx.client, repo, &reviewers, None)
+            .await?;
         let labels = if steps.labels_done || steps.labels.is_empty() {
             Vec::new()
         } else {

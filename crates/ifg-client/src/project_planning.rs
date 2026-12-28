@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use crate::{Error, Method, Projects};
 
 /// Project schema collections that use the project version for writes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlanningCollection {
     Fields,
     Iterations,
@@ -38,6 +38,10 @@ impl Projects<'_> {
         collection: PlanningCollection,
         body: &Value,
     ) -> Result<Value, Error> {
+        if collection == PlanningCollection::Fields && body["kind"] == "number" {
+            self.require_capability("project_number_fields", "number project fields")
+                .await?;
+        }
         let path = format!("projects/{project_id}/{}", collection.segment());
         self.send(Method::POST, &path, Some(body)).await
     }

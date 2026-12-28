@@ -6,6 +6,8 @@
 ifg search issues "连接失败" --project name:Roadmap --project-org platform --match title,comments --json
 ifg search prs --no-project --locked=false --commenter @me --comments '>=2' --json
 ifg search issues --closed '2026-12-01..2026-12-07' --items --jsonl
+ifg search issues --include-prs --visibility public --language Rust --owner platform --json
+ifg search prs 'language:"JavaScript (JSX)" visibility:private' -R example/web --json
 ```
 
 - `--project` 沿用 `ifg projects` 的选择规则。接受正整数 ID、`id:ID`、`name:NAME` 和精确名称。默认使用个人项目命名空间，`--project-org ORG` 显式选择组织。服务端按稳定项目、对象和当前源仓 ID 关联。转移 Issue 后，结果使用目标仓库。项目名称歧义时用 ID。
@@ -15,6 +17,8 @@ ifg search issues --closed '2026-12-01..2026-12-07' --items --jsonl
 - `--closed` 只匹配当前已关闭且有关闭时间的 Issue、当前关闭且未合并的 PR。`--state closed` 匹配状态。`search prs --merged` 使用单独的合并时间。日期使用 UTC 整日，支持 `YYYY-MM-DD`、`A..B`、`>=A`、`>A`、`<=B`、`<B`。精确日和区间端点包含整天，严格比较跳过端点日，缺少时间的对象不匹配。
 - `--match title,body,comments` 要求有查询文本。任一选定字段包含该字面文本即命中。空正文不匹配，`%`、`_` 按普通字符处理。省略选项沿用本来使用的全文和标题/正文检索。显式字段匹配对 Unicode 文本按数据库的大小写折叠规则比较。
 - 不同选项取交集，`--project` 与 `--no-project` 互斥。服务端在统计、排序和分页前执行条件。分页对象中的总数是过滤后的总数，无匹配时结果数组为空。项目检索还会复查各页，发现结果变化时以非零退出，调用者可重试完整命令。
+- `--visibility public|private` 匹配源仓库当前的可见性，忽略 ASCII 大小写。`--language LANG` 匹配源仓库当前代码索引里的完整语言标签。ASCII 大小写不影响匹配，非 ASCII 大小写折叠取决于数据库。仓库只需有一个索引文件命中。索引通常来自默认分支，可由显式重建指定引用。未索引的仓库没有可匹配标签。无法识别扩展名的已索引文本文件可归为 `Text`，无匹配语言标签时结果为空。
+- 两个条件适用于 `search issues`、`search prs` 和 `search issues --include-prs`，可用 `visibility:`、`language:`、`-R`、`repo:` 或重复的 `--owner` 组合查询。显式过滤值会去掉两端空白。`--language` 需要 1 至 255 字节且拒绝控制字符。服务端先授权并过滤，再计数、排序和分页。ifg 要求每页在 `applied_filters` 中确认 `visibility` 或 `repo_language`，并在输出前复核已取得的筛选页。旧服务端缺少确认或复核期间结果变动时，命令以非零退出，stdout 为空。
 
 ## 仓库高级列表与混合搜索
 
@@ -40,11 +44,14 @@ ifg search prs --merged-at '>=2026-12-01' --no-milestone
 ifg search repos --license MIT --forks '>=10' --topics '2..5' --size '1..1048576'
 ifg search code "CONFIG" --scope-repo example/api --scope-repo example/worker --extension rs --size '1..4096' --match both
 ifg search commits -R example/api --author-email ci@example.invalid --committer-date '>=2026-12-01' --merge=false
+ifg search commits --owner platform --committer-name "Build Maintainer" --committer-email ci@example.invalid
+ifg search commits --scope-repo example/api --scope-repo example/worker --hash "$commit_id" --tree "$tree_id"
 ```
 
 - 仓库的 `--license` 匹配已记录的许可证标识，忽略大小写。空值不会匹配。`--forks` 使用仓库已有计数，`--topics` 使用存储的主题数量，兼容 JSON 数组和旧版逗号列表。未填写主题的仓库计为零。`--size` 按默认分支最新可用观测的文件总字节数筛选。同一个 Git blob 出现在多个路径时，按各路径分别计数。观测仅统计普通和可执行文件，不含历史、符号链接、子模块、附件和外部 LFS 实体。Git 中的 LFS 指针文本按其 blob 字节计入。空树的完整观测为零，未初始化、过期或扫描失败的仓库没有可用观测。后台每轮最多检查 8 个仓库，每仓最多遍历 25,000 个树条目。启动后逐批检查并复用同一提交的已有字节数，每 5 分钟安排刷新，15 分钟后排除过期结果。默认分支变更会使旧分支观测失效，正常推送在后置钩子内使旧提交观测失效。镜像或其他路径直接改动存储时，由后台周期性复查反映变化。
 - 代码的 `--extension` 匹配最后一段后缀，忽略大小写，可带一个前导点。`--size` 用未压缩 Git blob 的实际字节数。`--match content|path|both` 控制查询匹配文件正文、仓库相对路径，或匹配两者任一。结果每文件最多一条，`match_location` 可为 `content`、`path` 或 `both`，正文命中带从 1 开始的第一处行号。路径单独命中时省略行号。使用任一新增选项会启用有界 Git 树读取，无 `--ref` 时读取默认分支。它沿用 10,000 树条目、32 MiB 扫描以及单文件 1 MiB 的限制。
 - 提交的 `--author-email` 使用 Git 作者邮箱精确匹配，忽略 ASCII 大小写。`--committer` 匹配提交者名称或邮箱的子串。用于匹配的身份来自 Git 记录。`--author-date` 和 `--committer-date` 按各自时间戳转换到 UTC 的日期比较。缺少或无法读取时间的记录不匹配对应日期条件。`--parent` 匹配完整的直接父提交 SHA。`--merge` 匹配至少有两个直接父提交的记录。`--merge=false` 匹配其他记录，包括根提交。启用这些条件时，最多检查 2,000 个提交，截断继续用 `truncated` 表示。
+- `--hash` 匹配完整提交对象 ID，`--tree` 匹配该提交的根树对象 ID。两者接受 40 或 64 位十六进制，忽略大小写。`--author-name` 与 `--committer-name` 按 Git 记录中的完整名称匹配并统一转小写，`--committer-email` 按完整 Git 邮箱匹配并忽略 ASCII 大小写。这些参数去掉两端空白，名称与邮箱接受 1 至 255 字节且拒绝控制字符。也可写成 `hash:`、`tree:`、`author-name:`、`committer-name:` 和 `committer-email:` 限定符。条件只从所选 ref 的有界历史取交集，单仓、`--scope-repo` 与 `--owner` 均须获得服务端确认。按 owner 检索仍最多覆盖 128 个可读仓库，输出前 100 条全局排序结果。
 - 数值条件支持 `N`、`A..B`、`>=N`、`>N`、`<=N` 和 `<N`。区间端点包含在内，允许省略一端。代码和提交继续保留单仓结构化结果形状与显式跨仓的分页对象。任一跨仓读取或权限复查失败，整次命令失败且不输出部分结果。服务端未确认新增条件时，客户端拒绝输出。
 
 ## Status 和本地筛选器

@@ -12,7 +12,7 @@ Without a subcommand, `ifg search QUERY` keeps its original meaning: repositorie
 .PP
 A query spelled like a subcommand is ambiguous: `ifg search code` means "search code", so searching for the word `code` needs the `\-\-` escape — `ifg search \-\- code`, or `ifg search \-\-type issues \-\- code` to keep the old combined search. This is the same escape `gh search` uses for queries that start with a hyphen.
 .PP
-Issue and PR searches support project links, discussion locks, comment authors and counts, close dates, and literal matching by text field. Code and commit searches support additional filters in bounded Git reads. Use a search subcommand\*(Aqs \-\-help to see its filters.
+Issue and PR searches support project links, discussion locks, comment authors and counts, close dates, and literal matching by text field. For issues, pull requests and `issues \-\-include\-prs`, use \-\-visibility public|private or \-\-language LANG to filter their repositories by visibility or an indexed language. Commit search supports \-\-hash and \-\-tree for full object IDs and \-\-author\-name, \-\-committer\-name and \-\-committer\-email for exact matches. Code and commit searches support additional filters in bounded Git reads. Use a search subcommand\*(Aqs \-\-help to see its filters.
 .SH OPTIONS
 .TP
 \fB\-\-type\fR \fI<SEARCH_TYPE>\fR [default: all]

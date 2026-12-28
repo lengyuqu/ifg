@@ -290,6 +290,7 @@ pub(super) async fn run(
     let requested_reviewers = if reviewers.is_empty() {
         None
     } else {
+        reviewers.preflight(&ctx.client, repo).await?;
         Some(reviewers.apply(&pulls, number, &mut applied_notes).await?)
     };
     let mut labels_state: Option<Vec<String>> = None;

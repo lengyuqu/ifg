@@ -324,6 +324,9 @@ pub enum Command {
         args: ApiArgs,
     },
     /// Work with repositories
+    ///
+    /// Use `repo edit --enable-issues` or `--enable-wiki` to enable a feature.
+    /// Pass `=false` to the corresponding flag to disable it.
     Repo {
         #[command(subcommand)]
         command: RepoCommand,
@@ -379,6 +382,10 @@ pub enum Command {
     /// with a top-level review ID. Deleting requires confirmation or --yes.
     /// Use `pr create --recover` to resume a failed creation or
     /// `pr attachment resume ID` after a partial edit, comment or review.
+    ///
+    /// A fork administrator can grant or revoke PR-specific maintainer editing
+    /// with `pr edit --allow-maintainer-edit[=false]`. An upstream writer can
+    /// use the grant with `pr update-branch --rebase --maintainer-edit`.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -422,6 +429,11 @@ pub enum Command {
     /// `decision: denied`, `unknown` or `allowed`; an unknown condition is
     /// never reported as allowed. It does not evaluate PR merge readiness —
     /// PR-specific gates belong to `ifg pr readiness <number>`.
+    ///
+    /// Use `list --parents` to include inherited organization branch rules,
+    /// `view ID --parent` to inspect one of them, and `effective BRANCH` to
+    /// see the combined requirements. Use `--org ORG` to list or manage
+    /// organization branch rules directly.
     Ruleset {
         #[command(subcommand)]
         command: RulesetCommand,
@@ -618,6 +630,13 @@ pub enum Command {
     /// not the project's state. `item list` can filter by assignee, label,
     /// source object state and archive state on supported servers. Use
     /// `--search` to search visible projects or items before paging.
+    ///
+    /// Use `field create --type number` to add an exact decimal field with
+    /// up to 18 integer and 9 fractional digits. Set it with
+    /// `item plan --field KEY=VALUE` or clear it with `--clear-field KEY`.
+    /// `item list --query` supports OR, AND and negation with `-`;
+    /// for example, `status:done OR is:issue field:estimate:>=2`.
+    /// These features require a server that advertises support.
     Projects {
         /// Select an organization by its current name
         #[arg(long, global = true, value_name = "ORG")]
@@ -667,6 +686,11 @@ pub enum Command {
     ///
     /// Issue and PR searches support project links, discussion locks, comment
     /// authors and counts, close dates, and literal matching by text field.
+    /// For issues, pull requests and `issues --include-prs`, use
+    /// --visibility public|private or --language LANG to filter their
+    /// repositories by visibility or an indexed language.
+    /// Commit search supports --hash and --tree for full object IDs and
+    /// --author-name, --committer-name and --committer-email for exact matches.
     /// Code and commit searches support additional filters in bounded Git reads.
     /// Use a search subcommand's --help to see its filters.
     Search {
@@ -822,6 +846,12 @@ pub struct SavedFilterArgs {
 
 #[derive(Debug, clap::Args)]
 pub struct ItemSearchRefinements {
+    /// Repository visibility, public or private (case-insensitive)
+    #[arg(long, value_name = "VISIBILITY")]
+    pub visibility: Option<String>,
+    /// Exact language label in the repository's code index (case-insensitive)
+    #[arg(long, value_name = "LANG")]
+    pub language: Option<String>,
     /// Project selector: ID, id:ID, name:NAME or exact name
     #[arg(long, value_name = "SELECTOR", conflicts_with = "no_project")]
     pub project: Option<String>,
@@ -872,6 +902,21 @@ pub struct CodeSearchRefinements {
 
 #[derive(Debug, clap::Args)]
 pub struct CommitSearchRefinements {
+    /// Full commit object ID (40 or 64 hexadecimal digits)
+    #[arg(long, value_name = "SHA", value_parser = parse_commit_object_id)]
+    pub hash: Option<String>,
+    /// Full root tree object ID (40 or 64 hexadecimal digits)
+    #[arg(long, value_name = "SHA", value_parser = parse_commit_object_id)]
+    pub tree: Option<String>,
+    /// Exact author name, case-insensitive
+    #[arg(long, value_name = "NAME", value_parser = parse_commit_signature)]
+    pub author_name: Option<String>,
+    /// Exact committer name, case-insensitive
+    #[arg(long, value_name = "NAME", value_parser = parse_commit_signature)]
+    pub committer_name: Option<String>,
+    /// Exact committer email, case-insensitive
+    #[arg(long, value_name = "EMAIL", value_parser = parse_commit_signature)]
+    pub committer_email: Option<String>,
     /// Exact author email, case-insensitive
     #[arg(long, value_name = "EMAIL")]
     pub author_email: Option<String>,
@@ -890,6 +935,22 @@ pub struct CommitSearchRefinements {
     /// Merge status, true or false (uses true without a value)
     #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
     pub merge: Option<String>,
+}
+
+fn parse_commit_object_id(value: &str) -> Result<String, &'static str> {
+    let value = value.trim();
+    if !matches!(value.len(), 40 | 64) || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("expected a full object ID of 40 or 64 hexadecimal digits");
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_commit_signature(value: &str) -> Result<String, &'static str> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) {
+        return Err("expected 1-255 bytes without control characters");
+    }
+    Ok(value.to_owned())
 }
 
 /// `ifg search <type>` — one entry point per result type.
@@ -2964,6 +3025,12 @@ pub enum RepoCommand {
         /// Remove a repository topic (repeatable; validated before any write)
         #[arg(long = "remove-topic", value_name = "TOPIC", action = ArgAction::Append)]
         remove_topic: Vec<String>,
+        /// Enable repository issues (use --enable-issues=false to disable).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+        enable_issues: Option<bool>,
+        /// Enable repository wiki (use --enable-wiki=false to disable).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+        enable_wiki: Option<bool>,
         #[command(flatten)]
         merge_policy: RepoMergePolicyArgs,
     },
@@ -3519,18 +3586,35 @@ pub enum RulesetCommand {
         /// List only one kind of protection rule
         #[arg(long, value_parser = ["branch", "tag"])]
         kind: Option<String>,
+        /// List organization-wide branch rules without selecting a repository
+        #[arg(short = 'o', long, conflicts_with = "parents")]
+        org: Option<String>,
+        /// Include rules inherited from the repository's organization
+        #[arg(short = 'p', long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+        parents: Option<bool>,
     },
     /// Show one branch or tag protection rule by ID and kind
     ///
-    /// The kind is required because branch rule IDs and tag rule IDs are
-    /// separate sequences and can collide.
+    /// Branch, tag and organization rule IDs are separate and can collide.
+    /// Select the kind for a repository rule or select its organization source.
     View {
         /// Protection rule ID within the selected kind
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         id: i64,
-        /// Rule kind (branch or tag)
-        #[arg(long, value_parser = ["branch", "tag"])]
-        kind: String,
+        /// Rule kind (branch or tag). Defaults to branch with --org.
+        #[arg(long, value_parser = ["branch", "tag"], required_unless_present_any = ["org", "parent"])]
+        kind: Option<String>,
+        /// Select an organization rule by ID
+        #[arg(short = 'o', long)]
+        org: Option<String>,
+        /// Select an inherited organization rule by ID in this repository
+        #[arg(long, conflicts_with = "org")]
+        parent: bool,
+    },
+    /// Show effective branch protection and the rules that contribute to it
+    Effective {
+        /// Branch name without refs/heads/
+        branch: String,
     },
     /// Preflight whether a branch or tag write is allowed by IronForge
     ///
@@ -3557,12 +3641,15 @@ pub enum RulesetCommand {
     /// Branch rules protect `branch_name` (exact or `*` wildcard) and control
     /// direct pushes, direct server-side commits and PR merge gates. Tag rules
     /// protect `pattern` (exact or `*` wildcard) and only allow tag creation or
-    /// update by allowlisted user IDs. The server has no ruleset inheritance,
-    /// bypass actors or GitHub rule vocabulary; see `ifg ruleset --help`.
+    /// update by allowlisted user IDs. Use --org to create a branch rule
+    /// that applies to repositories owned by that organization.
     Create {
-        /// Rule kind (branch or tag)
-        #[arg(long, value_parser = ["branch", "tag"])]
-        kind: String,
+        /// Rule kind (branch or tag). Defaults to branch with --org.
+        #[arg(long, value_parser = ["branch", "tag"], required_unless_present = "org")]
+        kind: Option<String>,
+        /// Select an organization rule by ID
+        #[arg(short = 'o', long)]
+        org: Option<String>,
         /// Branch name/pattern (no refs/heads/ prefix) or tag pattern (no refs/tags/ prefix)
         #[arg(long)]
         pattern: String,
@@ -3581,9 +3668,12 @@ pub enum RulesetCommand {
         /// Protection rule ID within the selected kind
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         id: i64,
-        /// Rule kind (branch or tag)
-        #[arg(long, value_parser = ["branch", "tag"])]
-        kind: String,
+        /// Rule kind (branch or tag). Defaults to branch with --org.
+        #[arg(long, value_parser = ["branch", "tag"], required_unless_present = "org")]
+        kind: Option<String>,
+        /// Select an organization rule by ID
+        #[arg(short = 'o', long)]
+        org: Option<String>,
         #[command(flatten)]
         fields: RulesetRuleFields,
         /// Skip the confirmation prompt
@@ -3595,9 +3685,12 @@ pub enum RulesetCommand {
         /// Protection rule ID within the selected kind
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         id: i64,
-        /// Rule kind (branch or tag)
-        #[arg(long, value_parser = ["branch", "tag"])]
-        kind: String,
+        /// Rule kind (branch or tag). Defaults to branch with --org.
+        #[arg(long, value_parser = ["branch", "tag"], required_unless_present = "org")]
+        kind: Option<String>,
+        /// Select an organization rule by ID
+        #[arg(short = 'o', long)]
+        org: Option<String>,
         /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
@@ -4400,21 +4493,23 @@ pub enum AttachmentCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PrReviewersCommand {
-    /// List requested reviewers
+    /// List personal and team review requests
     List {
         /// PR number, URL or branch
         target: String,
     },
-    /// Request a reviewer by username
+    /// Request a review by username or ORG/TEAM
     Add {
         /// PR number, URL or branch
         target: String,
+        /// Username or ORG/TEAM
         username: String,
     },
-    /// Remove a requested reviewer
+    /// Remove a review request by username or ORG/TEAM
     Remove {
         /// PR number, URL or branch
         target: String,
+        /// Username or ORG/TEAM
         username: String,
     },
 }
@@ -4595,8 +4690,13 @@ pub enum PrCommand {
         /// Fill missing title and include the full messages of PR commits in the body
         #[arg(long, group = "fill-mode")]
         fill_verbose: bool,
-        /// Request a reviewer by username (repeatable)
-        #[arg(short = 'r', long = "reviewer", value_name = "USER")]
+        /// Request a review by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(
+            short = 'r',
+            long = "reviewer",
+            value_name = "USER_OR_TEAM",
+            value_delimiter = ','
+        )]
         reviewer: Vec<String>,
         /// Add a label by name after creation (repeatable)
         #[arg(short = 'l', long = "label", value_name = "LABEL")]
@@ -4620,6 +4720,10 @@ pub enum PrCommand {
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
     /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
+        /// Grant upstream writers permission to update this fork PR. Use =false to revoke.
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true,
+            conflicts_with_all = ["attachments", "add_project", "remove_project", "expected_object_id", "title", "body", "body_file", "base", "milestone", "remove_milestone", "add_label", "remove_label", "add_assignee", "remove_assignee", "add_reviewer", "remove_reviewer", "draft", "ready"])]
+        allow_maintainer_edit: Option<bool>,
         /// Attach a local file (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE")]
         attachments: Vec<String>,
@@ -4662,11 +4766,11 @@ pub enum PrCommand {
         /// Remove an assignee by username (repeatable)
         #[arg(long = "remove-assignee", value_name = "USER")]
         remove_assignee: Vec<String>,
-        /// Request a review by username (repeatable)
-        #[arg(long, value_name = "USER")]
+        /// Request a review by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(long, value_name = "USER_OR_TEAM", value_delimiter = ',')]
         add_reviewer: Vec<String>,
-        /// Remove a review request by username (repeatable)
-        #[arg(long, value_name = "USER")]
+        /// Remove a review request by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(long, value_name = "USER_OR_TEAM", value_delimiter = ',')]
         remove_reviewer: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
@@ -4838,7 +4942,7 @@ pub enum PrCommand {
         /// PR number, URL or branch
         target: Option<String>,
     },
-    /// Manage requested reviewers
+    /// Manage personal and team review requests
     Reviewers {
         #[command(subcommand)]
         command: PrReviewersCommand,
@@ -4914,7 +5018,8 @@ pub enum PrCommand {
     /// The update is pinned to `--expected-head`. The default creates a merge
     /// commit on the source branch and requires both branches in the same repo.
     /// `--rebase` replays the source commits onto the current base and also
-    /// supports a fork source with write access to both repositories.
+    /// supports a fork source with write access to both repositories, or
+    /// explicit authorization for this PR with `--maintainer-edit`.
     UpdateBranch {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4925,6 +5030,9 @@ pub enum PrCommand {
         /// Rebase the source branch onto the base branch
         #[arg(long)]
         rebase: bool,
+        /// Use the source fork's explicit permission for this PR (requires --rebase)
+        #[arg(long, requires = "rebase")]
+        maintainer_edit: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,
@@ -6597,7 +6705,7 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectRoleCommand,
     },
-    /// Define text, single-select and date fields
+    /// Define text, single-select, date and number fields
     Field {
         #[command(subcommand)]
         command: ProjectFieldCommand,
@@ -6694,8 +6802,8 @@ pub enum ProjectFieldCommand {
     Create {
         project: String,
         key: String,
-        /// Text, single_select or date
-        #[arg(long = "type", value_parser = ["text", "single_select", "date"])]
+        /// Field type. Number values use up to 18 integer and 9 fractional digits
+        #[arg(long = "type", value_parser = ["text", "single_select", "date", "number"])]
         kind: String,
         /// Display name (defaults to the key)
         #[arg(long)]
@@ -6809,7 +6917,7 @@ pub enum ProjectDraftCommand {
         /// Project status: todo, in_progress or done
         #[arg(long)]
         status: Option<String>,
-        /// Assign KEY=VALUE (repeatable)
+        /// Assign KEY=VALUE (repeatable), for example estimate=-2.5 for a number field
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// Clear a custom field (repeatable)
@@ -6861,7 +6969,7 @@ pub enum ProjectsItemCommand {
         project: String,
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         item: i64,
-        /// Assign KEY=VALUE (repeatable)
+        /// Assign KEY=VALUE (repeatable), for example estimate=-2.5 for a number field
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// Clear a custom field (repeatable)
@@ -6911,13 +7019,16 @@ pub enum ProjectsItemCommand {
     /// prints the envelope with `data`, `pagination`, `item_count` and
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
-    /// With `--query`, counts reflect the matching visible items.
+    /// With `--query`, counts reflect the matching visible items. Negation
+    /// (`-condition`) binds first, then AND (including whitespace), then OR.
+    /// Quote values with spaces. Use `field:KEY:>=2`, `field:KEY:-2..5`, or
+    /// `field:KEY:empty` for number fields. The range includes both endpoints.
     List {
         /// Search visible titles, notes and custom field values
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
-        /// Combine item filters, e.g. 'is:issue is:open label:"needs review"'
-        #[arg(long, value_name = "QUERY")]
+        /// Combine filters, e.g. 'status:done OR is:issue -label:"needs review"'
+        #[arg(long, value_name = "QUERY", allow_hyphen_values = true)]
         query: Option<String>,
         /// Add a planning column by exact field name (repeatable)
         #[arg(long = "field", value_name = "NAME")]
