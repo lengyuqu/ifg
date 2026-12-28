@@ -452,7 +452,11 @@ fn global_ids(root: &ClapCommand) -> Vec<&str> {
 
 /// clap's own `-h/--help` and `-V/--version` are not part of the schema.
 fn is_builtin(arg: &Arg) -> bool {
-    matches!(arg.get_id().as_str(), "help" | "version")
+    // A value-taking option or positional can also be named "version".
+    matches!(
+        arg.get_action(),
+        ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
+    )
 }
 
 /// Resolve a user-given path against the clap tree, returning the command
