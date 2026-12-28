@@ -4,20 +4,30 @@ mod artifact;
 mod close;
 mod develop;
 mod lifecycle;
+pub(crate) mod selector;
+mod web_list;
 
 use ifg_client::{CreateIssueOptions, IssueListFilter, TransferIssueOptions, UpdateIssueOptions};
 use serde_json::{json, Map, Value};
 
-use super::{bootstrap, discussion, recovery};
+use super::{build_context, discussion, recovery};
 use crate::cli::{Cli, IssueCommand, IssueTemplateCommand};
-use crate::context::{resolve_repo, RepoContext};
+use crate::context::{resolve_issue_host, RepoContext};
 use crate::error::AppError;
 use crate::output;
 
 const DEFAULT_LIMIT: u64 = 30;
 
 pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
-    let ctx = bootstrap(cli)?;
+    let targets = selector::Targets::parse(command)?;
+    let config = crate::config::load()?;
+    let host = resolve_issue_host(
+        cli.host.as_deref(),
+        cli.repo.as_deref(),
+        targets.host_base(),
+        &config,
+    )?;
+    let ctx = build_context(cli, config, host)?;
     if let IssueCommand::Status { org } = command {
         return crate::cmd::dashboard::run_sections(
             &ctx,
@@ -28,7 +38,11 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
         )
         .await;
     }
-    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+    let (repo, numbers) = targets.resolve(&ctx.host, cli.repo.as_deref())?;
+    let number = || numbers[0];
+    let related = |raw| selector::related(&ctx.host, &repo, raw);
+    let related_many = |raw: &[String]| selector::related_many(&ctx.host, &repo, raw);
+
     match command {
         IssueCommand::Artifact { command } => artifact::run(&ctx, cli, &repo, command).await,
         IssueCommand::Template { command } => template_command(&ctx, cli, &repo, command).await,
@@ -37,11 +51,11 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
         }
         IssueCommand::Status { .. } => unreachable!("handled before repository resolution"),
         IssueCommand::Deleted { limit } => lifecycle::list(&ctx, cli, &repo, *limit).await,
-        IssueCommand::Delete { number, yes } => {
-            lifecycle::set(&ctx, cli, &repo, *number, *yes, true).await
+        IssueCommand::Delete { yes, .. } => {
+            lifecycle::set(&ctx, cli, &repo, number(), *yes, true).await
         }
-        IssueCommand::Restore { number, yes } => {
-            lifecycle::set(&ctx, cli, &repo, *number, *yes, false).await
+        IssueCommand::Restore { yes, .. } => {
+            lifecycle::set(&ctx, cli, &repo, number(), *yes, false).await
         }
         IssueCommand::List {
             issue_type,
@@ -54,7 +68,20 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             query,
             mention,
             limit,
+            web,
         } => {
+            if *web {
+                return web_list::open(
+                    &ctx,
+                    &repo,
+                    state.as_deref(),
+                    label.as_deref(),
+                    assignee.as_deref(),
+                    milestone,
+                    search.as_deref(),
+                )
+                .await;
+            }
             if query.is_some() || mention.is_some() {
                 let state = state
                     .as_deref()
@@ -110,15 +137,15 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         IssueCommand::View {
-            number,
+            number: _,
             comments,
             web,
             projects,
         } => {
             if *web {
-                return crate::web::open(&crate::web::issue_url(&ctx.host.url, &repo, *number));
+                return crate::web::open(&crate::web::issue_url(&ctx.host.url, &repo, number()));
             }
-            view(&ctx, cli, &repo, *number, *comments, *projects).await
+            view(&ctx, cli, &repo, number(), *comments, *projects).await
         }
         IssueCommand::Create {
             output_template: _,
@@ -170,17 +197,17 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                     editor: *editor,
                     issue_template: issue_template.clone(),
                     attachments: attachments.clone(),
-                    parent: *parent,
-                    children: child.clone(),
-                    blocked_by: blocked_by.clone(),
-                    blocks: blocks.clone(),
+                    parent: parent.as_deref().map(related).transpose()?,
+                    children: related_many(child)?,
+                    blocked_by: related_many(blocked_by)?,
+                    blocks: related_many(blocks)?,
                     projects: projects.clone(),
                 },
             )
             .await
         }
         IssueCommand::Comment {
-            number,
+            number: _,
             body,
             body_file,
             editor,
@@ -199,7 +226,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 &ctx,
                 cli,
                 &repo,
-                *number,
+                number(),
                 body,
                 body_file.clone(),
                 *edit_last,
@@ -211,19 +238,19 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
             .await
         }
         IssueCommand::Close {
-            number,
+            number: _,
             comment,
             reason,
             duplicate_of,
         } => {
             if comment.is_none() && reason.is_none() && duplicate_of.is_none() {
-                set_state(&ctx, cli, &repo, *number, "closed").await
+                set_state(&ctx, cli, &repo, number(), "closed").await
             } else {
                 close::run(
                     &ctx,
                     cli,
                     &repo,
-                    *number,
+                    number(),
                     comment.as_deref(),
                     reason.as_deref(),
                     duplicate_of.as_deref(),
@@ -231,17 +258,17 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 .await
             }
         }
-        IssueCommand::Reopen { number, comment } => {
+        IssueCommand::Reopen { comment, .. } => {
             if let Some(comment) = comment {
-                discussion::reopen(&ctx, cli, &repo, "issues", *number, comment).await
+                discussion::reopen(&ctx, cli, &repo, "issues", number(), comment).await
             } else {
-                set_state(&ctx, cli, &repo, *number, "open").await
+                set_state(&ctx, cli, &repo, number(), "open").await
             }
         }
         IssueCommand::Edit {
             issue_type,
             clear_type,
-            numbers,
+            numbers: _,
             attachments,
             add_project,
             remove_project,
@@ -279,7 +306,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                     .clone()
                     .map(Some)
                     .or_else(|| clear_type.then_some(None)),
-                numbers: numbers.clone(),
+                numbers,
                 attachments: attachments.clone(),
                 add_project: add_project.clone(),
                 remove_project: remove_project.clone(),
@@ -301,37 +328,35 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 clear_assignees: *clear_assignees,
                 milestone: milestone.clone(),
                 remove_milestone: *remove_milestone,
-                parent: *parent,
+                parent: parent.as_deref().map(related).transpose()?,
                 remove_parent: *remove_parent,
-                add_child: add_child.clone(),
-                remove_child: remove_child.clone(),
-                add_blocked_by: add_blocked_by.clone(),
-                remove_blocked_by: remove_blocked_by.clone(),
-                add_blocks: add_blocks.clone(),
-                remove_blocks: remove_blocks.clone(),
+                add_child: related_many(add_child)?,
+                remove_child: related_many(remove_child)?,
+                add_blocked_by: related_many(add_blocked_by)?,
+                remove_blocked_by: related_many(remove_blocked_by)?,
+                add_blocks: related_many(add_blocks)?,
+                remove_blocks: related_many(remove_blocks)?,
                 dry_run: *dry_run,
             };
             edit(&ctx, cli, &repo, spec).await
         }
-        IssueCommand::Pin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Pin).await,
-        IssueCommand::Unpin { number } => flag(&ctx, cli, &repo, *number, FlagAction::Unpin).await,
-        IssueCommand::Lock { number, reason } => {
+        IssueCommand::Pin { .. } => flag(&ctx, cli, &repo, number(), FlagAction::Pin).await,
+        IssueCommand::Unpin { .. } => flag(&ctx, cli, &repo, number(), FlagAction::Unpin).await,
+        IssueCommand::Lock { reason, .. } => {
             if let Some(reason) = reason {
-                discussion::lock(&ctx, cli, &repo, "issues", *number, reason).await
+                discussion::lock(&ctx, cli, &repo, "issues", number(), reason).await
             } else {
-                flag(&ctx, cli, &repo, *number, FlagAction::Lock).await
+                flag(&ctx, cli, &repo, number(), FlagAction::Lock).await
             }
         }
-        IssueCommand::Unlock { number } => {
-            flag(&ctx, cli, &repo, *number, FlagAction::Unlock).await
-        }
+        IssueCommand::Unlock { .. } => flag(&ctx, cli, &repo, number(), FlagAction::Unlock).await,
         IssueCommand::Transfer {
-            number,
+            number: _,
             target,
             yes,
-        } => transfer(&ctx, cli, &repo, *number, target, *yes).await,
+        } => transfer(&ctx, cli, &repo, number(), target, *yes).await,
         IssueCommand::Develop {
-            number,
+            number: _,
             branch_repo,
             base,
             name,
@@ -343,7 +368,7 @@ pub async fn run(command: &IssueCommand, cli: &Cli) -> Result<(), AppError> {
                 &ctx,
                 cli,
                 &repo,
-                *number,
+                number(),
                 develop::Options {
                     branch_repo: branch_repo.as_deref(),
                     base: base.clone(),

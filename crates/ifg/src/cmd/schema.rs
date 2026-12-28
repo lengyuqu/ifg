@@ -681,6 +681,7 @@ mod tests {
             Some("Merge only if the head branch still points at this commit: the full 40-character SHA you reviewed (case-insensitive). The server refuses the merge with REF_ADVANCED when the head has moved; re-read the PR with `ifg pr checks` and retry with the current SHA. With --auto the auto-merge is bound to this commit: a later push cancels it instead of merging the new commit"),
         );
         expected_head["takes_value"] = json!(true);
+        expected_head["aliases"] = json!(["--match-head-commit"]);
         let mut delete_branch = flag(
             "--delete-branch",
             "delete_branch",

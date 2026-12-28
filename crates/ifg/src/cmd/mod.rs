@@ -978,6 +978,14 @@ pub(crate) fn bootstrap(cli: &Cli) -> Result<CommandContext, AppError> {
         cli.target_hint.as_deref(),
         &config,
     )?;
+    build_context(cli, config, host)
+}
+
+fn build_context(
+    cli: &Cli,
+    config: Config,
+    host: ResolvedHost,
+) -> Result<CommandContext, AppError> {
     let mut builder = Client::builder(&host.url).user_agent(user_agent());
     if let Some(token) = &host.token {
         builder = builder.token(token.clone());

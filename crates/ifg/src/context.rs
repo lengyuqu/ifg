@@ -75,11 +75,42 @@ pub fn resolve_host(
     target_arg: Option<&str>,
     config: &Config,
 ) -> Result<ResolvedHost, crate::error::AppError> {
-    let env_pat = env_pat().map(Secret::new);
+    let pull = target_arg.and_then(crate::cmd::pr::resolve::parse_pull_url);
+    resolve_host_with_link(
+        host_arg,
+        repo_arg,
+        target_arg,
+        pull.as_ref()
+            .map(|pull| (pull.base_url.as_str(), "pull request")),
+        config,
+    )
+}
 
-    // A full pull request URL is an explicit target too: it names the
-    // deployment (and repository) the same way a repository URL does.
-    let explicit_pull = target_arg.and_then(crate::cmd::pr::resolve::parse_pull_url);
+/// An Issue URL is interpreted only by Issue commands. A Git remote can also
+/// end in `/issues/NUMBER` when it has a numeric repository under owner issues.
+pub(crate) fn resolve_issue_host(
+    host_arg: Option<&str>,
+    repo_arg: Option<&str>,
+    issue_base: Option<&str>,
+    config: &Config,
+) -> Result<ResolvedHost, crate::error::AppError> {
+    resolve_host_with_link(
+        host_arg,
+        repo_arg,
+        None,
+        issue_base.map(|base| (base, "issue")),
+        config,
+    )
+}
+
+fn resolve_host_with_link(
+    host_arg: Option<&str>,
+    repo_arg: Option<&str>,
+    target_arg: Option<&str>,
+    link: Option<(&str, &str)>,
+    config: &Config,
+) -> Result<ResolvedHost, crate::error::AppError> {
+    let env_pat = env_pat().map(Secret::new);
 
     // The positional target wins over `-R`: `ifg repo view <URL> -R other`
     // is a contradiction the caller should not have to reason about.
@@ -92,7 +123,7 @@ pub fn resolve_host(
         if is_url(host_arg) {
             let url = normalize_url(host_arg);
             reject_host_mismatch(explicit.as_ref(), &url)?;
-            reject_pull_mismatch(explicit_pull.as_ref(), &url)?;
+            reject_link_mismatch(link, &url)?;
             let token = env_pat.or_else(|| token_from_url(config, &url));
             return Ok(ResolvedHost {
                 name: config::host_key_for_url(&url),
@@ -113,7 +144,7 @@ pub fn resolve_host(
             ))
         })?;
         reject_host_mismatch(explicit.as_ref(), &entry.url)?;
-        reject_pull_mismatch(explicit_pull.as_ref(), &entry.url)?;
+        reject_link_mismatch(link, &entry.url)?;
         let resolved = ResolvedHost {
             name: Some(host_arg.to_string()),
             url: entry.url.clone(),
@@ -122,15 +153,14 @@ pub fn resolve_host(
         return Ok(resolved);
     }
 
-    // 1b. A full pull request URL decides the instance the same way.
-    if let Some(pull) = &explicit_pull {
+    // 1b. A full Issue or PR URL decides the instance the same way.
+    if let Some((base, kind)) = link {
         if let Some(env_url) = env_url() {
             let url = normalize_url(&env_url);
-            if !config::same_base_url(&pull.base_url, &url) {
+            if !config::same_base_url(base, &url) {
                 return Err(crate::error::AppError::Usage(format!(
-                    "IRONFORGE_URL does not match the target pull request URL at {}; \
-                     unset it or pass a matching --host",
-                    pull.base_url
+                    "IRONFORGE_URL does not match the target {kind} URL at {base}; \
+                     unset it or pass a matching --host"
                 )));
             }
             let token = env_pat.or_else(|| token_from_url(config, &url));
@@ -140,12 +170,11 @@ pub fn resolve_host(
                 token,
             });
         }
-        if let Some(resolved) = from_configured_pull(config, pull, env_pat.clone())? {
+        if let Some(resolved) = from_configured_link(config, base, kind, env_pat.clone())? {
             return Ok(resolved);
         }
         return Err(crate::error::AppError::Other(format!(
-            "no configured host matches {}; run `ifg auth login --host <API URL>` for this instance",
-            pull.base_url
+            "no configured host matches {base}; run `ifg auth login --host <API URL>` for this instance"
         )));
     }
 
@@ -239,38 +268,37 @@ fn reject_host_mismatch(
     )))
 }
 
-fn reject_pull_mismatch(
-    pull: Option<&crate::cmd::pr::resolve::ParsedPullUrl>,
+fn reject_link_mismatch(
+    link: Option<(&str, &str)>,
     url: &str,
 ) -> Result<(), crate::error::AppError> {
-    let Some(pull) = pull else {
+    let Some((base, kind)) = link else {
         return Ok(());
     };
-    if config::same_base_url(&pull.base_url, url) {
+    if config::same_base_url(base, url) {
         return Ok(());
     }
     Err(crate::error::AppError::Usage(format!(
-        "the selected host does not match the target pull request URL at {}; pass a matching --host",
-        pull.base_url
+        "the selected host does not match the target {kind} URL at {base}; pass a matching --host"
     )))
 }
 
-fn from_configured_pull(
+fn from_configured_link(
     config: &Config,
-    pull: &crate::cmd::pr::resolve::ParsedPullUrl,
+    base: &str,
+    kind: &str,
     env_pat: Option<Secret>,
 ) -> Result<Option<ResolvedHost>, crate::error::AppError> {
     let mut matches = config
         .hosts
         .iter()
-        .filter(|(_, entry)| config::same_base_url(&pull.base_url, &entry.url));
+        .filter(|(_, entry)| config::same_base_url(base, &entry.url));
     let Some((name, entry)) = matches.next() else {
         return Ok(None);
     };
     if matches.next().is_some() {
         return Err(crate::error::AppError::Other(format!(
-            "multiple configured hosts match pull request URL {}; select one with --host",
-            pull.base_url
+            "multiple configured hosts match {kind} URL {base}; select one with --host"
         )));
     }
     Ok(Some(ResolvedHost {
