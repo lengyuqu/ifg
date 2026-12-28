@@ -99,7 +99,7 @@ def run(image, scenario, external, stack, directory):
         internal = 8080
         env["IFG_E2E_CONTAINER"] = name
         options += ["--label", "dev.ironforge.test=ifg-p2-" + scenario[2:]]
-    elif scenario == "--issue-artifacts":
+    elif scenario in ("--issue-artifacts", "--artifact-lifecycle"):
         internal = 8080
         name = "ifg-p2-artifacts-e2e-" + suffix
         env["IFG_E2E_ARTIFACT_CONTAINER"] = name
@@ -109,7 +109,7 @@ def run(image, scenario, external, stack, directory):
     elif scenario == "--query-filters":
         options += ["--label", "com.openai.ifg.query-filters-test=true"]
         env["IFG_QUERY_FILTERS_RESTART_CONTAINER"] = name
-    elif scenario == "--cli-automation":
+    elif scenario in ("--cli-automation", "--run-compat"):
         mode = "external" if external else "embedded"
         if os.getenv("IFG_E2E_DEBUG_RUNNER") == "legacy":
             mode = "legacy"
@@ -131,10 +131,10 @@ def run(image, scenario, external, stack, directory):
     elif scenario not in ("--pr-review-flow", "--project-lifecycle", "--repo-merge-policy",
                           "--release-targets", "--project-presentation", "--list-query",
                           "--pr-desk", "--repo-tools", "--owner-search", "--issue-artifacts",
-                          "--issue-develop", "--cache-key"):
+                          "--issue-develop", "--cache-key", "--script-compat", "--issue-pr-inputs"):
         raise ValueError(scenario)
 
-    if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key"):
+    if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key", "--run-compat"):
         flags.append("--external-runners" if external else "--allow-host-execution")
     # The scopes test restarts the server while the runner stays up.
     # A private bridge keeps its DNS name stable across that restart.
@@ -181,7 +181,7 @@ def main(image, scenario):
     print("IronForge image:", output("docker", "image", "inspect", image, "--format", "{{.Id}}"))
     print("ifg commit:", output("git", "rev-parse", "HEAD"))
     print("ifg worktree:", "modified" if output("git", "status", "--porcelain") else "clean")
-    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key") else (False,)
+    modes = (False, True) if scenario in ("--ci-scopes", "--build-provenance", "--cli-automation", "--cache-key", "--run-compat") else (False,)
     if scenario == "--cli-automation" and os.getenv("IFG_E2E_DEBUG_RUNNER") == "legacy":
         modes = (False,)
     for external in modes:

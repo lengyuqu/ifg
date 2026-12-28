@@ -83,6 +83,10 @@ bash scripts/e2e-docker.sh --owner-search
 bash scripts/e2e-docker.sh --issue-artifacts
 bash scripts/e2e-docker.sh --issue-develop
 bash scripts/e2e-docker.sh --cache-key
+bash scripts/e2e-docker.sh --script-compat
+bash scripts/e2e-docker.sh --issue-pr-inputs
+bash scripts/e2e-docker.sh --run-compat
+bash scripts/e2e-docker.sh --artifact-lifecycle
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -118,6 +122,10 @@ bash scripts/e2e-docker.sh --cache-key
 - `--owner-search` 验证用户与组织跨仓检索、空仓和扫描截断。
 - `--issue-artifacts` 验证 Issue 文档与链接、历史版本及访问范围。
 - `--issue-develop` 验证双仓读写、目标分支检出、撤权、重试以及分支改名和删除后的 Issue 关联。
+- `--script-compat` 验证严格迁移检查和兼容的输出、请求方法。
+- `--issue-pr-inputs` 验证 Issue URL 与关系参数及列表入口。
+- `--run-compat` 分别使用内置和外部 Runner 验证 run 命令。
+- `--artifact-lifecycle` 验证文档下载、版本、删除及恢复。
 - `--cache-key` 分别使用内置与外部 Runner，验证变量展开后的精确缓存键与摘要匹配。
 - `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。
@@ -129,7 +137,7 @@ bash scripts/e2e-docker.sh --cache-key
 - `--ci-scopes` 用内置和外部 Runner 分别验证变量及 Secret 继承、审批、重跑、遮蔽和恢复。外部 Runner 还验证排队期间审批权限撤销。
 - `--build-provenance` 用两种 Runner 从真实作业上传制品，验证组织变量、仓库覆盖、失败后重试、取消、跨仓拒绝、Release 绑定和本地严格校验。内置模式还验证签发密钥轮换与重启。密钥仅为本次测试生成，独立于发布者信任。
 
-`--cli-automation`、`--cache-key`、`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
+`--cli-automation`、`--run-compat`、`--cache-key`、`--ci-scopes`、`--build-provenance`、`--workflows`、`--ci-triage`、`--ci-events` 与 `--automation-git` 为容器内测试仓库的 shell 步骤开启 `--allow-host-execution`。临时容器不挂载宿主目录或 Docker 套接字。请勿将此开关用于现有服务。
 
 以下专项也由 `scripts/e2e-p2.py` 管理独立临时实例，每次核对完整构建提交与干净标记。
 
