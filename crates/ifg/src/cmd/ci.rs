@@ -19,6 +19,27 @@ const DEFAULT_LIMIT: u64 = 30;
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub async fn run_history(command: &crate::cli::RunCommand, cli: &Cli) -> Result<(), AppError> {
+    use crate::cli::RunCommand;
+    let command = match command {
+        RunCommand::List(args) => CiCommand::Runs(args.clone()),
+        RunCommand::View(args) => CiCommand::View(args.clone()),
+        RunCommand::Cancel { id } => CiCommand::Cancel { id: *id },
+        RunCommand::Rerun(args) => CiCommand::Retry(args.clone()),
+        RunCommand::Delete(args) => CiCommand::Delete(args.clone()),
+        RunCommand::Download(args) => CiCommand::Download(args.clone()),
+        RunCommand::Watch {
+            options,
+            exit_status,
+        } => {
+            let ctx = bootstrap(cli)?;
+            let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+            return watch(&ctx, cli, &repo, options, *exit_status).await;
+        }
+    };
+    run(&command, cli).await
+}
+
 pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
     let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
@@ -45,7 +66,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             }
         }
         CiCommand::Wait { id, timeout } => wait_pipeline(&ctx, cli, &repo, *id, *timeout).await,
-        CiCommand::Runs {
+        CiCommand::Runs(crate::cli::CiRunsArgs {
             branch,
             status,
             commit,
@@ -54,7 +75,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             user,
             created,
             limit,
-        } => {
+        }) => {
             runs(
                 &ctx,
                 cli,
@@ -70,7 +91,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        CiCommand::View {
+        CiCommand::View(crate::cli::CiViewArgs {
             id,
             exit_status,
             log_failed,
@@ -78,7 +99,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             log,
             web,
             attempt,
-        } => {
+        }) => {
             view(
                 &ctx,
                 cli,
@@ -93,7 +114,9 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        CiCommand::Delete { id, yes } => delete(&ctx, cli, &repo, *id, *yes).await,
+        CiCommand::Delete(crate::cli::CiDeleteArgs { id, yes }) => {
+            delete(&ctx, cli, &repo, *id, *yes).await
+        }
         CiCommand::Environment { command } => {
             super::ci_environments::run(command, cli, &ctx, &repo).await
         }
@@ -106,29 +129,25 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             follow,
             failed,
         } => logs(&ctx, cli, &repo, *id, job, *follow, *failed).await,
-        CiCommand::Watch {
-            id,
-            compact,
-            timeout,
-        } => watch(&ctx, cli, &repo, *id, *compact, *timeout).await,
+        CiCommand::Watch(options) => watch(&ctx, cli, &repo, options, true).await,
         CiCommand::Cancel { id } => act(&ctx, cli, &repo, *id, "cancel").await,
-        CiCommand::Retry {
+        CiCommand::Retry(crate::cli::CiRetryArgs {
             id,
             job,
             failed,
             debug,
-        } => retry(&ctx, cli, &repo, *id, job.as_deref(), *failed, *debug).await,
+        }) => retry(&ctx, cli, &repo, *id, job.as_deref(), *failed, *debug).await,
         CiCommand::Play { id, job } => play(&ctx, cli, &repo, *id, job).await,
         CiCommand::Approve { id, job } => approve(&ctx, cli, &repo, *id, job).await,
         CiCommand::Artifacts { id } => artifacts(&ctx, cli, &repo, *id).await,
-        CiCommand::Download {
+        CiCommand::Download(crate::cli::CiDownloadArgs {
             id,
             name,
             artifact,
             pattern,
             dir,
             clobber,
-        } => {
+        }) => {
             download_artifact(
                 &ctx,
                 cli,
@@ -232,10 +251,15 @@ async fn watch(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    id: i64,
-    compact: bool,
-    timeout: u64,
+    options: &crate::cli::CiWatchArgs,
+    exit_status: bool,
 ) -> Result<(), AppError> {
+    let crate::cli::CiWatchArgs {
+        id,
+        compact,
+        timeout,
+        interval,
+    } = *options;
     if timeout == 0 {
         return Err(AppError::Usage("--timeout must be positive".into()));
     }
@@ -265,6 +289,9 @@ async fn watch(
             }
             "failed" | "failure" | "error" | "canceled" | "cancelled" => {
                 print_result(cli, &result);
+                if !exit_status {
+                    return Ok(());
+                }
                 return Err(AppError::Other(format!(
                     "pipeline {id} finished with status {status}"
                 )));
@@ -282,7 +309,7 @@ async fn watch(
                 )))
             }
         }
-        tokio::time::timeout_at(deadline, tokio::time::sleep(POLL_INTERVAL))
+        tokio::time::timeout_at(deadline, tokio::time::sleep(Duration::from_secs(interval)))
             .await
             .map_err(|_| {
                 AppError::Other(format!("pipeline {id} did not finish within {timeout}s"))

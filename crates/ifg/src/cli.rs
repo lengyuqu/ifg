@@ -442,6 +442,13 @@ pub enum Command {
         #[command(subcommand)]
         command: CiCommand,
     },
+    /// Inspect and manage existing pipeline runs
+    ///
+    /// Use `ci run` or `workflow run` to start a pipeline.
+    Run {
+        #[command(subcommand)]
+        command: RunCommand,
+    },
     /// Manage repository, organization, and environment CI secrets
     ///
     /// Secret values are only read from a hidden terminal prompt, `--file` or
@@ -5151,6 +5158,147 @@ pub(crate) fn validate_workflow_input_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiRunsArgs {
+    /// Filter by branch name or refs/heads/... (tags do not match)
+    #[arg(long, value_name = "BRANCH")]
+    pub branch: Option<String>,
+    /// Filter by status
+    #[arg(long)]
+    pub status: Option<String>,
+    /// Filter by exact full 40-character commit SHA
+    #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+    pub commit: Option<String>,
+    /// Filter by workflow id (repository-relative path) or unique name
+    #[arg(long, value_name = "ID|NAME")]
+    pub workflow: Option<String>,
+    /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
+    #[arg(long, value_name = "EVENT")]
+    pub event: Option<String>,
+    /// Filter by the username that triggered the run
+    #[arg(long, value_name = "LOGIN")]
+    pub user: Option<String>,
+    /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+    #[arg(long, value_name = "DATE|FILTER")]
+    pub created: Option<String>,
+    /// Stop after N entries (default 30)
+    #[arg(short = 'L', long)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiViewArgs {
+    pub id: i64,
+    /// Return 1 after printing a failed, canceled or blocked job/run.
+    /// A running or pending result returns 0. Use ci wait to wait for completion.
+    #[arg(long, conflicts_with = "web")]
+    pub exit_status: bool,
+    /// Print a bounded failure summary for each failed job
+    #[arg(long, conflicts_with = "web")]
+    pub log_failed: bool,
+    /// Show only this job (id or unique name)
+    #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
+    pub job: Option<String>,
+    /// Print the full sanitized log of the selected job
+    #[arg(long, conflicts_with_all = ["log_failed", "web"])]
+    pub log: bool,
+    /// Open the pipeline in the browser
+    #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
+    pub web: bool,
+    /// View a specific historical attempt (1-based)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+    pub attempt: Option<i64>,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiRetryArgs {
+    pub id: i64,
+    /// Rerun one job by id or unique name
+    #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
+    pub job: Option<String>,
+    /// Rerun every failed job individually
+    #[arg(long, conflicts_with = "job")]
+    pub failed: bool,
+    /// Collect runner execution diagnostics for the new attempt
+    #[arg(long)]
+    pub debug: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiDownloadArgs {
+    /// Pipeline id
+    pub id: i64,
+    /// Artifact id or exact name
+    #[arg(
+            value_name = "ARTIFACT",
+            required_unless_present_any = ["pattern", "name"],
+            conflicts_with = "pattern"
+        )]
+    pub artifact: Option<String>,
+    /// Match the literal artifact name even when it looks like an ID or glob
+    #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+    pub name: Option<String>,
+    /// Download every artifact whose name matches GLOB (*, ?, [...])
+    ///
+    /// All matched names are validated before anything is written;
+    /// several artifacts sharing one name are refused rather than
+    /// overwriting each other or an existing file.
+    #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
+    pub pattern: Option<String>,
+    /// Directory to write into (created when missing)
+    #[arg(long, value_name = "DIR", default_value = ".")]
+    pub dir: std::path::PathBuf,
+    /// Overwrite an existing file with the same name
+    #[arg(long)]
+    pub clobber: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiDeleteArgs {
+    pub id: i64,
+    /// Skip the confirmation prompt
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiWatchArgs {
+    pub id: i64,
+    /// Show only non-successful jobs in progress snapshots
+    #[arg(long)]
+    pub compact: bool,
+    /// Maximum wait in seconds
+    #[arg(long, default_value_t = 600)]
+    pub timeout: u64,
+    /// Seconds between status polls
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(1..=86400))]
+    pub interval: u64,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunCommand {
+    /// List pipeline runs
+    List(CiRunsArgs),
+    /// View a run, job logs or a historical attempt
+    View(CiViewArgs),
+    /// Watch a run until it finishes. A blocked run or timeout is an error.
+    Watch {
+        #[command(flatten)]
+        options: CiWatchArgs,
+        /// Exit nonzero if the completed pipeline failed or was canceled
+        #[arg(long)]
+        exit_status: bool,
+    },
+    /// Retry a run or selected jobs
+    Rerun(CiRetryArgs),
+    /// Cancel a running pipeline
+    Cancel { id: i64 },
+    /// Delete a finished run and its artifacts
+    Delete(CiDeleteArgs),
+    /// Download artifacts from a pipeline
+    Download(CiDownloadArgs),
+}
+
 #[derive(Debug, Subcommand)]
 pub enum CiCommand {
     /// Trigger a pipeline on a branch, tag ref or commit
@@ -5179,32 +5327,7 @@ pub enum CiCommand {
     /// tag; `--event` filters the trigger type; `--commit` matches the exact
     /// full SHA only; `--workflow` takes the stable workflow id (or a unique
     /// display name) and fails on an ambiguous name.
-    Runs {
-        /// Filter by ref (branch or tag)
-        #[arg(long, value_name = "BRANCH")]
-        branch: Option<String>,
-        /// Filter by status
-        #[arg(long)]
-        status: Option<String>,
-        /// Filter by exact full 40-character commit SHA
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
-        commit: Option<String>,
-        /// Filter by workflow id (repository-relative path) or unique name
-        #[arg(long, value_name = "ID|NAME")]
-        workflow: Option<String>,
-        /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
-        #[arg(long, value_name = "EVENT")]
-        event: Option<String>,
-        /// Filter by the username that triggered the run
-        #[arg(long, value_name = "LOGIN")]
-        user: Option<String>,
-        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
-        #[arg(long, value_name = "DATE|FILTER")]
-        created: Option<String>,
-        /// Stop after N entries (default 30)
-        #[arg(long)]
-        limit: Option<u64>,
-    },
+    Runs(CiRunsArgs),
     /// Show a pipeline with its stages and jobs
     ///
     /// `--job` narrows human output to one job; `--log` prints that job's full
@@ -5212,28 +5335,7 @@ pub enum CiCommand {
     /// shows a recorded historical attempt (whole-run retry or single-job
     /// rerun) without mixing logs or artifacts from other attempts. `--web`
     /// opens the run in the browser.
-    View {
-        id: i64,
-        /// Return 1 after printing a failed, canceled or blocked job/run.
-        /// A running or pending result returns 0. Use ci wait to wait for completion.
-        #[arg(long, conflicts_with = "web")]
-        exit_status: bool,
-        /// Print a bounded failure summary for each failed job
-        #[arg(long, conflicts_with = "web")]
-        log_failed: bool,
-        /// Show only this job (id or unique name)
-        #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
-        job: Option<String>,
-        /// Print the full sanitized log of the selected job
-        #[arg(long, conflicts_with_all = ["log_failed", "web"])]
-        log: bool,
-        /// Open the pipeline in the browser
-        #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
-        web: bool,
-        /// View a specific historical attempt (1-based)
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
-        attempt: Option<i64>,
-    },
+    View(CiViewArgs),
     /// Print a job log; --follow polls until the job finishes
     Logs {
         id: i64,
@@ -5254,15 +5356,7 @@ pub enum CiCommand {
     /// nonzero. Progress goes to stderr, one plain snapshot per state change
     /// (no control characters when not a TTY), so `--json` stdout stays the
     /// final pipeline object.
-    Watch {
-        id: i64,
-        /// Show only non-successful jobs in progress snapshots
-        #[arg(long)]
-        compact: bool,
-        /// Maximum wait in seconds
-        #[arg(long, default_value_t = 600)]
-        timeout: u64,
-    },
+    Watch(CiWatchArgs),
     /// Cancel a running pipeline
     Cancel { id: i64 },
     /// Retry a pipeline or selected jobs, optionally with runner diagnostics
@@ -5272,18 +5366,7 @@ pub enum CiCommand {
     /// individually through the per-job rerun endpoint and reports per-job
     /// failures (dependencies, partial failures, concurrent state changes)
     /// instead of falling back to a whole-pipeline retry.
-    Retry {
-        id: i64,
-        /// Rerun one job by id or unique name
-        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
-        job: Option<String>,
-        /// Rerun every failed job individually
-        #[arg(long, conflicts_with = "job")]
-        failed: bool,
-        /// Collect runner execution diagnostics for the new attempt
-        #[arg(long)]
-        debug: bool,
-    },
+    Retry(CiRetryArgs),
     /// Start a manual job (not an environment approval)
     ///
     /// Calls the job play endpoint only; an environment-gated job waiting for
@@ -5305,12 +5388,7 @@ pub enum CiCommand {
     /// pipeline's stages, jobs, approvals and every artifact it produced, and
     /// writes an audit entry. This deletes the whole run; `ci artifact delete`
     /// removes one artifact and keeps the pipeline.
-    Delete {
-        id: i64,
-        /// Skip the confirmation prompt
-        #[arg(short = 'y', long)]
-        yes: bool,
-    },
+    Delete(CiDeleteArgs),
     /// Configure deployment environment approval gates
     #[command(alias = "env", alias = "environments")]
     Environment {
@@ -5331,33 +5409,7 @@ pub enum CiCommand {
     /// id from another repository or pipeline is refused. The body streams to
     /// an exclusive temporary file and is renamed only after the byte count
     /// matches the artifact metadata; a failed transfer leaves no `.part` file.
-    Download {
-        /// Pipeline id
-        id: i64,
-        /// Artifact id or exact name
-        #[arg(
-            value_name = "ARTIFACT",
-            required_unless_present_any = ["pattern", "name"],
-            conflicts_with = "pattern"
-        )]
-        artifact: Option<String>,
-        /// Match the literal artifact name even when it looks like an ID or glob
-        #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
-        name: Option<String>,
-        /// Download every artifact whose name matches GLOB (*, ?, [...])
-        ///
-        /// All matched names are validated before anything is written;
-        /// several artifacts sharing one name are refused rather than
-        /// overwriting each other or an existing file.
-        #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
-        pattern: Option<String>,
-        /// Directory to write into (created when missing)
-        #[arg(long, value_name = "DIR", default_value = ".")]
-        dir: std::path::PathBuf,
-        /// Overwrite an existing file with the same name
-        #[arg(long)]
-        clobber: bool,
-    },
+    Download(CiDownloadArgs),
     /// View build provenance or delete a pipeline artifact
     Artifact {
         #[command(subcommand)]

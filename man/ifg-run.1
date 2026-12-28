@@ -1,0 +1,45 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ifg-run 1  "ifg-run 0.16.0"
+.SH NAME
+ifg\-run \- Inspect and manage existing pipeline runs
+.SH SYNOPSIS
+\fBifg run\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Inspect and manage existing pipeline runs
+.PP
+Use `ci run` or `workflow run` to start a pipeline.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+ifg\-run\-list(1)
+List pipeline runs
+.TP
+ifg\-run\-view(1)
+View a run, job logs or a historical attempt
+.TP
+ifg\-run\-watch(1)
+Watch a run until it finishes. A blocked run or timeout is an error
+.TP
+ifg\-run\-rerun(1)
+Retry a run or selected jobs
+.TP
+ifg\-run\-cancel(1)
+Cancel a running pipeline
+.TP
+ifg\-run\-delete(1)
+Delete a finished run and its artifacts
+.TP
+ifg\-run\-download(1)
+Download artifacts from a pipeline
+.TP
+ifg\-run\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v0.16.0
