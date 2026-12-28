@@ -8,7 +8,7 @@ ifg\-api \- Raw pass\-through to the IronForge REST API (paths relative to /api/
 .SH DESCRIPTION
 Raw pass\-through to the IronForge REST API (paths relative to /api/v1/)
 .PP
-Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` sends a string field, `\-F key=value` adds typed/nested values, `\-H \*(AqName: value\*(Aq` adds headers, and `\-\-input file` sends a raw JSON body. `{owner}`, `{repo}` and `{branch}` in the path are resolved from the repository context. `\-\-paginate` merges page `data` arrays (or `items` cursor pages) and `\-\-slurp` keeps page boundaries; `\-\-cache DURATION` opts in to a local cache for anonymous public GETs.
+Long\-tail endpoints (packages, secrets, runners) work here until they get first\-class commands. `\-f key=value` (also `\-\-field` or `\-\-raw\-field`) sends a string field. `\-F key=value` adds typed/nested values, `\-H \*(AqName: value\*(Aq` adds headers, and `\-\-input file` sends a raw JSON body. `{owner}`, `{repo}` and `{branch}` in the path are resolved from the repository context. Fields use GET query parameters by default. With \-\-strict\-gh, choose the method explicitly (for example, \-X GET or \-X POST). `\-\-paginate` merges page `data` arrays (or `items` cursor pages) and `\-\-slurp` keeps page boundaries; `\-\-cache DURATION` opts in to a local cache for anonymous public GETs.
 .SH OPTIONS
 .TP
 \fB\-\-org\-grant\fR \fI<ORG/ID/VERSION>\fR

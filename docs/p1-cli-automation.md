@@ -1,5 +1,25 @@
 # CI and automation commands
 
+## Migrate scripts from gh
+
+Add `--strict-gh` during migration to catch common argument mismatches before the command performs any work. The check reports a usage error with exit code 2 and leaves stdout empty. Use `--no-input` independently to turn off interactive prompts.
+
+| gh syntax | ifg syntax |
+| --- | --- |
+| `gh issue list --json number -q '.[].number'` | `ifg --strict-gh issue list --jq '.[].number'` |
+| `gh issue list --json number,title` | `ifg issue list --fields number,title` |
+| `gh api repos/acme/demo/issues -f title=Example` | `ifg --strict-gh api repos/acme/demo/issues -X POST --raw-field title=Example` |
+| `gh issue list -S 'is:closed'` | `ifg --strict-gh issue list --query 'is:closed'` |
+| `gh pr list -S 'is:merged'` | `ifg --strict-gh pr list --query 'is:merged'` |
+
+Use `--json` alone for all available fields. Use `-q '{{.number}}'` for a template and `--jq .number` for a jq expression. The CLI suggests `--fields` for already-invalid gh-style field selections even without strict mode.
+
+With API fields, select `-X GET` for query parameters and `-X POST` when creating an object. `-f`, `--raw-field` and `--field` take string values. `-F` and `--typed-field` handle typed values, including the role of gh's `--field`. Existing commands still default to GET when strict mode is off.
+
+`-S/--search` is a literal title or body search. Strict mode flags recognizable qualifier tokens for Issue and PR lists. To match those tokens literally, omit `--strict-gh`. `--query` requires an IronForge server that acknowledges advanced list queries. See the supported filters in [advanced query and workbench filters](p1-query-filters.md).
+
+`ifg schema api` describes the global `--strict-gh` switch and lists the `--raw-field` alias for `--field`. Commands and existing script output keep their usual formats.
+
 ## Exit status and artifact identity
 
 `ifg ci view 42 --exit-status` prints the requested output and exits 1 for a failed, canceled, error, manual or approval-blocked run. Successful, skipped, running or pending results exit 0. Use `ci wait` when a script must wait for completion. Without the new flag the original status behavior is unchanged.
