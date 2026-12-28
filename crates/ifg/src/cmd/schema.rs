@@ -100,6 +100,8 @@ const WRITE: &[&str] = &[
     "issue relation add-dependency",
     "issue artifact create",
     "issue artifact edit",
+    "issue artifact download",
+    "issue artifact restore",
     "issue attachment upload",
     "issue attachment resume",
     "issue attachment download",
@@ -131,6 +133,9 @@ const WRITE: &[&str] = &[
     "commit cherry-pick",
     "commit revert",
     "ci run",
+    "run cancel",
+    "run rerun",
+    "run download",
     "ci cancel",
     "ci environment create",
     "ci environment update",
@@ -240,6 +245,7 @@ const WRITE: &[&str] = &[
 
 /// Leaf commands that delete data.
 const DESTRUCTIVE: &[&str] = &[
+    "issue artifact delete",
     "auth grant revoke",
     "events subscription delete",
     "issue relation clear-parent",
@@ -270,6 +276,7 @@ const DESTRUCTIVE: &[&str] = &[
     "notifications delete",
     "agent token revoke",
     "draft close",
+    "run delete",
     "ci delete",
     "ci artifact delete",
     "ci environment delete",
@@ -385,7 +392,7 @@ fn arg_json(arg: &Arg) -> Value {
     } else {
         Vec::new()
     };
-    json!({
+    let mut value = json!({
         "name": arg.get_id().as_str(),
         "long": arg.get_long().map(|long| format!("--{long}")),
         "short": arg.get_short().map(|short| format!("-{short}")),
@@ -395,7 +402,23 @@ fn arg_json(arg: &Arg) -> Value {
         "multiple": multiple,
         "possible_values": (!possible_values.is_empty()).then_some(possible_values),
         "help": arg.get_help().map(ToString::to_string),
-    })
+    });
+    let aliases: Vec<String> = arg
+        .get_visible_aliases()
+        .into_iter()
+        .flatten()
+        .map(|alias| format!("--{alias}"))
+        .chain(
+            arg.get_visible_short_aliases()
+                .into_iter()
+                .flatten()
+                .map(|alias| format!("-{alias}")),
+        )
+        .collect();
+    if !aliases.is_empty() {
+        value["aliases"] = json!(aliases);
+    }
+    value
 }
 
 fn exit_codes() -> Value {
@@ -665,6 +688,7 @@ mod tests {
             Some("Merge only if the head branch still points at this commit: the full 40-character SHA you reviewed (case-insensitive). The server refuses the merge with REF_ADVANCED when the head has moved; re-read the PR with `ifg pr checks` and retry with the current SHA. With --auto the auto-merge is bound to this commit: a later push cancels it instead of merging the new commit"),
         );
         expected_head["takes_value"] = json!(true);
+        expected_head["aliases"] = json!(["--match-head-commit"]);
         let mut delete_branch = flag(
             "--delete-branch",
             "delete_branch",

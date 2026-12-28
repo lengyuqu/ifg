@@ -241,6 +241,17 @@ pub fn load() -> Result<Config, ConfigError> {
     load_stored()
 }
 
+/// Inspect aliases without hydrating credentials from the keychain.
+pub(crate) fn load_aliases() -> Result<BTreeMap<String, String>, ConfigError> {
+    if crate::context::env_credentials_active() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(config_path()
+        .map(|path| read_config(&path))
+        .transpose()?
+        .map_or_else(BTreeMap::new, |config| config.aliases))
+}
+
 /// The stored config, even when env-only credentials are active. Only for the
 /// commands that manage the stored file itself (`auth login`, `auth logout`).
 /// A missing file yields an empty config. When the file is more permissive than
@@ -260,26 +271,8 @@ fn load_with_keyring(
     path: &Path,
     mut keyring_token: impl FnMut(&str) -> Option<String>,
 ) -> Result<Config, ConfigError> {
-    if !path.exists() {
-        return Ok(Config::default());
-    }
     let insecure = has_group_or_other_permissions(path);
-    let text = fs::read_to_string(path)?;
-    let mut config: Config = toml::from_str(&text).map_err(|error| {
-        // Parser diagnostics can contain the original line or value, including
-        // a PAT. Use only the position supplied by the parser.
-        let message = if let Some(span) = error.span() {
-            let prefix = &text.as_bytes()[..span.start.min(text.len())];
-            let line = prefix.iter().filter(|&&byte| byte == b'\n').count() + 1;
-            format!("invalid TOML configuration on line {line}")
-        } else {
-            "invalid TOML configuration".into()
-        };
-        ConfigError::Parse {
-            path: path.to_path_buf(),
-            message,
-        }
-    })?;
+    let mut config = read_config(path)?;
     if insecure {
         eprintln!(
             "ifg: warning: {} is readable by others; tokens were not loaded. \
@@ -317,6 +310,28 @@ fn load_with_keyring(
         }
     }
     Ok(config)
+}
+
+fn read_config(path: &Path) -> Result<Config, ConfigError> {
+    if !path.exists() {
+        return Ok(Config::default());
+    }
+    let text = fs::read_to_string(path)?;
+    toml::from_str(&text).map_err(|error| {
+        // Parser diagnostics can contain the original line or value, including
+        // a PAT. Use only the position supplied by the parser.
+        let message = if let Some(span) = error.span() {
+            let prefix = &text.as_bytes()[..span.start.min(text.len())];
+            let line = prefix.iter().filter(|&&byte| byte == b'\n').count() + 1;
+            format!("invalid TOML configuration on line {line}")
+        } else {
+            "invalid TOML configuration".into()
+        };
+        ConfigError::Parse {
+            path: path.to_path_buf(),
+            message,
+        }
+    })
 }
 
 /// Read-modify-write under an exclusive lock. Two `ifg auth` runs that touch

@@ -88,6 +88,15 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## On main since v0.16.0
+
+These features require a build from main. Use the [matching server build](docs/ci-e2e-runner.md) for document history and recovery.
+
+- Use [`--strict-gh`](docs/p1-cli-automation.md) to catch common script migration mistakes before dispatch. Choose `--jq` for jq expressions, `--fields` for field selection, and an explicit `-X GET` or `-X POST` with API fields.
+- [Issue and PR shortcuts](docs/p1-issue-pr-actions.md) include same-host Issue URLs, `-L` for list limits, `pr merge --match-head-commit`, and browser views for Issue lists, PR lists and PR diffs.
+- Use `run list`, `run view` and `run watch --exit-status` for existing runs. Start a new run with `ci run` or `workflow run`.
+- Use `issue artifact download` for document export and `issue artifact history` to inspect revisions. Deleting an artifact moves it to the recycle bin. Restoring a revision creates a new version.
+
 ## New in v0.16.0
 
 For the new queries and writes, use [IronForge 0.11.0](docs/ci-e2e-runner.md).
@@ -385,6 +394,10 @@ Unsupported server behavior: `--paginate` exits 1 with an unsupported-shape mess
 
 **Issue documents and links.** Use `ifg issue artifact create 42 --title 'Release checklist' --format markdown --body-file checklist.md` for a document or `ifg issue artifact create 42 --title Runbook --url https://example.org/runbook` for a link. Use `--body` for inline text or `--body-file -` for UTF-8 from stdin. Titles are limited to 256 bytes, documents to 32 KiB and URLs to 2048 bytes. URLs must be absolute HTTP(S) addresses without credentials. Links are stored as addresses and documents are displayed as source text. Run `issue artifact list 42` for artifact IDs, `issue artifact view 42 ID --version 1` for a historical snapshot, and `issue artifact edit 42 ID --expected-version 1 --title 'Updated checklist'` to save a new version. A stale expected version fails with a conflict. Create and edit accept `--idempotency-key`. The repository must advertise issue artifact support.
 
+Export every active artifact with `ifg issue artifact download 42 --dir notes`, or supply one or more artifact IDs after the issue number. Generated filenames start with the artifact ID and end in `.txt`, `.md` or `.url`. Link exports record the address in an Internet Shortcut file. The CLI only reads the IronForge artifact API. With one explicit ID, use `--version N` for an earlier revision and `--output FILE` for a custom path. Use `--output -` for the exact document text or link address on stdout. File writes are atomic, and the default refuses an existing destination. Use `--clobber` to replace a regular file or `--skip-existing` to keep it. A batch continues after individual failures and exits with a nonzero status if any item failed.
+
+Use `issue artifact list 42 --type markdown` to filter by type and `issue artifact history 42 ID` to see the revision history. Save revision 1 over current revision 2 with `issue artifact edit 42 ID --expected-version 2 --restore-version 1 --yes`. Use `issue artifact delete 42 ID --expected-version 3 --yes` to move the artifact to the recycle bin. Find its deletion version with `issue artifact list 42 --deleted` and restore it with `issue artifact restore 42 ID --expected-version 4 --yes`. Each operation creates a new revision and accepts `--idempotency-key`. The new filters, history and lifecycle writes require the repository's `supports_issue_artifact_lifecycle` capability. Exports use the original artifact read API and work on servers advertising basic artifact support.
+
 **Issue collaboration and attachments.** `@me` in `issue create`, `issue edit`, `issue list`, `issue comment` and `search` resolves through one cached `GET /users/me` per invocation; a missing token, anonymous caller or repository-restricted PAT without the `user` scope fails explicitly with exit code 4 and never drops or widens the filter. `issue create` accepts repeatable `--assignee` and `--milestone` by title (or numeric id within the repository); duplicate or unknown assignees and cross-repository milestone ids fail before creating anything. Before creating or editing an issue with relationship flags, ifg checks that the server supports these writes. Older servers fail this check without receiving a write. The creation command accepts the relationship shortcuts `--parent`, repeatable `--child`, `--blocked-by` (issues blocking the new issue) and `--blocks` (issues blocked by it); the server creates the issue and every edge in one transaction so an invalid target or cycle leaves no issue behind. `issue template list` discovers templates on the default branch, and `issue create --issue-template NAME` prefills title, body, labels and assignees unless explicit flags override them. `issue edit` accepts one or more issue numbers and distinguishes absent fields from explicit clears and replacements: `--label` still replaces the label set, while `--add-label`/`--remove-label`/`--clear-labels`, `--add-assignee`/`--remove-assignee`/`--clear-assignees`, `--remove-milestone` and the relationship flags (`--parent`, `--remove-parent`, repeatable `--add-child`/`--remove-child`, `--add-blocked-by`/`--remove-blocked-by`, `--add-blocks`/`--remove-blocks`) send atomic server-side changes. Conflicting flags fail with exit code 2 before any request; every edit is version-guarded so a concurrent change returns 409 instead of overwriting it, and relationship edits are checked for cycles under the repository lock. With several numbers or `--dry-run`, the command reports per-item results (partial failures exit non-zero without hiding successes). `issue comment` supports `--body-file -` (stdin), `--edit-last` (with `--create-if-none` to create when you have no comment yet) and `--delete-last` (confirmation or `--yes`); edit/delete only target the authenticated user's own latest comment. `--attach FILE` on `issue create` and `issue comment` validates every file before any write, uploads after the issue/comment exists and reports `completed`, `incomplete` and `recovery` steps (`ok: false`, exit non-zero on partial failure, keeping what succeeded); `issue attachment --comment` lists/uploads/views/downloads comment attachments. `issue attachment` and `pr attachment` provide `list`, `upload`, `view`, `download` and `delete`. Use `ifg pr attachment list 123 --comment` with an inline review comment ID. Deletion requires confirmation or `--yes`. Uploads and downloads validate size/type/names and refuse existing output paths unless `--clobber`. `label clone <source>` clones labels into the `-R` target repository, skips existing names by default and updates them with `--overwrite`; `--dry-run` previews. `issue edit` with multiple numbers, `issue create`/`comment` with `--attach` and `label clone` do not accept `--idempotency-key`; a single unnumbered attachment upload does and sends the key for bodies that fit the server idempotency buffer.
 
 **Repository boards.** `ifg board` (and its `ifg project` alias) manages the repository-scoped Kanban boards of the existing board model: `list`, `view`, `create`, `edit`, `delete`, `column list/create/edit/delete`, and `card list/add/edit/move/reorder/delete`. Organization-level Projects, custom fields and cross-repository boards are not supported yet. Board, column and card selectors accept a numeric id or an exact name (note text for cards); an ambiguous name fails with exit code 2 and lists the candidate ids, so writes never guess. Positions are 0-based and match the web board: `--position` omitted appends to the target column, and `reorder` takes every card of the column exactly once in the desired order. `--issue NUMBER` resolves that issue number inside the target repository through the existing issue endpoint and sends its database id (never the number); `card edit` omits the link field when no issue option is given, sends JSON `null` for `--clear-issue`, and relinks with `--issue`. Deleting a board or column prints the affected cards to stderr and asks for confirmation (`--yes` skips it; `--no-input` without `--yes` fails with exit 2 before any write). Structured output preserves server fields for reads and writes, while deletes return a small object (`deleted`, `id`, and `columns_deleted`/`cards_deleted` when relevant; an interactive cancellation prints `deleted: false`). The board routes do not support `--idempotency-key`, so the flag is refused before any request.
@@ -599,7 +612,7 @@ A **workflow** is a file the repository declares; a **pipeline** is one run of i
 | Question | Command |
 |---|---|
 | What does this repository declare, and is it switched on? | `ifg workflow list` |
-| What has run? | `ifg ci runs` |
+| What has run? | `ifg run list` or `ifg ci runs` |
 
 A repository whose workflows have never run still has workflows; a run whose file was since deleted is still a run.
 
@@ -631,6 +644,27 @@ ifg workflow run release --input target=staging --wait --timeout 600   # then fo
 ifg workflow disable release            # asks first; --yes for scripts
 ifg workflow enable release
 ```
+
+### Inspect and manage runs
+
+```sh
+ifg run list -b main -L 10
+ifg run view 42 --verbose
+ifg run view 42 -a 2 -j 17 --log
+ifg run watch 42 -i 3 --exit-status
+ifg run rerun 42 --failed
+ifg run cancel 42
+ifg run download 42 -n report.txt -D ./reports
+ifg run delete 42 --yes
+```
+
+Use the IronForge pipeline ID from `run list` or `workflow run`. A full `run rerun` returns a new pipeline ID. Job reruns keep the pipeline ID and advance its attempt history. IDs shown by `run view --verbose` can be used with `--job`; a unique job name also works. Verbose details include job times and allowed-failure status. `run download` requires an artifact ID, an exact name, or a glob and saves the artifact as stored.
+
+`run watch` polls every three seconds by default. A completed failure or cancellation exits with status 0 unless `--exit-status` is set. A blocked run, request error, or timeout always exits nonzero. Progress goes to stderr and structured output uses the same pipeline object as `ci watch`. `ci watch` still exits nonzero on failure or cancellation.
+
+If you previously defined a custom alias called `run`, existing invocations without a built-in subcommand still expand and print a migration hint. An ambiguous subcommand exits with status 2 before sending a request. Use `ifg alias list` to recover the expansion, copy it with `ifg alias set <new-name> '<original-expansion>'`, then use `ifg alias delete run`. With environment-only credentials, aliases are skipped.
+
+The new command names use the existing IronForge API. Older servers have the same limits as the corresponding `ci` commands, including support for attempt history and debug reruns. See [CI troubleshooting and reruns](docs/ci-triage.md).
 
 ## Extensions
 

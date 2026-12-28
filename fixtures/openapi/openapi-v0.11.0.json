@@ -19756,6 +19756,24 @@
               "format": "int64",
               "minimum": 0
             }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Filter by text, markdown or link",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "description": "List only deleted artifacts instead",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -19768,6 +19786,7 @@
               }
             }
           },
+          "400": {},
           "403": {},
           "404": {}
         }
@@ -19908,6 +19927,86 @@
           "404": {}
         }
       },
+      "delete": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactExpectedVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      },
       "patch": {
         "tags": [
           "Issues"
@@ -19965,6 +20064,247 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/EditArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/history": {
+      "get": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_ArtifactHistoryEntry"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore": {
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactExpectedVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersion"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore-version": {
+      "post": {
+        "tags": [
+          "Issues"
+        ],
+        "operationId": "restore_version",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreArtifactVersion"
               }
             }
           },
@@ -36468,6 +36808,58 @@
           }
         }
       },
+      "ArtifactExpectedVersion": {
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArtifactHistoryEntry": {
+        "type": "object",
+        "required": [
+          "version",
+          "title",
+          "operation",
+          "updated_at"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "restored_from_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_by": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ArtifactMetadata": {
         "type": "object",
         "required": [
@@ -36476,6 +36868,7 @@
           "kind",
           "title",
           "version",
+          "deleted",
           "created_at",
           "updated_at"
         ],
@@ -36490,6 +36883,9 @@
               "null"
             ],
             "format": "int64"
+          },
+          "deleted": {
+            "type": "boolean"
           },
           "id": {
             "type": "integer",
@@ -36575,12 +36971,25 @@
           },
           {
             "type": "object",
+            "required": [
+              "operation"
+            ],
             "properties": {
               "body": {
                 "type": [
                   "string",
                   "null"
                 ]
+              },
+              "operation": {
+                "type": "string"
+              },
+              "restored_from_version": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
               },
               "url": {
                 "type": [
@@ -41304,6 +41713,61 @@
           }
         }
       },
+      "PaginatedResponse_ArtifactHistoryEntry": {
+        "type": "object",
+        "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "version",
+                "title",
+                "operation",
+                "updated_at"
+              ],
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "restored_from_version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_by": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
       "PaginatedResponse_ArtifactMetadata": {
         "type": "object",
         "description": "Paginated response wrapper.\n\nReturn it directly from an Axum handler:\n\n```ignore\nlet resp = PaginatedResponse::new(data, &params, total);\n(StatusCode::OK, Json(resp)).into_response()\n```\n\nA previous version of this comment claimed `Json(resp)` produces an empty\n`data` field and that `serde_json::to_value(resp).unwrap()` was required.\nThat is not true with axum 0.8: `Json<T>` serializes any `T: Serialize`,\nincluding generic wrappers. It is disproved by the integration tests —\n`issue_tests` and `ci_permission_tests` assert `body[\"data\"]` is a populated\narray on endpoints that return `Json(PaginatedResponse::new(..))` directly.\n\nPrefer the direct form. The `to_value(..).unwrap()` form is worse than\nredundant: a serialization failure becomes a panic in a request path (a 500)\ninstead of a compile-time-checked handler, for no benefit.",
@@ -41322,6 +41786,7 @@
                 "kind",
                 "title",
                 "version",
+                "deleted",
                 "created_at",
                 "updated_at"
               ],
@@ -41336,6 +41801,9 @@
                     "null"
                   ],
                   "format": "int64"
+                },
+                "deleted": {
+                  "type": "boolean"
                 },
                 "id": {
                   "type": "integer",
@@ -43102,6 +43570,13 @@
             ],
             "description": "Branch deletion enforces expected SHA, protection and open PR checks."
           },
+          "supports_issue_artifact_lifecycle": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Issue artifacts support type filters, history, deletion and recovery."
+          },
           "supports_issue_artifacts": {
             "type": [
               "boolean",
@@ -43420,6 +43895,24 @@
             "type": "string"
           }
         }
+      },
+      "RestoreArtifactVersion": {
+        "type": "object",
+        "required": [
+          "expected_version",
+          "source_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source_version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "RetentionPolicyRequest": {
         "type": "object",

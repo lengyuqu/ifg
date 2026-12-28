@@ -58,7 +58,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             limit,
             query,
             filters,
+            web,
         } => {
+            if *web {
+                crate::web::validate_list_state(state.as_deref(), &["open", "closed", "merged"])?;
+                let url = format!("{}/pulls", crate::web::repo_url(&ctx.host.url, &repo));
+                let query = state.iter().map(|state| ("state", state.as_str()));
+                return crate::web::open_with_query(url, query);
+            }
             list(
                 &ctx,
                 cli,
@@ -87,16 +94,14 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             name_only,
             patch,
             exclude,
+            web,
         } => {
-            diff::run(
-                &ctx,
-                &repo,
-                resolve_target(&ctx, &repo, target.as_deref()).await?,
-                *name_only,
-                *patch,
-                exclude,
-            )
-            .await
+            let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+            if *web {
+                let url = crate::web::pr_url(&ctx.host.url, &repo, number);
+                return crate::web::open_with_query(url, [("tab", "changes")]);
+            }
+            diff::run(&ctx, &repo, number, *name_only, *patch, exclude).await
         }
         PrCommand::Create {
             output_template: _,

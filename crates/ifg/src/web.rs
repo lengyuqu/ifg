@@ -57,6 +57,32 @@ pub fn releases_url(base: &str, repo: &RepoContext) -> String {
     format!("{}/releases", repo_url(base, repo))
 }
 
+/// The list page accepts only its visible state tabs.
+pub fn validate_list_state(state: Option<&str>, supported: &[&str]) -> Result<(), AppError> {
+    if let Some(state) = state.filter(|state| !supported.contains(state)) {
+        return Err(AppError::Usage(format!(
+            "--web cannot represent --state {state:?}; supported states: {}",
+            supported.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// Open a SPA route with encoded, browser-supported parameters.
+pub fn open_with_query<'a>(
+    mut url: String,
+    pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<(), AppError> {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(&query);
+    }
+    open(&url)
+}
+
 /// Print and open `url`; returns Ok even when no opener exists.
 ///
 /// Only http(s) reaches the opener: the URL is built from user-supplied

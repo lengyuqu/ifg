@@ -994,3 +994,210 @@ async fn view_exit_status_distinguishes_unfinished_canceled_and_blocked_runs() {
         assert!(stdout(&result).contains(status));
     }
 }
+
+#[tokio::test]
+async fn run_watch_distinguishes_completion_from_failed_observation() {
+    for (status, flags, expected_code) in [
+        ("success", vec!["--exit-status"], 0),
+        ("failed", vec![], 0),
+        ("failed", vec!["--exit-status"], 1),
+        ("canceled", vec![], 0),
+        ("canceled", vec!["--exit-status"], 1),
+        ("manual", vec![], 1),
+        ("waiting_approval", vec![], 1),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        let response = detail(status, json!([]));
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = ifg(&server, &home)
+            .args(["--json", "run", "watch", "7"])
+            .args(flags)
+            .assert()
+            .code(expected_code);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stdout(&out)).unwrap(),
+            response
+        );
+        assert_eq!(
+            stderr(&out).contains("is blocked"),
+            matches!(status, "manual" | "waiting_approval")
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn run_watch_respects_interval_timeout_and_request_failure() {
+    let home = TempDir::new().unwrap();
+    let server = MockServer::start().await;
+    let poll_count = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .respond_with(move |_: &wiremock::Request| {
+            use std::sync::atomic::Ordering;
+            let status = match poll_count.fetch_add(1, Ordering::Relaxed) {
+                0 => "pending",
+                _ => "success",
+            };
+            ResponseTemplate::new(200).set_body_json(detail(status, json!([])))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    let out = ifg(&server, &home)
+        .args(["--json", "run", "watch", "7", "-i", "1", "--timeout", "2"])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&out)).unwrap()["pipeline"]["status"],
+        "success"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(detail("pending", json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let timeout = ifg(&server, &home)
+        .args([
+            "--json",
+            "run",
+            "watch",
+            "7",
+            "--interval",
+            "1",
+            "--timeout",
+            "1",
+        ])
+        .assert()
+        .code(1);
+    assert!(stdout(&timeout).is_empty());
+    assert!(stderr(&timeout).contains("did not finish within 1s"));
+    ifg(&server, &home)
+        .args(["run", "watch", "7", "--interval", "0"])
+        .assert()
+        .code(2);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let missing = ifg(&server, &home)
+        .args(["--json", "run", "watch", "7"])
+        .assert()
+        .code(8);
+    assert!(stdout(&missing).is_empty());
+    assert!(stderr(&missing).contains("404"), "{}", stderr(&missing));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn run_view_verbose_uses_the_requested_attempt_and_preserves_json() {
+    let home = TempDir::new().unwrap();
+    let server = MockServer::start().await;
+    let mut row = job(42, "inspect", "success", Some(0), Value::Null);
+    row["started_at"] = json!("2026-12-22T10:00:00Z");
+    row["finished_at"] = json!("2026-12-22T10:00:01Z");
+    row["allow_failure"] = json!(true);
+    let mut response = detail("success", json!([row]));
+    response["pipeline"]["attempt"] = json!(2);
+    response["historical"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .and(query_param("attempt", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+        .expect(3)
+        .mount(&server)
+        .await;
+    let plain = ifg(&server, &home)
+        .args(["run", "view", "7", "-a", "2"])
+        .assert()
+        .success();
+    assert!(!stdout(&plain).contains("JOB ID"));
+    let verbose = ifg(&server, &home)
+        .args(["run", "view", "7", "-a", "2", "-v"])
+        .assert()
+        .success();
+    for expected in [
+        "JOB ID",
+        "42",
+        "STARTED",
+        "FINISHED",
+        "2026-12-22T10:00:00Z",
+        "2026-12-22T10:00:01Z",
+        "ALLOW FAILURE",
+        "yes",
+        "frozen snapshot",
+    ] {
+        assert!(stdout(&verbose).contains(expected), "{}", stdout(&verbose));
+    }
+    let structured = ifg(&server, &home)
+        .args([
+            "run",
+            "view",
+            "7",
+            "-a",
+            "2",
+            "-j",
+            "42",
+            "--verbose",
+            "--json",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&structured)).unwrap(),
+        response
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn run_rerun_scopes_job_id_and_sends_only_one_write() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(detail(
+            "failed",
+            json!([
+                job(12, "test", "failed", Some(1), Value::Null),
+                job(13, "test", "failed", Some(2), Value::Null)
+            ]),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/repos/alice/demo/pipelines/7/jobs/12/rerun"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 12})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    ifg(&server, &home)
+        .args(["run", "rerun", "7", "-j", "12", "--failed"])
+        .assert()
+        .code(2);
+    let out = ifg(&server, &home)
+        .args(["--json", "run", "rerun", "7", "-j", "12"])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&out)).unwrap()["id"],
+        12
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}

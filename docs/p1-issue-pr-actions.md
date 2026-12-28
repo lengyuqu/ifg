@@ -2,6 +2,58 @@
 
 `ifg issue edit NUMBER... --body-file FILE` and `ifg pr review [TARGET] --body-file FILE` read UTF-8 text from a file; `-` reads standard input. An initial UTF-8 BOM is removed, and empty input is passed through as an empty body. Input is limited to 16 MiB. `--body` and `--body-file` cannot be combined. Batch issue edits read the body once and preserve the existing per-issue version checks and partial-failure reporting. Unreadable or invalid UTF-8 input fails before any write. The commands work with `--no-input`; JSON output and exit codes retain their existing behavior.
 
+## Issue URLs and compatibility flags
+
+Use an issue number or a full IronForge issue URL with `issue view`, `edit`,
+`comment`, `close` and `reopen`. A URL can select the repository without a
+checkout. It must match the configured instance, including any deployment
+prefix. A single trailing slash, query and fragment are accepted. Extra path
+components after the number are refused. In a batch edit, numeric targets
+use the repository named by the URL, and every URL and any explicit `-R`
+must agree. A target or repository conflict fails the batch before any write.
+
+The following aliases use the existing issue fields and permissions:
+
+| Command | Option | Equivalent |
+| --- | --- | --- |
+| `issue edit` | `--add-sub-issue` / `--remove-sub-issue` | `--add-child` / `--remove-child` |
+| `issue edit` | `--add-blocking` / `--remove-blocking` | `--add-blocks` / `--remove-blocks` |
+| `issue edit` | `--remove-type` | `--clear-type` |
+| `issue create` | `--blocking` | `--blocks` |
+| `pr merge` | `--match-head-commit SHA` | `--expected-head SHA` |
+
+Blocking options identify issues that the selected issue blocks. Blocked-by
+options identify issues that block the selected issue. Relationship lists
+accept comma-separated or repeated values, each a number or an issue URL
+in the same repository. Relation and type changes still require the server
+to advertise those capabilities. A head-bound merge still requires the
+server's expected-head capability and refuses a moved head.
+
+Use `-L N` as shorthand for `--limit N` with issue, pull request,
+repository, release and cache lists and with search. For example:
+
+```sh
+ifg issue edit https://forge.example.com/alice/demo/issues/23 --add-sub-issue 40,41
+ifg issue list -R alice/demo -L 5
+ifg pr merge 12 --match-head-commit "$reviewed_sha"
+```
+
+## Browser views
+
+`issue list --web` opens the Issues page. It takes open, closed or all state,
+literal search text, one exact label, an assignee and a milestone. Labels
+and milestone titles are resolved to repository IDs where needed. The browser
+uses its own signed-in account to read results. `pr list --web` opens the
+open, closed or merged tab. `pr diff --web` opens the Changes tab for the
+selected pull request and takes a number, URL or branch.
+
+Filters the corresponding page cannot represent are rejected. That includes
+an explicit list limit, an advanced query, and diff options such as
+`--patch`, `--name-only` and `--exclude`. Browser modes also reject structured
+output flags. Each command prints the URL so it can be opened manually if
+the platform opener is unavailable. Use an IronForge web build that provides
+the Issues and Pulls routes and supports their URL filters.
+
 ## Closing issues
 
 `ifg issue close NUMBER --reason completed|not-planned` records a structured reason. `--duplicate-of NUMBER` or `--duplicate-of OWNER/REPO#NUMBER` selects a duplicate target and implies `--reason duplicate`. `--comment TEXT` joins the closing comment and state change in one transaction. Bare `issue close NUMBER` retains its legacy behavior. `--json`, `--jsonl`, field selection, templates and `--jq` follow the existing output rules.

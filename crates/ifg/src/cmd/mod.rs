@@ -241,6 +241,13 @@ pub(crate) const STRUCTURED_OUTPUT: &[&str] = &[
     "tag",
     "ci run",
     "ci wait",
+    "run list",
+    "run view",
+    "run watch",
+    "run rerun",
+    "run cancel",
+    "run delete",
+    "run download",
     "ci runs",
     "ci view",
     "ci watch",
@@ -329,6 +336,8 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue attachment upload",
     "issue artifact create",
     "issue artifact edit",
+    "issue artifact delete",
+    "issue artifact restore",
     "issue relation set-parent",
     "issue relation clear-parent",
     "issue relation add-dependency",
@@ -377,7 +386,7 @@ pub(crate) fn accepts_idempotency_key(path: &[&str]) -> bool {
 }
 
 /// Clap names from the top command down to the leaf, and the leaf's matches.
-fn leaf_of(matches: &ArgMatches) -> (Vec<&str>, &ArgMatches) {
+pub(crate) fn leaf_of(matches: &ArgMatches) -> (Vec<&str>, &ArgMatches) {
     let mut path = Vec::new();
     let mut leaf = matches;
     while let Some((name, sub)) = leaf.subcommand() {
@@ -978,6 +987,14 @@ pub(crate) fn bootstrap(cli: &Cli) -> Result<CommandContext, AppError> {
         cli.target_hint.as_deref(),
         &config,
     )?;
+    build_context(cli, config, host)
+}
+
+fn build_context(
+    cli: &Cli,
+    config: Config,
+    host: ResolvedHost,
+) -> Result<CommandContext, AppError> {
     let mut builder = Client::builder(&host.url).user_agent(user_agent());
     if let Some(token) = &host.token {
         builder = builder.token(token.clone());

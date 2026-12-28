@@ -406,6 +406,16 @@ fn advanced_list_filters_remain_optional_and_typed() {
             "version",
             "integer",
         ),
+        (
+            "/repos/{owner}/{name}/issues/{number}/artifacts",
+            "type",
+            "string",
+        ),
+        (
+            "/repos/{owner}/{name}/issues/{number}/artifacts",
+            "deleted",
+            "boolean",
+        ),
         ("/projects/{id}/items", "query", "string"),
         ("/repos/{owner}", "language", "string"),
         ("/repos/{owner}/{name}", "include_upstream", "boolean"),
@@ -466,7 +476,13 @@ fn issue_artifact_versions_and_branch_links_have_typed_responses() {
             "artifacts",
             "data",
             "ArtifactMetadata",
-            &["id", "issue_id", "kind", "title", "version"][..],
+            &["id", "issue_id", "kind", "title", "version", "deleted"][..],
+        ),
+        (
+            "artifacts~1{artifact_id}~1history",
+            "data",
+            "ArtifactHistoryEntry",
+            &["version", "operation", "updated_at"][..],
         ),
         (
             "branches",
@@ -490,4 +506,58 @@ fn issue_artifact_versions_and_branch_links_have_typed_responses() {
         let errors = check_fields(item, &[], required);
         assert!(errors.is_empty(), "{model}: {errors:?}");
     }
+}
+
+#[test]
+fn issue_artifact_lifecycle_writes_require_versions_and_return_revisions() {
+    let spec: Value =
+        serde_json::from_slice(&fs::read(baseline_snapshot(&fixtures_dir())).unwrap()).unwrap();
+    let schemas = &spec["components"]["schemas"];
+    let repo = schema_ref(
+        &spec,
+        "/paths/~1repos~1{owner}~1{name}/get/responses/200/content/application~1json/schema",
+    );
+    assert!(check_fields(
+        repo,
+        &[("supports_issue_artifact_lifecycle", "boolean")],
+        &[]
+    )
+    .is_empty());
+    let item = "/paths/~1repos~1{owner}~1{name}~1issues~1{number}~1artifacts~1{artifact_id}";
+    for (suffix, method) in [
+        ("", "delete"),
+        ("~1restore", "post"),
+        ("~1restore-version", "post"),
+    ] {
+        let op = format!("{item}{suffix}/{method}");
+        let body = schema_ref(
+            &spec,
+            &format!("{op}/requestBody/content/application~1json/schema"),
+        );
+        let mut fields = vec![("expected_version", "integer")];
+        if suffix == "~1restore-version" {
+            fields.push(("source_version", "integer"));
+        }
+        let required = fields.iter().map(|&(name, _)| name).collect::<Vec<_>>();
+        let errors = check_fields(body, &fields, &required);
+        assert!(errors.is_empty(), "{op}: {errors:?}");
+        let response = schema_ref(
+            &spec,
+            &format!("{op}/responses/200/content/application~1json/schema"),
+        );
+        assert_eq!(response, &schemas["ArtifactVersion"], "{op}");
+        assert!(
+            spec.pointer(&format!("{op}/responses/409")).is_some(),
+            "{op}"
+        );
+    }
+    let errors = check_fields(
+        &schemas["ArtifactHistoryEntry"],
+        &[
+            ("operation", "string"),
+            ("restored_from_version", "integer"),
+        ],
+        &["operation"],
+    );
+    assert!(errors.is_empty(), "{errors:?}");
 }

@@ -83,6 +83,13 @@ pub struct Cli {
     /// docs work unchanged. Mutually exclusive with `--template`.
     #[arg(long, global = true, conflicts_with = "template")]
     pub json: bool,
+    /// Reject common gh script migration mistakes before running the command
+    ///
+    /// Use --jq for jq expressions, --fields to select JSON fields, an
+    /// explicit --method when passing api fields, and --query for advanced
+    /// issue and PR list searches.
+    #[arg(long, global = true)]
+    pub strict_gh: bool,
     /// Render each result through a small template (`{{.number}} {{.title}}`,
     /// nested paths allowed; lists render once per row)
     ///
@@ -302,10 +309,13 @@ pub enum Command {
     /// Raw pass-through to the IronForge REST API (paths relative to /api/v1/)
     ///
     /// Long-tail endpoints (packages, secrets, runners) work
-    /// here until they get first-class commands. `-f key=value` sends a string
-    /// field, `-F key=value` adds typed/nested values, `-H 'Name: value'` adds
-    /// headers, and `--input file` sends a raw JSON body. `{owner}`, `{repo}`
+    /// here until they get first-class commands. `-f key=value` (also
+    /// `--field` or `--raw-field`) sends a string field. `-F key=value` adds
+    /// typed/nested values, `-H 'Name: value'` adds headers, and
+    /// `--input file` sends a raw JSON body. `{owner}`, `{repo}`
     /// and `{branch}` in the path are resolved from the repository context.
+    /// Fields use GET query parameters by default. With --strict-gh, choose
+    /// the method explicitly (for example, -X GET or -X POST).
     /// `--paginate` merges page `data` arrays (or `items` cursor pages) and
     /// `--slurp` keeps page boundaries; `--cache DURATION` opts in to a local
     /// cache for anonymous public GETs.
@@ -321,13 +331,22 @@ pub enum Command {
     /// Work with issues
     ///
     /// Set a type (bug, feature, task) with create/edit --type, clear it
-    /// with edit --clear-type, and filter issue list with --type.
-    /// Repository admins can delete, list deleted issues, and restore.
+    /// with edit --clear-type (alias --remove-type), and filter issue list
+    /// with --type. Repository admins can delete, list deleted issues, and restore.
+    ///
+    /// View, edit, close, reopen and comment take a number or an Issue URL.
+    /// A URL selects the repository; all edit targets must be in that repository.
+    /// `issue list -L N` limits terminal results and `issue list --web` opens
+    /// the Issues page with filters it can display.
     ///
     /// `issue view --projects` includes personal project and item IDs.
     /// `issue create --project` and `issue edit --add-project` /
     /// `--remove-project` manage links. Repeat the flags for multiple
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
+    ///
+    /// `issue artifact download` exports one or more versioned documents.
+    /// Use `issue artifact history` for revision history, and
+    /// `issue artifact list --deleted` to find documents to restore.
     ///
     /// `issue attachment` supports list, upload, view, download and delete.
     /// With --comment, supply the issue comment ID instead of an issue number.
@@ -345,6 +364,10 @@ pub enum Command {
     /// named `pr-<number>`; running it again fast-forwards that branch, and
     /// it falls back to the server's `refs/pull/<n>/head` mirror when the
     /// head branch has been deleted.
+    ///
+    /// `pr list -L N` limits terminal results. `pr list --web` opens the
+    /// selected state tab. `pr diff --web` opens the Changes tab.
+    /// `pr merge --match-head-commit SHA` is an alias for `--expected-head SHA`.
     ///
     /// `pr view --projects` includes personal project and item IDs.
     /// `pr create --project` and `pr edit --add-project` /
@@ -441,6 +464,16 @@ pub enum Command {
     Ci {
         #[command(subcommand)]
         command: CiCommand,
+    },
+    /// Inspect and manage existing pipeline runs
+    ///
+    /// Use `ci run` or `workflow run` to start a pipeline.
+    ///
+    /// If you previously used a custom `run` alias, copy its expansion to a
+    /// new name with `alias set`, then remove the old name with `alias delete run`.
+    Run {
+        #[command(subcommand)]
+        command: RunCommand,
     },
     /// Manage repository, organization, and environment CI secrets
     ///
@@ -650,7 +683,7 @@ pub enum Command {
         #[arg(long = "type", default_value = "all")]
         search_type: String,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Author filter: a username, or @me for yourself
         #[arg(long, value_name = "USER")]
@@ -917,7 +950,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search issues
@@ -983,7 +1016,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search pull requests
@@ -1071,7 +1104,7 @@ pub enum SearchCommand {
         #[arg(long, visible_alias = "merged-at", value_name = "DATE")]
         merged: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search wiki pages
@@ -1088,7 +1121,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DIR")]
         order: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search code in one repository, explicit repositories, or an owner namespace
@@ -1128,7 +1161,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "NAME")]
         filename: Option<String>,
         /// Stop after N hits (default 30, max 100)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search commits in one repository, explicit repositories, or an owner namespace
@@ -1169,7 +1202,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DIR")]
         order: Option<String>,
         /// Stop after N hits (default 30, max 100)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
 }
@@ -2703,7 +2736,12 @@ pub struct ApiArgs {
 
     /// Add a string field. With GET these become query parameters; with other
     /// methods they form a JSON body of strings
-    #[arg(short = 'f', long = "field", value_name = "KEY=VALUE")]
+    #[arg(
+        short = 'f',
+        long = "field",
+        visible_alias = "raw-field",
+        value_name = "KEY=VALUE"
+    )]
     pub fields: Vec<String>,
 
     /// Add a typed field: booleans, integers, null, @file or @- (stdin),
@@ -2817,7 +2855,7 @@ pub enum RepoCommand {
         /// Owner (user or organization name)
         owner: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Only repositories with this visibility
         #[arg(long, value_parser = ["public", "private"])]
@@ -3716,7 +3754,7 @@ pub enum IssueRelationCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum IssueCommand {
-    /// Manage versioned text documents and links on an issue
+    /// Create, download and manage versions and deleted issue documents
     Artifact {
         #[command(subcommand)]
         command: IssueArtifactCommand,
@@ -3736,6 +3774,9 @@ pub enum IssueCommand {
         command: Option<IssueRelationCommand>,
     },
     /// List issues
+    ///
+    /// Use --query 'is:closed' for search qualifiers. -S/--search searches
+    /// for a literal title or body substring.
     List {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
@@ -3763,27 +3804,33 @@ pub enum IssueCommand {
         #[arg(long, visible_alias = "mentions", value_name = "USER")]
         mention: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
+        /// Open the issue list in the browser with state, search, single-label,
+        /// assignee or milestone filters
+        #[arg(short = 'w', long, conflicts_with_all = ["issue_type", "author", "query", "mention", "limit"])]
+        web: bool,
     },
     /// List deleted issues (repository admins)
     Deleted {
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Soft-delete an issue (repository admins)
     Delete {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Skip confirmation
         #[arg(short = 'y', long)]
         yes: bool,
     },
     /// Restore an issue at its original number (repository admins)
     Restore {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Skip confirmation
         #[arg(short = 'y', long)]
         yes: bool,
@@ -3800,7 +3847,9 @@ pub enum IssueCommand {
     },
     /// Show one issue
     View {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
@@ -3846,18 +3895,23 @@ pub enum IssueCommand {
         /// Attach a local file to the new issue (repeatable; all validated first)
         #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
         attachments: Vec<String>,
-        /// Parent issue number in this repository
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        parent: Option<i64>,
-        /// Issue whose parent becomes the new issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        child: Vec<i64>,
-        /// Issue that blocks the new issue (repeatable)
-        #[arg(long = "blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        blocked_by: Vec<i64>,
-        /// Issue blocked by the new issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        blocks: Vec<i64>,
+        /// Parent issue number or URL in this repository
+        #[arg(long, value_name = "NUMBER|URL")]
+        parent: Option<String>,
+        /// Issue whose parent becomes the new issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        child: Vec<String>,
+        /// Issue that blocks the new issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        blocked_by: Vec<String>,
+        /// Issue blocked by the new issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        blocks: Vec<String>,
         /// Add the new issue to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
@@ -3868,7 +3922,9 @@ pub enum IssueCommand {
     /// --body-file (`-` reads stdin). --edit-last replaces your latest comment
     /// on this issue; --delete-last deletes it after confirmation (--yes skips).
     Comment {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the comment body from FILE (`-` for stdin)
@@ -3895,7 +3951,9 @@ pub enum IssueCommand {
     },
     /// Close an issue
     Close {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Closing comment, posted atomically with the state change
         #[arg(long)]
         comment: Option<String>,
@@ -3908,7 +3966,9 @@ pub enum IssueCommand {
     },
     /// Reopen an issue
     Reopen {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Post a comment atomically with reopening
         #[arg(long)]
         comment: Option<String>,
@@ -3925,13 +3985,14 @@ pub enum IssueCommand {
         #[arg(long = "type", value_parser = ["bug", "feature", "task"], conflicts_with = "clear_type")]
         issue_type: Option<String>,
         /// Clear the issue type
-        #[arg(long)]
+        #[arg(long, visible_alias = "remove-type")]
         clear_type: bool,
         /// Attach a local file to one issue (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
         attachments: Vec<String>,
-        #[arg(required = true, value_name = "NUMBER")]
-        numbers: Vec<i64>,
+        /// Issue numbers or same-instance Issue URLs from one repository
+        #[arg(required = true, value_name = "NUMBER|URL")]
+        numbers: Vec<String>,
         /// Add each issue to a project (repeatable; id:ID or name:NAME)
         #[arg(long = "add-project", value_name = "SELECTOR")]
         add_project: Vec<String>,
@@ -3978,47 +4039,81 @@ pub enum IssueCommand {
         /// Clear the milestone
         #[arg(long)]
         remove_milestone: bool,
-        /// Set or replace the parent issue number
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        parent: Option<i64>,
+        /// Set or replace the parent issue by number or URL
+        #[arg(long, value_name = "NUMBER|URL")]
+        parent: Option<String>,
         /// Clear the parent link
         #[arg(long)]
         remove_parent: bool,
-        /// Add a child issue: its parent becomes this issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        add_child: Vec<i64>,
-        /// Remove a child issue whose parent is this issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        remove_child: Vec<i64>,
-        /// Add an issue that blocks this issue (repeatable)
-        #[arg(long = "add-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        add_blocked_by: Vec<i64>,
-        /// Remove a blocker of this issue (repeatable)
-        #[arg(long = "remove-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        remove_blocked_by: Vec<i64>,
-        /// Add an issue blocked by this issue (repeatable)
-        #[arg(long = "add-blocks", value_parser = clap::value_parser!(i64).range(1..))]
-        add_blocks: Vec<i64>,
-        /// Remove an issue blocked by this issue (repeatable)
-        #[arg(long = "remove-blocks", value_parser = clap::value_parser!(i64).range(1..))]
-        remove_blocks: Vec<i64>,
+        /// Add a child issue: its parent becomes this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "add-sub-issue",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        add_child: Vec<String>,
+        /// Remove a child issue whose parent is this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "remove-sub-issue",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        remove_child: Vec<String>,
+        /// Add an issue that blocks this issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        add_blocked_by: Vec<String>,
+        /// Remove a blocker of this issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        remove_blocked_by: Vec<String>,
+        /// Add an issue blocked by this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "add-blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        add_blocks: Vec<String>,
+        /// Remove an issue blocked by this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "remove-blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        remove_blocks: Vec<String>,
         /// Print the planned per-issue changes without writing
         #[arg(long)]
         dry_run: bool,
     },
     /// Pin an issue to the top of the issue list
-    Pin { number: i64 },
+    Pin {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Remove an issue's pinned state
-    Unpin { number: i64 },
+    Unpin {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Lock an issue conversation (only users with write access may comment)
     Lock {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Why the discussion is being locked
         #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
         reason: Option<String>,
     },
     /// Unlock an issue conversation
-    Unlock { number: i64 },
+    Unlock {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Transfer an issue to another repository (asks for confirmation unless --yes)
     ///
     /// The target is `OWNER/REPO` or a repository name under the same owner.
@@ -4030,7 +4125,9 @@ pub enum IssueCommand {
     /// development branches, or whose labels or milestone do not exist in the
     /// target repository are refused rather than losing data.
     Transfer {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Target repository: OWNER/REPO, or REPO under the same owner
         target: String,
         #[arg(short = 'y', long)]
@@ -4042,7 +4139,9 @@ pub enum IssueCommand {
     /// the repository selected by --branch-repo. The base defaults to that
     /// repository's default branch. The default name is `issue-<number>-<slug of title>`.
     Develop {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Repository in which to create the branch (defaults to the issue repository)
         #[arg(long, value_name = "OWNER/REPO", conflicts_with = "list")]
         branch_repo: Option<String>,
@@ -4093,6 +4192,29 @@ pub enum IssueArtifactCommand {
         /// Maximum number of artifacts to return
         #[arg(short = 'L', long, value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
+        /// Show only artifacts of this type
+        #[arg(long = "type", value_parser = ["text", "markdown", "link"])]
+        kind: Option<String>,
+        /// Show artifacts in the recycle bin
+        #[arg(long)]
+        deleted: bool,
+    },
+    /// Download artifacts to files, or export one to stdout
+    Download {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[command(flatten)]
+        options: IssueArtifactDownload,
+    },
+    /// List version history and lifecycle actions, newest first
+    History {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Maximum number of revisions to return
+        #[arg(short = 'L', long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
     },
     /// Read the current artifact or an earlier version
     View {
@@ -4118,7 +4240,61 @@ pub enum IssueArtifactCommand {
         title: Option<String>,
         #[command(flatten)]
         input: IssueArtifactInput,
+        /// Save this historical snapshot as a new version
+        #[arg(long, conflicts_with_all = ["title", "body", "body_file", "url"], value_parser = clap::value_parser!(i64).range(1..))]
+        restore_version: Option<i64>,
+        /// Confirm the version restore without prompting
+        #[arg(long, requires = "restore_version")]
+        yes: bool,
     },
+    /// Move a document to the recycle bin
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Required current version, read with `issue artifact view`
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_version: i64,
+        /// Confirm deletion without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Restore a deleted document from the recycle bin
+    Restore {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Required deleted version, read with `issue artifact list --deleted`
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_version: i64,
+        /// Confirm restoration without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct IssueArtifactDownload {
+    /// Artifact IDs. Omit to download every active artifact on the issue
+    #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+    pub artifact_ids: Vec<i64>,
+    /// Download a historical version of one explicitly selected artifact
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    pub version: Option<i64>,
+    /// Directory for generated filenames (default: current directory)
+    #[arg(short = 'D', long, value_name = "DIRECTORY", conflicts_with = "output")]
+    pub dir: Option<std::path::PathBuf>,
+    /// Write one explicitly selected artifact to FILE, or use - for stdout
+    #[arg(short = 'O', long, value_name = "FILE")]
+    pub output: Option<std::path::PathBuf>,
+    /// Atomically replace existing regular files
+    #[arg(long, conflicts_with = "skip_existing")]
+    pub clobber: bool,
+    /// Leave existing regular files in place and continue
+    #[arg(long)]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -4325,6 +4501,9 @@ pub enum PrCommand {
         conflict_status: bool,
     },
     /// List pull requests
+    ///
+    /// Use --query 'is:closed' for search qualifiers. -S/--search searches
+    /// for a literal title or body substring.
     List {
         /// open / merged / closed / all (ordinary lists default to open)
         #[arg(long)]
@@ -4333,10 +4512,13 @@ pub enum PrCommand {
         #[arg(long, value_name = "QUERY", conflicts_with = "search")]
         query: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         #[command(flatten)]
         filters: PrFilters,
+        /// Open the pull request list in the browser with open, closed or merged state
+        #[arg(short = 'w', long, conflicts_with_all = ["limit", "query", "author", "base", "head", "label", "search", "assignee", "draft"])]
+        web: bool,
     },
     /// Show one pull request
     View {
@@ -4352,7 +4534,7 @@ pub enum PrCommand {
         #[arg(long)]
         comments: bool,
     },
-    /// Print the diff of a pull request
+    /// View the diff of a pull request
     Diff {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4365,6 +4547,9 @@ pub enum PrCommand {
         /// Exclude changed paths matching this glob (repeatable)
         #[arg(long, value_name = "GLOB")]
         exclude: Vec<String>,
+        /// Open the pull request's Changes tab in the browser
+        #[arg(short = 'w', long, conflicts_with_all = ["name_only", "patch", "exclude"])]
+        web: bool,
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
@@ -4685,7 +4870,7 @@ pub enum PrCommand {
         /// the PR with `ifg pr checks` and retry with the current SHA. With
         /// --auto the auto-merge is bound to this commit: a later push cancels
         /// it instead of merging the new commit.
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        #[arg(long, visible_alias = "match-head-commit", value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
         /// Subject for an immediate merge or squash commit
         #[arg(short = 't', long, conflicts_with_all = ["rebase", "auto", "disable_auto"])]
@@ -5151,6 +5336,153 @@ pub(crate) fn validate_workflow_input_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiRunsArgs {
+    /// Filter by branch name or a fully qualified ref, such as refs/tags/VERSION
+    #[arg(short = 'b', long, value_name = "BRANCH")]
+    pub branch: Option<String>,
+    /// Filter by status
+    #[arg(short = 's', long)]
+    pub status: Option<String>,
+    /// Filter by exact full 40-character commit SHA
+    #[arg(short = 'c', long, value_name = "SHA", value_parser = parse_full_sha)]
+    pub commit: Option<String>,
+    /// Filter by workflow id (repository-relative path) or unique name
+    #[arg(short = 'w', long, value_name = "ID|NAME")]
+    pub workflow: Option<String>,
+    /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
+    #[arg(short = 'e', long, value_name = "EVENT")]
+    pub event: Option<String>,
+    /// Filter by the username that triggered the run
+    #[arg(short = 'u', long, value_name = "LOGIN")]
+    pub user: Option<String>,
+    /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
+    #[arg(long, value_name = "DATE|FILTER")]
+    pub created: Option<String>,
+    /// Stop after N entries (default 30)
+    #[arg(short = 'L', long)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiViewArgs {
+    pub id: i64,
+    /// Return 1 after printing a failed, canceled or blocked job/run.
+    /// A running or pending result returns 0. Use ci wait to wait for completion.
+    #[arg(long, conflicts_with = "web")]
+    pub exit_status: bool,
+    /// Print a bounded failure summary for each failed job
+    #[arg(long, conflicts_with = "web")]
+    pub log_failed: bool,
+    /// Show only this job (id or unique name)
+    #[arg(short = 'j', long, value_name = "ID|NAME", conflicts_with = "web")]
+    pub job: Option<String>,
+    /// Print the full sanitized log of the selected job
+    #[arg(long, conflicts_with_all = ["log_failed", "web"])]
+    pub log: bool,
+    /// Open the pipeline in the browser
+    #[arg(short = 'w', long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
+    pub web: bool,
+    /// View a specific historical attempt (1-based)
+    #[arg(short = 'a', long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+    pub attempt: Option<i64>,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiRetryArgs {
+    pub id: i64,
+    /// Rerun one job by id or unique name
+    #[arg(short = 'j', long, value_name = "ID|NAME", conflicts_with = "failed")]
+    pub job: Option<String>,
+    /// Rerun every failed job individually
+    #[arg(long, conflicts_with = "job")]
+    pub failed: bool,
+    /// Collect runner execution diagnostics for the new attempt
+    #[arg(short = 'd', long)]
+    pub debug: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiDownloadArgs {
+    /// Pipeline id
+    pub id: i64,
+    /// Artifact id or exact name
+    #[arg(
+            value_name = "ARTIFACT",
+            required_unless_present_any = ["pattern", "name"],
+            conflicts_with = "pattern"
+        )]
+    pub artifact: Option<String>,
+    /// Match the literal artifact name even when it looks like an ID or glob
+    #[arg(short = 'n', long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+    pub name: Option<String>,
+    /// Download every artifact whose name matches GLOB (*, ?, [...])
+    ///
+    /// All matched names are validated before anything is written;
+    /// several artifacts sharing one name are refused rather than
+    /// overwriting each other or an existing file.
+    #[arg(short = 'p', long, value_name = "GLOB", conflicts_with = "artifact")]
+    pub pattern: Option<String>,
+    /// Directory to write into (created when missing)
+    #[arg(short = 'D', long, value_name = "DIR", default_value = ".")]
+    pub dir: std::path::PathBuf,
+    /// Overwrite an existing file with the same name
+    #[arg(long)]
+    pub clobber: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiDeleteArgs {
+    pub id: i64,
+    /// Skip the confirmation prompt
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct CiWatchArgs {
+    pub id: i64,
+    /// Show only non-successful jobs in progress snapshots
+    #[arg(long)]
+    pub compact: bool,
+    /// Maximum wait in seconds
+    #[arg(long, default_value_t = 600)]
+    pub timeout: u64,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunCommand {
+    /// List pipeline runs
+    #[command(visible_alias = "ls")]
+    List(CiRunsArgs),
+    /// View a run, job logs or a historical attempt
+    ///
+    /// Use --verbose to include job IDs, timestamps and allowed-failure status.
+    View(CiViewArgs),
+    /// Watch a run until it finishes. A blocked run or timeout is an error.
+    Watch {
+        #[command(flatten)]
+        options: CiWatchArgs,
+        /// Seconds between status polls
+        #[arg(short = 'i', long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..))]
+        interval: u64,
+        /// Exit nonzero if the completed pipeline failed or was canceled
+        #[arg(long)]
+        exit_status: bool,
+    },
+    /// Retry a run or selected jobs
+    Rerun(CiRetryArgs),
+    /// Cancel a running pipeline
+    Cancel { id: i64 },
+    /// Delete a finished run and its artifacts
+    Delete(CiDeleteArgs),
+    /// Download artifacts from a pipeline
+    ///
+    /// Supply a pipeline ID and an artifact ID, exact name or pattern. Files
+    /// are written as stored by IronForge. Archives are kept intact.
+    Download(CiDownloadArgs),
+}
+
 #[derive(Debug, Subcommand)]
 pub enum CiCommand {
     /// Trigger a pipeline on a branch, tag ref or commit
@@ -5179,32 +5511,7 @@ pub enum CiCommand {
     /// tag; `--event` filters the trigger type; `--commit` matches the exact
     /// full SHA only; `--workflow` takes the stable workflow id (or a unique
     /// display name) and fails on an ambiguous name.
-    Runs {
-        /// Filter by ref (branch or tag)
-        #[arg(long, value_name = "BRANCH")]
-        branch: Option<String>,
-        /// Filter by status
-        #[arg(long)]
-        status: Option<String>,
-        /// Filter by exact full 40-character commit SHA
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
-        commit: Option<String>,
-        /// Filter by workflow id (repository-relative path) or unique name
-        #[arg(long, value_name = "ID|NAME")]
-        workflow: Option<String>,
-        /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
-        #[arg(long, value_name = "EVENT")]
-        event: Option<String>,
-        /// Filter by the username that triggered the run
-        #[arg(long, value_name = "LOGIN")]
-        user: Option<String>,
-        /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
-        #[arg(long, value_name = "DATE|FILTER")]
-        created: Option<String>,
-        /// Stop after N entries (default 30)
-        #[arg(long)]
-        limit: Option<u64>,
-    },
+    Runs(CiRunsArgs),
     /// Show a pipeline with its stages and jobs
     ///
     /// `--job` narrows human output to one job; `--log` prints that job's full
@@ -5212,28 +5519,7 @@ pub enum CiCommand {
     /// shows a recorded historical attempt (whole-run retry or single-job
     /// rerun) without mixing logs or artifacts from other attempts. `--web`
     /// opens the run in the browser.
-    View {
-        id: i64,
-        /// Return 1 after printing a failed, canceled or blocked job/run.
-        /// A running or pending result returns 0. Use ci wait to wait for completion.
-        #[arg(long, conflicts_with = "web")]
-        exit_status: bool,
-        /// Print a bounded failure summary for each failed job
-        #[arg(long, conflicts_with = "web")]
-        log_failed: bool,
-        /// Show only this job (id or unique name)
-        #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
-        job: Option<String>,
-        /// Print the full sanitized log of the selected job
-        #[arg(long, conflicts_with_all = ["log_failed", "web"])]
-        log: bool,
-        /// Open the pipeline in the browser
-        #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
-        web: bool,
-        /// View a specific historical attempt (1-based)
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
-        attempt: Option<i64>,
-    },
+    View(CiViewArgs),
     /// Print a job log; --follow polls until the job finishes
     Logs {
         id: i64,
@@ -5254,15 +5540,7 @@ pub enum CiCommand {
     /// nonzero. Progress goes to stderr, one plain snapshot per state change
     /// (no control characters when not a TTY), so `--json` stdout stays the
     /// final pipeline object.
-    Watch {
-        id: i64,
-        /// Show only non-successful jobs in progress snapshots
-        #[arg(long)]
-        compact: bool,
-        /// Maximum wait in seconds
-        #[arg(long, default_value_t = 600)]
-        timeout: u64,
-    },
+    Watch(CiWatchArgs),
     /// Cancel a running pipeline
     Cancel { id: i64 },
     /// Retry a pipeline or selected jobs, optionally with runner diagnostics
@@ -5272,18 +5550,7 @@ pub enum CiCommand {
     /// individually through the per-job rerun endpoint and reports per-job
     /// failures (dependencies, partial failures, concurrent state changes)
     /// instead of falling back to a whole-pipeline retry.
-    Retry {
-        id: i64,
-        /// Rerun one job by id or unique name
-        #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
-        job: Option<String>,
-        /// Rerun every failed job individually
-        #[arg(long, conflicts_with = "job")]
-        failed: bool,
-        /// Collect runner execution diagnostics for the new attempt
-        #[arg(long)]
-        debug: bool,
-    },
+    Retry(CiRetryArgs),
     /// Start a manual job (not an environment approval)
     ///
     /// Calls the job play endpoint only; an environment-gated job waiting for
@@ -5305,12 +5572,7 @@ pub enum CiCommand {
     /// pipeline's stages, jobs, approvals and every artifact it produced, and
     /// writes an audit entry. This deletes the whole run; `ci artifact delete`
     /// removes one artifact and keeps the pipeline.
-    Delete {
-        id: i64,
-        /// Skip the confirmation prompt
-        #[arg(short = 'y', long)]
-        yes: bool,
-    },
+    Delete(CiDeleteArgs),
     /// Configure deployment environment approval gates
     #[command(alias = "env", alias = "environments")]
     Environment {
@@ -5331,33 +5593,7 @@ pub enum CiCommand {
     /// id from another repository or pipeline is refused. The body streams to
     /// an exclusive temporary file and is renamed only after the byte count
     /// matches the artifact metadata; a failed transfer leaves no `.part` file.
-    Download {
-        /// Pipeline id
-        id: i64,
-        /// Artifact id or exact name
-        #[arg(
-            value_name = "ARTIFACT",
-            required_unless_present_any = ["pattern", "name"],
-            conflicts_with = "pattern"
-        )]
-        artifact: Option<String>,
-        /// Match the literal artifact name even when it looks like an ID or glob
-        #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
-        name: Option<String>,
-        /// Download every artifact whose name matches GLOB (*, ?, [...])
-        ///
-        /// All matched names are validated before anything is written;
-        /// several artifacts sharing one name are refused rather than
-        /// overwriting each other or an existing file.
-        #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
-        pattern: Option<String>,
-        /// Directory to write into (created when missing)
-        #[arg(long, value_name = "DIR", default_value = ".")]
-        dir: std::path::PathBuf,
-        /// Overwrite an existing file with the same name
-        #[arg(long)]
-        clobber: bool,
-    },
+    Download(CiDownloadArgs),
     /// View build provenance or delete a pipeline artifact
     Artifact {
         #[command(subcommand)]
@@ -5641,7 +5877,7 @@ pub enum CacheCommand {
         #[arg(long, short = 'O', value_enum)]
         order: Option<ListOrder>,
         /// Stop after N entries
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Delete one CI cache entry by id (repository admin; asks for --yes)
@@ -5671,7 +5907,7 @@ pub enum ReleaseCommand {
     /// List releases. DEFAULT shows the explicit pin or automatic stable selection
     List {
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Omit draft releases
         #[arg(long)]

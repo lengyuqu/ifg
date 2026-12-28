@@ -10,6 +10,8 @@ Work with pull requests (`checkout` fetches the head branch)
 .PP
 `ifg pr create` defaults `\-\-head` to the current branch and refuses to open a PR whose commits are not pushed yet. `checkout` fetches the PR head — from the fork when the PR came from one — into a local branch named `pr\-<number>`; running it again fast\-forwards that branch, and it falls back to the server\*(Aqs `refs/pull/<n>/head` mirror when the head branch has been deleted.
 .PP
+`pr list \-L N` limits terminal results. `pr list \-\-web` opens the selected state tab. `pr diff \-\-web` opens the Changes tab. `pr merge \-\-match\-head\-commit SHA` is an alias for `\-\-expected\-head SHA`.
+.PP
 `pr view \-\-projects` includes personal project and item IDs. `pr create \-\-project` and `pr edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .PP
 `pr attachment` supports list, upload, view, download and delete. Use \-\-comment with an inline review comment ID and \-\-review\-on PR with a top\-level review ID. Deleting requires confirmation or \-\-yes. Use `pr create \-\-recover` to resume a failed creation or `pr attachment resume ID` after a partial edit, comment or review.
@@ -32,7 +34,7 @@ ifg\-pr\-view(1)
 Show one pull request
 .TP
 ifg\-pr\-diff(1)
-Print the diff of a pull request
+View the diff of a pull request
 .TP
 ifg\-pr\-create(1)
 Create a pull request (head defaults to the current branch)

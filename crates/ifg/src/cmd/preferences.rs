@@ -132,33 +132,65 @@ fn valid_alias(root: &clap::Command, name: &str, expansion: &str) -> bool {
             .is_some_and(|first| root.find_subcommand(first).is_some())
 }
 
+const RUN_ALIAS_MIGRATION: &str = "rename the existing `run` alias: use `ifg alias list` to find its expansion, `ifg alias set <new-name> '<original-expansion>'` to copy it, then `ifg alias delete run`";
+
+/// Keep legacy invocations of the alias working until it is renamed. A word
+/// that also names a built-in run subcommand is ambiguous, so neither runs.
+pub fn migrate_run_alias(
+    mut args: Vec<OsString>,
+    command_words: &[usize],
+) -> Result<Option<Vec<OsString>>, AppError> {
+    let Some((&index, subcommand)) = command_words.split_first() else {
+        return Ok(None);
+    };
+    if args[index] != "run" {
+        return Ok(None);
+    }
+    let aliases = config::load_aliases()?;
+    let Some(expansion) = aliases.get("run") else {
+        return Ok(None);
+    };
+    let root = Cli::command();
+    let builtin = root.find_subcommand("run").expect("the built-in run group");
+    let ambiguous = subcommand
+        .first()
+        .is_some_and(|&leaf| builtin.find_subcommand(&args[leaf]).is_some());
+    if ambiguous {
+        return Err(AppError::Usage(format!(
+            "`run` matches both a built-in command and a stored alias; {RUN_ALIAS_MIGRATION}"
+        )));
+    }
+    eprintln!("ifg: {RUN_ALIAS_MIGRATION}");
+    Ok(expand_at(&root, &mut args, index, expansion).map(|()| args))
+}
+
 /// Only try expansion after clap rejects a top-level command. Never evaluate
 /// shell syntax or replace argument values, and never recurse.
-pub fn expand() -> Option<Vec<OsString>> {
-    let mut args = std::env::args_os().collect::<Vec<_>>();
-    let mut i = 1;
-    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
-        if !word.starts_with('-') {
-            break;
-        }
-        i += if matches!(
-            word,
-            "-R" | "--repo" | "--host" | "-q" | "--template" | "--idempotency-key"
-        ) {
-            2
-        } else {
-            1
-        };
-    }
+pub fn expand(args: &[OsString], root: &clap::Command) -> Option<Vec<OsString>> {
+    let i = *crate::command_word_indices(root, args).first()?;
     let name = args.get(i)?.to_str()?;
-    if Cli::command().find_subcommand(name).is_some() {
+    if root.find_subcommand(name).is_some() {
         return None;
     }
     let cfg = config::load().ok()?;
     let expansion = cfg.aliases.get(name)?;
-    Cli::command().find_subcommand(expansion.split_whitespace().next()?)?;
-    args.splice(i..=i, expansion.split_whitespace().map(OsString::from));
-    Some(args)
+    let mut expanded = args.to_vec();
+    expand_at(root, &mut expanded, i, expansion)?;
+    Some(expanded)
+}
+
+fn expand_at(
+    root: &clap::Command,
+    args: &mut Vec<OsString>,
+    index: usize,
+    expansion: &str,
+) -> Option<()> {
+    root.find_subcommand(expansion.split_whitespace().next()?)?;
+    args.splice(
+        index..=index,
+        expansion.split_whitespace().map(OsString::from),
+    );
+    Some(())
 }
 
 /// Split the command line into the extension name and the arguments that
@@ -171,22 +203,10 @@ pub fn expand() -> Option<Vec<OsString>> {
 /// is no such word, or when the word names a built-in command.
 pub fn extension_invocation() -> Option<(String, Vec<OsString>)> {
     let args = std::env::args_os().collect::<Vec<_>>();
-    let mut i = 1;
-    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
-        if !word.starts_with('-') {
-            break;
-        }
-        i += if matches!(
-            word,
-            "-R" | "--repo" | "--host" | "-q" | "--template" | "--idempotency-key"
-        ) {
-            2
-        } else {
-            1
-        };
-    }
+    let root = Cli::command();
+    let i = *crate::command_word_indices(&root, &args).first()?;
     let name = args.get(i)?.to_str()?.to_string();
-    if Cli::command().find_subcommand(&name).is_some() {
+    if root.find_subcommand(&name).is_some() {
         return None;
     }
     Some((name, args[i + 1..].to_vec()))

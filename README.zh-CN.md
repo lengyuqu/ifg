@@ -88,6 +88,15 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## main 分支未发布功能
+
+以下功能需要主线构建。文档历史与恢复需要[对应的服务端构建](docs/ci-e2e-runner.md)。
+
+- 用 [`--strict-gh`](docs/p1-cli-automation.md) 在执行前发现常见的脚本迁移错误。jq 表达式用 `--jq`，选择字段用 `--fields`。API 携带字段时显式指定 `-X GET` 或 `-X POST`。
+- [Issue 与 PR 快捷操作](docs/p1-issue-pr-actions.md)支持同源 Issue URL、列表数量 `-L`、合并前核对 `--match-head-commit`，以及用 `--web` 打开 Issue 列表、PR 列表和差异页。
+- `run list`、`run view`、`run watch` 操作现有运行记录。创建新流水线仍用 `ci run` 或 `workflow run`。
+- `issue artifact download` 导出文档，`issue artifact history` 查看版本历史。删除会将文档移入回收站，回滚旧版本会产生新版本。
+
 ## v0.16.0 新增功能
 
 新增查询和写入功能请配合 [IronForge 0.11.0](docs/ci-e2e-runner.md) 使用。
@@ -387,6 +396,10 @@ ifg api repos/explore --cache 30m --no-cache   # 跳过缓存读写，强制走�
 
 **Issue 文档与链接。** 用 `ifg issue artifact create 42 --title '发布清单' --format markdown --body-file checklist.md` 创建文档，也可以用 `--body` 传入正文或用 `--body-file -` 从标准输入读取 UTF-8 文本。创建链接时用 `--url https://example.org/runbook` 代替正文。标题上限 256 字节，文档上限 32 KiB，链接上限 2048 字节。链接只接受不含凭据的 HTTP(S) 绝对地址，服务端只保存地址。用 `issue artifact list 42` 查找 ID，`issue artifact view 42 ID --version 1` 读取历史版本，`issue artifact edit 42 ID --expected-version 1 --title '新清单'` 保存新版本。版本过期会返回冲突。创建和编辑支持 `--idempotency-key`。
 
+用 `ifg issue artifact download 42 --dir notes` 批量导出，指定单个 ID 时可用 `--version N --output -` 将历史正文或链接地址写入标准输出。默认拒绝覆盖已有文件。用 `--skip-existing` 跳过已有文件或用 `--clobber` 显式覆盖普通文件。
+
+先用 `issue artifact history 42 ID` 查看版本。若当前版本为 2，执行 `issue artifact edit 42 ID --expected-version 2 --restore-version 1 --yes` 会将第一版内容保存为第三版。用 `issue artifact delete 42 ID --expected-version 3 --yes` 移入回收站，用 `issue artifact list 42 --deleted` 查找删除后的版本，再用 `issue artifact restore 42 ID --expected-version 4 --yes` 恢复。
+
 **Issue 协作与附件。** `issue create`、`issue edit`、`issue list`、`issue comment` 与 `search` 中的 `@me` 在每次调用内共用一次缓存的 `GET /users/me`；缺少令牌、匿名调用或没有 `user` scope 的仓库受限 PAT 会明确以退出码 4 失败，绝不静默丢弃或放宽筛选。`issue create` 支持重复 `--assignee` 与 `--milestone`（标题或本仓库数字 ID）；重名/未知负责人和跨仓里程碑 ID 会在创建前报错。创建或编辑 Issue 时，若指定关系参数，ifg 会在写入前确认服务端支持修改关系。旧服务端未声明支持时，命令报错并停止。创建命令支持关系快捷参数 `--parent`、可重复的 `--child`、`--blocked-by`（阻塞新 Issue 的 Issue）与 `--blocks`（被新 Issue 阻塞的 Issue）；服务端在同一事务中创建 Issue 与全部关系，非法目标或环路不会留下新 Issue。`issue template list` 发现默认分支模板，`issue create --issue-template NAME` 用模板预填标题、正文、标签与负责人（显式参数优先）。`issue edit` 支持一个或多个编号，并区分未指定、显式清空与替换：`--label` 仍为整体替换，新增 `--add-label`/`--remove-label`/`--clear-labels`、`--add-assignee`/`--remove-assignee`/`--clear-assignees`、`--remove-milestone` 以及关系参数（`--parent`、`--remove-parent`、可重复的 `--add-child`/`--remove-child`、`--add-blocked-by`/`--remove-blocked-by`、`--add-blocks`/`--remove-blocks`），提交原子服务端修改。冲突参数在发出请求前以退出码 2 拒绝；每次修改带版本保护，并发改动返回 409 而不会静默覆盖，关系修改在仓库锁内做防环检查。多个编号或 `--dry-run` 输出逐项结果，部分失败返回非零且不隐藏已成功项。`issue comment` 支持 `--body-file -`（标准输入）、`--edit-last`（加 `--create-if-none` 时在你尚无评论时新建）与 `--delete-last`（确认或 `--yes`），编辑/删除只定位当前账号自己的最新评论。`issue create` 与 `issue comment` 的 `--attach FILE` 会在写入前校验全部文件，在 Issue/评论创建后上传，并报告 `completed`、`incomplete` 与 `recovery` 步骤（部分失败时 `ok: false`、退出非零但保留已完成项）；`issue attachment --comment` 用于评论附件的列表、上传、查看与下载。`issue attachment` 与 `pr attachment` 提供 `list`、`upload`、`view`、`download` 和 `delete`。例如 `ifg pr attachment list 123 --comment` 使用行内评审评论 ID。删除需要确认或 `--yes`。上传和下载校验大小、类型、文件名，目标已存在时需 `--clobber`。`label clone <源仓库>` 克隆到 `-R` 目标仓库，默认跳过同名标签，`--overwrite` 才更新，`--dry-run` 仅预览。多编号 `issue edit`、带 `--attach` 的 `issue create`/`comment` 与 `label clone` 不接受 `--idempotency-key`；单编号附件上传在体积满足服务端幂等缓冲时会发送该键。
 
 **仓库看板。** `ifg board`（以及兼容别名 `ifg project`）管理现有看板模型中仓库级看板：`list`、`view`、`create`、`edit`、`delete`、`column list/create/edit/delete` 和 `card list/add/edit/move/reorder/delete`。暂不支持组织级 Projects、自定义字段与跨仓库看板。看板、列、卡片选择器接受数字 ID 或精确名称（卡片为备注文本）；同名歧义时以退出码 2 失败并列出候选 ID，写操作不会猜测目标。位置从 0 开始并与网页一致：省略 `--position` 时追加到目标列末尾，`reorder` 需要恰好列出该列全部卡片一次并按期望顺序提交。`--issue NUMBER` 通过现有 Issue 查询在目标仓库内把编号解析为数据库 ID 后再发送（不发送仓库内编号）；`card edit` 未传 Issue 选项时不发送该字段，`--clear-issue` 发送 JSON `null`，`--issue` 重新关联。删除看板或列会在 stderr 列出受影响的卡片并要求确认（`--yes` 可跳过；`--no-input` 且无 `--yes` 会在任何写入前以退出码 2 拒绝）。读取与写入的结构化输出保留服务端字段，删除返回小对象（`deleted`、`id`，以及适用的 `columns_deleted`/`cards_deleted`；交互取消时输出 `deleted: false`）。看板路由不支持 `--idempotency-key`，该参数会在发请求前被拒绝。
@@ -633,6 +646,20 @@ ifg workflow run release --input target=staging --wait --timeout 600   # 之后�
 ifg workflow disable release            # 会先询问；脚本里用 --yes
 ifg workflow enable release
 ```
+
+### 管理已有流水线
+
+```bash
+ifg run list -L 5
+ifg run view 42 --verbose
+ifg run watch 42 --interval 3 --exit-status
+ifg run rerun 42 --failed
+ifg run download 42 -n report.txt -D ./reports
+```
+
+整条重跑会产生新的流水线 ID，单作业重跑保留原 ID 并增加尝试次数。`run watch` 默认每 3 秒查询一次。指定 `--exit-status` 后，失败或取消返回非零。人工门禁、请求错误和超时始终返回非零。`ci watch` 保持原有退出行为。
+
+如果曾经定义 `run` 别名，旧用法在无歧义时仍可用。与内置子命令重名时，ifg 会在请求前拒绝执行。可先用 `ifg alias list` 查看原定义，用 `ifg alias set` 复制到新名称，再运行 `ifg alias delete run`。
 
 ## 扩展
 
