@@ -1052,16 +1052,60 @@ impl Pulls<'_> {
         expected_base_sha: &str,
         dry_run: bool,
     ) -> Result<Value, Error> {
-        let body = serde_json::json!({
+        self.rebase_branch(number, expected_head_sha, expected_base_sha, dry_run, false)
+            .await
+    }
+
+    /// Rebase using an explicit fork grant. Requires supports_fork_maintainer_edit.
+    pub async fn rebase_with_maintainer_edit_raw(
+        &self,
+        number: i64,
+        expected_head_sha: &str,
+        expected_base_sha: &str,
+        dry_run: bool,
+    ) -> Result<Value, Error> {
+        self.rebase_branch(number, expected_head_sha, expected_base_sha, dry_run, true)
+            .await
+    }
+
+    async fn rebase_branch(
+        &self,
+        number: i64,
+        expected_head_sha: &str,
+        expected_base_sha: &str,
+        dry_run: bool,
+        maintainer_edit: bool,
+    ) -> Result<Value, Error> {
+        let mut body = serde_json::json!({
             "strategy": "rebase",
             "expected_head_sha": expected_head_sha,
             "expected_base_sha": expected_base_sha,
             "dry_run": dry_run,
         });
+        if maintainer_edit {
+            body["maintainer_edit"] = Value::Bool(true);
+        }
         self.client
             .send(
                 crate::Method::POST,
                 &format!("{}/update-branch", self.pull_path(number)),
+                Some(&body),
+            )
+            .await
+    }
+
+    /// Set the fork maintainer grant on a pull request with an observed version.
+    pub async fn set_maintainer_edit_raw(
+        &self,
+        number: i64,
+        enabled: bool,
+        expected_version: i64,
+    ) -> Result<Value, Error> {
+        let body = serde_json::json!({"enabled": enabled, "expected_version": expected_version});
+        self.client
+            .send(
+                crate::Method::PATCH,
+                &format!("{}/maintainer-edit", self.pull_path(number)),
                 Some(&body),
             )
             .await
