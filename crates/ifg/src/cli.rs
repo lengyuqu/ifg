@@ -321,8 +321,13 @@ pub enum Command {
     /// Work with issues
     ///
     /// Set a type (bug, feature, task) with create/edit --type, clear it
-    /// with edit --clear-type, and filter issue list with --type.
-    /// Repository admins can delete, list deleted issues, and restore.
+    /// with edit --clear-type (alias --remove-type), and filter issue list
+    /// with --type. Repository admins can delete, list deleted issues, and restore.
+    ///
+    /// View, edit, close, reopen and comment take a number or an Issue URL.
+    /// A URL selects the repository; all edit targets must be in that repository.
+    /// `issue list -L N` limits terminal results and `issue list --web` opens
+    /// the Issues page with filters it can display.
     ///
     /// `issue view --projects` includes personal project and item IDs.
     /// `issue create --project` and `issue edit --add-project` /
@@ -345,6 +350,10 @@ pub enum Command {
     /// named `pr-<number>`; running it again fast-forwards that branch, and
     /// it falls back to the server's `refs/pull/<n>/head` mirror when the
     /// head branch has been deleted.
+    ///
+    /// `pr list -L N` limits terminal results. `pr list --web` opens the
+    /// selected state tab. `pr diff --web` opens the Changes tab.
+    /// `pr merge --match-head-commit SHA` is an alias for `--expected-head SHA`.
     ///
     /// `pr view --projects` includes personal project and item IDs.
     /// `pr create --project` and `pr edit --add-project` /
@@ -650,7 +659,7 @@ pub enum Command {
         #[arg(long = "type", default_value = "all")]
         search_type: String,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Author filter: a username, or @me for yourself
         #[arg(long, value_name = "USER")]
@@ -917,7 +926,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search issues
@@ -983,7 +992,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DATE")]
         updated: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search pull requests
@@ -1071,7 +1080,7 @@ pub enum SearchCommand {
         #[arg(long, visible_alias = "merged-at", value_name = "DATE")]
         merged: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search wiki pages
@@ -1088,7 +1097,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DIR")]
         order: Option<String>,
         /// Stop after N hits (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search code in one repository, explicit repositories, or an owner namespace
@@ -1128,7 +1137,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "NAME")]
         filename: Option<String>,
         /// Stop after N hits (default 30, max 100)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Search commits in one repository, explicit repositories, or an owner namespace
@@ -1169,7 +1178,7 @@ pub enum SearchCommand {
         #[arg(long, value_name = "DIR")]
         order: Option<String>,
         /// Stop after N hits (default 30, max 100)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
 }
@@ -2817,7 +2826,7 @@ pub enum RepoCommand {
         /// Owner (user or organization name)
         owner: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Only repositories with this visibility
         #[arg(long, value_parser = ["public", "private"])]
@@ -3763,27 +3772,33 @@ pub enum IssueCommand {
         #[arg(long, visible_alias = "mentions", value_name = "USER")]
         mention: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
+        /// Open the issue list in the browser with state, search, single-label,
+        /// assignee or milestone filters
+        #[arg(short = 'w', long, conflicts_with_all = ["issue_type", "author", "query", "mention", "limit"])]
+        web: bool,
     },
     /// List deleted issues (repository admins)
     Deleted {
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Soft-delete an issue (repository admins)
     Delete {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Skip confirmation
         #[arg(short = 'y', long)]
         yes: bool,
     },
     /// Restore an issue at its original number (repository admins)
     Restore {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Skip confirmation
         #[arg(short = 'y', long)]
         yes: bool,
@@ -3800,7 +3815,9 @@ pub enum IssueCommand {
     },
     /// Show one issue
     View {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Include your visible project memberships and item IDs
         #[arg(long, conflicts_with = "web")]
         projects: bool,
@@ -3846,18 +3863,23 @@ pub enum IssueCommand {
         /// Attach a local file to the new issue (repeatable; all validated first)
         #[arg(long = "attach", alias = "attachment", value_name = "FILE")]
         attachments: Vec<String>,
-        /// Parent issue number in this repository
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        parent: Option<i64>,
-        /// Issue whose parent becomes the new issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        child: Vec<i64>,
-        /// Issue that blocks the new issue (repeatable)
-        #[arg(long = "blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        blocked_by: Vec<i64>,
-        /// Issue blocked by the new issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        blocks: Vec<i64>,
+        /// Parent issue number or URL in this repository
+        #[arg(long, value_name = "NUMBER|URL")]
+        parent: Option<String>,
+        /// Issue whose parent becomes the new issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        child: Vec<String>,
+        /// Issue that blocks the new issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        blocked_by: Vec<String>,
+        /// Issue blocked by the new issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        blocks: Vec<String>,
         /// Add the new issue to a project (repeatable; use org:ORG:id:ID for shared projects)
         #[arg(long = "project", value_name = "SELECTOR")]
         projects: Vec<String>,
@@ -3868,7 +3890,9 @@ pub enum IssueCommand {
     /// --body-file (`-` reads stdin). --edit-last replaces your latest comment
     /// on this issue; --delete-last deletes it after confirmation (--yes skips).
     Comment {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         #[arg(short = 'b', long)]
         body: Option<String>,
         /// Read the comment body from FILE (`-` for stdin)
@@ -3895,7 +3919,9 @@ pub enum IssueCommand {
     },
     /// Close an issue
     Close {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Closing comment, posted atomically with the state change
         #[arg(long)]
         comment: Option<String>,
@@ -3908,7 +3934,9 @@ pub enum IssueCommand {
     },
     /// Reopen an issue
     Reopen {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Post a comment atomically with reopening
         #[arg(long)]
         comment: Option<String>,
@@ -3925,13 +3953,14 @@ pub enum IssueCommand {
         #[arg(long = "type", value_parser = ["bug", "feature", "task"], conflicts_with = "clear_type")]
         issue_type: Option<String>,
         /// Clear the issue type
-        #[arg(long)]
+        #[arg(long, visible_alias = "remove-type")]
         clear_type: bool,
         /// Attach a local file to one issue (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE", conflicts_with = "dry_run")]
         attachments: Vec<String>,
-        #[arg(required = true, value_name = "NUMBER")]
-        numbers: Vec<i64>,
+        /// Issue numbers or same-instance Issue URLs from one repository
+        #[arg(required = true, value_name = "NUMBER|URL")]
+        numbers: Vec<String>,
         /// Add each issue to a project (repeatable; id:ID or name:NAME)
         #[arg(long = "add-project", value_name = "SELECTOR")]
         add_project: Vec<String>,
@@ -3978,47 +4007,81 @@ pub enum IssueCommand {
         /// Clear the milestone
         #[arg(long)]
         remove_milestone: bool,
-        /// Set or replace the parent issue number
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        parent: Option<i64>,
+        /// Set or replace the parent issue by number or URL
+        #[arg(long, value_name = "NUMBER|URL")]
+        parent: Option<String>,
         /// Clear the parent link
         #[arg(long)]
         remove_parent: bool,
-        /// Add a child issue: its parent becomes this issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        add_child: Vec<i64>,
-        /// Remove a child issue whose parent is this issue (repeatable)
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        remove_child: Vec<i64>,
-        /// Add an issue that blocks this issue (repeatable)
-        #[arg(long = "add-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        add_blocked_by: Vec<i64>,
-        /// Remove a blocker of this issue (repeatable)
-        #[arg(long = "remove-blocked-by", value_parser = clap::value_parser!(i64).range(1..))]
-        remove_blocked_by: Vec<i64>,
-        /// Add an issue blocked by this issue (repeatable)
-        #[arg(long = "add-blocks", value_parser = clap::value_parser!(i64).range(1..))]
-        add_blocks: Vec<i64>,
-        /// Remove an issue blocked by this issue (repeatable)
-        #[arg(long = "remove-blocks", value_parser = clap::value_parser!(i64).range(1..))]
-        remove_blocks: Vec<i64>,
+        /// Add a child issue: its parent becomes this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "add-sub-issue",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        add_child: Vec<String>,
+        /// Remove a child issue whose parent is this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "remove-sub-issue",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        remove_child: Vec<String>,
+        /// Add an issue that blocks this issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        add_blocked_by: Vec<String>,
+        /// Remove a blocker of this issue (number or URL, comma-separated or repeated)
+        #[arg(long, value_name = "NUMBER|URL", value_delimiter = ',')]
+        remove_blocked_by: Vec<String>,
+        /// Add an issue blocked by this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "add-blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        add_blocks: Vec<String>,
+        /// Remove an issue blocked by this issue (number or URL, comma-separated or repeated)
+        #[arg(
+            long,
+            visible_alias = "remove-blocking",
+            value_name = "NUMBER|URL",
+            value_delimiter = ','
+        )]
+        remove_blocks: Vec<String>,
         /// Print the planned per-issue changes without writing
         #[arg(long)]
         dry_run: bool,
     },
     /// Pin an issue to the top of the issue list
-    Pin { number: i64 },
+    Pin {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Remove an issue's pinned state
-    Unpin { number: i64 },
+    Unpin {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Lock an issue conversation (only users with write access may comment)
     Lock {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Why the discussion is being locked
         #[arg(long, value_parser = ["off-topic", "too-heated", "resolved", "spam"])]
         reason: Option<String>,
     },
     /// Unlock an issue conversation
-    Unlock { number: i64 },
+    Unlock {
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
+    },
     /// Transfer an issue to another repository (asks for confirmation unless --yes)
     ///
     /// The target is `OWNER/REPO` or a repository name under the same owner.
@@ -4030,7 +4093,9 @@ pub enum IssueCommand {
     /// development branches, or whose labels or milestone do not exist in the
     /// target repository are refused rather than losing data.
     Transfer {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Target repository: OWNER/REPO, or REPO under the same owner
         target: String,
         #[arg(short = 'y', long)]
@@ -4042,7 +4107,9 @@ pub enum IssueCommand {
     /// the repository selected by --branch-repo. The base defaults to that
     /// repository's default branch. The default name is `issue-<number>-<slug of title>`.
     Develop {
-        number: i64,
+        /// Issue number or same-instance Issue URL
+        #[arg(value_name = "NUMBER|URL")]
+        number: String,
         /// Repository in which to create the branch (defaults to the issue repository)
         #[arg(long, value_name = "OWNER/REPO", conflicts_with = "list")]
         branch_repo: Option<String>,
@@ -4333,10 +4400,13 @@ pub enum PrCommand {
         #[arg(long, value_name = "QUERY", conflicts_with = "search")]
         query: Option<String>,
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         #[command(flatten)]
         filters: PrFilters,
+        /// Open the pull request list in the browser with open, closed or merged state
+        #[arg(short = 'w', long, conflicts_with_all = ["limit", "query", "author", "base", "head", "label", "search", "assignee", "draft"])]
+        web: bool,
     },
     /// Show one pull request
     View {
@@ -4352,7 +4422,7 @@ pub enum PrCommand {
         #[arg(long)]
         comments: bool,
     },
-    /// Print the diff of a pull request
+    /// View the diff of a pull request
     Diff {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4365,6 +4435,9 @@ pub enum PrCommand {
         /// Exclude changed paths matching this glob (repeatable)
         #[arg(long, value_name = "GLOB")]
         exclude: Vec<String>,
+        /// Open the pull request's Changes tab in the browser
+        #[arg(short = 'w', long, conflicts_with_all = ["name_only", "patch", "exclude"])]
+        web: bool,
     },
     /// Create a pull request (head defaults to the current branch)
     Create {
@@ -4685,7 +4758,7 @@ pub enum PrCommand {
         /// the PR with `ifg pr checks` and retry with the current SHA. With
         /// --auto the auto-merge is bound to this commit: a later push cancels
         /// it instead of merging the new commit.
-        #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+        #[arg(long, visible_alias = "match-head-commit", value_name = "SHA", value_parser = parse_full_sha)]
         expected_head: Option<String>,
         /// Subject for an immediate merge or squash commit
         #[arg(short = 't', long, conflicts_with_all = ["rebase", "auto", "disable_auto"])]
@@ -5641,7 +5714,7 @@ pub enum CacheCommand {
         #[arg(long, short = 'O', value_enum)]
         order: Option<ListOrder>,
         /// Stop after N entries
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
     },
     /// Delete one CI cache entry by id (repository admin; asks for --yes)
@@ -5671,7 +5744,7 @@ pub enum ReleaseCommand {
     /// List releases. DEFAULT shows the explicit pin or automatic stable selection
     List {
         /// Stop after N entries (default 30)
-        #[arg(long)]
+        #[arg(short = 'L', long)]
         limit: Option<u64>,
         /// Omit draft releases
         #[arg(long)]
