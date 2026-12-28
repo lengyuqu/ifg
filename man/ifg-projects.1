@@ -11,6 +11,8 @@ Manage personal or organization cross\-repository projects
 Use `ifg projects` for personal cross\-repository projects and `\-\-org` for an organization namespace. Add items with an explicit OWNER/REPO, `\-\-type issue|pr` and `\-\-number`; the repository must be on the same IronForge instance and currently readable by you (and by your token\*(Aqs repository allow\-list). Built\-in statuses are todo, in_progress and done; changing them never writes back to the linked issue or pull request. Item and project updates are versioned: when `\-\-expected\-version` is omitted the command reads the current version first, and a concurrent change is reported as a version conflict. Closing a project refuses item writes until it is reopened. `ifg project` (singular) remains the repository\-board alias.
 .PP
 Bare positive numbers select project IDs; `id:ID` and `name:NAME` explicitly select an ID or an exact name. `projects item view` shows one item; `item archive` / `item restore` change its archive state, not the project\*(Aqs state. `item list` can filter by assignee, label, source object state and archive state on supported servers. Use `\-\-search` to search visible projects or items before paging.
+.PP
+Use `field create \-\-type number` to add an exact decimal field with up to 18 integer and 9 fractional digits. Set it with `item plan \-\-field KEY=VALUE` or clear it with `\-\-clear\-field KEY`. `item list \-\-query` supports OR, AND and negation with `\-`; for example, `status:done OR is:issue field:estimate:>=2`. These features require a server that advertises support.
 .SH OPTIONS
 .TP
 \fB\-\-org\fR \fI<ORG>\fR
@@ -66,7 +68,7 @@ ifg\-projects\-role(1)
 View and change organization project roles (requires \-\-org)
 .TP
 ifg\-projects\-field(1)
-Define text, single\-select and date fields
+Define text, single\-select, date and number fields
 .TP
 ifg\-projects\-iteration(1)
 Plan work in named date ranges

@@ -618,6 +618,13 @@ pub enum Command {
     /// not the project's state. `item list` can filter by assignee, label,
     /// source object state and archive state on supported servers. Use
     /// `--search` to search visible projects or items before paging.
+    ///
+    /// Use `field create --type number` to add an exact decimal field with
+    /// up to 18 integer and 9 fractional digits. Set it with
+    /// `item plan --field KEY=VALUE` or clear it with `--clear-field KEY`.
+    /// `item list --query` supports OR, AND and negation with `-`;
+    /// for example, `status:done OR is:issue field:estimate:>=2`.
+    /// These features require a server that advertises support.
     Projects {
         /// Select an organization by its current name
         #[arg(long, global = true, value_name = "ORG")]
@@ -6639,7 +6646,7 @@ pub enum ProjectsCommand {
         #[command(subcommand)]
         command: ProjectRoleCommand,
     },
-    /// Define text, single-select and date fields
+    /// Define text, single-select, date and number fields
     Field {
         #[command(subcommand)]
         command: ProjectFieldCommand,
@@ -6736,8 +6743,8 @@ pub enum ProjectFieldCommand {
     Create {
         project: String,
         key: String,
-        /// Text, single_select or date
-        #[arg(long = "type", value_parser = ["text", "single_select", "date"])]
+        /// Field type. Number values use up to 18 integer and 9 fractional digits
+        #[arg(long = "type", value_parser = ["text", "single_select", "date", "number"])]
         kind: String,
         /// Display name (defaults to the key)
         #[arg(long)]
@@ -6851,7 +6858,7 @@ pub enum ProjectDraftCommand {
         /// Project status: todo, in_progress or done
         #[arg(long)]
         status: Option<String>,
-        /// Assign KEY=VALUE (repeatable)
+        /// Assign KEY=VALUE (repeatable), for example estimate=-2.5 for a number field
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// Clear a custom field (repeatable)
@@ -6903,7 +6910,7 @@ pub enum ProjectsItemCommand {
         project: String,
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
         item: i64,
-        /// Assign KEY=VALUE (repeatable)
+        /// Assign KEY=VALUE (repeatable), for example estimate=-2.5 for a number field
         #[arg(long = "field", value_name = "KEY=VALUE")]
         fields: Vec<String>,
         /// Clear a custom field (repeatable)
@@ -6953,13 +6960,16 @@ pub enum ProjectsItemCommand {
     /// prints the envelope with `data`, `pagination`, `item_count` and
     /// `status_counts`; `--jsonl` / `--template` / `--fields` / `--jq` work on
     /// `data`. `--all` walks every page and prints an array.
-    /// With `--query`, counts reflect the matching visible items.
+    /// With `--query`, counts reflect the matching visible items. Negation
+    /// (`-condition`) binds first, then AND (including whitespace), then OR.
+    /// Quote values with spaces. Use `field:KEY:>=2`, `field:KEY:-2..5`, or
+    /// `field:KEY:empty` for number fields. The range includes both endpoints.
     List {
         /// Search visible titles, notes and custom field values
         #[arg(long, value_name = "QUERY")]
         search: Option<String>,
-        /// Combine item filters, e.g. 'is:issue is:open label:"needs review"'
-        #[arg(long, value_name = "QUERY")]
+        /// Combine filters, e.g. 'status:done OR is:issue -label:"needs review"'
+        #[arg(long, value_name = "QUERY", allow_hyphen_values = true)]
         query: Option<String>,
         /// Add a planning column by exact field name (repeatable)
         #[arg(long = "field", value_name = "NAME")]

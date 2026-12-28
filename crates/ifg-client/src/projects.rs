@@ -84,6 +84,7 @@ pub struct ProjectItem {
     pub status: String,
     #[serde(default)]
     pub note: Option<String>,
+    /// Exact decimal strings for number fields, plain strings for other fields.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub field_values: std::collections::BTreeMap<String, String>,
     /// Archive flag when supported by the server.
@@ -142,6 +143,8 @@ impl ListProjectsOptions {
 pub struct ListProjectItemsOptions {
     pub search: Option<String>,
     /// Server-side combination of item predicates with matching counts.
+    /// Explicit AND, OR, prefix negation and numeric conditions require
+    /// the server capability `project_item_boolean_query`.
     pub query: Option<String>,
     pub status: Option<String>,
     pub object_type: Option<String>,
@@ -153,6 +156,36 @@ pub struct ListProjectItemsOptions {
     pub archived: Option<bool>,
     pub page: Option<u64>,
     pub per_page: Option<u64>,
+}
+
+// Let the server validate the syntax. Here only match tokens that need
+// negotiation, ignoring operators that occur inside quoted or escaped values.
+fn needs_boolean_query(query: &str) -> bool {
+    let needs_capability = |token: &str| {
+        matches!(token, "OR" | "AND") || token.starts_with('-') || token.starts_with("field:")
+    };
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    for (offset, ch) in query.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, ch) {
+            (_, '\\') => escaped = true,
+            (Some(delimiter), ch) if ch == delimiter => quote = None,
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, ch) if ch.is_whitespace() => {
+                if needs_capability(&query[start..offset]) {
+                    return true;
+                }
+                start = offset + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    needs_capability(&query[start..])
 }
 
 impl ListProjectItemsOptions {
@@ -293,7 +326,11 @@ impl<'a> Projects<'a> {
         }
     }
 
-    async fn require_capability(&self, capability: &str, operation: &str) -> Result<(), Error> {
+    pub(crate) async fn require_capability(
+        &self,
+        capability: &str,
+        operation: &str,
+    ) -> Result<(), Error> {
         match self.capabilities(None).await {
             Ok(caps) if caps[capability] == true => Ok(()),
             Ok(_) | Err(Error::Api { status: 404, .. }) => Err(Error::Config(format!(
@@ -634,9 +671,16 @@ impl<'a> Projects<'a> {
         project_id: i64,
         opts: &ListProjectItemsOptions,
     ) -> Result<Value, Error> {
-        if opts.query.is_some() {
-            self.require_capability("project_item_query", "project item queries")
-                .await?;
+        if let Some(query) = &opts.query {
+            let (capability, operation) = if needs_boolean_query(query) {
+                (
+                    "project_item_boolean_query",
+                    "boolean or numeric project item queries",
+                )
+            } else {
+                ("project_item_query", "project item queries")
+            };
+            self.require_capability(capability, operation).await?;
         }
         self.send(
             crate::Method::GET,
