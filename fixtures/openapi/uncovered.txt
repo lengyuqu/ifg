@@ -1,2 +1,5 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+# Team reviewer mutations are covered by the IronForge OpenAPI for pr.team_reviewers.v1.
+POST /repos/{owner}/{name}/pulls/{number}/team-reviewers
+DELETE /repos/{owner}/{name}/pulls/{number}/team-reviewers/{organization}/{team}

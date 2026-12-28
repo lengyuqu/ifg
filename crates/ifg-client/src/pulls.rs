@@ -431,10 +431,24 @@ impl Pulls<'_> {
     }
 
     pub async fn reviewers(&self, number: i64) -> Result<Value, Error> {
+        self.list_reviewers(number, false).await
+    }
+
+    /// Include team requests where supported. Older servers return the personal requests.
+    pub async fn reviewers_with_teams(&self, number: i64) -> Result<Value, Error> {
+        self.list_reviewers(number, true).await
+    }
+
+    async fn list_reviewers(&self, number: i64, include_teams: bool) -> Result<Value, Error> {
+        let query = if include_teams {
+            "?include_teams=true"
+        } else {
+            ""
+        };
         self.client
             .send(
                 crate::Method::GET,
-                &format!("{}/reviewers", self.pull_path(number)),
+                &format!("{}/reviewers{query}", self.pull_path(number)),
                 None,
             )
             .await
@@ -496,6 +510,44 @@ impl Pulls<'_> {
                     "{}/reviewers/{}",
                     self.pull_path(number),
                     crate::collab_segment(username)
+                ),
+                None,
+            )
+            .await?;
+        crate::error::json_or_null(&bytes)?;
+        Ok(())
+    }
+
+    pub async fn request_team_reviewer(
+        &self,
+        number: i64,
+        organization: &str,
+        team: &str,
+    ) -> Result<Value, Error> {
+        self.client
+            .send(
+                crate::Method::POST,
+                &format!("{}/team-reviewers", self.pull_path(number)),
+                Some(&serde_json::json!({ "organization": organization, "team": team })),
+            )
+            .await
+    }
+
+    pub async fn remove_team_reviewer(
+        &self,
+        number: i64,
+        organization: &str,
+        team: &str,
+    ) -> Result<(), Error> {
+        let bytes = self
+            .client
+            .raw(
+                crate::Method::DELETE,
+                &format!(
+                    "{}/team-reviewers/{}/{}",
+                    self.pull_path(number),
+                    crate::collab_segment(organization),
+                    crate::collab_segment(team),
                 ),
                 None,
             )

@@ -17,7 +17,7 @@ mod fill;
 mod history;
 pub(crate) mod resolve;
 mod revert;
-mod reviewers;
+pub(super) mod reviewers;
 mod update_branch;
 mod workflow;
 
@@ -526,25 +526,23 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             let value = match command {
                 PrReviewersCommand::List { target } => {
                     pulls
-                        .reviewers(resolve_target(&ctx, &repo, Some(target.as_str())).await?)
+                        .reviewers_with_teams(
+                            resolve_target(&ctx, &repo, Some(target.as_str())).await?,
+                        )
                         .await?
                 }
                 PrReviewersCommand::Add { target, username } => {
-                    pulls
-                        .request_reviewer(
-                            resolve_target(&ctx, &repo, Some(target.as_str())).await?,
-                            username,
-                        )
-                        .await?
+                    let handle = reviewers::handle(username)?;
+                    reviewers::require_team_support(&ctx.client, &repo, [handle], None).await?;
+                    let number = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
+                    reviewers::request(&pulls, number, handle).await?
                 }
                 PrReviewersCommand::Remove { target, username } => {
-                    pulls
-                        .remove_reviewer(
-                            resolve_target(&ctx, &repo, Some(target.as_str())).await?,
-                            username,
-                        )
-                        .await?;
-                    serde_json::json!({"removed":username})
+                    let handle = reviewers::handle(username)?;
+                    reviewers::require_team_support(&ctx.client, &repo, [handle], None).await?;
+                    let number = resolve_target(&ctx, &repo, Some(target.as_str())).await?;
+                    reviewers::remove(&pulls, number, handle).await?;
+                    serde_json::json!({"removed":handle})
                 }
             };
             show_value(cli, &value);
@@ -934,18 +932,7 @@ async fn create(
     {
         return Err(AppError::Usage("the selected PR template is empty".into()));
     }
-    let mut reviewers: Vec<String> = Vec::new();
-    for raw in &args.reviewers {
-        let name = raw.trim();
-        if name.is_empty() || name.chars().any(char::is_whitespace) {
-            return Err(AppError::Usage(format!(
-                "invalid reviewer username {raw:?}"
-            )));
-        }
-        if !reviewers.iter().any(|existing| existing == name) {
-            reviewers.push(name.to_string());
-        }
-    }
+    let reviewers = reviewers::handles(&args.reviewers)?;
     let mut labels: Vec<String> = Vec::new();
     for raw in &args.labels {
         let name = raw.trim();
@@ -1025,6 +1012,7 @@ async fn create(
         }
     };
 
+    reviewers::require_team_support(&ctx.client, repo, &reviewers, capabilities.as_ref()).await?;
     let project_plan = if args.projects.is_empty() {
         None
     } else {
@@ -1081,6 +1069,9 @@ async fn create(
         }
         if !args.projects.is_empty() {
             value["projects"] = serde_json::json!(args.projects);
+        }
+        if reviewers.iter().any(|name| name.contains('/')) {
+            value["requested_reviewers"] = serde_json::json!(reviewers);
         }
         if cli.structured() {
             show_value(cli, &value);
@@ -1229,10 +1220,13 @@ pub(super) async fn follow_ups(
 ) -> Vec<FollowUpFailure> {
     let mut failures = Vec::new();
     for reviewer in reviewers {
-        if let Err(error) = pulls.request_reviewer(number, reviewer).await {
+        if let Err(error) = reviewers::request(pulls, number, reviewer).await {
             failures.push(FollowUpFailure {
                 description: format!("request reviewer '{reviewer}' ({error})"),
-                recovery: format!("ifg -R {{repo}} pr reviewers add {number} {reviewer}"),
+                recovery: format!(
+                    "ifg -R {{repo}} pr reviewers add {number} {}",
+                    shell_quote(reviewer)
+                ),
             });
         }
     }

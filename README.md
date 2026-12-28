@@ -178,7 +178,9 @@ ifg pr suggestion preview 12 9                         # preview an apply-plan o
 ifg pr diff 12 --patch | git apply                     # already-applied-safe unified patch (binary/truncated diffs fail)
 ifg pr diff 12 --name-only                             # changed paths only
 ifg pr reviews 12                                      # list reviews and their general comments
-ifg pr reviewers add 12 alice                          # request a review; also list / remove
+ifg pr reviewers add 12 alice                          # request a personal review
+ifg pr reviewers add 12 my-org/backend                 # request a team review
+ifg pr reviewers list 12                               # show both kinds
 ifg pr queue list                                      # merge queue; add/remove also available
 ifg pr queue add 12 --expected-head <SHA>              # bind the entry to the reviewed head; a moved head fails it with a reason
 ifg pr revert 12 --mainline 1                          # revert a merged PR on a new branch and open a revert PR (never writes the default branch)

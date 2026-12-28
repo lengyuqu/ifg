@@ -4449,21 +4449,23 @@ pub enum AttachmentCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PrReviewersCommand {
-    /// List requested reviewers
+    /// List personal and team review requests
     List {
         /// PR number, URL or branch
         target: String,
     },
-    /// Request a reviewer by username
+    /// Request a review by username or ORG/TEAM
     Add {
         /// PR number, URL or branch
         target: String,
+        /// Username or ORG/TEAM
         username: String,
     },
-    /// Remove a requested reviewer
+    /// Remove a review request by username or ORG/TEAM
     Remove {
         /// PR number, URL or branch
         target: String,
+        /// Username or ORG/TEAM
         username: String,
     },
 }
@@ -4644,8 +4646,13 @@ pub enum PrCommand {
         /// Fill missing title and include the full messages of PR commits in the body
         #[arg(long, group = "fill-mode")]
         fill_verbose: bool,
-        /// Request a reviewer by username (repeatable)
-        #[arg(short = 'r', long = "reviewer", value_name = "USER")]
+        /// Request a review by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(
+            short = 'r',
+            long = "reviewer",
+            value_name = "USER_OR_TEAM",
+            value_delimiter = ','
+        )]
         reviewer: Vec<String>,
         /// Add a label by name after creation (repeatable)
         #[arg(short = 'l', long = "label", value_name = "LABEL")]
@@ -4711,11 +4718,11 @@ pub enum PrCommand {
         /// Remove an assignee by username (repeatable)
         #[arg(long = "remove-assignee", value_name = "USER")]
         remove_assignee: Vec<String>,
-        /// Request a review by username (repeatable)
-        #[arg(long, value_name = "USER")]
+        /// Request a review by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(long, value_name = "USER_OR_TEAM", value_delimiter = ',')]
         add_reviewer: Vec<String>,
-        /// Remove a review request by username (repeatable)
-        #[arg(long, value_name = "USER")]
+        /// Remove a review request by username or ORG/TEAM (repeatable or comma-separated)
+        #[arg(long, value_name = "USER_OR_TEAM", value_delimiter = ',')]
         remove_reviewer: Vec<String>,
         #[arg(long, conflicts_with = "ready")]
         draft: bool,
@@ -4887,7 +4894,7 @@ pub enum PrCommand {
         /// PR number, URL or branch
         target: Option<String>,
     },
-    /// Manage requested reviewers
+    /// Manage personal and team review requests
     Reviewers {
         #[command(subcommand)]
         command: PrReviewersCommand,
