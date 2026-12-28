@@ -18,6 +18,22 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "PATCH",
         "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}",
     ),
+    (
+        "DELETE",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}",
+    ),
+    (
+        "GET",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/history",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore",
+    ),
+    (
+        "POST",
+        "/repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore-version",
+    ),
     // Device authorization and token polling used by browser login.
     ("POST", "/oauth/device/code"),
     ("POST", "/oauth/token"),

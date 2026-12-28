@@ -329,6 +329,10 @@ pub enum Command {
     /// `--remove-project` manage links. Repeat the flags for multiple
     /// projects; use `id:ID` or `name:NAME` for an explicit selector.
     ///
+    /// `issue artifact download` exports one or more versioned documents.
+    /// Use `issue artifact history` for revision history, and
+    /// `issue artifact list --deleted` to find documents to restore.
+    ///
     /// `issue attachment` supports list, upload, view, download and delete.
     /// With --comment, supply the issue comment ID instead of an issue number.
     /// Use `issue create --recover` to resume a failed creation or
@@ -3716,7 +3720,7 @@ pub enum IssueRelationCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum IssueCommand {
-    /// Manage versioned text documents and links on an issue
+    /// Create, download and manage versions and deleted issue documents
     Artifact {
         #[command(subcommand)]
         command: IssueArtifactCommand,
@@ -4093,6 +4097,29 @@ pub enum IssueArtifactCommand {
         /// Maximum number of artifacts to return
         #[arg(short = 'L', long, value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
+        /// Show only artifacts of this type
+        #[arg(long = "type", value_parser = ["text", "markdown", "link"])]
+        kind: Option<String>,
+        /// Show artifacts in the recycle bin
+        #[arg(long)]
+        deleted: bool,
+    },
+    /// Download artifacts to files, or export one to stdout
+    Download {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[command(flatten)]
+        options: IssueArtifactDownload,
+    },
+    /// List version history and lifecycle actions, newest first
+    History {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Maximum number of revisions to return
+        #[arg(short = 'L', long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
     },
     /// Read the current artifact or an earlier version
     View {
@@ -4118,7 +4145,61 @@ pub enum IssueArtifactCommand {
         title: Option<String>,
         #[command(flatten)]
         input: IssueArtifactInput,
+        /// Save this historical snapshot as a new version
+        #[arg(long, conflicts_with_all = ["title", "body", "body_file", "url"], value_parser = clap::value_parser!(i64).range(1..))]
+        restore_version: Option<i64>,
+        /// Confirm the version restore without prompting
+        #[arg(long, requires = "restore_version")]
+        yes: bool,
     },
+    /// Move a document to the recycle bin
+    Delete {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Required current version, read with `issue artifact view`
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_version: i64,
+        /// Confirm deletion without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Restore a deleted document from the recycle bin
+    Restore {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        artifact_id: i64,
+        /// Required deleted version, read with `issue artifact list --deleted`
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        expected_version: i64,
+        /// Confirm restoration without prompting
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct IssueArtifactDownload {
+    /// Artifact IDs. Omit to download every active artifact on the issue
+    #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+    pub artifact_ids: Vec<i64>,
+    /// Download a historical version of one explicitly selected artifact
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    pub version: Option<i64>,
+    /// Directory for generated filenames (default: current directory)
+    #[arg(short = 'D', long, value_name = "DIRECTORY", conflicts_with = "output")]
+    pub dir: Option<std::path::PathBuf>,
+    /// Write one explicitly selected artifact to FILE, or use - for stdout
+    #[arg(short = 'O', long, value_name = "FILE")]
+    pub output: Option<std::path::PathBuf>,
+    /// Atomically replace existing regular files
+    #[arg(long, conflicts_with = "skip_existing")]
+    pub clobber: bool,
+    /// Leave existing regular files in place and continue
+    #[arg(long)]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug, clap::Args)]
