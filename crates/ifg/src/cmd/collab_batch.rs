@@ -1,0 +1,282 @@
+//! Command entry points and presentation for read-only collaboration handoffs.
+use std::path::Path;
+use std::time::SystemTime;
+
+use serde_json::Value;
+
+use crate::batch::{evaluate, observe, platform};
+use crate::cli::{Cli, CollabBatchOutput, CollabBatchStage, CollabResumeArgs, CollabVerifyArgs};
+use crate::error::{AppError, EXIT_GENERAL};
+use crate::output;
+
+mod discovery;
+
+pub(super) async fn resume(
+    args: &CollabResumeArgs,
+    session_file: Option<&Path>,
+    cli: &Cli,
+) -> Result<(), AppError> {
+    validate_session_flag(session_file)?;
+    if let Some(dir) = &args.batch {
+        return run_batch(
+            "resume",
+            dir,
+            args.stage,
+            &args.selected_items,
+            &args.options,
+            cli,
+        )
+        .await;
+    }
+    if args.stage.is_some() || !args.selected_items.is_empty() {
+        return Err(AppError::Usage("--stage and --item require --batch".into()));
+    }
+    let source = match (&args.group, &args.task) {
+        (Some(group), None) => discovery::Source::Group(group),
+        (None, Some(task)) => discovery::Source::Task(task),
+        _ => return Err(AppError::Usage("choose --batch, --group or --task".into())),
+    };
+    let report = discovery::read(source, cli, args.options.offline, &timestamp()?).await?;
+    show(report, args.options.summary);
+    Ok(())
+}
+
+pub(super) async fn verify(
+    args: &CollabVerifyArgs,
+    session_file: Option<&Path>,
+    cli: &Cli,
+) -> Result<(), AppError> {
+    validate_session_flag(session_file)?;
+    run_batch(
+        "verify",
+        &args.batch,
+        args.stage,
+        &args.selected_items,
+        &args.options,
+        cli,
+    )
+    .await
+}
+
+fn validate_session_flag(session_file: Option<&Path>) -> Result<(), AppError> {
+    if session_file.is_some() {
+        return Err(AppError::Usage(
+            "--session-file is unavailable for collab resume and verify".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn run_batch(
+    command: &str,
+    dir: &Path,
+    stage: Option<CollabBatchStage>,
+    items: &[String],
+    options: &CollabBatchOutput,
+    cli: &Cli,
+) -> Result<(), AppError> {
+    if cli.repo.is_some() {
+        return Err(AppError::Usage(
+            "--repo/-R is available for --group and --task discovery only".into(),
+        ));
+    }
+    if items.iter().any(|item| !discovery::valid_id(item)) {
+        return Err(AppError::Usage(
+            "--item needs a nonempty batch item ID".into(),
+        ));
+    }
+    let observed_at = timestamp()?;
+    let stage = stage.unwrap_or_default().name();
+    let mut snapshot = observe::collect_selected(dir, options.offline, stage, items)?;
+    platform::enrich(cli, &mut snapshot, options.offline).await?;
+    let report = evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?;
+    let ready = report["verdict"] == "ready" && report["complete"] == true;
+    show(report, options.summary);
+    if command == "verify" && !ready {
+        return Err(AppError::Exit(EXIT_GENERAL));
+    }
+    Ok(())
+}
+
+fn timestamp() -> Result<String, AppError> {
+    crate::time::format_rfc3339(SystemTime::now())
+        .ok_or_else(|| AppError::Other("could not determine the observation time".into()))
+}
+
+fn show(mut report: Value, text: bool) {
+    clean_report(&mut report, crate::context::env_pat().as_deref());
+    if text {
+        summary(&report);
+    } else {
+        output::print_json(&report);
+    }
+}
+
+fn clean_report(value: &mut Value, token: Option<&str>) {
+    match value {
+        Value::String(text) => {
+            *text = ifg_client::sanitize(text);
+            text.retain(|ch| !matches!(ch, '\n' | '\t' | '\u{2028}' | '\u{2029}'));
+            let path_or_url = text.contains("://")
+                || text.starts_with(['/', '\\'])
+                || text
+                    .as_bytes()
+                    .get(1..3)
+                    .is_some_and(|suffix| suffix[0] == b':' && matches!(suffix[1], b'/' | b'\\'));
+            let pat = text.match_indices("ifp_").any(|(index, _)| {
+                text[index + 4..]
+                    .bytes()
+                    .take_while(u8::is_ascii_hexdigit)
+                    .count()
+                    >= 64
+            });
+            if path_or_url || pat || token.is_some_and(|token| text.contains(token)) {
+                *value = Value::Null;
+            }
+        }
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| clean_report(value, token)),
+        // Field names are defined by the report producers.
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|value| clean_report(value, token)),
+        _ => {}
+    }
+}
+
+fn label(value: &Value) -> &str {
+    value.as_str().unwrap_or("unknown")
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn reason_labels(value: &Value) -> String {
+    list(value)
+        .map(|reason| reason["code"].as_str().unwrap_or("UNKNOWN"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn summary(report: &Value) {
+    let scope = &report["scope"];
+    let counts = &report["counts"];
+    let discovery = scope["kind"] == "discovery";
+    if discovery {
+        let source = &report["discovery"];
+        output::line!(
+            "Visible {} {} · scope unknown · {} located",
+            label(&source["kind"]),
+            label(&source["id"]),
+            counts["located"],
+        );
+    } else {
+        output::line!(
+            "Batch {} · revision {} · {} · {} scope · {}",
+            label(&report["batch_id"]),
+            report["revision"],
+            label(&report["stage"]),
+            label(&scope["kind"]),
+            label(&report["verdict"]),
+        );
+        output::line!(
+            "Required {} · located {} · complete {} · ready {} · blocked {} · stale {} · unknown {} · optional {}",
+            counts["required"],
+            counts["located"],
+            counts["complete"],
+            counts["ready"],
+            counts["blocked"],
+            counts["stale"],
+            counts["unknown"],
+            counts["optional"],
+        );
+        let dependencies = list(&scope["added_dependencies"])
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        if !dependencies.is_empty() {
+            output::line!("Added prerequisites: {}", dependencies.join(", "));
+        }
+    }
+    for key in ["reasons", "warnings"] {
+        let labels = reason_labels(&report[key]);
+        if !labels.is_empty() {
+            output::line!("{key}: {labels}");
+        }
+    }
+    let items = &report["items"];
+    if discovery {
+        for item in list(items) {
+            let state = item["declared_status"].as_str().unwrap_or("unknown");
+            let id = item["task_id"]
+                .as_str()
+                .unwrap_or_else(|| label(&item["id"]));
+            output::line!("  {id} · {} · declared {state}", label(&item["repo"]));
+            if let Some(owner) = item["owner"].as_str() {
+                output::line!("    Owner session: {owner}");
+            }
+            if let Some(packages) = item["work_packages"].as_array() {
+                output::line!("    Visible work packages: {}", packages.len());
+            }
+            let blocked_by = list(&item["dependencies"]["blocked_by"])
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            if !blocked_by.is_empty() {
+                output::line!("    Declared blockers: {}", blocked_by.join(", "));
+            }
+            if let Some(overall) = item["completion"]["default"]["overall"].as_str() {
+                output::line!("    Default completion conditions: {overall}");
+            }
+            if let Some(overall) = item["completion"]["defined"]["overall"].as_str() {
+                output::line!("    Custom completion conditions: {overall}");
+            }
+        }
+        return;
+    }
+
+    for item in list(items).filter(|item| item["verdict"] != "ready") {
+        let owner = item["owner"]
+            .as_str()
+            .or_else(|| item["group"].as_str())
+            .unwrap_or("unassigned");
+        output::line!(
+            "  {} · {} · {} · {}",
+            label(&item["id"]),
+            label(&item["repo"]),
+            label(&item["verdict"]),
+            owner,
+        );
+        let reasons = reason_labels(&item["reasons"]);
+        if !reasons.is_empty() {
+            output::line!("    {reasons}");
+        }
+        let prerequisites = list(&item["reasons"])
+            .filter_map(|reason| reason["item"].as_str())
+            .collect::<Vec<_>>();
+        if !prerequisites.is_empty() {
+            output::line!("    Waiting on: {}", prerequisites.join(", "));
+        }
+        if let Some(action) = item["next_action"].as_str() {
+            let instruction = match action {
+                "review_push" => "Confirm the selected candidate and remote before delivering it",
+                "select_candidate" => "Record or confirm the selected delivery in review.json",
+                "await_dependency" => "Review the prerequisite items",
+                "recheck_scope" => {
+                    "Check evidence against the current candidate and required inputs"
+                }
+                "review_worktree" => "Check the bound worktree and its outstanding changes",
+                "locate_result" => "Find the missing fact or terminal result",
+                _ => action,
+            };
+            output::line!("    Next: {instruction}");
+        }
+    }
+    let ready = list(items)
+        .filter(|item| item["verdict"] == "ready")
+        .filter_map(|item| item["id"].as_str())
+        .collect::<Vec<_>>();
+    if !ready.is_empty() {
+        output::line!("Ready: {}", ready.join(", "));
+    }
+}

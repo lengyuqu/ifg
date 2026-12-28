@@ -1337,6 +1337,184 @@ async fn collab_templates_groups_health_search_permissions_and_sessions() {
 
 #[tokio::test]
 #[ignore = "needs a live IronForge (IFG_E2E_URL)"]
+async fn batch_resume_discovers_visible_group_links_and_task_context() {
+    health().await;
+    let id: String = run_id()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect();
+    let password = "Zq7!Pass-e2e-batch";
+    let owner = register("batchowner", &id, password).await;
+    let reader = register("batchreader", &id, password).await;
+    if let Ok(expected) = std::env::var("IFG_E2E_EXPECTED_COMMIT") {
+        let login = raw_ok(
+            &anonymous(),
+            Method::POST,
+            "users/login",
+            Some(json!({
+                "login": owner.username, "password": password,
+            })),
+        )
+        .await;
+        let build = pat_client(login["token"].as_str().expect("test login token"))
+            .capabilities()
+            .await
+            .expect("server provenance");
+        assert_eq!(build["build_commit"], expected);
+        assert_eq!(build["build_dirty"], false);
+        eprintln!("IronForge build_commit={expected} build_dirty=false");
+    }
+    let h = Harness::new();
+    create_repo(&owner.pat, "anchor", true).await;
+    let target = create_repo(&owner.pat, "target", true).await;
+    let anchor = format!("{}/anchor", owner.username);
+    let target_repo = format!("{}/target", owner.username);
+    let target_id = target["id"].as_i64().unwrap().to_string();
+    add_collaborator(
+        &owner.pat,
+        &owner.username,
+        "anchor",
+        &reader.username,
+        "read",
+    )
+    .await;
+
+    let session = start_session(&h, &owner.pat, &target_repo, "discovery").await;
+    let task = create_task_in(
+        &h,
+        &owner.pat,
+        &target_repo,
+        &session,
+        "private work details",
+    )
+    .await;
+    let task_id = task["id"].as_str().unwrap();
+    let package = h.json(
+        &owner.pat,
+        &[
+            "-R",
+            &target_repo,
+            "collab",
+            "--session-file",
+            session.to_str().unwrap(),
+            "work-package",
+            "create",
+            task_id,
+            "--key",
+            "package-1",
+            "--goal",
+            "private package notes",
+        ],
+    );
+    let task_view_args = ["-R", &target_repo, "collab", "task", "view", task_id];
+    let task_before = h.json(&owner.pat, &task_view_args);
+    let group = h.json(
+        &owner.pat,
+        &[
+            "-R",
+            &anchor,
+            "collab",
+            "group",
+            "create",
+            "--key",
+            "group-1",
+            "--title",
+            "Discovery group",
+        ],
+    );
+    let group_id = group["id"].as_str().unwrap();
+    let link = h.json(
+        &owner.pat,
+        &[
+            "-R",
+            &anchor,
+            "collab",
+            "group",
+            "add-link",
+            group_id,
+            "--key",
+            "link-1",
+            "--target-repo-id",
+            &target_id,
+            "--target-task",
+            task_id,
+            "--expected-version",
+            "1",
+        ],
+    );
+
+    let group_args = [
+        "-R",
+        &anchor,
+        "collab",
+        "resume",
+        "--group",
+        group_id,
+        "--no-input",
+    ];
+    let group_report = h.json(&owner.pat, &group_args);
+    assert_eq!(group_report["discovery"]["links_complete"], true);
+    assert_eq!(group_report["scope"]["known"], false);
+    assert_eq!(group_report["counts"]["required"], Value::Null);
+    assert_eq!(group_report["items"][0]["id"], link["id"]);
+    assert_eq!(group_report["items"][0]["task_id"], task_id);
+    let hidden = h.json(&reader.pat, &group_args);
+    assert_eq!(hidden["discovery"]["links_complete"], true);
+    assert_eq!(hidden["counts"]["required"], Value::Null);
+    assert_eq!(hidden["counts"]["located"], 0);
+    assert!(hidden["discovery"]["group_version"].is_null());
+    assert!(!hidden.to_string().contains(task_id));
+
+    let task_args = [
+        "-R",
+        &target_repo,
+        "collab",
+        "resume",
+        "--task",
+        task_id,
+        "--no-input",
+        "--json",
+    ];
+    let task_report = h.json(&owner.pat, &task_args);
+    let row = &task_report["items"][0];
+    assert_eq!(row["task_id"], task_id);
+    assert_eq!(row["declared_status"], task_before["status"]);
+    assert_eq!(row["verdict"], "unknown");
+    assert!(row["completion"]["default"]["conditions"].is_array());
+    assert_eq!(row["dependencies"]["items"], json!([]));
+    assert_eq!(row["work_packages_complete"], true);
+    assert_eq!(row["work_packages"][0]["id"], package["id"]);
+    assert!(!task_report.to_string().contains("private work details"));
+    assert!(!task_report.to_string().contains("private package notes"));
+    assert!(!task_report.to_string().contains(&owner.pat));
+    expect_failure_code(&h, Some(&reader.pat), &task_args, 4);
+    expect_failure_code(
+        &h,
+        Some(&owner.pat),
+        &[
+            "-R",
+            &target_repo,
+            "collab",
+            "resume",
+            "--task",
+            "absent",
+            "--no-input",
+        ],
+        8,
+    );
+    expect_failure_code(&h, None, &task_args, 4);
+
+    let after = h.json(&owner.pat, &task_view_args);
+    assert_eq!(after, task_before);
+    let group_after = h.json(
+        &owner.pat,
+        &["-R", &anchor, "collab", "group", "view", group_id],
+    );
+    assert_eq!(group_after["version"], 2);
+}
+
+#[tokio::test]
+#[ignore = "needs a live IronForge (IFG_E2E_URL)"]
 async fn mcp_registry_publish_discover_resolve_versions_and_permissions() {
     health().await;
     let id = run_id();

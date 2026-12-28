@@ -339,10 +339,11 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
     let structured = structured_output_supported(&path);
     let watch = path.as_slice() == ["events", "watch"]
         || path.as_slice() == ["events", "subscription", "run"];
+    let batch_report = matches!(path.as_slice(), ["collab", "resume" | "verify"]);
     let json_supported = leaf.then_some(structured && !watch);
-    let fields_supported = leaf.then_some(structured);
-    let jq_supported = leaf.then_some(structured && !watch);
-    let jsonl_supported = leaf.then_some(structured);
+    let fields_supported = leaf.then_some(structured && !batch_report);
+    let jq_supported = leaf.then_some(structured && !watch && !batch_report);
+    let jsonl_supported = leaf.then_some(structured && !batch_report);
     let effect = leaf.then(|| effect_of(&path));
     let accepts_key = leaf.then(|| accepts_idempotency_key(&path));
     let subcommands: Vec<Value> = children

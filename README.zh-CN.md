@@ -774,11 +774,15 @@ ifg -R owner/repo collab rules --ref main --path src
 ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 ```
 
-会话文件含仅展示一次的密钥，绑定服务端 URL 和仓库，Unix 创建权限为 `0600`，Windows 以受保护 DACL 仅授予属主（等价 `0600`）；不要提交或分享，保留该文件可在新进程中恢复会话。加载时复核文件仅属主可访问，被放宽或调包的文件会被拒绝。任务更新和交接接受/取消需传入最新 `--expected-version`；消息与交接的 `--key` 由调用方生成并在重试同一请求时复用，不同请求不能复用。任务、会话和交接列表返回 `next_cursor`；消息列表使用 `next_after_seq` 和 `--after-seq` 翻页。协作命令默认输出 JSON，可用 `--template` 格式化。
+会话文件含仅展示一次的密钥，绑定服务端 URL 和仓库，Unix 创建权限为 `0600`，Windows 以受保护 DACL 仅授予属主（等价 `0600`）；不要提交或分享，保留该文件可在新进程中恢复会话。加载时复核文件仅属主可访问，被放宽或调包的文件会被拒绝。任务更新和交接接受/取消需传入最新 `--expected-version`；消息与交接的 `--key` 由调用方生成并在重试同一请求时复用，不同请求不能复用。任务、会话和交接列表返回 `next_cursor`；消息列表使用 `next_after_seq` 和 `--after-seq` 翻页。协作命令默认输出 JSON。会话和任务操作也支持 `--template`。
 
 `question view` 返回上下文及 `context_freshness`；回答时应先检查上下文，再明确传入读取到的版本和哈希，服务端会拒绝过期上下文。`task claim` 以会话身份接管空闲或已离线任务，活跃的原负责人可能导致拒绝；`task reassign` 以用户身份操作且不得携带会话文件。两者都要求调用方提供看到的任务版本、原负责人和幂等键；无负责人时省略 `--expected-owner`。问答与接管列表使用 `next_cursor` 翻页。
 
 `condition set` 原样发送 `--file` 指定的 JSON 对象，因此文件须自带 `client_request_id`、`expected_version`（最近读取的版本，0 表示尚未定义）和 `conditions`；非对象或无效 JSON 返回用法错误且不发送请求。`condition confirm`、`usage report` 的 `--key` 为幂等键。预算和用量仅作参考，服务端不据此强制执行任何限制。
+
+### 只读批次交接
+
+用 `ifg collab resume --batch ./round-17 --summary` 恢复交接现场，用 `ifg collab verify --batch ./round-17 --stage combine --no-input` 判断能否开始组合验收。普通 Git 批次无需登录 IronForge。已知协调组或任务可用 `resume --group ID` 或 `resume --task ID` 查看可见上下文。清单示例、离线行为和退出码见 [批次交接指南](docs/collab-batch.md#中文说明)。
 
 ## 文档
 
