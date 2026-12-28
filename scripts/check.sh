@@ -1,10 +1,42 @@
 #!/usr/bin/env bash
-# Pre-commit checks (design doc §8.1). .github/workflows/ci.yml runs this
-# unchanged; it calls cargo, shell and Python 3. e2e needs a live IronForge and is not here.
-# Run it by hand before committing.
+# Use -p for focused development tests. No arguments and --full run the
+# integration checks used by CI. Live IronForge E2E runs separately.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+usage() {
+    echo "usage: scripts/check.sh [--full | --storage | -p PACKAGE [cargo test arguments...]]"
+    echo "--storage previews worktree build storage with cargoy (no tests or removals)"
+}
+
+case "${1:-}" in
+    -p|--package)
+        if [[ -z "${2:-}" || "$2" == -* ]]; then
+            usage >&2
+            exit 2
+        fi
+        exec cargo test --locked "$@"
+        ;;
+    --storage)
+        if (( $# != 1 )); then usage >&2; exit 2; fi
+        if ! command -v cargoy >/dev/null 2>&1; then
+            echo "--storage requires cargoy on PATH" >&2
+            exit 127
+        fi
+        df -h .
+        cargoy doctor
+        # --merged also includes stale targets. Never forward deletion flags.
+        exec cargoy gc --merged --sizes
+        ;;
+    -h|--help) usage; exit 0 ;;
+    --full|"") ;;
+    *) usage >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then
+    usage >&2
+    exit 2
+fi
 
 step() { printf '\n==> %s\n' "$*"; }
 

@@ -817,7 +817,10 @@ Known Windows limitations: color is enabled only under Windows Terminal / VS Cod
 ## Development
 
 ```bash
-scripts/check.sh    # fmt, clippy, test, audit, ifg-client dependency boundary (the same as CI)
+scripts/check.sh --storage                         # preview worktree disk usage with cargoy before and after parallel work
+scripts/check.sh -p ifg --test search_subcommands  # one CLI test target
+scripts/check.sh -p ifg-client --test contract      # client contracts
+scripts/check.sh --full                            # once at integration, also the no-argument CI default
 ```
 
 Windows (PowerShell, no Git Bash needed):
