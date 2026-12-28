@@ -4,6 +4,10 @@
 
 `ifg pr edit 42 --add-reviewer alice --remove-reviewer bob` 对指定的评审请求做增量更新。两个选项都可重复，用户名去重后冲突的请求会在写入前被拒绝。每次变更后回读评审请求，`--json` 输出的 PR 对象包含 `requested_reviewers`。如果中途失败，stderr 会列出已确认的步骤。可以用 `ifg pr reviewers list 42` 核对当前状态，再重试剩余选项。评审人编辑可能触发多个写请求，沿用 `pr edit` 的多步骤写入规则。
 
+`ifg pr create --reviewer alice,my-org/backend` 和 `ifg pr edit 42 --add-reviewer my-org/backend` 支持把个人与组织团队混合使用。也可以用 `ifg pr reviewers add 42 my-org/backend` 或 `ifg pr reviewers remove 42 my-org/backend` 单独修改一项。团队名称按照当前组织和团队名称显示，PR 编号和现有个人条目格式沿用旧版本。
+
+`ifg pr reviewers list 42 --json` 的团队条目包含 `team_id`、`organization`、`team`、`handle` 和 `eligible_member_count`。团队成员按实时组织成员关系和仓库可读权限计算。评审者的仓库权限和批准资格来自现有授权，团队请求只记录分派。老服务端继续返回个人评审请求，团队写入在发现仓库 API 缺少 `supports_pr_team_reviewers` 时提前退出。
+
 三种创建时的提交填充模式互斥。它们按从祖先到后继的顺序读取 `base..head` 中的非合并提交，优先使用对应仓库已获取的远端跟踪引用。fork PR 的 `--head OWNER:BRANCH` 需要先获取指向该 fork 的远端跟踪引用。缺少共同历史或提交范围为空时，需要补全历史或同时显式提供标题和正文。
 
 | 模式 | 缺省标题 | 缺省正文 |
