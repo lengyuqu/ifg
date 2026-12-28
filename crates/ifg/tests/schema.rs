@@ -94,3 +94,72 @@ fn ci_resource_commands_report_effects_and_structured_output() {
         assert_eq!(node["accepts_idempotency_key"], false, "{path:?}");
     }
 }
+
+#[test]
+fn schema_keeps_version_values_in_the_full_tree_and_subtrees() {
+    let home = TempDir::new().unwrap();
+    let full = stdout_json(
+        bare_ifg(&home)
+            .arg("schema")
+            .assert()
+            .success()
+            .get_output(),
+    );
+    let globals = full["global_args"].as_array().unwrap();
+    assert!(globals
+        .iter()
+        .all(|a| !matches!(a["name"].as_str(), Some("version" | "help"))));
+    for (path, positional, required) in [
+        ("auth grant narrow", false, true),
+        ("auth grant revoke", false, true),
+        ("mcp registry version", true, true),
+        ("issue artifact view", false, false),
+        ("collab template view", false, false),
+        ("skill preview", false, false),
+        ("skill install", false, false),
+        ("skill update", false, false),
+        ("skill publish", false, false),
+    ] {
+        let parts: Vec<_> = path.split_whitespace().collect();
+        let mut commands = &full["commands"];
+        let mut node = &Value::Null;
+        for segment in &parts {
+            node = commands
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["path"].as_array().unwrap().last().unwrap() == *segment)
+                .unwrap_or_else(|| panic!("missing command {path}"));
+            commands = &node["subcommands"];
+        }
+        let subtree = stdout_json(
+            bare_ifg(&home)
+                .arg("schema")
+                .args(&parts)
+                .assert()
+                .success()
+                .get_output(),
+        );
+        assert_eq!(node, &subtree["commands"][0], "{path}");
+        let versions: Vec<_> = node["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["name"] == "version")
+            .collect();
+        assert_eq!(versions.len(), 1, "{path}");
+        let arg = versions[0];
+        assert_eq!(arg["required"], required, "{path}");
+        assert_eq!(arg["positional"], positional, "{path}");
+        assert_eq!(arg["takes_value"], true, "{path}");
+        assert_eq!(
+            arg["long"],
+            if positional {
+                Value::Null
+            } else {
+                Value::from("--version")
+            },
+            "{path}"
+        );
+    }
+}

@@ -29,9 +29,25 @@ IFG_E2E_BINARY="$PWD/dist/candidate/ifg" bash scripts/e2e-docker.sh --repo-merge
 - [ ] 正式发布时向 GitHub 推送 tag，核对触发的 `release` 运行及 `publish` 结果。检查 Release 的五个包、`SHA256SUMS`、发布说明与已知限制。
 - [ ] 从 GitHub Release 下载产物，重新校验哈希并验证安装。更新 Homebrew tap 后检查下载、校验和安装。
 
+- [ ] 以正式 Release 的五个归档和 `SHA256SUMS` 为准，分别更新 Homebrew 与 Scoop。回读渠道主分支，确认仓库内 `scoop-ifg/bucket/ifg.json` 与外部清单一致，记录各自的提交。若渠道同步中断，可以单独重试过期的渠道，不需要重建发布或移动标签。
+
+在 ifg 根目录复验本地下载的正式发布件和两个渠道的检出文件。示例版本应替换为实际版本。脚本不会联网或写入清单。
+
+```sh
+python3 scripts/check-release-channels.py 0.16.0 ./release-assets \
+  ../homebrew-ifg/Formula/ifg.rb ../scoop-ifg/bucket/ifg.json
+```
+
 ## 审计策略
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
+
+## v0.16.0 发布验收
+
+- [ifg v0.16.0](https://github.com/lengyuqu/ifg/releases/tag/v0.16.0) 指向 `7dc02d5e5291746689ee985e2edeb032e7f21f99`，配套 [IronForge v0.11.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.11.0)。
+- [候选构建](https://github.com/lengyuqu/ifg/actions/runs/52139633171) 跳过发布。候选客户端对正式服务端镜像完成 42 组 94 项 E2E。已重新下载[正式构建](https://github.com/lengyuqu/ifg/actions/runs/52153468362)的五个归档及 SHA256SUMS，核对 GitHub 资产摘要、每包 44 份手册，并实跑 macOS ARM64 与两种 Linux 架构的版本和命令描述。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/08a35cbe26b89655f030b3e3bc90e1042d232e61) 已在独立前缀安装并通过 `brew test`，可执行文件与正式包一致。[Scoop](https://github.com/lengyuqu/scoop-ifg/commit/ddf592eec40162f8524928fcedc14d995f670908) 的地址及 SHA-256 与正式 Windows ZIP 一致，未在 Windows 桌面实装 Scoop。
+- 已发布的 0.16.0 包在 `schema` 中遗漏部分业务版本参数，调用时请以对应命令的 `--help` 为准。后续主线已修复，未替换原发布件。
 
 ## v0.15.0 发布验收
 

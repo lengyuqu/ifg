@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit checks (design doc §8.1). .github/workflows/ci.yml runs this
-# unchanged; it only calls cargo and shell. e2e needs a live IronForge and is not here.
+# unchanged; it calls cargo, shell and Python 3. e2e needs a live IronForge and is not here.
 # Run it by hand before committing.
 set -euo pipefail
 
@@ -19,6 +19,7 @@ bash scripts/gen-man.sh --check
 
 step "release packaging"
 bash scripts/ci/test-release.sh
+python3 scripts/ci/test-release-channels.py
 
 step "cargo test"
 cargo test --workspace --locked
