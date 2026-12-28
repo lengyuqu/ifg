@@ -99,8 +99,19 @@ async fn run_batch(
 }
 
 fn timestamp() -> Result<String, AppError> {
-    crate::time::format_rfc3339(SystemTime::now())
+    observation_time(SystemTime::now())
         .ok_or_else(|| AppError::Other("could not determine the observation time".into()))
+}
+
+// A review recorded earlier in this second may itself have subsecond precision.
+// Dropping our fractional part would make that acknowledgement look future-dated.
+fn observation_time(instant: SystemTime) -> Option<String> {
+    let utc = crate::time::format_rfc3339(instant)?;
+    let nanos = instant
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .subsec_nanos();
+    Some(format!("{}.{nanos:09}Z", utc.strip_suffix('Z')?))
 }
 
 fn show(mut report: Value, text: bool) {
@@ -154,8 +165,10 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
 }
 
 fn reason_labels(value: &Value) -> String {
+    let mut seen = std::collections::BTreeSet::new();
     list(value)
         .map(|reason| reason["code"].as_str().unwrap_or("UNKNOWN"))
+        .filter(|code| seen.insert(*code))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -278,5 +291,27 @@ fn summary(report: &Value) {
         .collect::<Vec<_>>();
     if !ready.is_empty() {
         output::line!("Ready: {}", ready.join(", "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_observation_preserves_same_second_review_ordering() {
+        let review = crate::time::parse_rfc3339("2026-12-28T18:09:57.460231Z").unwrap();
+        let now = review + std::time::Duration::from_nanos(1);
+        let actual = crate::time::parse_rfc3339(&observation_time(now).unwrap()).unwrap();
+        assert_eq!(actual, now);
+        assert!(actual > review);
+    }
+
+    #[test]
+    fn batch_summary_lists_a_shared_warning_once() {
+        let warnings = serde_json::json!([{"code":"CI_NOT_QUERIED","item":"A1"},
+                              {"code":"OFFLINE"},{"code":"CI_NOT_QUERIED","item":"A2"}]);
+        assert_eq!(reason_labels(&warnings), "CI_NOT_QUERIED, OFFLINE");
+        assert_eq!(warnings.as_array().unwrap().len(), 3);
     }
 }
