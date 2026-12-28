@@ -1,4 +1,6 @@
 //! Read-only batch observations. Manifest and review records never execute actions.
+pub mod observe;
+
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -29,6 +31,8 @@ pub struct Repo {
     pub id: String,
     pub kind: String,
     pub identity: String,
+    #[serde(default)]
+    pub repo_id: Option<i64>,
     pub target_ref: String,
     pub base_oid: String,
     #[serde(default)]
