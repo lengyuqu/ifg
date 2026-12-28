@@ -453,6 +453,37 @@ async fn numeric_projects_cover_copy_conversion_visibility_and_boolean_paginatio
     );
     assert_eq!(hidden_match["item_count"], 1);
     assert_eq!(hidden_match["data"][0]["title"], "Private hit");
+    // Disabling Issues hides the same rows from mixed search and projects,
+    // without revoking access to the source repository or erasing its data.
+    let search_private = || {
+        fixture.json(
+            &viewer,
+            &[
+                "-R",
+                &private,
+                "search",
+                "issues",
+                "--include-prs",
+                "--visibility",
+                "private",
+            ],
+        )
+    };
+    assert_eq!(search_private()["total"], 1);
+    fixture.json(
+        &owner,
+        &["-R", &private, "repo", "edit", "--enable-issues=false"],
+    );
+    let disabled = page("1");
+    assert_eq!(disabled["item_count"], 2);
+    assert_eq!(disabled["status_counts"]["done"], 0);
+    assert_eq!(search_private()["total"], 0);
+    fixture.json(
+        &owner,
+        &["-R", &private, "repo", "edit", "--enable-issues=true"],
+    );
+    assert_eq!(page("1")["item_count"], 3);
+    assert_eq!(search_private()["total"], 1);
     owner
         .client
         .repos()

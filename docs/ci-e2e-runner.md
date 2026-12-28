@@ -87,6 +87,10 @@ bash scripts/e2e-docker.sh --script-compat
 bash scripts/e2e-docker.sh --issue-pr-inputs
 bash scripts/e2e-docker.sh --run-compat
 bash scripts/e2e-docker.sh --artifact-lifecycle
+bash scripts/e2e-docker.sh --exact-search
+bash scripts/e2e-docker.sh --team-review
+bash scripts/e2e-docker.sh --numeric-projects
+bash scripts/e2e-docker.sh --repo-governance
 ```
 
 - `--fork-mirror` 在删除源分支和源仓库后，从目标仓库的 PR 镜像恢复同一提交。
@@ -126,6 +130,10 @@ bash scripts/e2e-docker.sh --artifact-lifecycle
 - `--issue-pr-inputs` 验证 Issue URL 与关系参数及列表入口。
 - `--run-compat` 分别使用内置和外部 Runner 验证 run 命令。
 - `--artifact-lifecycle` 验证文档下载、版本、删除及恢复。
+- `--exact-search` 验证提交和目录树的精确检索、跨仓可见性与索引语言、保存和重放。
+- `--team-review` 验证团队与个人评审并存、组织审批门槛、批准去重与撤销。
+- `--numeric-projects` 验证数值精度、布尔查询、分页计数、源仓关闭 Issue 后的搜索和项目可见性、复制和草稿转换。
+- `--repo-governance` 验证组织规则继承、Git 写入、合并检查、Issue 和 Wiki 开关以及 Fork 授权。
 - `--cache-key` 分别使用内置与外部 Runner，验证变量展开后的精确缓存键与摘要匹配。
 - `--repo-tools` 验证仓库主页、指定分支 README、浏览器链接和真实 Git Fork、clone 与 remote 恢复。
 - `--project-lifecycle` 验证项目关联、模板、草稿复制、删除和恢复。

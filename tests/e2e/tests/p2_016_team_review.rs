@@ -343,10 +343,21 @@ async fn personal_and_team_review_requests_keep_their_own_identity() {
             Some(&owner.pat),
             Method::POST,
             &format!("{repo_api}/branches/protection"),
-            Some(json!({"branch_name":"main", "require_approval":true, "required_approvals":2})),
+            Some(json!({"branch_name":"main", "require_approval":true, "required_approvals":1})),
+        )
+        .await;
+    // The inherited minimum still applies when one person is requested
+    // directly and through two teams.
+    forge
+        .api(
+            Some(&owner.pat),
+            Method::POST,
+            &format!("{org_api}/branches/protection"),
+            Some(json!({"branch_name":"ma*", "require_approval":true, "required_approvals":2})),
         )
         .await;
     let before = forge.run(&owner, &repo, &["readiness", "1"]);
+    assert_eq!(review_gate(&before)["observed"]["required"], 2);
     assert_eq!(review_gate(&before)["observed"]["current"], 0);
     forge.run(&reviewer, &repo, &["review", "1", "--approve"]);
     let approval = forge.run(&reviewer, &repo, &["review", "1", "--approve"]);
