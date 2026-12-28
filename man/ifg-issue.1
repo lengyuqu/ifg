@@ -14,6 +14,8 @@ View, edit, close, reopen and comment take a number or an Issue URL. A URL selec
 .PP
 `issue view \-\-projects` includes personal project and item IDs. `issue create \-\-project` and `issue edit \-\-add\-project` / `\-\-remove\-project` manage links. Repeat the flags for multiple projects; use `id:ID` or `name:NAME` for an explicit selector.
 .PP
+`issue artifact download` exports one or more versioned documents. Use `issue artifact history` for revision history, and `issue artifact list \-\-deleted` to find documents to restore.
+.PP
 `issue attachment` supports list, upload, view, download and delete. With \-\-comment, supply the issue comment ID instead of an issue number. Use `issue create \-\-recover` to resume a failed creation or `issue attachment resume ID` for a partial edit.
 .SH OPTIONS
 .TP
@@ -25,7 +27,7 @@ Print version
 .SH SUBCOMMANDS
 .TP
 ifg\-issue\-artifact(1)
-Manage versioned text documents and links on an issue
+Create, download and manage versions and deleted issue documents
 .TP
 ifg\-issue\-template(1)
 Discover issue templates defined on the repository default branch

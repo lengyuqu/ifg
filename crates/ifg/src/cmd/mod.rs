@@ -336,6 +336,8 @@ pub(crate) const IDEMPOTENT_WRITES: &[&str] = &[
     "issue attachment upload",
     "issue artifact create",
     "issue artifact edit",
+    "issue artifact delete",
+    "issue artifact restore",
     "issue relation set-parent",
     "issue relation clear-parent",
     "issue relation add-dependency",
