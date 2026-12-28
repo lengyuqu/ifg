@@ -244,8 +244,10 @@ ifg search issues "超时" --state open --label bug       # 按类型搜索，�
 ifg search prs "重试" --state merged --author @me       # 只查已合并 PR：merged 与 closed 不同，也不会和同编号 Issue 混淆
 ifg search prs --review-requested @me --checks pending # 待我评审且头提交 CI 待定的 PR；--checks 取 pending/success/failure
 ifg search issues --no-assignee --no-label             # 无负责人且无标签的 Issue
+ifg search issues --include-prs --visibility public --language Rust  # 代码索引含 Rust 的公开仓库中的 Issue 和 PR
 ifg search -- code                                     # 查询词与子命令同名时用 `--` 转义
 ifg search commits "修复" --ref main --path src/        # 单仓库提交搜索（需 -R 或在仓库内）；--path 用 git 的历史简化
+ifg search commits --owner acme --committer-name "Build Maintainer"  # 精确匹配 Git 提交者名称
 ifg search code "needle" --language rust               # 默认分支索引（需 -R 或在仓库内）
 ifg search code "needle" --ref topic --path src/       # 在指定 Git 树中按字面文本搜索
 ifg context repo                                       # AI 上下文：仓库摘要（--json 原样输出服务端对象）
