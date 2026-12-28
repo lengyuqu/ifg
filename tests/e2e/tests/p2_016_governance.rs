@@ -320,6 +320,22 @@ async fn inherited_rules_control_real_git_writes_and_pr_readiness() {
         policy["id"]
     );
     owner.cli(&["-R", &repo, "pr", "merge", &number]).failure();
+    let auto = owner.cli_json(&["-R", &repo, "pr", "merge", &number, "--auto"]);
+    assert_eq!(auto["status"], "pending");
+    assert!(
+        auto["reason"].as_str().unwrap().contains("3 approval"),
+        "{auto}"
+    );
+    owner.cli_json(&["-R", &repo, "pr", "merge", &number, "--disable-auto"]);
+    let queued = owner.cli_json(&["-R", &repo, "pr", "queue", "add", &number]);
+    assert!(
+        queued["process"]["waiting_reason"]
+            .as_str()
+            .unwrap()
+            .contains("3 approval"),
+        "{queued}"
+    );
+    owner.cli_json(&["-R", &repo, "pr", "queue", "remove", &number]);
     let updated = owner.cli_json(&[
         "ruleset",
         "edit",
