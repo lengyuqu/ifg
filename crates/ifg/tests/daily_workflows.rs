@@ -103,6 +103,64 @@ async fn saved_accounts_switch_and_git_uses_the_active_identity() {
         .success();
 }
 
+#[tokio::test]
+async fn legacy_run_alias_is_preserved_until_it_conflicts_and_can_be_migrated() {
+    let tmp = TempDir::new().unwrap();
+    let server = MockServer::start().await;
+    let url = server.uri();
+    let config = tmp.path().join("cfg");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(
+        config.join("hosts.toml"),
+        "[aliases]\nrun = \"browse --no-browser --pr\"\n",
+    )
+    .unwrap();
+    let legacy = cli(&tmp)
+        .args(["--host", &url, "run", "17", "-R", "a/demo"])
+        .assert()
+        .success()
+        .stdout(format!("{url}/a/demo/pulls/17\n"));
+    let warning = String::from_utf8_lossy(&legacy.get_output().stderr);
+    assert!(warning.contains("alias delete run"), "{warning}");
+
+    // Subcommand words can also be old alias arguments. Refuse before
+    // either the alias or the new built-in has a chance to run.
+    for args in [
+        vec!["--host", &url, "-vR", "a/demo", "run", "cancel", "17"],
+        vec![
+            "run", "--host", &url, "-R", "a/demo", "delete", "17", "--yes", "--json",
+        ],
+        vec!["--host", &url, "run", "ls", "--repo=a/demo"],
+    ] {
+        let conflict = cli(&tmp).args(&args).assert().code(2);
+        assert!(conflict.get_output().stdout.is_empty());
+        let error = String::from_utf8_lossy(&conflict.get_output().stderr);
+        assert!(error.contains("matches both"), "{args:?}: {error}");
+        assert!(error.contains("alias set <new-name>"), "{error}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    cli(&tmp).args(["run", "--help"]).assert().success();
+    cli(&tmp)
+        .args(["alias", "set", "run", "version"])
+        .assert()
+        .code(2);
+    cli(&tmp)
+        .args(["alias", "set", "old-run", "browse --no-browser --pr"])
+        .assert()
+        .success();
+    cli(&tmp)
+        .args(["alias", "delete", "run"])
+        .assert()
+        .success();
+    cli(&tmp)
+        .args(["--host", &url, "-R", "a/demo", "old-run", "17"])
+        .assert()
+        .success()
+        .stdout(format!("{url}/a/demo/pulls/17\n"));
+    let invalid = cli(&tmp).args(["run", "delete"]).assert().code(2);
+    assert!(String::from_utf8_lossy(&invalid.get_output().stderr).contains("<ID>"));
+}
+
 #[test]
 fn aliases_preserve_arguments_and_cannot_shadow_commands() {
     let tmp = TempDir::new().unwrap();

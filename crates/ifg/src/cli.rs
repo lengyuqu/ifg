@@ -445,6 +445,9 @@ pub enum Command {
     /// Inspect and manage existing pipeline runs
     ///
     /// Use `ci run` or `workflow run` to start a pipeline.
+    ///
+    /// If you previously used a custom `run` alias, copy its expansion to a
+    /// new name with `alias set`, then remove the old name with `alias delete run`.
     Run {
         #[command(subcommand)]
         command: RunCommand,
@@ -5160,23 +5163,23 @@ pub(crate) fn validate_workflow_input_name(name: &str) -> Result<(), String> {
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct CiRunsArgs {
-    /// Filter by branch name or refs/heads/... (tags do not match)
-    #[arg(long, value_name = "BRANCH")]
+    /// Filter by branch name or a fully qualified ref, such as refs/tags/VERSION
+    #[arg(short = 'b', long, value_name = "BRANCH")]
     pub branch: Option<String>,
     /// Filter by status
-    #[arg(long)]
+    #[arg(short = 's', long)]
     pub status: Option<String>,
     /// Filter by exact full 40-character commit SHA
-    #[arg(long, value_name = "SHA", value_parser = parse_full_sha)]
+    #[arg(short = 'c', long, value_name = "SHA", value_parser = parse_full_sha)]
     pub commit: Option<String>,
     /// Filter by workflow id (repository-relative path) or unique name
-    #[arg(long, value_name = "ID|NAME")]
+    #[arg(short = 'w', long, value_name = "ID|NAME")]
     pub workflow: Option<String>,
     /// Filter by trigger event/type (push, manual, workflow_dispatch, ...)
-    #[arg(long, value_name = "EVENT")]
+    #[arg(short = 'e', long, value_name = "EVENT")]
     pub event: Option<String>,
     /// Filter by the username that triggered the run
-    #[arg(long, value_name = "LOGIN")]
+    #[arg(short = 'u', long, value_name = "LOGIN")]
     pub user: Option<String>,
     /// Filter by creation time: YYYY-MM-DD, RFC 3339, or >=/>/<=/< prefix
     #[arg(long, value_name = "DATE|FILTER")]
@@ -5197,16 +5200,16 @@ pub struct CiViewArgs {
     #[arg(long, conflicts_with = "web")]
     pub log_failed: bool,
     /// Show only this job (id or unique name)
-    #[arg(long, value_name = "ID|NAME", conflicts_with = "web")]
+    #[arg(short = 'j', long, value_name = "ID|NAME", conflicts_with = "web")]
     pub job: Option<String>,
     /// Print the full sanitized log of the selected job
     #[arg(long, conflicts_with_all = ["log_failed", "web"])]
     pub log: bool,
     /// Open the pipeline in the browser
-    #[arg(long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
+    #[arg(short = 'w', long, conflicts_with_all = ["log_failed", "job", "log", "attempt"])]
     pub web: bool,
     /// View a specific historical attempt (1-based)
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
+    #[arg(short = 'a', long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
     pub attempt: Option<i64>,
 }
 
@@ -5214,13 +5217,13 @@ pub struct CiViewArgs {
 pub struct CiRetryArgs {
     pub id: i64,
     /// Rerun one job by id or unique name
-    #[arg(long, value_name = "ID|NAME", conflicts_with = "failed")]
+    #[arg(short = 'j', long, value_name = "ID|NAME", conflicts_with = "failed")]
     pub job: Option<String>,
     /// Rerun every failed job individually
     #[arg(long, conflicts_with = "job")]
     pub failed: bool,
     /// Collect runner execution diagnostics for the new attempt
-    #[arg(long)]
+    #[arg(short = 'd', long)]
     pub debug: bool,
 }
 
@@ -5236,17 +5239,17 @@ pub struct CiDownloadArgs {
         )]
     pub artifact: Option<String>,
     /// Match the literal artifact name even when it looks like an ID or glob
-    #[arg(long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(short = 'n', long, value_name="NAME", conflicts_with_all=["artifact", "pattern"], value_parser=clap::builder::NonEmptyStringValueParser::new())]
     pub name: Option<String>,
     /// Download every artifact whose name matches GLOB (*, ?, [...])
     ///
     /// All matched names are validated before anything is written;
     /// several artifacts sharing one name are refused rather than
     /// overwriting each other or an existing file.
-    #[arg(long, value_name = "GLOB", conflicts_with = "artifact")]
+    #[arg(short = 'p', long, value_name = "GLOB", conflicts_with = "artifact")]
     pub pattern: Option<String>,
     /// Directory to write into (created when missing)
-    #[arg(long, value_name = "DIR", default_value = ".")]
+    #[arg(short = 'D', long, value_name = "DIR", default_value = ".")]
     pub dir: std::path::PathBuf,
     /// Overwrite an existing file with the same name
     #[arg(long)]
@@ -5270,21 +5273,24 @@ pub struct CiWatchArgs {
     /// Maximum wait in seconds
     #[arg(long, default_value_t = 600)]
     pub timeout: u64,
-    /// Seconds between status polls
-    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(1..=86400))]
-    pub interval: u64,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum RunCommand {
     /// List pipeline runs
+    #[command(visible_alias = "ls")]
     List(CiRunsArgs),
     /// View a run, job logs or a historical attempt
+    ///
+    /// Use --verbose to include job IDs, timestamps and allowed-failure status.
     View(CiViewArgs),
     /// Watch a run until it finishes. A blocked run or timeout is an error.
     Watch {
         #[command(flatten)]
         options: CiWatchArgs,
+        /// Seconds between status polls
+        #[arg(short = 'i', long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..))]
+        interval: u64,
         /// Exit nonzero if the completed pipeline failed or was canceled
         #[arg(long)]
         exit_status: bool,
@@ -5296,6 +5302,9 @@ pub enum RunCommand {
     /// Delete a finished run and its artifacts
     Delete(CiDeleteArgs),
     /// Download artifacts from a pipeline
+    ///
+    /// Supply a pipeline ID and an artifact ID, exact name or pattern. Files
+    /// are written as stored by IronForge. Archives are kept intact.
     Download(CiDownloadArgs),
 }
 

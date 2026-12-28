@@ -599,7 +599,7 @@ A **workflow** is a file the repository declares; a **pipeline** is one run of i
 | Question | Command |
 |---|---|
 | What does this repository declare, and is it switched on? | `ifg workflow list` |
-| What has run? | `ifg ci runs` |
+| What has run? | `ifg run list` or `ifg ci runs` |
 
 A repository whose workflows have never run still has workflows; a run whose file was since deleted is still a run.
 
@@ -631,6 +631,27 @@ ifg workflow run release --input target=staging --wait --timeout 600   # then fo
 ifg workflow disable release            # asks first; --yes for scripts
 ifg workflow enable release
 ```
+
+### Inspect and manage runs
+
+```sh
+ifg run list -b main -L 10
+ifg run view 42 --verbose
+ifg run view 42 -a 2 -j 17 --log
+ifg run watch 42 -i 3 --exit-status
+ifg run rerun 42 --failed
+ifg run cancel 42
+ifg run download 42 -n report.txt -D ./reports
+ifg run delete 42 --yes
+```
+
+Use the IronForge pipeline ID from `run list` or `workflow run`. A full `run rerun` returns a new pipeline ID. Job reruns keep the pipeline ID and advance its attempt history. IDs shown by `run view --verbose` can be used with `--job`; a unique job name also works. Verbose details include job times and allowed-failure status. `run download` requires an artifact ID, an exact name, or a glob and saves the artifact as stored.
+
+`run watch` polls every three seconds by default. A completed failure or cancellation exits with status 0 unless `--exit-status` is set. A blocked run, request error, or timeout always exits nonzero. Progress goes to stderr and structured output uses the same pipeline object as `ci watch`. `ci watch` still exits nonzero on failure or cancellation.
+
+If you previously defined a custom alias called `run`, existing invocations without a built-in subcommand still expand and print a migration hint. An ambiguous subcommand exits with status 2 before sending a request. Use `ifg alias list` to recover the expansion, copy it with `ifg alias set <new-name> '<original-expansion>'`, then use `ifg alias delete run`. With environment-only credentials, aliases are skipped.
+
+The new command names use the existing IronForge API. Older servers have the same limits as the corresponding `ci` commands, including support for attempt history and debug reruns. See [CI troubleshooting and reruns](docs/ci-triage.md).
 
 ## Extensions
 

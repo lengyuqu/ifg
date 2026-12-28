@@ -302,6 +302,15 @@ jobs:
     let first = fixture.root.path().join("first/123");
     assert_eq!(std::fs::read(&first).unwrap(), b"attempt-one");
     fixture.run(
+        &["run", "download", &id, "-n", "123", "-D", "run-download"],
+        None,
+        0,
+    );
+    assert_eq!(
+        std::fs::read(fixture.root.path().join("run-download/123")).unwrap(),
+        b"attempt-one"
+    );
+    fixture.run(
         &["ci", "download", &id, "--name", "123", "--dir", "first"],
         None,
         1,

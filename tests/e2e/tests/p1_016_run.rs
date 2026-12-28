@@ -25,20 +25,42 @@ async fn run_list_view_watch_and_rerun_do_not_implicitly_dispatch() {
     f.run(&["ci", "watch", &id, "--timeout", "30"], None, 1);
     let one = f.json(&["run", "list", "--commit", &commit, "-L", "1"], None, 0);
     assert_eq!(one[0]["id"], first["pipeline"]["id"]);
-    let view = f.json(&["run", "view", &id, "--job", "inspect"], None, 0);
+    let view = f.json(&["run", "view", &id, "-j", "inspect"], None, 0);
     assert_eq!(view["pipeline"]["id"], first["pipeline"]["id"]);
-    let logs = f.run(&["run", "view", &id, "--job", "inspect", "--log"], None, 0);
+    let job_id = view["stages"][0]["jobs"][0]["id"].as_i64().unwrap();
+    let logs = f.run(
+        &["run", "view", &id, "-j", &job_id.to_string(), "--log"],
+        None,
+        0,
+    );
     assert!(String::from_utf8_lossy(&logs.stdout).contains("trace-from-inspect"));
-    let single = f.json(&["run", "rerun", &id, "--job", "inspect"], None, 0);
+    let single = f.json(&["run", "rerun", &id, "-j", &job_id.to_string()], None, 0);
     assert!(single.is_object());
-    assert_eq!(watch(true)["pipeline"]["attempt"], 2);
-    let old = f.json(&["run", "view", &id, "--attempt", "1"], None, 0);
+    let rerun = watch(true);
+    assert_eq!(rerun["pipeline"]["attempt"], 2);
+    assert_eq!(rerun["pipeline"]["attempt_source"]["job_id"], job_id);
+    let old = f.json(&["run", "view", &id, "-a", "1"], None, 0);
     assert_eq!(old["pipeline"]["attempt"], 1);
+    assert_eq!(old["pipeline"]["id"], first["pipeline"]["id"]);
+    assert_eq!(old["stages"][0]["jobs"][0]["id"], job_id);
     let batch = f.json(&["run", "rerun", &id, "--failed"], None, 0);
     assert_eq!(batch["complete"], true);
     assert_eq!(watch(true)["pipeline"]["attempt"], 3);
     let runs = f.json(&["ci", "runs", "--commit", &commit], None, 0);
     assert_eq!(runs.as_array().unwrap().len(), 1);
+    let whole = f.json(&["run", "rerun", &id], None, 0);
+    let new_id = whole["id"].as_i64().unwrap().to_string();
+    assert_ne!(id, new_id);
+    let latest = f.json(
+        &["run", "watch", &new_id, "-i", "1", "--timeout", "90"],
+        None,
+        0,
+    );
+    assert_eq!(latest["pipeline"]["attempt"], 4);
+    let original = f.json(&["run", "view", &new_id, "-a", "1"], None, 0);
+    assert_eq!(original["pipeline"]["id"], first["pipeline"]["id"]);
+    let runs = f.json(&["run", "list", "-c", &commit], None, 0);
+    assert_eq!(runs.as_array().unwrap().len(), 2);
     f.cleanup().await;
 }
 

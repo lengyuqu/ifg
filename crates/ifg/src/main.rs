@@ -63,24 +63,44 @@ fn real_main() -> std::process::ExitCode {
     // Parse through `ArgMatches` so the leaf command path stays available to
     // `validate_output`; this is what `Cli::parse()` does internally, except
     // that a refusal goes through `parse_failure` instead of exiting here.
-    let args = preprocess_args(std::env::args_os().collect());
-    // Resolution order for a word clap does not recognise, first match wins:
-    // a built-in command (clap itself), a user-defined alias, then an
-    // installed extension. An extension never shadows a built-in or an alias,
-    // and `ifg extension exec NAME` remains the way to reach a shadowed one.
-    let matches = match Cli::command().try_get_matches_from(args) {
-        Ok(matches) => matches,
-        Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
-            let Some(expanded) = cmd::preferences::expand() else {
-                // Not an alias: an installed extension, or nothing at all.
-                return run_extension_fallback(error);
-            };
-            match Cli::command().try_get_matches_from(expanded) {
-                Ok(m) => m,
-                Err(e) => return parse_failure(e),
-            }
+    let root = Cli::command();
+    let argv = std::env::args_os().collect::<Vec<_>>();
+    let command_words = command_word_indices(&root, &argv);
+    let args = preprocess_args(argv.clone(), &command_words);
+    let parsed = match root.try_get_matches_from(args) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) =>
+        {
+            return parse_failure(error);
         }
-        Err(error) => return parse_failure(error),
+        parsed => parsed,
+    };
+    let matches = match cmd::preferences::migrate_run_alias(argv, &command_words) {
+        Ok(Some(expanded)) => match Cli::command().try_get_matches_from(expanded) {
+            Ok(matches) => matches,
+            Err(error) => return parse_failure(error),
+        },
+        Ok(None) => match parsed {
+            Ok(matches) => matches,
+            Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
+                // A built-in wins over a user alias, and an alias wins over an installed extension.
+                let Some(expanded) = cmd::preferences::expand() else {
+                    return run_extension_fallback(error);
+                };
+                match Cli::command().try_get_matches_from(expanded) {
+                    Ok(matches) => matches,
+                    Err(error) => return parse_failure(error),
+                }
+            }
+            Err(error) => return parse_failure(error),
+        },
+        Err(error) => {
+            report_error(&error, json_requested());
+            return std::process::ExitCode::from(error.exit_code() as u8);
+        }
     };
     let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
@@ -112,45 +132,52 @@ fn real_main() -> std::process::ExitCode {
     std::process::ExitCode::from(code)
 }
 
+/// Find the first two command words, skipping values of global options before
+/// and between them. Short options can be grouped (for example, `-vR OWNER/REPO`).
+fn command_word_indices(root: &clap::Command, args: &[std::ffi::OsString]) -> Vec<usize> {
+    let mut words = Vec::with_capacity(2);
+    let mut index = 1;
+    while let Some(word) = args.get(index).and_then(|arg| arg.to_str()) {
+        if word == "--" {
+            break;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let takes_next = root
+                .get_arguments()
+                .any(|arg| arg.get_action().takes_values() && arg.get_long() == Some(long));
+            index += if takes_next { 2 } else { 1 };
+            continue;
+        }
+        if let Some(short) = word.strip_prefix('-') {
+            let value_option = short.char_indices().find(|&(_, flag)| {
+                root.get_arguments()
+                    .any(|arg| arg.get_action().takes_values() && arg.get_short() == Some(flag))
+            });
+            let takes_next =
+                value_option.is_some_and(|(offset, flag)| offset + flag.len_utf8() == short.len());
+            index += if takes_next { 2 } else { 1 };
+            continue;
+        }
+        words.push(index);
+        if words.len() == 2 {
+            break;
+        }
+        index += 1;
+    }
+    words
+}
+
 /// `repo create --template OWNER/NAME` selects a source template, while the
 /// global `-q/--template` formats output. clap cannot give one command two
 /// `--template` long flags, so a non-format value after `--template` on
 /// `repo create` is rewritten to the command's `--template-repo` argument.
 /// Values containing `{{` stay the global output template.
-fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let mut path: Vec<String> = Vec::new();
-    // argv[0] is the program name, not a command word.
-    let mut index = 1usize;
-    while index < args.len() {
-        let text = args[index].to_string_lossy().into_owned();
-        if text == "--" {
-            break;
-        }
-        if text.starts_with('-') {
-            if matches!(
-                text.as_str(),
-                "--host"
-                    | "-R"
-                    | "--repo"
-                    | "--template"
-                    | "-q"
-                    | "--fields"
-                    | "--jq"
-                    | "--idempotency-key"
-            ) {
-                index += 2;
-            } else {
-                index += 1;
-            }
-            continue;
-        }
-        path.push(text);
-        index += 1;
-        if path.len() == 2 {
-            break;
-        }
-    }
-    if path != ["repo", "create"] {
+fn preprocess_args(
+    args: Vec<std::ffi::OsString>,
+    command_words: &[usize],
+) -> Vec<std::ffi::OsString> {
+    if !matches!(command_words, [group, subcommand] if args[*group] == "repo" && args[*subcommand] == "create")
+    {
         return args;
     }
     let mut out = Vec::with_capacity(args.len());

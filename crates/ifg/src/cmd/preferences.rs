@@ -132,6 +132,38 @@ fn valid_alias(root: &clap::Command, name: &str, expansion: &str) -> bool {
             .is_some_and(|first| root.find_subcommand(first).is_some())
 }
 
+const RUN_ALIAS_MIGRATION: &str = "rename the existing `run` alias: use `ifg alias list` to find its expansion, `ifg alias set <new-name> '<original-expansion>'` to copy it, then `ifg alias delete run`";
+
+/// Keep legacy invocations of the alias working until it is renamed. A word
+/// that also names a built-in run subcommand is ambiguous, so neither runs.
+pub fn migrate_run_alias(
+    mut args: Vec<OsString>,
+    command_words: &[usize],
+) -> Result<Option<Vec<OsString>>, AppError> {
+    let Some((&index, subcommand)) = command_words.split_first() else {
+        return Ok(None);
+    };
+    if args[index] != "run" {
+        return Ok(None);
+    }
+    let aliases = config::load_aliases()?;
+    let Some(expansion) = aliases.get("run") else {
+        return Ok(None);
+    };
+    let root = Cli::command();
+    let builtin = root.find_subcommand("run").expect("the built-in run group");
+    let ambiguous = subcommand
+        .first()
+        .is_some_and(|&leaf| builtin.find_subcommand(&args[leaf]).is_some());
+    if ambiguous {
+        return Err(AppError::Usage(format!(
+            "`run` matches both a built-in command and a stored alias; {RUN_ALIAS_MIGRATION}"
+        )));
+    }
+    eprintln!("ifg: {RUN_ALIAS_MIGRATION}");
+    Ok(expand_at(&root, &mut args, index, expansion).map(|()| args))
+}
+
 /// Only try expansion after clap rejects a top-level command. Never evaluate
 /// shell syntax or replace argument values, and never recurse.
 pub fn expand() -> Option<Vec<OsString>> {
@@ -156,9 +188,22 @@ pub fn expand() -> Option<Vec<OsString>> {
     }
     let cfg = config::load().ok()?;
     let expansion = cfg.aliases.get(name)?;
-    Cli::command().find_subcommand(expansion.split_whitespace().next()?)?;
-    args.splice(i..=i, expansion.split_whitespace().map(OsString::from));
+    expand_at(&Cli::command(), &mut args, i, expansion)?;
     Some(args)
+}
+
+fn expand_at(
+    root: &clap::Command,
+    args: &mut Vec<OsString>,
+    index: usize,
+    expansion: &str,
+) -> Option<()> {
+    root.find_subcommand(expansion.split_whitespace().next()?)?;
+    args.splice(
+        index..=index,
+        expansion.split_whitespace().map(OsString::from),
+    );
+    Some(())
 }
 
 /// Split the command line into the extension name and the arguments that

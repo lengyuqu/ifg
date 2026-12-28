@@ -96,6 +96,50 @@ fn ci_resource_commands_report_effects_and_structured_output() {
 }
 
 #[test]
+fn run_schema_reports_arguments_effects_and_output() {
+    let home = TempDir::new().unwrap();
+    let output = bare_ifg(&home)
+        .args(["schema", "run"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let doc = stdout_json(&output);
+    let leaves = doc["commands"][0]["subcommands"].as_array().unwrap();
+    assert_eq!(leaves.len(), 7);
+    for (name, effect, requires_id) in [
+        ("list", "read", false),
+        ("view", "read", true),
+        ("watch", "read", true),
+        ("rerun", "write", true),
+        ("cancel", "write", true),
+        ("delete", "destructive", true),
+        ("download", "write", true),
+    ] {
+        let leaf = leaves.iter().find(|leaf| leaf["path"][1] == name).unwrap();
+        assert_eq!(leaf["effect"], effect);
+        assert_eq!(leaf["json_supported"], true);
+        assert_eq!(leaf["accepts_idempotency_key"], false);
+        let args = leaf["args"].as_array().unwrap();
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg["name"] == "id" && arg["required"] == true),
+            requires_id
+        );
+        assert!(!args.iter().any(|arg| arg["long"] == "--verbose"));
+    }
+    assert_eq!(
+        doc["global_args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|arg| arg["long"] == "--verbose")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn schema_keeps_version_values_in_the_full_tree_and_subtrees() {
     let home = TempDir::new().unwrap();
     let full = stdout_json(

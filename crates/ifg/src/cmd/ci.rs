@@ -21,23 +21,36 @@ const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub async fn run_history(command: &crate::cli::RunCommand, cli: &Cli) -> Result<(), AppError> {
     use crate::cli::RunCommand;
-    let command = match command {
-        RunCommand::List(args) => CiCommand::Runs(args.clone()),
-        RunCommand::View(args) => CiCommand::View(args.clone()),
-        RunCommand::Cancel { id } => CiCommand::Cancel { id: *id },
-        RunCommand::Rerun(args) => CiCommand::Retry(args.clone()),
-        RunCommand::Delete(args) => CiCommand::Delete(args.clone()),
-        RunCommand::Download(args) => CiCommand::Download(args.clone()),
+    let history = match command {
+        RunCommand::View(args) => {
+            let ctx = bootstrap(cli)?;
+            let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
+            return view(&ctx, cli, &repo, args, cli.verbose > 0).await;
+        }
         RunCommand::Watch {
             options,
+            interval,
             exit_status,
         } => {
             let ctx = bootstrap(cli)?;
             let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-            return watch(&ctx, cli, &repo, options, *exit_status).await;
+            return watch(
+                &ctx,
+                cli,
+                &repo,
+                options,
+                Duration::from_secs(*interval),
+                *exit_status,
+            )
+            .await;
         }
+        RunCommand::List(args) => CiCommand::Runs(args.clone()),
+        RunCommand::Cancel { id } => CiCommand::Cancel { id: *id },
+        RunCommand::Rerun(args) => CiCommand::Retry(args.clone()),
+        RunCommand::Delete(args) => CiCommand::Delete(args.clone()),
+        RunCommand::Download(args) => CiCommand::Download(args.clone()),
     };
-    run(&command, cli).await
+    run(&history, cli).await
 }
 
 pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
@@ -91,29 +104,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             )
             .await
         }
-        CiCommand::View(crate::cli::CiViewArgs {
-            id,
-            exit_status,
-            log_failed,
-            job,
-            log,
-            web,
-            attempt,
-        }) => {
-            view(
-                &ctx,
-                cli,
-                &repo,
-                *id,
-                *log_failed,
-                job.as_deref(),
-                *log,
-                *web,
-                *attempt,
-                *exit_status,
-            )
-            .await
-        }
+        CiCommand::View(args) => view(&ctx, cli, &repo, args, false).await,
         CiCommand::Delete(crate::cli::CiDeleteArgs { id, yes }) => {
             delete(&ctx, cli, &repo, *id, *yes).await
         }
@@ -129,7 +120,7 @@ pub async fn run(command: &CiCommand, cli: &Cli) -> Result<(), AppError> {
             follow,
             failed,
         } => logs(&ctx, cli, &repo, *id, job, *follow, *failed).await,
-        CiCommand::Watch(options) => watch(&ctx, cli, &repo, options, true).await,
+        CiCommand::Watch(options) => watch(&ctx, cli, &repo, options, POLL_INTERVAL, true).await,
         CiCommand::Cancel { id } => act(&ctx, cli, &repo, *id, "cancel").await,
         CiCommand::Retry(crate::cli::CiRetryArgs {
             id,
@@ -252,13 +243,13 @@ async fn watch(
     cli: &Cli,
     repo: &RepoContext,
     options: &crate::cli::CiWatchArgs,
+    interval: Duration,
     exit_status: bool,
 ) -> Result<(), AppError> {
     let crate::cli::CiWatchArgs {
         id,
         compact,
         timeout,
-        interval,
     } = *options;
     if timeout == 0 {
         return Err(AppError::Usage("--timeout must be positive".into()));
@@ -309,11 +300,13 @@ async fn watch(
                 )))
             }
         }
-        tokio::time::timeout_at(deadline, tokio::time::sleep(Duration::from_secs(interval)))
-            .await
-            .map_err(|_| {
-                AppError::Other(format!("pipeline {id} did not finish within {timeout}s"))
-            })?;
+        let now = tokio::time::Instant::now();
+        tokio::time::sleep_until(now + interval.min(deadline.saturating_duration_since(now))).await;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(AppError::Other(format!(
+                "pipeline {id} did not finish within {timeout}s"
+            )));
+        }
     }
 }
 
@@ -659,19 +652,23 @@ fn view_outcome(enabled: bool, status: &str) -> Result<(), AppError> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn view(
     ctx: &super::CommandContext,
     cli: &Cli,
     repo: &RepoContext,
-    id: i64,
-    log_failed: bool,
-    job_selector: Option<&str>,
-    log: bool,
-    web: bool,
-    attempt: Option<i64>,
-    exit_status: bool,
+    args: &crate::cli::CiViewArgs,
+    verbose: bool,
 ) -> Result<(), AppError> {
+    let crate::cli::CiViewArgs {
+        id,
+        exit_status,
+        log_failed,
+        ref job,
+        log,
+        web,
+        attempt,
+    } = *args;
+    let job_selector = job.as_deref();
     if web {
         let url = format!(
             "{}/pipelines?run={id}",
@@ -802,7 +799,7 @@ async fn view(
 
     if let Some(selected) = selected_job {
         let stage_name = stage_for_job(&detail, selected.id);
-        let rows = vec![
+        let mut rows = vec![
             vec!["id".into(), selected.id.to_string()],
             vec!["stage".into(), stage_name],
             vec!["name".into(), selected.name.clone()],
@@ -821,12 +818,21 @@ async fn view(
                     .clone()
                     .unwrap_or_else(|| "—".into()),
             ],
-            vec!["started".into(), short_date(selected.started_at.as_deref())],
+            vec![
+                "started".into(),
+                view_timestamp(selected.started_at.as_deref(), verbose),
+            ],
             vec![
                 "finished".into(),
-                short_date(selected.finished_at.as_deref()),
+                view_timestamp(selected.finished_at.as_deref(), verbose),
             ],
         ];
+        if verbose {
+            rows.push(vec![
+                "allowed failure".into(),
+                format_allowed_failure(selected),
+            ]);
+        }
         output::line!();
         output::print_table(&["FIELD", "VALUE"], &rows);
         if log_failed || selected.is_failed() {
@@ -836,12 +842,16 @@ async fn view(
         return view_outcome(exit_status, &selected.status);
     }
 
+    let mut headers = vec!["STAGE", "JOB", "STATUS", "EXIT", "ENV"];
+    if verbose {
+        headers.extend(["JOB ID", "STARTED", "FINISHED", "ALLOW FAILURE"]);
+    }
     let rows: Vec<Vec<String>> = detail
         .stages
         .iter()
         .flat_map(|stage| {
             stage.jobs.iter().map(move |job| {
-                vec![
+                let mut row = vec![
                     stage.stage.name.clone(),
                     job.name.clone(),
                     job.status.clone(),
@@ -849,18 +859,44 @@ async fn view(
                         .map(|c| c.to_string())
                         .unwrap_or_else(|| "—".into()),
                     job.environment_name.clone().unwrap_or_else(|| "—".into()),
-                ]
+                ];
+                if verbose {
+                    row.extend([
+                        job.id.to_string(),
+                        view_timestamp(job.started_at.as_deref(), true),
+                        view_timestamp(job.finished_at.as_deref(), true),
+                        format_allowed_failure(job),
+                    ]);
+                }
+                row
             })
         })
         .collect();
     if !rows.is_empty() {
         output::line!();
-        output::print_table(&["STAGE", "JOB", "STATUS", "EXIT", "ENV"], &rows);
+        output::print_table(&headers, &rows);
     }
     if log_failed {
         render_failure_summaries(id, &detail);
     }
     view_outcome(exit_status, &pipeline.status)
+}
+
+fn view_timestamp(iso: Option<&str>, verbose: bool) -> String {
+    if verbose {
+        iso.unwrap_or("—").into()
+    } else {
+        short_date(iso)
+    }
+}
+
+fn format_allowed_failure(job: &Job) -> String {
+    match job.allow_failure {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "—",
+    }
+    .into()
 }
 
 fn stage_for_job(detail: &PipelineDetail, job_id: i64) -> String {
