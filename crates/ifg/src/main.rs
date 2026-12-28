@@ -16,6 +16,7 @@ mod input;
 mod keyring;
 mod output;
 mod secure_file;
+mod strict_gh;
 mod template;
 mod time;
 mod version;
@@ -68,25 +69,29 @@ fn real_main() -> std::process::ExitCode {
     // a built-in command (clap itself), a user-defined alias, then an
     // installed extension. An extension never shadows a built-in or an alias,
     // and `ifg extension exec NAME` remains the way to reach a shadowed one.
-    let matches = match Cli::command().try_get_matches_from(args) {
+    let matches = match Cli::command().try_get_matches_from(&args) {
         Ok(matches) => matches,
         Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand => {
-            let Some(expanded) = cmd::preferences::expand() else {
+            let root = Cli::command();
+            let Some(expanded) = cmd::preferences::expand(&args, &root) else {
                 // Not an alias: an installed extension, or nothing at all.
-                return run_extension_fallback(error);
+                return run_extension_fallback(error, &args);
             };
-            match Cli::command().try_get_matches_from(expanded) {
-                Ok(m) => m,
-                Err(e) => return parse_failure(e),
+            match root.try_get_matches_from(&expanded) {
+                Ok(matches) => matches,
+                Err(error) => return parse_failure_with_migration_hint(error, &expanded),
             }
         }
-        Err(error) => return parse_failure(error),
+        Err(error) => return parse_failure_with_migration_hint(error, &args),
     };
     let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => return parse_failure(error.format(&mut Cli::command())),
     };
     let machine_error_json = cli.machine_error_json();
+    if let Err(error) = strict_gh::validate(&cli, &matches) {
+        return report_migration_error(&error, machine_error_json);
+    }
     input::set(input::resolve(
         cli.no_input,
         std::env::var(input::ENV_VAR).ok().as_deref(),
@@ -157,6 +162,10 @@ fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     let mut index = 0usize;
     while index < args.len() {
         let text = args[index].to_string_lossy().into_owned();
+        if text == "--" {
+            out.extend_from_slice(&args[index..]);
+            break;
+        }
         if text == "--template" {
             if let Some(value) = args.get(index + 1) {
                 let value_text = value.to_string_lossy();
@@ -188,14 +197,16 @@ fn preprocess_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
 /// This is the last step of resolution, after clap's built-ins and the user's
 /// aliases, so a misspelt command stays a usage error instead of running
 /// something. The word after the global flags is looked up in the extension
-/// store only; nothing on `PATH` is ever considered. If there is no installed
-/// extension by that name, the original clap error is reported unchanged.
-fn run_extension_fallback(error: clap::Error) -> std::process::ExitCode {
+/// store only; nothing on `PATH` is ever considered.
+fn run_extension_fallback(
+    error: clap::Error,
+    builtin_args: &[std::ffi::OsString],
+) -> std::process::ExitCode {
     let Some((name, args)) = cmd::preferences::extension_invocation() else {
-        return parse_failure(error);
+        return parse_failure_with_migration_hint(error, builtin_args);
     };
     if !crate::extensions::is_installed(&name) {
-        return parse_failure(error);
+        return parse_failure_with_migration_hint(error, builtin_args);
     }
     // `--json` after the name belongs to the program, so only a flag before
     // the command word asks ifg for its own error object.
@@ -224,6 +235,16 @@ fn run_extension_fallback(error: clap::Error) -> std::process::ExitCode {
             std::process::ExitCode::from(error.exit_code() as u8)
         }
     }
+}
+
+fn parse_failure_with_migration_hint(
+    error: clap::Error,
+    args: &[std::ffi::OsString],
+) -> std::process::ExitCode {
+    if let Some(diagnostic) = strict_gh::json_fields_error(args, &error) {
+        return report_migration_error(&diagnostic, true);
+    }
+    parse_failure(error)
 }
 
 /// A command line clap refused (or `--help`/`--version`). Output and exit
@@ -296,6 +317,11 @@ fn report_error(error: &error::AppError, json: bool) {
     if json {
         eprintln!("{}", error.json_report());
     }
+}
+
+fn report_migration_error(error: &error::AppError, json: bool) -> std::process::ExitCode {
+    report_error(error, json);
+    std::process::ExitCode::from(error::EXIT_USAGE as u8)
 }
 
 /// The repository target a `repo` subcommand received as a positional

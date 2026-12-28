@@ -83,6 +83,13 @@ pub struct Cli {
     /// docs work unchanged. Mutually exclusive with `--template`.
     #[arg(long, global = true, conflicts_with = "template")]
     pub json: bool,
+    /// Reject common gh script migration mistakes before running the command
+    ///
+    /// Use --jq for jq expressions, --fields to select JSON fields, an
+    /// explicit --method when passing api fields, and --query for advanced
+    /// issue and PR list searches.
+    #[arg(long, global = true)]
+    pub strict_gh: bool,
     /// Render each result through a small template (`{{.number}} {{.title}}`,
     /// nested paths allowed; lists render once per row)
     ///
@@ -302,10 +309,13 @@ pub enum Command {
     /// Raw pass-through to the IronForge REST API (paths relative to /api/v1/)
     ///
     /// Long-tail endpoints (packages, secrets, runners) work
-    /// here until they get first-class commands. `-f key=value` sends a string
-    /// field, `-F key=value` adds typed/nested values, `-H 'Name: value'` adds
-    /// headers, and `--input file` sends a raw JSON body. `{owner}`, `{repo}`
+    /// here until they get first-class commands. `-f key=value` (also
+    /// `--field` or `--raw-field`) sends a string field. `-F key=value` adds
+    /// typed/nested values, `-H 'Name: value'` adds headers, and
+    /// `--input file` sends a raw JSON body. `{owner}`, `{repo}`
     /// and `{branch}` in the path are resolved from the repository context.
+    /// Fields use GET query parameters by default. With --strict-gh, choose
+    /// the method explicitly (for example, -X GET or -X POST).
     /// `--paginate` merges page `data` arrays (or `items` cursor pages) and
     /// `--slurp` keeps page boundaries; `--cache DURATION` opts in to a local
     /// cache for anonymous public GETs.
@@ -2703,7 +2713,12 @@ pub struct ApiArgs {
 
     /// Add a string field. With GET these become query parameters; with other
     /// methods they form a JSON body of strings
-    #[arg(short = 'f', long = "field", value_name = "KEY=VALUE")]
+    #[arg(
+        short = 'f',
+        long = "field",
+        visible_alias = "raw-field",
+        value_name = "KEY=VALUE"
+    )]
     pub fields: Vec<String>,
 
     /// Add a typed field: booleans, integers, null, @file or @- (stdin),
@@ -3736,6 +3751,9 @@ pub enum IssueCommand {
         command: Option<IssueRelationCommand>,
     },
     /// List issues
+    ///
+    /// Use --query 'is:closed' for search qualifiers. -S/--search searches
+    /// for a literal title or body substring.
     List {
         /// Filter issue types, including untyped issues (none)
         #[arg(long = "type", value_parser = ["bug", "feature", "task", "none"])]
@@ -4325,6 +4343,9 @@ pub enum PrCommand {
         conflict_status: bool,
     },
     /// List pull requests
+    ///
+    /// Use --query 'is:closed' for search qualifiers. -S/--search searches
+    /// for a literal title or body substring.
     List {
         /// open / merged / closed / all (ordinary lists default to open)
         #[arg(long)]

@@ -377,7 +377,7 @@ pub(crate) fn accepts_idempotency_key(path: &[&str]) -> bool {
 }
 
 /// Clap names from the top command down to the leaf, and the leaf's matches.
-fn leaf_of(matches: &ArgMatches) -> (Vec<&str>, &ArgMatches) {
+pub(crate) fn leaf_of(matches: &ArgMatches) -> (Vec<&str>, &ArgMatches) {
     let mut path = Vec::new();
     let mut leaf = matches;
     while let Some((name, sub)) = leaf.subcommand() {

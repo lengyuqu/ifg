@@ -134,31 +134,18 @@ fn valid_alias(root: &clap::Command, name: &str, expansion: &str) -> bool {
 
 /// Only try expansion after clap rejects a top-level command. Never evaluate
 /// shell syntax or replace argument values, and never recurse.
-pub fn expand() -> Option<Vec<OsString>> {
-    let mut args = std::env::args_os().collect::<Vec<_>>();
-    let mut i = 1;
-    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
-        if !word.starts_with('-') {
-            break;
-        }
-        i += if matches!(
-            word,
-            "-R" | "--repo" | "--host" | "-q" | "--template" | "--idempotency-key"
-        ) {
-            2
-        } else {
-            1
-        };
-    }
+pub fn expand(args: &[OsString], root: &clap::Command) -> Option<Vec<OsString>> {
+    let i = command_index(args, root);
     let name = args.get(i)?.to_str()?;
-    if Cli::command().find_subcommand(name).is_some() {
+    if root.find_subcommand(name).is_some() {
         return None;
     }
     let cfg = config::load().ok()?;
     let expansion = cfg.aliases.get(name)?;
-    Cli::command().find_subcommand(expansion.split_whitespace().next()?)?;
-    args.splice(i..=i, expansion.split_whitespace().map(OsString::from));
-    Some(args)
+    root.find_subcommand(expansion.split_whitespace().next()?)?;
+    let mut expanded = args.to_vec();
+    expanded.splice(i..=i, expansion.split_whitespace().map(OsString::from));
+    Some(expanded)
 }
 
 /// Split the command line into the extension name and the arguments that
@@ -171,25 +158,38 @@ pub fn expand() -> Option<Vec<OsString>> {
 /// is no such word, or when the word names a built-in command.
 pub fn extension_invocation() -> Option<(String, Vec<OsString>)> {
     let args = std::env::args_os().collect::<Vec<_>>();
-    let mut i = 1;
-    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
-        if !word.starts_with('-') {
-            break;
-        }
-        i += if matches!(
-            word,
-            "-R" | "--repo" | "--host" | "-q" | "--template" | "--idempotency-key"
-        ) {
-            2
-        } else {
-            1
-        };
-    }
+    let root = Cli::command();
+    let i = command_index(&args, &root);
     let name = args.get(i)?.to_str()?.to_string();
-    if Cli::command().find_subcommand(&name).is_some() {
+    if root.find_subcommand(&name).is_some() {
         return None;
     }
     Some((name, args[i + 1..].to_vec()))
+}
+
+fn command_index(args: &[OsString], root: &clap::Command) -> usize {
+    let mut i = 1;
+    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
+        if matches!(word, "-" | "--") || !word.starts_with('-') {
+            break;
+        }
+        let following_value = if let Some(long) = word.strip_prefix("--") {
+            root.get_arguments()
+                .any(|arg| arg.get_long() == Some(long) && arg.get_action().takes_values())
+        } else {
+            let mut shorts = word[1..].chars();
+            shorts
+                .find(|short| {
+                    root.get_arguments().any(|arg| {
+                        arg.get_short() == Some(*short) && arg.get_action().takes_values()
+                    })
+                })
+                .is_some()
+                && shorts.as_str().is_empty()
+        };
+        i += 1 + usize::from(following_value);
+    }
+    i
 }
 
 pub struct BrowseOptions<'a> {
