@@ -382,6 +382,10 @@ pub enum Command {
     /// with a top-level review ID. Deleting requires confirmation or --yes.
     /// Use `pr create --recover` to resume a failed creation or
     /// `pr attachment resume ID` after a partial edit, comment or review.
+    ///
+    /// A fork administrator can grant or revoke PR-specific maintainer editing
+    /// with `pr edit --allow-maintainer-edit[=false]`. An upstream writer can
+    /// use the grant with `pr update-branch --rebase --maintainer-edit`.
     Pr {
         #[command(subcommand)]
         command: PrCommand,
@@ -4660,6 +4664,10 @@ pub enum PrCommand {
     /// and `--add-assignee` / `--remove-assignee` change only the named entries.
     /// `--milestone` sets a milestone by title, `--remove-milestone` clears it.
     Edit {
+        /// Grant upstream writers permission to update this fork PR. Use =false to revoke.
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true,
+            conflicts_with_all = ["attachments", "add_project", "remove_project", "expected_object_id", "title", "body", "body_file", "base", "milestone", "remove_milestone", "add_label", "remove_label", "add_assignee", "remove_assignee", "add_reviewer", "remove_reviewer", "draft", "ready"])]
+        allow_maintainer_edit: Option<bool>,
         /// Attach a local file (repeatable; all validated first)
         #[arg(long = "attach", value_name = "FILE")]
         attachments: Vec<String>,
@@ -4954,7 +4962,8 @@ pub enum PrCommand {
     /// The update is pinned to `--expected-head`. The default creates a merge
     /// commit on the source branch and requires both branches in the same repo.
     /// `--rebase` replays the source commits onto the current base and also
-    /// supports a fork source with write access to both repositories.
+    /// supports a fork source with write access to both repositories, or
+    /// explicit authorization for this PR with `--maintainer-edit`.
     UpdateBranch {
         /// PR number, URL or branch
         target: Option<String>,
@@ -4965,6 +4974,9 @@ pub enum PrCommand {
         /// Rebase the source branch onto the base branch
         #[arg(long)]
         rebase: bool,
+        /// Use the source fork's explicit permission for this PR (requires --rebase)
+        #[arg(long, requires = "rebase")]
+        maintainer_edit: bool,
         /// Check everything and print what would happen without writing
         #[arg(long)]
         dry_run: bool,

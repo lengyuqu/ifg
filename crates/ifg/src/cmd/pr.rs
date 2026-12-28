@@ -240,11 +240,24 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             target,
             expected_head,
             rebase,
+            maintainer_edit,
             dry_run,
         } => {
             let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
             let pulls = ctx.client.pulls(&repo.owner, &repo.name);
-            update_branch::run(&pulls, cli, &repo, number, expected_head, *rebase, *dry_run).await
+            update_branch::run(
+                &pulls,
+                cli,
+                &repo,
+                number,
+                update_branch::Options {
+                    expected_head,
+                    rebase: *rebase,
+                    maintainer_edit: *maintainer_edit,
+                    dry_run: *dry_run,
+                },
+            )
+            .await
         }
         PrCommand::Review {
             target,
@@ -337,6 +350,7 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
         }
         PrCommand::Edit {
             target,
+            allow_maintainer_edit,
             attachments,
             add_project,
             remove_project,
@@ -356,6 +370,11 @@ pub async fn run(command: &PrCommand, cli: &Cli) -> Result<(), AppError> {
             draft,
             ready,
         } => {
+            if let Some(enabled) = allow_maintainer_edit {
+                let number = resolve_target(&ctx, &repo, target.as_deref()).await?;
+                let pulls = ctx.client.pulls(&repo.owner, &repo.name);
+                return update_branch::set_maintainer_edit(&pulls, cli, number, *enabled).await;
+            }
             let args = edit::EditArgs {
                 target: target.clone(),
                 attachments: attachments.clone(),
