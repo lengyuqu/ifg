@@ -813,6 +813,11 @@ fn confirm_filters(page: &Value, flags: &[(&str, bool)], query: &str) -> Result<
 
 fn commit_refinements(args: &CommitSearchRefinements) -> ifg_client::CommitRefinements {
     ifg_client::CommitRefinements {
+        hash: args.hash.clone(),
+        tree: args.tree.clone(),
+        author_name: args.author_name.clone(),
+        committer_name: args.committer_name.clone(),
+        committer_email: args.committer_email.clone(),
         author_email: args.author_email.clone(),
         committer: args.committer.clone(),
         author_date: args.author_date.clone(),

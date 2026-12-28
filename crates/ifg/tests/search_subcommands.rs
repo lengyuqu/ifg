@@ -425,3 +425,68 @@ async fn global_repository_flag_works_before_or_after_search_commands() {
         .assert()
         .success();
 }
+
+#[tokio::test]
+async fn exact_commit_filters_require_individual_acknowledgement_even_for_no_hits() {
+    let server = MockServer::start().await;
+    let home = TempDir::new().unwrap();
+    let hash = "a".repeat(40);
+    let tree = "b".repeat(40);
+    let flags = [
+        "hash",
+        "tree",
+        "author_name",
+        "committer_name",
+        "committer_email",
+    ];
+    for (i, q) in ["confirmed", "ignored"].iter().enumerate() {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/alice/demo/search/commits"))
+            .and(query_param("q", *q))
+            .and(query_param("hash", hash.as_str()))
+            .and(query_param("tree", tree.as_str()))
+            .and(query_param("author_name", "Jane Doe"))
+            .and(query_param("committer_name", "Anne & Bob"))
+            .and(query_param("committer_email", "dev+bot@example.invalid"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "commits": [], "total": 0, "applied_filters": &flags[..5-i]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let output = ifg(&server, &home)
+            .args([
+                "-R",
+                "alice/demo",
+                "search",
+                "commits",
+                q,
+                "--hash",
+                &hash,
+                "--tree",
+                &tree,
+                "--author-name",
+                "Jane Doe",
+                "--committer-name",
+                "Anne & Bob",
+                "--committer-email",
+                "dev+bot@example.invalid",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        if i == 0 {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let page: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(page["total"], 0);
+        } else {
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("--committer-email"));
+        }
+    }
+}

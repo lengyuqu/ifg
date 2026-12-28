@@ -872,6 +872,21 @@ pub struct CodeSearchRefinements {
 
 #[derive(Debug, clap::Args)]
 pub struct CommitSearchRefinements {
+    /// Full commit object ID
+    #[arg(long, value_name = "SHA")]
+    pub hash: Option<String>,
+    /// Full root tree object ID
+    #[arg(long, value_name = "SHA")]
+    pub tree: Option<String>,
+    /// Exact author name, case-insensitive
+    #[arg(long, value_name = "NAME")]
+    pub author_name: Option<String>,
+    /// Exact committer name, case-insensitive
+    #[arg(long, value_name = "NAME")]
+    pub committer_name: Option<String>,
+    /// Exact committer email, case-insensitive
+    #[arg(long, value_name = "EMAIL")]
+    pub committer_email: Option<String>,
     /// Exact author email, case-insensitive
     #[arg(long, value_name = "EMAIL")]
     pub author_email: Option<String>,

@@ -300,6 +300,11 @@ impl CommitSearchQuery {
 
 #[derive(Debug, Clone, Default)]
 pub struct CommitRefinements {
+    pub hash: Option<String>,
+    pub tree: Option<String>,
+    pub author_name: Option<String>,
+    pub committer_name: Option<String>,
+    pub committer_email: Option<String>,
     pub author_email: Option<String>,
     pub committer: Option<String>,
     pub author_date: Option<String>,
@@ -309,8 +314,13 @@ pub struct CommitRefinements {
 }
 
 impl CommitRefinements {
-    pub fn params(&self) -> [(&'static str, Option<&str>); 6] {
+    pub fn params(&self) -> [(&'static str, Option<&str>); 11] {
         [
+            ("hash", self.hash.as_deref()),
+            ("tree", self.tree.as_deref()),
+            ("author_name", self.author_name.as_deref()),
+            ("committer_name", self.committer_name.as_deref()),
+            ("committer_email", self.committer_email.as_deref()),
             ("author_email", self.author_email.as_deref()),
             ("committer", self.committer.as_deref()),
             ("author_date", self.author_date.as_deref()),
