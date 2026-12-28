@@ -425,6 +425,8 @@ async fn search_global(
     let ctx = bootstrap(cli)?;
     let mut project = None;
     if let Some(extra) = refinements {
+        filters.visibility = extra.visibility.clone();
+        filters.language = extra.language.clone();
         filters.no_project = extra.no_project;
         filters.locked = extra.locked.clone();
         filters.commenter = extra.commenter.clone();
@@ -467,6 +469,26 @@ async fn search_global(
         }
         filters = stored.filters;
         project = stored.project;
+    }
+    if is_item_search(&filters) {
+        if let Some(value) = filters.visibility.as_mut() {
+            let visibility = value.trim().to_ascii_lowercase();
+            if !matches!(visibility.as_str(), "public" | "private") {
+                return Err(AppError::Usage(
+                    "--visibility requires public or private".into(),
+                ));
+            }
+            *value = visibility;
+        }
+        if let Some(value) = filters.language.as_mut() {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.len() > 255 || trimmed.chars().any(char::is_control) {
+                return Err(AppError::Usage(
+                    "--language requires 1-255 bytes without control characters".into(),
+                ));
+            }
+            *value = trimmed.to_owned();
+        }
     }
     if (filters.kind.as_deref() == Some("prs") || filters.include_prs)
         && (filters.interactions.is_some() || filters.reactions.is_some())
@@ -598,6 +620,8 @@ fn needs_global_recheck(filters: &SearchQuery) -> bool {
 
 fn needs_item_query_recheck(filters: &SearchQuery) -> bool {
     filters.include_prs
+        || requests_item_visibility(filters)
+        || (is_item_search(filters) && requests_repository_language(filters))
         || filters.team_mentions.is_some()
         || filters.interactions.is_some()
         || filters.reactions.is_some()
@@ -610,6 +634,22 @@ fn needs_item_query_recheck(filters: &SearchQuery) -> bool {
         ]
         .into_iter()
         .any(|key| has_qualifier(&filters.q, key))
+}
+
+fn is_item_search(filters: &SearchQuery) -> bool {
+    matches!(
+        filters.kind.as_deref(),
+        Some("issue" | "issues" | "pr" | "prs" | "pull" | "pulls")
+    )
+}
+
+fn requests_item_visibility(filters: &SearchQuery) -> bool {
+    is_item_search(filters)
+        && (filters.visibility.is_some() || has_qualifier(&filters.q, "visibility"))
+}
+
+fn requests_repository_language(filters: &SearchQuery) -> bool {
+    filters.language.is_some() || has_qualifier(&filters.q, "language")
 }
 
 async fn collect_global_hits(
@@ -630,17 +670,15 @@ async fn collect_global_hits(
     let mut identities = std::collections::HashSet::new();
     loop {
         let page = ctx.client.search().page(filters, page_no, per_page).await?;
-        // A server predating the explicit P1 filters can silently ignore them.
+        // A server predating these filters can silently ignore them.
         // Never print unfiltered or partially filtered results as a match.
         let item_kind = matches!(filters.kind.as_deref(), Some("issues") | Some("prs"));
         let repo_qualifier = |name: &str| has_qualifier(&filters.q, name);
         for (name, requested) in [
             ("include_prs", filters.include_prs),
+            ("visibility", requests_item_visibility(filters)),
             ("topic", filters.topic.is_some() || repo_qualifier("topic")),
-            (
-                "repo_language",
-                filters.language.is_some() || repo_qualifier("language"),
-            ),
+            ("repo_language", requests_repository_language(filters)),
             ("stars", filters.stars.is_some() || repo_qualifier("stars")),
             (
                 "pr_assignee",
@@ -678,10 +716,10 @@ async fn collect_global_hits(
             {
                 return Err(AppError::Other(format!(
                     "server did not confirm --{}; upgrade IronForge before using this filter",
-                    if name == "issue_type" {
-                        "type".into()
-                    } else {
-                        name.replace('_', "-")
+                    match name {
+                        "issue_type" => "type".into(),
+                        "repo_language" => "language".into(),
+                        _ => name.replace('_', "-"),
                     }
                 )));
             }
@@ -723,9 +761,11 @@ async fn collect_global_hits(
             for row in results {
                 let kind = row["result_type"].as_str();
                 let allowed = match filters.kind.as_deref() {
-                    Some("issues") if filters.include_prs => matches!(kind, Some("issue" | "pull")),
-                    Some("issues") => kind == Some("issue"),
-                    Some("prs") => kind == Some("pull"),
+                    Some("issue" | "issues") if filters.include_prs => {
+                        matches!(kind, Some("issue" | "pull"))
+                    }
+                    Some("issue" | "issues") => kind == Some("issue"),
+                    Some("pr" | "prs" | "pull" | "pulls") => kind == Some("pull"),
                     _ => matches!(kind, Some("issue" | "pull")),
                 };
                 let id = row["id"].as_i64().filter(|id| *id > 0);

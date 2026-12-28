@@ -667,6 +667,11 @@ pub enum Command {
     ///
     /// Issue and PR searches support project links, discussion locks, comment
     /// authors and counts, close dates, and literal matching by text field.
+    /// For issues, pull requests and `issues --include-prs`, use
+    /// --visibility public|private or --language LANG to filter their
+    /// repositories by visibility or an indexed language.
+    /// Commit search supports --hash and --tree for full object IDs and
+    /// --author-name, --committer-name and --committer-email for exact matches.
     /// Code and commit searches support additional filters in bounded Git reads.
     /// Use a search subcommand's --help to see its filters.
     Search {
@@ -822,6 +827,12 @@ pub struct SavedFilterArgs {
 
 #[derive(Debug, clap::Args)]
 pub struct ItemSearchRefinements {
+    /// Repository visibility, public or private (case-insensitive)
+    #[arg(long, value_name = "VISIBILITY")]
+    pub visibility: Option<String>,
+    /// Exact language label in the repository's code index (case-insensitive)
+    #[arg(long, value_name = "LANG")]
+    pub language: Option<String>,
     /// Project selector: ID, id:ID, name:NAME or exact name
     #[arg(long, value_name = "SELECTOR", conflicts_with = "no_project")]
     pub project: Option<String>,
@@ -872,20 +883,20 @@ pub struct CodeSearchRefinements {
 
 #[derive(Debug, clap::Args)]
 pub struct CommitSearchRefinements {
-    /// Full commit object ID
-    #[arg(long, value_name = "SHA")]
+    /// Full commit object ID (40 or 64 hexadecimal digits)
+    #[arg(long, value_name = "SHA", value_parser = parse_commit_object_id)]
     pub hash: Option<String>,
-    /// Full root tree object ID
-    #[arg(long, value_name = "SHA")]
+    /// Full root tree object ID (40 or 64 hexadecimal digits)
+    #[arg(long, value_name = "SHA", value_parser = parse_commit_object_id)]
     pub tree: Option<String>,
     /// Exact author name, case-insensitive
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", value_parser = parse_commit_signature)]
     pub author_name: Option<String>,
     /// Exact committer name, case-insensitive
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", value_parser = parse_commit_signature)]
     pub committer_name: Option<String>,
     /// Exact committer email, case-insensitive
-    #[arg(long, value_name = "EMAIL")]
+    #[arg(long, value_name = "EMAIL", value_parser = parse_commit_signature)]
     pub committer_email: Option<String>,
     /// Exact author email, case-insensitive
     #[arg(long, value_name = "EMAIL")]
@@ -905,6 +916,22 @@ pub struct CommitSearchRefinements {
     /// Merge status, true or false (uses true without a value)
     #[arg(long, num_args = 0..=1, default_missing_value = "true", value_parser = ["true", "false"])]
     pub merge: Option<String>,
+}
+
+fn parse_commit_object_id(value: &str) -> Result<String, &'static str> {
+    let value = value.trim();
+    if !matches!(value.len(), 40 | 64) || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("expected a full object ID of 40 or 64 hexadecimal digits");
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_commit_signature(value: &str) -> Result<String, &'static str> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) {
+        return Err("expected 1-255 bytes without control characters");
+    }
+    Ok(value.to_owned())
 }
 
 /// `ifg search <type>` — one entry point per result type.

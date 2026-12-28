@@ -244,8 +244,10 @@ ifg search issues "timeout" --state open --label bug   # one type, with the filt
 ifg search prs "retry" --state merged --author @me     # merged PRs only: merged is distinct from closed, and from an issue with the same number
 ifg search prs --review-requested @me --checks pending # PRs awaiting your review whose head commit CI is pending; --checks is pending/success/failure
 ifg search issues --no-assignee --no-label             # issues with no assignee and no label
+ifg search issues --include-prs --visibility public --language Rust  # issues and PRs in public repositories with Rust in the code index
 ifg search -- code                                     # a query spelled like a subcommand needs the `--` escape
 ifg search commits "fix" --ref main --path src/        # commits of one repository (needs -R or a checkout); --path uses git history simplification
+ifg search commits --owner acme --committer-name "Build Maintainer"  # exact Git committer name
 ifg search code "needle" --language rust               # indexed default branch (needs -R or a checkout)
 ifg search code "needle" --ref topic --path src/       # bounded literal search of a Git tree
 ifg context repo                                       # AI context: repository summary (--json prints the server object unchanged)

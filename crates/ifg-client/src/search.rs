@@ -139,13 +139,14 @@ pub struct SearchQuery {
     /// Pull requests: combined CI state of the head commit (`pending`,
     /// `success` or `failure`).
     pub checks: Option<String>,
-    /// Visibility (repositories only).
+    /// Repository visibility (`public` or `private`) for repositories and issue/PR items.
     pub visibility: Option<String>,
     /// Archived state (repositories only).
     pub archived: Option<String>,
     /// Repository star count or inclusive range.
     pub stars: Option<String>,
     pub topic: Option<String>,
+    /// Language label in the code index of a repository or an issue/PR's repository.
     pub language: Option<String>,
     pub no_project: bool,
     pub project: Option<String>,
