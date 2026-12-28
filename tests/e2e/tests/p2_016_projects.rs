@@ -50,7 +50,7 @@ impl Fixture {
     }
 
     async fn register(&self, role: &str) -> (String, Client) {
-        let username = format!("projects-{role}-{}", self.nonce);
+        let username = format!("p2-{role}-{}", self.nonce);
         let entropy = RandomState::new();
         let password = format!(
             "Fixture-A9!{:x}#{:x}",
@@ -161,6 +161,14 @@ impl Account {
             .await
             .unwrap()
     }
+}
+
+fn assert_bad_request(output: &Output) {
+    // The CLI's JSON envelope exposes the HTTP status, not the API's internal code.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let report: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+    assert_eq!(report["error"]["http_status"], 400, "{report}");
+    assert_eq!(report["error"]["retryable"], false);
 }
 
 fn project_command<'a>(org: &'a str, args: &[&'a str]) -> Vec<&'a str> {
@@ -342,7 +350,7 @@ async fn numeric_projects_cover_copy_conversion_visibility_and_boolean_paginatio
             1,
             true,
         );
-        assert!(String::from_utf8_lossy(&result.stderr).contains("BAD_REQUEST"));
+        assert_bad_request(&result);
     }
     let preserved = json(&owner, &["item", "view", &project, &items[0]]);
     assert_eq!(preserved["version"], negative["version"]);
@@ -447,11 +455,8 @@ async fn numeric_projects_cover_copy_conversion_visibility_and_boolean_paginatio
     assert_eq!(hidden_match["data"][0]["title"], "Private hit");
     owner
         .client
-        .send::<Value>(
-            Method::DELETE,
-            &format!("repos/{private}/collaborators/{}", viewer.id),
-            None,
-        )
+        .repos()
+        .remove_collaborator(&owner.username, "private", viewer.id)
         .await
         .unwrap();
     assert_eq!(page("1")["item_count"], 2);
@@ -498,7 +503,7 @@ async fn numeric_projects_cover_copy_conversion_visibility_and_boolean_paginatio
             1,
             true,
         );
-        assert!(String::from_utf8_lossy(&result.stderr).contains("BAD_REQUEST"));
+        assert_bad_request(&result);
     }
 
     let updated = json(
