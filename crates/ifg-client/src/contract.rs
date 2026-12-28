@@ -92,6 +92,12 @@ pub const USED_PATHS: &[(&str, &str)] = &[
     ("GET", "/repos/{owner}/{name}/keys"),
     ("POST", "/repos/{owner}/{name}/keys"),
     ("DELETE", "/repos/{owner}/{name}/keys/{id}"),
+    ("GET", "/orgs/{name}/branches/protection"),
+    ("POST", "/orgs/{name}/branches/protection"),
+    ("PATCH", "/orgs/{name}/branches/protection/{id}"),
+    ("DELETE", "/orgs/{name}/branches/protection/{id}"),
+    ("GET", "/repos/{owner}/{name}/branches/protection/inherited"),
+    ("GET", "/repos/{owner}/{name}/branches/protection/effective"),
     ("GET", "/repos/{owner}/{name}/branches/protection"),
     ("POST", "/repos/{owner}/{name}/branches/protection"),
     ("PATCH", "/repos/{owner}/{name}/branches/protection/{id}"),
@@ -135,6 +141,10 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "/repos/{owner}/{name}/pulls/{number}/merge-readiness",
     ),
     ("POST", "/repos/{owner}/{name}/pulls/{number}/update-branch"),
+    (
+        "PATCH",
+        "/repos/{owner}/{name}/pulls/{number}/maintainer-edit",
+    ),
     // Wiki: revision-by-id is intentionally not used because the server must
     // verify that the requested revision belongs to the authorized page.
     ("GET", "/repos/{owner}/{name}/wiki"),

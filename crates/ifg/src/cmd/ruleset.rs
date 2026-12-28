@@ -20,28 +20,75 @@ use crate::output;
 
 pub async fn run(command: &RulesetCommand, cli: &Cli) -> Result<(), AppError> {
     let ctx = bootstrap(cli)?;
-    let repo = resolve_repo(cli.repo.as_deref(), &ctx.host)?;
-    let base = repo_base(&repo);
+    let repo = || resolve_repo(cli.repo.as_deref(), &ctx.host).map(|repo| repo_base(&repo));
     match command {
-        RulesetCommand::List { kind } => list(&ctx, cli, &base, kind.as_deref()).await,
-        RulesetCommand::View { id, kind } => view(&ctx, cli, &base, *id, kind).await,
+        RulesetCommand::List { kind, org, parents } => {
+            let scope = rule_scope(cli, org.as_deref(), false, repo)?;
+            list(&ctx, cli, &scope, kind.as_deref(), parents.unwrap_or(false)).await
+        }
+        RulesetCommand::View {
+            id,
+            kind,
+            org,
+            parent,
+        } => {
+            let scope = rule_scope(cli, org.as_deref(), *parent, repo)?;
+            view(&ctx, cli, &scope, *id, kind.as_deref().unwrap_or("branch")).await
+        }
+        RulesetCommand::Effective { branch } => effective(&ctx, cli, &repo()?, branch).await,
         RulesetCommand::Check {
             ref_name,
             kind,
             action,
-        } => check(&ctx, cli, &base, ref_name, kind, action).await,
+        } => check(&ctx, cli, &repo()?, ref_name, kind, action).await,
         RulesetCommand::Create {
             kind,
+            org,
             pattern,
             fields,
-        } => create(&ctx, cli, &base, kind, pattern, fields).await,
+        } => {
+            let scope = rule_scope(cli, org.as_deref(), false, repo)?;
+            create(
+                &ctx,
+                cli,
+                &scope,
+                kind.as_deref().unwrap_or("branch"),
+                pattern,
+                fields,
+            )
+            .await
+        }
         RulesetCommand::Edit {
             id,
             kind,
+            org,
             fields,
             yes,
-        } => edit(&ctx, cli, &base, *id, kind, fields, *yes).await,
-        RulesetCommand::Delete { id, kind, yes } => delete(&ctx, cli, &base, *id, kind, *yes).await,
+        } => {
+            let scope = rule_scope(cli, org.as_deref(), false, repo)?;
+            edit(
+                &ctx,
+                cli,
+                &scope,
+                *id,
+                kind.as_deref().unwrap_or("branch"),
+                fields,
+                *yes,
+            )
+            .await
+        }
+        RulesetCommand::Delete { id, kind, org, yes } => {
+            let scope = rule_scope(cli, org.as_deref(), false, repo)?;
+            delete(
+                &ctx,
+                cli,
+                &scope,
+                *id,
+                kind.as_deref().unwrap_or("branch"),
+                *yes,
+            )
+            .await
+        }
     }
 }
 
@@ -53,12 +100,141 @@ fn repo_base(repo: &RepoContext) -> String {
     )
 }
 
-fn protection_path(base: &str, kind: &str) -> String {
-    if kind == "branch" {
-        format!("{base}/branches/protection")
-    } else {
-        format!("{base}/tags/protection")
+enum RuleScope {
+    Repository(String),
+    Organization(String),
+    Inherited(String),
+}
+
+impl RuleScope {
+    fn path(&self, kind: &str) -> Result<String, AppError> {
+        match self {
+            Self::Repository(base) if kind == "branch" => Ok(format!("{base}/branches/protection")),
+            Self::Repository(base) => Ok(format!("{base}/tags/protection")),
+            Self::Organization(org) if kind == "branch" => {
+                Ok(format!("orgs/{}/branches/protection", path_segment(org)))
+            }
+            Self::Inherited(base) if kind == "branch" => {
+                Ok(format!("{base}/branches/protection/inherited"))
+            }
+            _ => Err(AppError::Usage(
+                "organization rules apply to branches only".into(),
+            )),
+        }
     }
+
+    fn annotate(&self, rule: Value, kind: &str) -> Value {
+        let mut rule = annotate(rule, kind);
+        if let Some(object) = rule.as_object_mut() {
+            match self {
+                Self::Organization(org) => {
+                    object.insert("source".into(), json!("organization"));
+                    object.entry("organization").or_insert_with(|| json!(org));
+                }
+                Self::Inherited(_) => {
+                    object.insert("source".into(), json!("organization"));
+                }
+                Self::Repository(_) => {}
+            }
+        }
+        rule
+    }
+
+    fn api_error(&self, error: ifg_client::Error) -> AppError {
+        match self {
+            Self::Repository(_) => error.into(),
+            _ => super::repo::capability_hint(error, "organization branch protection"),
+        }
+    }
+
+    fn missing_rule(&self, kind: &str, id: i64) -> AppError {
+        let location = match self {
+            Self::Repository(_) => "in the selected repository",
+            Self::Organization(_) => "in the selected organization",
+            Self::Inherited(_) => "among the inherited rules",
+        };
+        AppError::NotFound(format!(
+            "{kind} protection rule {id} was not found {location}"
+        ))
+    }
+}
+
+fn rule_scope(
+    cli: &Cli,
+    org: Option<&str>,
+    inherited: bool,
+    repo: impl FnOnce() -> Result<String, AppError>,
+) -> Result<RuleScope, AppError> {
+    if let Some(org) = org {
+        if cli.repo.is_some() {
+            return Err(AppError::Usage(
+                "--org and --repo cannot be combined".into(),
+            ));
+        }
+        if org.trim().is_empty() || org.contains('/') {
+            return Err(AppError::Usage(
+                "--org requires an organization name".into(),
+            ));
+        }
+        return Ok(RuleScope::Organization(org.into()));
+    }
+    if inherited {
+        return Ok(RuleScope::Inherited(repo()?));
+    }
+    Ok(RuleScope::Repository(repo()?))
+}
+
+async fn effective(
+    ctx: &CommandContext,
+    cli: &Cli,
+    base: &str,
+    branch: &str,
+) -> Result<(), AppError> {
+    if branch.trim().is_empty() || branch.starts_with("refs/") || branch.contains('*') {
+        return Err(AppError::Usage(
+            "provide an exact branch name without refs/heads/".into(),
+        ));
+    }
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("branch", branch)
+        .finish();
+    let result: Value = ctx
+        .client
+        .send(
+            Method::GET,
+            &format!("{base}/branches/protection/effective?{query}"),
+            None,
+        )
+        .await
+        .map_err(|error| super::repo::capability_hint(error, "effective branch protection"))?;
+    if cli.structured() {
+        show(cli, &result);
+        return Ok(());
+    }
+    output::line!("Branch {}", output::sanitize(branch));
+    let rows: Vec<Vec<String>> = result["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|rule| {
+            vec![
+                rule_source(rule),
+                value_text(&rule["id"]),
+                rule_pattern(rule, "branch").to_owned(),
+                branch_summary(rule),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        output::line!("No matching protection rules.");
+    } else {
+        output::print_table(&["SOURCE", "ID", "PATTERN", "SUMMARY"], &rows);
+        output::line!("Effective {}", branch_summary(&result["effective"]));
+        if let Some(ids) = parse_id_list(&result["effective"]["allowed_push_user_ids"]) {
+            output::line!("Allowed push user IDs {}", ids_display(&ids));
+        }
+    }
+    Ok(())
 }
 
 fn model_name(kind: &str) -> &'static str {
@@ -78,10 +254,16 @@ fn annotate(mut rule: Value, kind: &str) -> Value {
     rule
 }
 
-async fn fetch_rules(ctx: &CommandContext, base: &str, kind: &str) -> Result<Vec<Value>, AppError> {
-    let path = protection_path(base, kind);
-    let rules: Vec<Value> = ctx.client.send(Method::GET, &path, None).await?;
-    Ok(rules)
+async fn fetch_rules(
+    ctx: &CommandContext,
+    scope: &RuleScope,
+    kind: &str,
+) -> Result<Vec<Value>, AppError> {
+    let path = scope.path(kind)?;
+    ctx.client
+        .send(Method::GET, &path, None)
+        .await
+        .map_err(|error| scope.api_error(error))
 }
 
 fn rule_pattern<'a>(rule: &'a Value, kind: &str) -> &'a str {
@@ -191,18 +373,32 @@ fn tag_summary(rule: &Value) -> String {
 async fn list(
     ctx: &CommandContext,
     cli: &Cli,
-    base: &str,
+    scope: &RuleScope,
     kind: Option<&str>,
+    parents: bool,
 ) -> Result<(), AppError> {
     let kinds: &[&str] = match kind {
         Some("branch") => &["branch"],
         Some("tag") => &["tag"],
+        None if matches!(scope, RuleScope::Organization(_)) => &["branch"],
         _ => &["branch", "tag"],
     };
     let mut items = Vec::new();
     for selected in kinds {
-        for rule in fetch_rules(ctx, base, selected).await? {
-            items.push(annotate(rule, selected));
+        for rule in fetch_rules(ctx, scope, selected).await? {
+            let mut rule = scope.annotate(rule, selected);
+            if parents && rule.is_object() {
+                rule["source"] = json!("repository");
+            }
+            items.push(rule);
+        }
+    }
+    if let RuleScope::Repository(base) = scope {
+        if parents && kinds.contains(&"branch") {
+            let inherited = RuleScope::Inherited(base.clone());
+            for rule in fetch_rules(ctx, &inherited, "branch").await? {
+                items.push(inherited.annotate(rule, "branch"));
+            }
         }
     }
     if cli.structured() {
@@ -222,35 +418,46 @@ async fn list(
             } else {
                 tag_summary(rule)
             };
-            vec![
+            let mut row = vec![
                 rule_kind.to_string(),
                 rule["id"].to_string(),
                 rule_pattern(rule, rule_kind).to_string(),
                 summary,
-            ]
+            ];
+            if parents || matches!(scope, RuleScope::Organization(_)) {
+                row.insert(0, rule_source(rule));
+            }
+            row
         })
         .collect();
-    output::print_table(&["KIND", "ID", "PATTERN", "SUMMARY"], &rows);
+    if parents || matches!(scope, RuleScope::Organization(_)) {
+        output::print_table(&["SOURCE", "KIND", "ID", "PATTERN", "SUMMARY"], &rows);
+    } else {
+        output::print_table(&["KIND", "ID", "PATTERN", "SUMMARY"], &rows);
+    }
     Ok(())
+}
+
+fn rule_source(rule: &Value) -> String {
+    rule["organization"]
+        .as_str()
+        .map(|org| format!("organization {org}"))
+        .unwrap_or_else(|| value_text(&rule["source"]))
 }
 
 async fn view(
     ctx: &CommandContext,
     cli: &Cli,
-    base: &str,
+    scope: &RuleScope,
     id: i64,
     kind: &str,
 ) -> Result<(), AppError> {
-    let rules = fetch_rules(ctx, base, kind).await?;
+    let rules = fetch_rules(ctx, scope, kind).await?;
     let rule = rules
         .iter()
         .find(|rule| rule["id"].as_i64() == Some(id))
-        .ok_or_else(|| {
-            AppError::NotFound(format!(
-                "{kind} protection rule {id} was not found in the selected repository"
-            ))
-        })?;
-    let rule = annotate(rule.clone(), kind);
+        .ok_or_else(|| scope.missing_rule(kind, id))?;
+    let rule = scope.annotate(rule.clone(), kind);
     if cli.structured() {
         show(cli, &rule);
         return Ok(());
@@ -260,6 +467,9 @@ async fn view(
         vec!["Kind".into(), kind.to_string()],
         vec!["Pattern".into(), rule_pattern(&rule, kind).to_string()],
     ];
+    if rule["source"].is_string() {
+        rows.push(vec!["Source".into(), rule_source(&rule)]);
+    }
     if kind == "branch" {
         rows.push(vec!["Require PR".into(), value_text(&rule["require_pr"])]);
         rows.push(vec![
@@ -545,12 +755,22 @@ fn print_check(value: &Value, kind: &str, action: &str) {
 
     if let Some(merge) = value["merge"].as_object() {
         output::line!(
-            "Merge: {} (evaluated: {}; first matching branch rule only; use `ifg pr readiness <number>` for PR gates)",
+            "Merge: {} (evaluated: {}; {}; use `ifg pr readiness <number>` for PR gates)",
             merge
                 .get("decision")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown"),
-            merge.get("evaluated").cloned().unwrap_or(Value::Bool(false))
+            merge
+                .get("evaluated")
+                .cloned()
+                .unwrap_or(Value::Bool(false)),
+            if merge.get("rule_matching").and_then(Value::as_str)
+                == Some("first_repository_rule_and_all_organization_rules")
+            {
+                "repository and inherited rules"
+            } else {
+                "first matching branch rule only"
+            }
         );
         match merge.get("rule").and_then(Value::as_object) {
             Some(rule) => output::line!(
@@ -788,15 +1008,19 @@ fn build_edit_body(kind: &str, fields: &RulesetRuleFields) -> Result<Value, AppE
 async fn create(
     ctx: &CommandContext,
     cli: &Cli,
-    base: &str,
+    scope: &RuleScope,
     kind: &str,
     pattern: &str,
     fields: &RulesetRuleFields,
 ) -> Result<(), AppError> {
     let body = build_create_body(kind, pattern, fields)?;
-    let path = protection_path(base, kind);
-    let created: Value = ctx.client.send(Method::POST, &path, Some(&body)).await?;
-    let created = annotate(created, kind);
+    let path = scope.path(kind)?;
+    let created: Value = ctx
+        .client
+        .send(Method::POST, &path, Some(&body))
+        .await
+        .map_err(|error| scope.api_error(error))?;
+    let created = scope.annotate(created, kind);
     if cli.structured() {
         show(cli, &created);
         return Ok(());
@@ -813,22 +1037,18 @@ async fn create(
 async fn edit(
     ctx: &CommandContext,
     cli: &Cli,
-    base: &str,
+    scope: &RuleScope,
     id: i64,
     kind: &str,
     fields: &RulesetRuleFields,
     yes: bool,
 ) -> Result<(), AppError> {
     let body = build_edit_body(kind, fields)?;
-    let rules = fetch_rules(ctx, base, kind).await?;
+    let rules = fetch_rules(ctx, scope, kind).await?;
     let existing = rules
         .iter()
         .find(|rule| rule["id"].as_i64() == Some(id))
-        .ok_or_else(|| {
-            AppError::NotFound(format!(
-                "{kind} protection rule {id} was not found in the selected repository"
-            ))
-        })?;
+        .ok_or_else(|| scope.missing_rule(kind, id))?;
     let pattern = rule_pattern(existing, kind).to_string();
     if !yes
         && !confirm(&format!(
@@ -839,9 +1059,13 @@ async fn edit(
         output::line!("Aborted.");
         return Ok(());
     }
-    let path = format!("{}/{}", protection_path(base, kind), id);
-    let updated: Value = ctx.client.send(Method::PATCH, &path, Some(&body)).await?;
-    let mut updated = annotate(updated, kind);
+    let path = format!("{}/{}", scope.path(kind)?, id);
+    let updated: Value = ctx
+        .client
+        .send(Method::PATCH, &path, Some(&body))
+        .await
+        .map_err(|error| scope.api_error(error))?;
+    let mut updated = scope.annotate(updated, kind);
     if let Some(object) = updated.as_object_mut() {
         object.insert("concurrency".into(), json!("unchecked_last_write_wins"));
     }
@@ -864,20 +1088,16 @@ async fn edit(
 async fn delete(
     ctx: &CommandContext,
     cli: &Cli,
-    base: &str,
+    scope: &RuleScope,
     id: i64,
     kind: &str,
     yes: bool,
 ) -> Result<(), AppError> {
-    let rules = fetch_rules(ctx, base, kind).await?;
+    let rules = fetch_rules(ctx, scope, kind).await?;
     let existing = rules
         .iter()
         .find(|rule| rule["id"].as_i64() == Some(id))
-        .ok_or_else(|| {
-            AppError::NotFound(format!(
-                "{kind} protection rule {id} was not found in the selected repository"
-            ))
-        })?;
+        .ok_or_else(|| scope.missing_rule(kind, id))?;
     let pattern = rule_pattern(existing, kind).to_string();
     if !yes
         && !confirm(&format!(
@@ -888,10 +1108,18 @@ async fn delete(
         output::line!("Aborted.");
         return Ok(());
     }
-    let path = format!("{}/{}", protection_path(base, kind), id);
-    ctx.client.raw(Method::DELETE, &path, None).await?;
+    let path = format!("{}/{}", scope.path(kind)?, id);
+    ctx.client
+        .raw(Method::DELETE, &path, None)
+        .await
+        .map_err(|error| scope.api_error(error))?;
     if cli.structured() {
-        show(cli, &json!({"kind": kind, "id": id, "deleted": true}));
+        let result = json!({"kind": kind, "id": id, "deleted": true});
+        let result = match scope {
+            RuleScope::Repository(_) => result,
+            _ => scope.annotate(result, kind),
+        };
+        show(cli, &result);
     } else {
         output::line!(
             "Deleted {} protection rule {} ('{}').",

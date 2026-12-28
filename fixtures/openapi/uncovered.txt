@@ -1,2 +1,11 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+
+# P2 governance paths are in the paired server build. Remove when the pinned snapshot includes them.
+GET /orgs/{name}/branches/protection
+POST /orgs/{name}/branches/protection
+PATCH /orgs/{name}/branches/protection/{id}
+DELETE /orgs/{name}/branches/protection/{id}
+GET /repos/{owner}/{name}/branches/protection/inherited
+GET /repos/{owner}/{name}/branches/protection/effective
+PATCH /repos/{owner}/{name}/pulls/{number}/maintainer-edit
