@@ -5,6 +5,7 @@
 //! the error to an exit code. `repo`/`issue`/`pr`/`ci`/`release` land in
 //! M2/M3.
 
+pub mod batch;
 mod cli;
 mod cmd;
 mod config;

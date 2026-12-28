@@ -1,0 +1,128 @@
+//! Read-only batch observations. Manifest and review records never execute actions.
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Batch {
+    pub schema: String,
+    pub batch_id: String,
+    pub revision: u64,
+    pub title: String,
+    pub repos: Vec<Repo>,
+    pub checks: Vec<Check>,
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub anchor: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub previous_revision: Option<u64>,
+    #[serde(default)]
+    pub change_note: Option<String>,
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repo {
+    pub id: String,
+    pub kind: String,
+    pub identity: String,
+    pub target_ref: String,
+    pub base_oid: String,
+    #[serde(default)]
+    pub require_local_clean: bool,
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub id: String,
+    pub kind: String,
+    pub accepts: Vec<String>,
+    pub expected: BTreeMap<String, Value>,
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub id: String,
+    pub group: String,
+    pub repo: String,
+    pub title: String,
+    pub branch: String,
+    pub required: bool,
+    pub delivery: String,
+    pub required_checks: Vec<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub dependencies: Vec<Dependency>,
+    #[serde(default)]
+    pub disposition: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub replaced_by: Option<String>,
+    #[serde(default)]
+    pub require_remote_for_combine: bool,
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dependency {
+    pub item: String,
+    pub at: String,
+    pub requires: String,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub batch: Batch,
+    /// Parsed review.json or null. Evidence evaluation checks the content digest.
+    pub review: Value,
+    /// Observations keyed by stable item ID, never by branch alone.
+    pub facts: BTreeMap<String, Facts>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub local_oid: Option<String>,
+    pub remote_oid: Option<String>,
+    pub target_oid: Option<String>,
+    /// Git relationship between candidate and remote (or unknown).
+    pub relation: Relation,
+    /// This item's actual local checkout, when bound.
+    pub worktree: Worktree,
+    /// Selected delivery record and digest of its exact bytes.
+    pub delivery: Value,
+    pub digest: Option<String>,
+    /// Stable diagnostic codes only. Keep details out of machine output.
+    pub issues: Vec<String>,
+    /// Server responses obtained directly for a bound IronForge task.
+    pub task: Value,
+    pub completion: Value,
+    pub dependencies: Value,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Relation {
+    Equal,
+    CandidateAhead,
+    RemoteAhead,
+    Diverged,
+    Missing,
+    Incomplete,
+    Offline,
+    #[default]
+    Unavailable,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Worktree {
+    Clean,
+    Dirty,
+    Unrelated,
+    WrongBranch,
+    Unavailable,
+    #[default]
+    Unbound,
+}
