@@ -232,19 +232,29 @@ fn help_schema_and_completion_describe_compatible_options() {
         (
             &["issue", "edit"][..],
             &[
-                "--add-sub-issue",
-                "--remove-sub-issue",
-                "--add-blocking",
-                "--remove-blocking",
-                "--remove-type",
+                ("--add-child", "--add-sub-issue"),
+                ("--remove-child", "--remove-sub-issue"),
+                ("--add-blocks", "--add-blocking"),
+                ("--remove-blocks", "--remove-blocking"),
+                ("--clear-type", "--remove-type"),
             ][..],
         ),
-        (&["issue", "create"], &["--blocking"]),
-        (&["pr", "merge"], &["--match-head-commit"]),
+        (&["issue", "create"], &[("--blocks", "--blocking")]),
+        (
+            &["pr", "merge"],
+            &[("--expected-head", "--match-head-commit")],
+        ),
     ] {
         let output = bare().args(route).arg("--help").assert().success();
         let help = String::from_utf8_lossy(&output.get_output().stdout);
-        assert!(options.iter().all(|option| help.contains(option)), "{help}");
+        let output = bare().arg("schema").args(route).assert().success();
+        let schema: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        let args = schema["commands"][0]["args"].as_array().unwrap();
+        for (canonical, alias) in options {
+            assert!(help.contains(alias), "{help}");
+            let arg = args.iter().find(|arg| arg["long"] == *canonical).unwrap();
+            assert_eq!(arg["aliases"], json!([alias]), "{route:?} {canonical}");
+        }
     }
     let output = bare().args(["completions", "bash"]).assert().success();
     let completion = String::from_utf8_lossy(&output.get_output().stdout);
