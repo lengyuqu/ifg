@@ -2,9 +2,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use assert_cmd::Command;
+use assert_cmd::assert::OutputAssertExt;
 use ifg_client::{Client, Method, Secret};
 use serde_json::{json, Value};
+use std::process::{Command, Output};
 
 async fn register(anonymous: &Client, url: &str, user: &str) -> (String, Client) {
     let unique = SystemTime::now()
@@ -49,7 +50,7 @@ struct Cli<'a> {
 }
 
 impl Cli<'_> {
-    fn command(&self, token: &str, repo: &str, args: &[&str]) -> Command {
+    fn invoke(&self, token: &str, repo: &str, args: &[&str]) -> Output {
         let mut cmd = Command::new(self.binary);
         cmd.env("IRONFORGE_URL", self.url)
             .env("IRONFORGE_PAT", token)
@@ -57,15 +58,12 @@ impl Cli<'_> {
             .env_remove("IRONFORGE_IDEMPOTENCY_KEY")
             .args(["--no-input", "-R", repo])
             .args(args);
-        cmd
+        cmd.output().expect("run built ifg")
     }
 
     fn json(&self, token: &str, repo: &str, args: &[&str]) -> Value {
-        let result = self
-            .command(token, repo, args)
-            .arg("--json")
-            .assert()
-            .success();
+        let args = [args, &["--json"]].concat();
+        let result = self.invoke(token, repo, &args).assert().success();
         serde_json::from_slice(&result.get_output().stdout).unwrap()
     }
 }
@@ -144,7 +142,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
     owner_run(&["repo", "create", "source", "--private", "--init"]);
     owner_run(&["repo", "create", "target", "--private", "--init"]);
     let grant = || {
-        cli.command(
+        cli.invoke(
             &owner_pat,
             &source,
             &[
@@ -210,7 +208,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
         "Current",
     ]);
     assert_eq!(second["version"], 2);
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &[
@@ -230,7 +228,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
     .stdout("# Original\nReview ✅\n");
     let explicit = home.path().join("explicit.md");
     let explicit_path = explicit.to_str().unwrap();
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &[
@@ -258,7 +256,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
         "[InternetShortcut]\r\nURL=https://example.invalid/runbook\r\n"
     );
     std::fs::write(&document, "local contents").unwrap();
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &["issue", "artifact", "download", &n, &id, "-D", dirname],
@@ -285,7 +283,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
         std::fs::read_to_string(&document).unwrap(),
         "local contents"
     );
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &[
@@ -326,7 +324,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
         author_run(&["issue", "artifact", "view", &n, &id, "--version", "2"]),
         second
     );
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &[
@@ -359,7 +357,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
     assert_eq!(deleted["deleted"], true);
     assert!(deleted.get("body").is_none());
     assert_eq!(deleted, author_run(&delete));
-    cli.command(
+    cli.invoke(
         &author_pat,
         &source,
         &["issue", "artifact", "view", &n, &id, "--version", "1"],
@@ -374,19 +372,19 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
     assert_eq!(author_run(&recycle)[0]["id"], first["id"]);
 
     owner_run(&["issue", "lock", &n]);
-    cli.command(&author_pat, &source, &delete)
+    cli.invoke(&author_pat, &source, &delete)
         .assert()
         .failure()
         .code(4);
     owner_run(&["issue", "unlock", &n]);
-    cli.command(
+    cli.invoke(
         &owner_pat,
         &source,
         &["repo", "collaborators", "remove", &author, "--yes"],
     )
     .assert()
     .success();
-    cli.command(&author_pat, &source, &delete)
+    cli.invoke(&author_pat, &source, &delete)
         .assert()
         .failure()
         .code(4);
@@ -402,7 +400,7 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
         attachment_path.to_str().unwrap(),
     ]);
     owner_run(&["issue", "delete", &n, "--yes"]);
-    cli.command(&owner_pat, &source, &history)
+    cli.invoke(&owner_pat, &source, &history)
         .assert()
         .failure()
         .code(8);
@@ -417,11 +415,11 @@ async fn artifact_download_and_lifecycle_survive_real_issue_transfer_and_restart
     assert_eq!(moved["id"], issue["id"]);
     let m = moved["number"].as_i64().unwrap().to_string();
     let target_run = |args: &[&str]| cli.json(&owner_pat, &target, args);
-    cli.command(&owner_pat, &source, &history)
+    cli.invoke(&owner_pat, &source, &history)
         .assert()
         .failure()
         .code(8);
-    cli.command(
+    cli.invoke(
         &author_pat,
         &target,
         &["issue", "artifact", "history", &m, &id],

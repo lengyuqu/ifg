@@ -167,9 +167,10 @@ async fn download_one(
         _ => return Err(invalid()),
     };
     if options.output.as_deref() == Some(Path::new("-")) {
-        io::stdout()
-            .lock()
+        let mut stdout = io::stdout().lock();
+        stdout
             .write_all(content.as_bytes())
+            .and_then(|_| stdout.flush())
             .map_err(|error| AppError::Io(error.to_string()))?;
         return Ok(None);
     }
@@ -274,7 +275,7 @@ fn existing_file(path: &Path) -> Result<bool, AppError> {
 
 fn already_exists(path: &Path) -> AppError {
     AppError::Io(format!(
-        "{} already exists; use --clobber or --skip-existing",
+        "{} already exists. Use --clobber or --skip-existing",
         path.display()
     ))
 }
