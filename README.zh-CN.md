@@ -808,7 +808,10 @@ Windows 已知限制：颜色仅在 Windows Terminal / VS Code / mintty 下启�
 ## 开发
 
 ```bash
-scripts/check.sh    # fmt、clippy、test、audit、ifg-client 依赖边界（CI 同款）
+scripts/check.sh --storage                         # 并行开发前后由主控用 cargoy 只读盘点构建目录
+scripts/check.sh -p ifg --test search_subcommands  # 只测搜索命令
+scripts/check.sh -p ifg-client --test contract      # 只测客户端契约
+scripts/check.sh --full                            # 集成时统一执行，等价于 CI 的无参数调用
 ```
 
 Windows（PowerShell，无需 Git Bash）：

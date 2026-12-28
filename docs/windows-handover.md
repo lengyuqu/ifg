@@ -253,7 +253,7 @@ cargo test -p ifg -p ifg-client
 
 1. 分支：`feat/windows-support`（或按任务拆分 `fix/windows-build`、`feat/windows-keyring`）
 2. 只提交自己改的文件：**不要 `git add -A`**（本仓库历史上已经因此把别人未提交的工作卷进提交两次）
-3. 提交前：`git status` 复核 → `cargo fmt` 只影响自己文件 → `scripts/check.sh --quick`（或等价命令）
+3. 提交前用 `git status` 复核范围，格式化自己修改的文件，按改动运行定向测试，例如 `cargo test --locked -p ifg-client --test contract`。集成时统一跑全量。
 4. 提交信息用 `git commit -F 文件`（消息里含 `${…}`、引号、反引号时，shell 会吃掉）
 5. PR 描述里贴：`cargo test` 摘要 + `ifg doctor` 输出 + 手测截图（终端）
 6. 需要同步更新的文档：
