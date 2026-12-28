@@ -142,7 +142,7 @@ fn command_word_indices(root: &clap::Command, args: &[std::ffi::OsString]) -> Ve
     let mut words = Vec::with_capacity(2);
     let mut index = 1;
     while let Some(word) = args.get(index).and_then(|arg| arg.to_str()) {
-        if word == "--" {
+        if matches!(word, "-" | "--") {
             break;
         }
         if let Some(long) = word.strip_prefix("--") {

@@ -167,7 +167,7 @@ pub fn migrate_run_alias(
 /// Only try expansion after clap rejects a top-level command. Never evaluate
 /// shell syntax or replace argument values, and never recurse.
 pub fn expand(args: &[OsString], root: &clap::Command) -> Option<Vec<OsString>> {
-    let i = command_index(args, root);
+    let i = *crate::command_word_indices(root, args).first()?;
     let name = args.get(i)?.to_str()?;
     if root.find_subcommand(name).is_some() {
         return None;
@@ -204,37 +204,12 @@ fn expand_at(
 pub fn extension_invocation() -> Option<(String, Vec<OsString>)> {
     let args = std::env::args_os().collect::<Vec<_>>();
     let root = Cli::command();
-    let i = command_index(&args, &root);
+    let i = *crate::command_word_indices(&root, &args).first()?;
     let name = args.get(i)?.to_str()?.to_string();
     if root.find_subcommand(&name).is_some() {
         return None;
     }
     Some((name, args[i + 1..].to_vec()))
-}
-
-fn command_index(args: &[OsString], root: &clap::Command) -> usize {
-    let mut i = 1;
-    while let Some(word) = args.get(i).and_then(|s| s.to_str()) {
-        if matches!(word, "-" | "--") || !word.starts_with('-') {
-            break;
-        }
-        let following_value = if let Some(long) = word.strip_prefix("--") {
-            root.get_arguments()
-                .any(|arg| arg.get_long() == Some(long) && arg.get_action().takes_values())
-        } else {
-            let mut shorts = word[1..].chars();
-            shorts
-                .find(|short| {
-                    root.get_arguments().any(|arg| {
-                        arg.get_short() == Some(*short) && arg.get_action().takes_values()
-                    })
-                })
-                .is_some()
-                && shorts.as_str().is_empty()
-        };
-        i += 1 + usize::from(following_value);
-    }
-    i
 }
 
 pub struct BrowseOptions<'a> {

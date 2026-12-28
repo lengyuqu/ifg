@@ -115,6 +115,13 @@ async fn legacy_run_alias_is_preserved_until_it_conflicts_and_can_be_migrated() 
         "[aliases]\nrun = \"browse --no-browser --pr\"\n",
     )
     .unwrap();
+    // Strict gh migration diagnostics must not override the legacy alias
+    // guard, even with global options before or between the command words.
+    cli(&tmp)
+        .args(["--strict-gh", "-R", "a/demo", "--host", &url, "run", "17"])
+        .assert()
+        .success()
+        .stdout(format!("{url}/a/demo/pulls/17\n"));
     let legacy = cli(&tmp)
         .args(["--host", &url, "run", "17", "-R", "a/demo"])
         .assert()
@@ -127,6 +134,18 @@ async fn legacy_run_alias_is_preserved_until_it_conflicts_and_can_be_migrated() 
     // either the alias or the new built-in has a chance to run.
     for args in [
         vec!["--host", &url, "-vR", "a/demo", "run", "cancel", "17"],
+        vec![
+            "--strict-gh",
+            "run",
+            "--host",
+            &url,
+            "--json",
+            "-R",
+            "a/demo",
+            "delete",
+            "17",
+            "--yes",
+        ],
         vec![
             "run", "--host", &url, "-R", "a/demo", "delete", "17", "--yes", "--json",
         ],
@@ -157,6 +176,30 @@ async fn legacy_run_alias_is_preserved_until_it_conflicts_and_can_be_migrated() 
         .assert()
         .success()
         .stdout(format!("{url}/a/demo/pulls/17\n"));
+    for (args, hint) in [
+        (vec!["run", "list", "--json", "id,status"], "--fields"),
+        (vec!["run", "view", "17", "-q", ".status"], "--jq"),
+        (
+            vec![
+                "issue",
+                "view",
+                &format!("{url}/a/demo/issues/7"),
+                "-q",
+                ".number",
+            ],
+            "--jq",
+        ),
+    ] {
+        let rejected = cli(&tmp)
+            .args(["--strict-gh", "--host", &url])
+            .args(&args)
+            .assert()
+            .code(2);
+        assert!(rejected.get_output().stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&rejected.get_output().stderr);
+        assert!(stderr.contains(hint), "{args:?}: {stderr}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
     let invalid = cli(&tmp).args(["run", "delete"]).assert().code(2);
     assert!(String::from_utf8_lossy(&invalid.get_output().stderr).contains("<ID>"));
 }
