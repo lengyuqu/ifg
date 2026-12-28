@@ -1,7 +1,2 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
-# Issue artifact lifecycle methods added after the pinned baseline.
-DELETE /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}
-GET /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/history
-POST /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore
-POST /repos/{owner}/{name}/issues/{number}/artifacts/{artifact_id}/restore-version

@@ -88,6 +88,15 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
+## On main since v0.16.0
+
+These features require a build from main. Use the [matching server build](docs/ci-e2e-runner.md) for document history and recovery.
+
+- Use [`--strict-gh`](docs/p1-cli-automation.md) to catch common script migration mistakes before dispatch. Choose `--jq` for jq expressions, `--fields` for field selection, and an explicit `-X GET` or `-X POST` with API fields.
+- [Issue and PR shortcuts](docs/p1-issue-pr-actions.md) include same-host Issue URLs, `-L` for list limits, `pr merge --match-head-commit`, and browser views for Issue lists, PR lists and PR diffs.
+- Use `run list`, `run view` and `run watch --exit-status` for existing runs. Start a new run with `ci run` or `workflow run`.
+- Use `issue artifact download` for document export and `issue artifact history` to inspect revisions. Deleting an artifact moves it to the recycle bin. Restoring a revision creates a new version.
+
 ## New in v0.16.0
 
 For the new queries and writes, use [IronForge 0.11.0](docs/ci-e2e-runner.md).
