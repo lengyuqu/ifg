@@ -265,6 +265,7 @@ pub(super) fn init_bare(root: &Path, destination: &str, oid: &str) -> Result<(),
         ],
     )?
     .success()?;
+    fs::create_dir_all(Path::new(destination).join("info")).map_err(GitFailure::from_io)?;
     let objects = git(
         root,
         &[
