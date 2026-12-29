@@ -1,5 +1,6 @@
 //! Local collaboration batches. Reading a manifest or a review never executes actions.
 pub mod changes;
+pub mod dispatch;
 pub mod observe;
 /// Explicit local preparation, kept separate from read-only observation.
 pub mod prepare;

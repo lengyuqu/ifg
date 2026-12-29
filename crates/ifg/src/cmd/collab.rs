@@ -43,7 +43,7 @@ fn create_private(path: &Path) -> Result<std::fs::File, AppError> {
     })
 }
 
-pub(super) fn load_session(
+pub(crate) fn load_session(
     path: &Path,
     host: &str,
     repo: &str,
@@ -156,7 +156,7 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
         && (file.is_some() || cli.repo.is_some() || cli.host.is_some())
     {
         return Err(AppError::Usage(
-            "collab batch uses local records only; omit --session-file, --host and --repo/-R"
+            "collab batch uses explicit repository bindings; omit --session-file, --host and --repo/-R"
                 .into(),
         ));
     }
@@ -164,6 +164,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
         CollabCommand::Batch {
             command: CollabBatchCommand::Prepare(args),
         } => return args.run(crate::input::enabled()),
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Dispatch(args),
+        } => return args.run(cli).await,
         CollabCommand::Task {
             command:
                 command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),

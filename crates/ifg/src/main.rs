@@ -295,6 +295,7 @@ fn parse_failure_with_migration_hint(
                     (Some("resume"), _) => Some("resume"),
                     (Some("verify"), _) => Some("verify"),
                     (Some("batch"), Some("list")) => Some("batch list"),
+                    (Some("batch"), Some("dispatch")) => Some("batch dispatch"),
                     (Some("batch"), Some("init")) => Some("batch init"),
                     (Some("batch"), Some("prepare")) => Some("batch prepare"),
                     (Some("batch"), Some("check")) => Some("batch check"),

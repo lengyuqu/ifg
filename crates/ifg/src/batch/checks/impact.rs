@@ -93,6 +93,9 @@ pub(super) fn item_paths<'a>(batch: &Batch, item: &Item, paths: &'a [String]) ->
 }
 
 fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
+    if path == "crates/ifg/tests/batch_p12/dispatch.rs" {
+        return ("test_target", &["ifg:collab_prepare"]);
+    }
     if is_docs(path) {
         return ("markdown", &["docs"]);
     }
@@ -109,6 +112,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     if let Some(relative) = path.strip_prefix("crates/ifg/src/batch/") {
         match relative.split('/').next() {
             Some("prepare") => return ("batch_prepare", &["ifg:collab_prepare"]),
+            Some("dispatch") => return ("batch_dispatch", &["ifg:collab_prepare"]),
             Some("checks") => return ("batch_checks", &["ifg:collab_checks"]),
             Some("preflight") => return ("batch_preflight", &["ifg:collab_preflight"]),
             Some("changes.rs") => {

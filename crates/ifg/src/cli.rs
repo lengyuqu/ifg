@@ -242,6 +242,13 @@ impl Cli {
                 ..
             } => Some(args.summary()),
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Dispatch(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Resume(args),
                 ..
             } => Some(args.options.summary),
@@ -1897,6 +1904,9 @@ pub enum CollabCommand {
     },
 }
 
+#[path = "batch/dispatch/args.rs"]
+pub mod dispatch_args;
+
 #[path = "batch/prepare/args.rs"]
 pub mod prepare_args;
 
@@ -1971,6 +1981,8 @@ pub struct CollabBatchOutput {
 pub enum CollabBatchCommand {
     #[command(flatten)]
     Prepare(prepare_args::Commands),
+    #[command(flatten)]
+    Dispatch(dispatch_args::Commands),
     /// List batch.json plans in the direct subdirectories of a local root
     ///
     /// Reads only local plan metadata. Omit --session-file, --host and -R.

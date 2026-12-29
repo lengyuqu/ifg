@@ -12,7 +12,7 @@ use super::invalid;
 
 const FILE_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) fn io_error(path: &Path, error: io::Error) -> AppError {
+pub(in crate::batch) fn io_error(path: &Path, error: io::Error) -> AppError {
     AppError::Io(format!("{}: {error}", path.display()))
 }
 
@@ -36,7 +36,7 @@ fn metadata(path: &Path) -> Result<Option<Metadata>, AppError> {
     }
 }
 
-pub(super) fn absolute(path: &Path) -> Result<PathBuf, AppError> {
+pub(in crate::batch) fn absolute(path: &Path) -> Result<PathBuf, AppError> {
     if path.as_os_str().is_empty()
         || path.components().any(|part| part == Component::ParentDir)
         || !path
@@ -50,7 +50,7 @@ pub(super) fn absolute(path: &Path) -> Result<PathBuf, AppError> {
         .map_err(|error| io_error(path, error))
 }
 
-pub(super) fn dir(path: &Path, create: bool) -> Result<bool, AppError> {
+pub(in crate::batch) fn dir(path: &Path, create: bool) -> Result<bool, AppError> {
     let mut current = PathBuf::new();
     let mut exists = true;
     for part in path.components() {
@@ -83,7 +83,7 @@ pub(super) fn dir(path: &Path, create: bool) -> Result<bool, AppError> {
     Ok(exists)
 }
 
-pub(super) fn existing_dir(path: &Path) -> Result<PathBuf, AppError> {
+pub(in crate::batch) fn existing_dir(path: &Path) -> Result<PathBuf, AppError> {
     let path = absolute(path)?;
     if !dir(&path, false)? {
         return Err(AppError::NotFound(path.display().to_string()));
@@ -97,7 +97,7 @@ fn parts(path: &Path) -> Result<(&Path, &OsStr), AppError> {
         .ok_or_else(|| invalid(format!("expected a file path: {}", path.display())))
 }
 
-pub(super) fn json_file(path: &Path) -> Result<Option<Value>, AppError> {
+pub(in crate::batch) fn json_file(path: &Path) -> Result<Option<Value>, AppError> {
     let (parent, name) = parts(path)?;
     if !dir(parent, false)? {
         return Ok(None);
@@ -111,11 +111,11 @@ pub(super) fn json_file(path: &Path) -> Result<Option<Value>, AppError> {
     }
 }
 
-pub(super) fn require_json(path: &Path) -> Result<Value, AppError> {
+pub(in crate::batch) fn require_json(path: &Path) -> Result<Value, AppError> {
     json_file(path)?.ok_or_else(|| AppError::NotFound(path.display().to_string()))
 }
 
-pub(super) fn lock(path: &Path) -> Result<File, AppError> {
+pub(in crate::batch) fn lock(path: &Path) -> Result<File, AppError> {
     let options = protected_options();
     let mut options = options;
     options.read(true).write(true).create(true);
@@ -189,7 +189,7 @@ fn verify_open(path: &Path, file: &File) -> Result<(), AppError> {
     Ok(())
 }
 
-pub(super) fn same_file(first: &Metadata, second: &Metadata) -> bool {
+pub(in crate::batch) fn same_file(first: &Metadata, second: &Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -203,7 +203,7 @@ pub(super) fn same_file(first: &Metadata, second: &Metadata) -> bool {
     }
 }
 
-pub(super) fn bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
+pub(in crate::batch) fn bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     let (parent, _) = parts(path)?;
     if !dir(parent, false)? || verify_regular(path)?.is_none() {
         return Ok(None);
@@ -223,7 +223,7 @@ pub(super) fn bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     Ok(Some(bytes))
 }
 
-pub(super) fn publish(
+pub(in crate::batch) fn publish(
     path: &Path,
     content: &[u8],
     previous: Option<&[u8]>,
@@ -259,7 +259,7 @@ pub(super) fn publish(
     Ok(())
 }
 
-pub(super) fn check_spelling(path: &Path) -> Result<(), AppError> {
+pub(in crate::batch) fn check_spelling(path: &Path) -> Result<(), AppError> {
     let Some((parent, name)) = path.parent().zip(path.file_name()) else {
         return Ok(());
     };
@@ -282,7 +282,7 @@ pub(super) fn check_spelling(path: &Path) -> Result<(), AppError> {
 }
 
 /// Normalize the existing prefix without accepting symlinks or junctions.
-pub(super) fn resolved(path: &Path) -> Result<PathBuf, AppError> {
+pub(in crate::batch) fn resolved(path: &Path) -> Result<PathBuf, AppError> {
     let path = absolute(path)?;
     let mut prefix = path.as_path();
     while !dir(prefix, false)? {
