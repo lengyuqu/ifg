@@ -161,6 +161,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
         ));
     }
     match command {
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Prepare(args),
+        } => return args.run(crate::input::enabled()),
         CollabCommand::Task {
             command:
                 command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),

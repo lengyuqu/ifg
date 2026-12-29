@@ -214,6 +214,8 @@ const WRITE: &[&str] = &[
     "collab session start",
     "collab session heartbeat",
     "collab session end",
+    "collab batch init",
+    "collab batch prepare",
     "collab task create",
     "collab task update",
     "collab task claim",
