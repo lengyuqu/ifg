@@ -139,3 +139,4 @@ pub enum Worktree {
 pub mod checks;
 pub mod evaluate;
 pub mod platform;
+pub mod preflight;
