@@ -56,7 +56,7 @@ impl Fixture {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-m", "base"]);
         let base = git(&repo, &["rev-parse", "HEAD"]);
-        git(&path, &["clone", "--bare", "checkout", "origin.git"]);
+        git(&path, &["init", "--bare", "-b", "main", "origin.git"]);
         git(
             &repo,
             &["remote", "add", "origin", remote.to_str().unwrap()],
