@@ -262,6 +262,13 @@ impl Cli {
                 ..
             } => Some(args.summary()),
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Resources(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Verify(args),
                 ..
             } => Some(args.options.summary),
@@ -1922,6 +1929,9 @@ pub struct CollabResumeArgs {
     pub options: CollabBatchOutput,
 }
 
+#[path = "batch/resources/args.rs"]
+pub mod resources_args;
+
 #[path = "batch/checks/args.rs"]
 pub mod checks_args;
 
@@ -1982,6 +1992,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Resources(resources_args::Commands),
     /// Check actual changes and try the selected merge order in isolation
     Preflight {
         /// Directory containing batch.json and local.json

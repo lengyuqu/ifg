@@ -1,9 +1,9 @@
 //! Focused local checks and P0-compatible handoff records.
 
-mod execute;
-mod impact;
+pub(super) mod execute;
+pub(super) mod impact;
 mod review;
-mod storage;
+pub(super) mod storage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
