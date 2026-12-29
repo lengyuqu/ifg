@@ -97,6 +97,11 @@ pub enum AppError {
     /// is already mapped in the `Client` arm).
     #[error("{0}")]
     NotFound(String),
+    #[error("this IronForge server does not support {capability}")]
+    UnsupportedCollabCapability {
+        capability: &'static str,
+        hint: &'static str,
+    },
     #[error("PR checks pending")]
     Pending,
     /// A filesystem operation failed; exit code 1. Kept separate from
@@ -126,6 +131,7 @@ impl AppError {
             AppError::Network(_) => ErrorKind::Network,
             AppError::Client(err) => client_kind(err),
             AppError::Pending
+            | AppError::UnsupportedCollabCapability { .. }
             | AppError::Config(_)
             | AppError::Io(_)
             | AppError::Other(_)
@@ -139,6 +145,7 @@ impl AppError {
             AppError::Client(err) if err.code() == Some("ISSUE_NUMBER_AMBIGUOUS") => {
                 Some("issue_number_ambiguous")
             }
+            AppError::UnsupportedCollabCapability { .. } => Some("unsupported_capability"),
             AppError::Client(err) => err.reason(),
             _ => None,
         }
@@ -148,6 +155,7 @@ impl AppError {
     pub fn hint(&self) -> Option<&str> {
         match self {
             AppError::Client(err) if err.code()==Some("ISSUE_NUMBER_AMBIGUOUS") => Some("This number has conflicting transfer history. Check the issue ID and current repository with an administrator before retrying."),
+            AppError::UnsupportedCollabCapability { hint, .. } => Some(hint),
             AppError::Client(err) => err.hint(),
             _ => None,
         }
@@ -161,7 +169,7 @@ impl AppError {
             AppError::Client(err) => err.status(),
             _ => None,
         };
-        json!({
+        let mut report = json!({
             "error": {
                 "kind": kind.as_str(),
                 "http_status": http_status,
@@ -170,7 +178,11 @@ impl AppError {
                 "message": self.to_string(),
                 "retryable": kind.retryable(),
             }
-        })
+        });
+        if let AppError::UnsupportedCollabCapability { capability, .. } = self {
+            report["error"]["capability"] = json!(capability);
+        }
+        report
     }
 
     /// Process exit code for this error (design doc §5.5).
@@ -180,9 +192,11 @@ impl AppError {
             AppError::Auth(_) => EXIT_AUTH,
             AppError::Pending | AppError::NotFound(_) => EXIT_NOT_FOUND,
             AppError::Exit(code) => *code,
-            AppError::Io(_) | AppError::Network(_) | AppError::Config(_) | AppError::Other(_) => {
-                EXIT_GENERAL
-            }
+            AppError::Io(_)
+            | AppError::Network(_)
+            | AppError::Config(_)
+            | AppError::Other(_)
+            | AppError::UnsupportedCollabCapability { .. } => EXIT_GENERAL,
             AppError::Client(err) => {
                 if err.is_unauthorized() || err.is_forbidden() {
                     EXIT_AUTH
