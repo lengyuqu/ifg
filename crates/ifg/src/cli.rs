@@ -213,7 +213,15 @@ impl Cli {
     /// stderr. `--template` keeps its historical behavior (no error object).
     #[allow(dead_code)]
     pub fn machine_error_json(&self) -> bool {
-        self.batch_collab_summary() == Some(false)
+        let collab_summary = self.batch_collab_summary();
+        let collab_error_json = match &self.command {
+            Command::Collab {
+                command: CollabCommand::Resume(_) | CollabCommand::Verify(_),
+                ..
+            } => collab_summary == Some(false),
+            _ => collab_summary.is_some(),
+        };
+        collab_error_json
             || self.json
             || self.output_fields.is_some()
             || self.jq.is_some()
@@ -234,6 +242,16 @@ impl Cli {
                 command: CollabCommand::Verify(args),
                 ..
             } => Some(args.options.summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::List { summary, .. },
+                    }
+                    | CollabCommand::Group {
+                        command: CollabGroupCommand::List { summary, .. },
+                    },
+                ..
+            } => Some(*summary),
             _ => None,
         }
     }
@@ -565,6 +583,9 @@ pub enum Command {
         command: EventsCommand,
     },
     /// Coordinate agent sessions, tasks, messages and handoffs
+    ///
+    /// Use `batch list --root DIR` to find local plans or `group list -R OWNER/REPO`
+    /// to find groups created in an IronForge anchor repository.
     ///
     /// Use `resume --batch DIR` to show a batch report and `verify --batch DIR`
     /// to check its current stage. Use `resume --group ID` or `resume --task ID`
@@ -1723,6 +1744,11 @@ pub enum CollabCommand {
     Resume(CollabResumeArgs),
     /// Verify whether a batch or subset meets the requirements of a stage
     Verify(CollabVerifyArgs),
+    /// Discover saved batch plans on this machine
+    Batch {
+        #[command(subcommand)]
+        command: CollabBatchCommand,
+    },
     /// Register, list, heartbeat or end agent sessions
     Session {
         #[command(subcommand)]
@@ -1900,6 +1926,21 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum CollabBatchCommand {
+    /// List batch.json plans in the direct subdirectories of a local root
+    ///
+    /// Reads only local plan metadata. Omit --session-file, --host and -R.
+    List {
+        /// Directory containing the batch directories
+        #[arg(long, value_name = "DIR")]
+        root: PathBuf,
+        /// Print a human-readable summary (default: JSON)
+        #[arg(long)]
+        summary: bool,
+    },
+}
+
 /// `ifg collab template …`: repository-admin managed immutable template
 /// versions, and tasks pinned to the version they were created from.
 #[derive(Debug, Subcommand)]
@@ -1961,6 +2002,20 @@ pub enum CollabTemplateCommand {
 /// and links tasks or commits of other repositories by repository id.
 #[derive(Debug, Subcommand)]
 pub enum CollabGroupCommand {
+    /// List one page of coordination groups created in the anchor repository
+    ///
+    /// Supply -R OWNER/REPO and use your current login or token. Omit --session-file.
+    List {
+        /// Groups per page, from 1 to 100 (server default: 50)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Opaque cursor from the previous page for this anchor repository
+        #[arg(long, value_name = "TOKEN", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        cursor: Option<String>,
+        /// Print a human-readable summary (default: JSON)
+        #[arg(long)]
+        summary: bool,
+    },
     /// Create a coordination group owned by this repository
     Create {
         /// Idempotency key, unique per creating actor

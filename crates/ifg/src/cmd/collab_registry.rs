@@ -162,6 +162,7 @@ async fn group(
 ) -> Result<(), AppError> {
     const FEATURE: &str = "collaboration groups";
     let value = match command {
+        CollabGroupCommand::List { .. } => unreachable!("group list uses read-only discovery"),
         CollabGroupCommand::Create {
             key,
             title,

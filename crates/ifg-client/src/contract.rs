@@ -749,6 +749,7 @@ pub const USED_PATHS: &[(&str, &str)] = &[
         "GET",
         "/repos/{owner}/{name}/collaboration/tasks/{id}/template",
     ),
+    ("GET", "/repos/{owner}/{name}/collaboration/groups"),
     ("POST", "/repos/{owner}/{name}/collaboration/groups"),
     (
         "GET",

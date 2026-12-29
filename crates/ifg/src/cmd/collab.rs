@@ -7,13 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::cli::{
-    Cli, CollabBudgetCommand, CollabCommand, CollabConditionCommand, CollabDecisionCommand,
-    CollabDependencyCommand, CollabHandoffCommand, CollabMessageCommand, CollabQuestionCommand,
-    CollabSessionCommand, CollabTaskCommand, CollabUsageCommand, CollabWorkPackageCommand,
+    Cli, CollabBatchCommand, CollabBudgetCommand, CollabCommand, CollabConditionCommand,
+    CollabDecisionCommand, CollabDependencyCommand, CollabGroupCommand, CollabHandoffCommand,
+    CollabMessageCommand, CollabQuestionCommand, CollabSessionCommand, CollabTaskCommand,
+    CollabUsageCommand, CollabWorkPackageCommand,
 };
 use crate::context::resolve_repo;
 use crate::error::AppError;
 use crate::output;
+
+#[path = "collab_discovery.rs"]
+mod discovery;
 
 #[derive(Serialize, Deserialize)]
 struct StoredSession {
@@ -148,6 +152,17 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
     match command {
         CollabCommand::Resume(args) => return super::collab_batch::resume(args, file, cli).await,
         CollabCommand::Verify(args) => return super::collab_batch::verify(args, file, cli).await,
+        CollabCommand::Batch {
+            command: CollabBatchCommand::List { root, summary },
+        } => return discovery::list_batches(root, *summary, file, cli),
+        CollabCommand::Group {
+            command:
+                CollabGroupCommand::List {
+                    limit,
+                    cursor,
+                    summary,
+                },
+        } => return discovery::list_groups(*limit, cursor.as_deref(), *summary, file, cli).await,
         _ => {}
     }
     if matches!(
@@ -838,6 +853,7 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
         ),
         CollabCommand::Resume(_)
         | CollabCommand::Verify(_)
+        | CollabCommand::Batch { .. }
         | CollabCommand::Template { .. }
         | CollabCommand::Group { .. }
         | CollabCommand::Health { .. }

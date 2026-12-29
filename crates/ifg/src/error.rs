@@ -102,6 +102,8 @@ pub enum AppError {
         capability: &'static str,
         hint: &'static str,
     },
+    #[error("batch list root exceeds 200 direct subdirectories; specify a smaller --root")]
+    BatchScanLimit,
     #[error("PR checks pending")]
     Pending,
     /// A filesystem operation failed; exit code 1. Kept separate from
@@ -132,6 +134,7 @@ impl AppError {
             AppError::Client(err) => client_kind(err),
             AppError::Pending
             | AppError::UnsupportedCollabCapability { .. }
+            | AppError::BatchScanLimit
             | AppError::Config(_)
             | AppError::Io(_)
             | AppError::Other(_)
@@ -146,6 +149,7 @@ impl AppError {
                 Some("issue_number_ambiguous")
             }
             AppError::UnsupportedCollabCapability { .. } => Some("unsupported_capability"),
+            AppError::BatchScanLimit => Some("batch_scan_limit"),
             AppError::Client(err) => err.reason(),
             _ => None,
         }
@@ -196,6 +200,7 @@ impl AppError {
             | AppError::Network(_)
             | AppError::Config(_)
             | AppError::Other(_)
+            | AppError::BatchScanLimit
             | AppError::UnsupportedCollabCapability { .. } => EXIT_GENERAL,
             AppError::Client(err) => {
                 if err.is_unauthorized() || err.is_forbidden() {

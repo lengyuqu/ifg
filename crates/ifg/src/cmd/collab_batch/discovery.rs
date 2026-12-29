@@ -29,7 +29,7 @@ impl<'a> Source<'a> {
     }
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
+pub(in crate::cmd) fn valid_id(id: &str) -> bool {
     id.len() <= 128
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && !id.ends_with('.')
@@ -52,6 +52,13 @@ pub(super) async fn read(
     }
 
     let mut info = json!({"kind": kind, "id": id, "anchor_repo": null});
+    if matches!(source, Source::Group(_)) {
+        info["links_complete"] = json!(false);
+        info["visible_link_count"] = Value::Null;
+        info["unique_task_count"] = Value::Null;
+        info["commit_only_link_count"] = Value::Null;
+        info["local_batch_bound"] = json!(false);
+    }
     let mut reasons = vec![json!({"code": "SCOPE_UNKNOWN"})];
     let items = if offline {
         reasons.push(json!({"code": "OFFLINE"}));
@@ -268,10 +275,21 @@ async fn group(
             .await
     })
     .await;
-    info["group_version"] = json!(group["version"].as_u64());
+    let lost_access = pages.issue.as_ref().is_some_and(|issue| {
+        matches!(
+            issue["code"].as_str(),
+            Some("ACCESS_DENIED" | "OBJECT_UNAVAILABLE")
+        )
+    });
     info["links_complete"] = json!(pages.issue.is_none());
     add_issue(reasons, "links", pages.issue);
-    Ok(pages
+    if lost_access {
+        return Ok(Vec::new());
+    }
+    info["group_version"] = json!(group["version"].as_u64());
+    let mut tasks = HashSet::new();
+    let mut commit_only = 0;
+    let items = pages
         .items
         .iter()
         .filter_map(|link| {
@@ -288,13 +306,28 @@ async fn group(
                 id(&link["task"]["status"]),
             );
             row["group"] = json!(group_id);
-            row["repository_id"] = json!(repo["id"].as_u64());
-            row["linked_oid"] = json!(oid(&link["commit"]["sha"]));
+            let repo_id = repo["id"].as_u64().filter(|&id| id > 0);
+            let commit = oid(&link["commit"]["sha"]);
+            row["repository_id"] = json!(repo_id);
+            row["linked_oid"] = json!(commit);
             row["linked_commit_state"] = json!(id(&link["commit"]["commit_state"]));
             row["task_version"] = json!(link["task"]["version"].as_u64());
+            if let Some(key) = repo_id.zip(task_id) {
+                tasks.insert(key);
+                if repo_name.is_some() {
+                    row["next_action"] = json!("read_task_context");
+                }
+            } else if link["task"].is_null() && commit.is_some() {
+                commit_only += 1;
+                row["next_action"] = json!("inspect_linked_commit");
+            }
             Some(row)
         })
-        .collect())
+        .collect::<Vec<_>>();
+    info["visible_link_count"] = json!(items.len());
+    info["unique_task_count"] = json!(tasks.len());
+    info["commit_only_link_count"] = json!(commit_only);
+    Ok(items)
 }
 
 async fn task_get(collab: &Collaboration<'_>, path: &str) -> Result<Value, Error> {

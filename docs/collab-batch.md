@@ -65,6 +65,8 @@ To observe IronForge tasks in a batch, use `kind: "ironforge"`, a positive numer
 
 With a known group or task only, `resume` reads visible context on a server with the collaboration API. For a group, it follows visible link pages. For a task, it reads its declared owner and status, completion conditions, dependencies, and work-package pages. The batch size stays unknown and `verify` requires a manifest. With `--offline`, discovery reports the requested ID and the unavailable context without resolving the host.
 
+If you only know the local records root or the IronForge anchor repository, see [collaboration discovery](collab-discovery.md) to list candidate batch directories or group IDs.
+
 ## 中文说明
 
 批次目录使用明确指定的 `--batch DIR`。主控维护上方示例里的 `batch.json` 和本机 `local.json`，执行组按尝试写入 `deliveries/<item>/<attempt>.json`，主控核对完整提交和记录摘要后在 `review.json` 选定候选并认可证据。普通 Git 批次直接读取本机与绑定的远端，支持实际裸仓的规范化绝对路径，无需登录 IronForge。私有远端可用已有的 SSH agent 或 HTTPS 请求头。仅通过 Git credential helper 认证的私有 HTTPS 远端可能显示为未知。已接入 IronForge 的批次还需仓库 `repo_id` 与交付项 `task_id`。子路径部署把前缀写入 `identity`，用 `--host`、`IRONFORGE_URL` 或现有配置指定实例。

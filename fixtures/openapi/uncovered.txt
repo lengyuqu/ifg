@@ -1,2 +1,5 @@
 # Endpoints used by ifg-client but absent from the pinned OpenAPI document.
 # Remove an entry as soon as the server documents it.
+
+# P0 stage 2 group discovery. Remove after the baseline includes the new GET.
+GET /repos/{owner}/{name}/collaboration/groups

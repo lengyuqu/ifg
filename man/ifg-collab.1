@@ -8,6 +8,8 @@ ifg\-collab \- Coordinate agent sessions, tasks, messages and handoffs
 .SH DESCRIPTION
 Coordinate agent sessions, tasks, messages and handoffs
 .PP
+Use `batch list \-\-root DIR` to find local plans or `group list \-R OWNER/REPO` to find groups created in an IronForge anchor repository.
+.PP
 Use `resume \-\-batch DIR` to show a batch report and `verify \-\-batch DIR` to check its current stage. Use `resume \-\-group ID` or `resume \-\-task ID` to discover visible context on IronForge. These commands only read, use JSON by default and accept `\-\-summary` or `\-\-offline`.
 .SH OPTIONS
 .TP
@@ -26,6 +28,9 @@ Resume a batch or discover the visible context of a known group or task
 .TP
 ifg\-collab\-verify(1)
 Verify whether a batch or subset meets the requirements of a stage
+.TP
+ifg\-collab\-batch(1)
+Discover saved batch plans on this machine
 .TP
 ifg\-collab\-session(1)
 Register, list, heartbeat or end agent sessions

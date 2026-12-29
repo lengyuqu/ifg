@@ -144,7 +144,15 @@ fn real_main() -> std::process::ExitCode {
 /// Find the first two command words, skipping values of global options before
 /// and between them. Short options can be grouped (for example, `-vR OWNER/REPO`).
 fn command_word_indices(root: &clap::Command, args: &[std::ffi::OsString]) -> Vec<usize> {
-    let mut words = Vec::with_capacity(2);
+    command_word_indices_up_to(root, args, 2)
+}
+
+fn command_word_indices_up_to(
+    root: &clap::Command,
+    args: &[std::ffi::OsString],
+    count: usize,
+) -> Vec<usize> {
+    let mut words: Vec<usize> = Vec::with_capacity(count);
     let mut index = 1;
     while let Some(word) = args.get(index).and_then(|arg| arg.to_str()) {
         if matches!(word, "-" | "--") {
@@ -153,7 +161,9 @@ fn command_word_indices(root: &clap::Command, args: &[std::ffi::OsString]) -> Ve
         if let Some(long) = word.strip_prefix("--") {
             let takes_next = root
                 .get_arguments()
-                .any(|arg| arg.get_action().takes_values() && arg.get_long() == Some(long));
+                .any(|arg| arg.get_action().takes_values() && arg.get_long() == Some(long))
+                || (long == "session-file"
+                    && words.first().is_some_and(|&index| args[index] == "collab"));
             index += if takes_next { 2 } else { 1 };
             continue;
         }
@@ -168,7 +178,7 @@ fn command_word_indices(root: &clap::Command, args: &[std::ffi::OsString]) -> Ve
             continue;
         }
         words.push(index);
-        if words.len() == 2 {
+        if words.len() == count {
             break;
         }
         index += 1;
@@ -272,10 +282,26 @@ fn parse_failure_with_migration_hint(
     error: clap::Error,
     args: &[std::ffi::OsString],
 ) -> std::process::ExitCode {
-    let words = command_word_indices(&Cli::command(), args);
-    if let [group, leaf] = words.as_slice() {
-        if error.use_stderr() && args[*group] == "collab" {
-            if let Some(command @ ("resume" | "verify")) = args[*leaf].to_str() {
+    if error.use_stderr() {
+        let words = command_word_indices_up_to(&Cli::command(), args, 3);
+        if let [group, leaf, rest @ ..] = words.as_slice() {
+            let command = if args[*group] != "collab" {
+                None
+            } else {
+                match (
+                    args[*leaf].to_str(),
+                    rest.first().and_then(|&index| args[index].to_str()),
+                ) {
+                    (Some("resume"), _) => Some("resume"),
+                    (Some("verify"), _) => Some("verify"),
+                    (Some("batch"), Some("list")) => Some("batch list"),
+                    (Some("group"), Some("list")) => Some("group list"),
+                    (Some("task"), Some("context")) => Some("task context"),
+                    (Some("task"), Some("overlaps")) => Some("task overlaps"),
+                    _ => None,
+                }
+            };
+            if let Some(command) = command {
                 // Parser errors may include values such as local paths or server URLs.
                 let problem = match error.kind() {
                     clap::error::ErrorKind::ArgumentConflict => "conflicting arguments",
@@ -290,7 +316,11 @@ fn parse_failure_with_migration_hint(
                     .skip(*leaf + 1)
                     .take_while(|arg| *arg != "--")
                     .any(|arg| arg == "--summary");
-                return report_migration_error(&diagnostic, !summary || json_requested());
+                let new_discovery = !matches!(command, "resume" | "verify");
+                return report_migration_error(
+                    &diagnostic,
+                    new_discovery || !summary || json_requested(),
+                );
             }
         }
     }
