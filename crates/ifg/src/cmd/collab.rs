@@ -156,7 +156,7 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
         && (file.is_some() || cli.repo.is_some() || cli.host.is_some())
     {
         return Err(AppError::Usage(
-            "collab batch uses local records only; omit --session-file, --host and --repo/-R"
+            "collab batch uses explicit repository bindings; omit --session-file, --host and --repo/-R"
                 .into(),
         ));
     }
@@ -194,6 +194,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
                     ..
                 },
         } => return crate::batch::preflight::run(batch, order.as_deref(), *strict, *summary),
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Integration(args),
+        } => return args.run(cli).await,
         _ => {}
     }
     if matches!(

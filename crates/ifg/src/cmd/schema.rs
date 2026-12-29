@@ -241,6 +241,7 @@ const WRITE: &[&str] = &[
     "collab batch check",
     "collab batch submit",
     "collab batch review",
+    "collab batch integration",
     "collab group create",
     "collab group add-link",
     "collab group remove-link",

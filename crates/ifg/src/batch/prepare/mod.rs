@@ -1,7 +1,7 @@
 //! Local specifications, read-only previews, and acknowledged Git worktrees.
 
 mod actions;
-mod files;
+pub(super) mod files;
 mod git;
 mod init;
 mod plan;

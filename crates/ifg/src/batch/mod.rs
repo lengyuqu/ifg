@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(crate) mod run_record;
 pub(crate) mod targets;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -138,5 +139,6 @@ pub enum Worktree {
 
 pub mod checks;
 pub mod evaluate;
+pub mod integration;
 pub mod platform;
 pub mod preflight;

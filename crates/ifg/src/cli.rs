@@ -282,6 +282,13 @@ impl Cli {
                     },
                 ..
             } => Some(*summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Integration(args),
+                    },
+                ..
+            } => Some(args.summary()),
             _ => None,
         }
     }
@@ -1967,6 +1974,9 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
+#[path = "batch/integration/args.rs"]
+pub mod integration_args;
+
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
     #[command(flatten)]
@@ -2000,6 +2010,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Integration(integration_args::Commands),
     #[command(flatten)]
     Checks(checks_args::Commands),
 }

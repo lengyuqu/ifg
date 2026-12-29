@@ -300,6 +300,7 @@ fn parse_failure_with_migration_hint(
                     (Some("batch"), Some("check")) => Some("batch check"),
                     (Some("batch"), Some("submit")) => Some("batch submit"),
                     (Some("batch"), Some("review")) => Some("batch review"),
+                    (Some("batch"), Some("integration")) => Some("batch integration"),
                     (Some("batch"), Some("preflight")) => Some("batch preflight"),
                     (Some("group"), Some("list")) => Some("group list"),
                     (Some("task"), Some("context")) => Some("task context"),
