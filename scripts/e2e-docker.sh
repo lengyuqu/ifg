@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
-    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools|--owner-search|--issue-artifacts|--issue-develop|--cache-key|--script-compat|--issue-pr-inputs|--run-compat|--artifact-lifecycle|--exact-search|--team-review|--numeric-projects|--repo-governance) ;;
-    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools|--owner-search|--issue-artifacts|--issue-develop|--cache-key|--script-compat|--issue-pr-inputs|--run-compat|--artifact-lifecycle|--exact-search|--team-review|--numeric-projects|--repo-governance]' >&2; exit 2 ;;
+    ""|--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--collab-context|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools|--owner-search|--issue-artifacts|--issue-develop|--cache-key|--script-compat|--issue-pr-inputs|--run-compat|--artifact-lifecycle|--exact-search|--team-review|--numeric-projects|--repo-governance) ;;
+    *) echo 'usage: scripts/e2e-docker.sh [--fork-mirror|--workflows|--ci-triage|--dashboard-output|--issue-collab|--repo-files|--extension-skill|--release-assets|--repo-policy|--repo-ops|--ci-events|--issue-search|--pr-workflow|--projects|--release-trust|--auth-refresh|--collab-registry|--collab-context|--project-links|--issue-pr-actions|--search-output|--automation-git|--org-projects|--ci-scopes|--org-grants|--build-provenance|--recovery|--pr-review-flow|--query-filters|--cli-automation|--project-lifecycle|--repo-merge-policy|--release-targets|--issue-lifecycle|--project-presentation|--list-query|--pr-desk|--repo-tools|--owner-search|--issue-artifacts|--issue-develop|--cache-key|--script-compat|--issue-pr-inputs|--run-compat|--artifact-lifecycle|--exact-search|--team-review|--numeric-projects|--repo-governance]' >&2; exit 2 ;;
 esac
 
 baseline=$(sed -n 's/^ironforge_image_id = "\([^"]*\)"/\1/p' Cargo.toml)
@@ -63,7 +63,7 @@ unset IFG_E2E_CONTAINER P1_E2E_CONTAINER_ID IFG_E2E_EXPECTED_COMMIT IFG_E2E_EXPE
 bind=127.0.0.1::8080
 storage=(--tmpfs "/data:rw,exec,mode=1777")
 case "$scenario" in
-    --project-links|--issue-pr-actions|--search-output|--automation-git)
+    --project-links|--issue-pr-actions|--search-output|--automation-git|--collab-context)
         if [[ "$image" == "$baseline" ]]; then
             IFG_E2E_BUILD_COMMIT=$(sed -n 's/^ironforge_reported_commit = "\([^"]*\)"/\1/p' Cargo.toml)
         fi

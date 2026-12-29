@@ -339,11 +339,16 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
     let structured = structured_output_supported(&path);
     let watch = path.as_slice() == ["events", "watch"]
         || path.as_slice() == ["events", "subscription", "run"];
-    let batch_report = matches!(path.as_slice(), ["collab", "resume" | "verify"]);
+    let collaboration_read = matches!(
+        path.as_slice(),
+        ["collab", "task", "context" | "overlaps"] | ["collab", "batch" | "group", "list"]
+    );
+    let single_report =
+        collaboration_read || matches!(path.as_slice(), ["collab", "resume" | "verify"]);
     let json_supported = leaf.then_some(structured && !watch);
-    let fields_supported = leaf.then_some(structured && !batch_report);
-    let jq_supported = leaf.then_some(structured && !watch && !batch_report);
-    let jsonl_supported = leaf.then_some(structured && !batch_report);
+    let fields_supported = leaf.then_some(structured && !single_report);
+    let jq_supported = leaf.then_some(structured && !watch && !single_report);
+    let jsonl_supported = leaf.then_some(structured && !single_report);
     let effect = leaf.then(|| effect_of(&path));
     let accepts_key = leaf.then(|| accepts_idempotency_key(&path));
     let subcommands: Vec<Value> = children
@@ -359,7 +364,9 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
     let args: Vec<Value> = cmd
         .get_arguments()
         .filter(|arg| {
-            !is_builtin(arg) && !(arg.is_global_set() && globals.contains(&arg.get_id().as_str()))
+            !is_builtin(arg)
+                && !(arg.is_global_set() && globals.contains(&arg.get_id().as_str()))
+                && !(collaboration_read && arg.get_id() == "session_file")
         })
         .map(arg_json)
         .collect();

@@ -213,7 +213,15 @@ impl Cli {
     /// stderr. `--template` keeps its historical behavior (no error object).
     #[allow(dead_code)]
     pub fn machine_error_json(&self) -> bool {
-        self.batch_collab_summary() == Some(false)
+        let collab_summary = self.batch_collab_summary();
+        let collab_error_json = match &self.command {
+            Command::Collab {
+                command: CollabCommand::Resume(_) | CollabCommand::Verify(_),
+                ..
+            } => collab_summary == Some(false),
+            _ => collab_summary.is_some(),
+        };
+        collab_error_json
             || self.json
             || self.output_fields.is_some()
             || self.jq.is_some()
@@ -230,6 +238,15 @@ impl Cli {
                 command: CollabCommand::Resume(args),
                 ..
             } => Some(args.options.summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Task {
+                        command:
+                            CollabTaskCommand::Context { summary, .. }
+                            | CollabTaskCommand::Overlaps { summary, .. },
+                    },
+                ..
+            } => Some(*summary),
             Command::Collab {
                 command: CollabCommand::Verify(args),
                 ..
@@ -570,6 +587,11 @@ pub enum Command {
     /// to check its current stage. Use `resume --group ID` or `resume --task ID`
     /// to discover visible context on IronForge. These commands only read, use
     /// JSON by default and accept `--summary` or `--offline`.
+    ///
+    /// `task context TASK_ID` reads selected sections within a byte budget
+    /// (default 16384). `task overlaps TASK_ID` reads one page of declared
+    /// path overlap hints. Both use JSON by default, accept `--summary`,
+    /// and use account credentials without a session file.
     Collab {
         /// Private file holding this agent's session credentials
         #[arg(long, global = true)]
@@ -2163,6 +2185,35 @@ pub enum CollabSessionCommand {
     End,
 }
 
+pub(crate) const CONTEXT_SECTIONS: [&str; 7] = [
+    "questions",
+    "decisions",
+    "handoffs",
+    "work_packages",
+    "dependencies",
+    "overlaps",
+    "messages",
+];
+const DEFAULT_CONTEXT_SECTIONS: &str = "questions,decisions,handoffs,work_packages,dependencies";
+
+fn parse_context_sections(section_list: &str) -> Result<String, String> {
+    let requested: Vec<_> = section_list.split(',').map(str::trim).collect();
+    if requested
+        .iter()
+        .any(|name| !CONTEXT_SECTIONS.contains(name))
+    {
+        return Err(format!(
+            "expected a non-empty comma-separated list from {}",
+            CONTEXT_SECTIONS.join(", ")
+        ));
+    }
+    Ok(CONTEXT_SECTIONS
+        .into_iter()
+        .filter(|name| requested.contains(name))
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
 #[derive(Debug, Subcommand)]
 pub enum CollabTaskCommand {
     /// List tasks with cursor pagination
@@ -2173,6 +2224,40 @@ pub enum CollabTaskCommand {
         cursor: Option<String>,
         #[arg(long)]
         limit: Option<u64>,
+    },
+    /// Read a task and selected collaboration sections within a byte budget
+    ///
+    /// Uses account credentials and rejects --session-file.
+    /// Choose either --summary or --json.
+    Context {
+        #[arg(value_name = "TASK_ID")]
+        id: String,
+        /// Comma-separated sections: questions, decisions, handoffs, work_packages, dependencies, overlaps, messages
+        #[arg(long, value_name = "LIST", default_value = DEFAULT_CONTEXT_SECTIONS, value_parser = parse_context_sections)]
+        sections: String,
+        /// Server response byte budget (4096–262144)
+        #[arg(long, value_name = "N", default_value_t = 16384, value_parser = clap::value_parser!(u32).range(4096..=262144))]
+        max_bytes: u32,
+        /// Show a human-readable summary instead of JSON
+        #[arg(long)]
+        summary: bool,
+    },
+    /// Read one page of declared path overlap hints for a task
+    ///
+    /// Uses account credentials and rejects --session-file.
+    /// Choose either --summary or --json.
+    Overlaps {
+        #[arg(value_name = "TASK_ID")]
+        id: String,
+        /// Page size (1–100; server default 50)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100))]
+        limit: Option<u64>,
+        /// Opaque next_cursor from a previous overlaps page
+        #[arg(long, value_name = "TOKEN", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        cursor: Option<String>,
+        /// Show a human-readable summary instead of JSON
+        #[arg(long)]
+        summary: bool,
     },
     /// Show a task and its current version
     View { id: String },

@@ -9,6 +9,8 @@ ifg\-collab \- Coordinate agent sessions, tasks, messages and handoffs
 Coordinate agent sessions, tasks, messages and handoffs
 .PP
 Use `resume \-\-batch DIR` to show a batch report and `verify \-\-batch DIR` to check its current stage. Use `resume \-\-group ID` or `resume \-\-task ID` to discover visible context on IronForge. These commands only read, use JSON by default and accept `\-\-summary` or `\-\-offline`.
+.PP
+`task context TASK_ID` reads selected sections within a byte budget (default 16384). `task overlaps TASK_ID` reads one page of declared path overlap hints. Both use JSON by default, accept `\-\-summary`, and use account credentials without a session file.
 .SH OPTIONS
 .TP
 \fB\-\-session\-file\fR \fI<SESSION_FILE>\fR
