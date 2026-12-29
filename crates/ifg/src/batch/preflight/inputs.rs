@@ -11,7 +11,7 @@ use super::super::observe::records::{self, full_oid, Directory, Local, RecordErr
 use super::super::{Batch, Item, Repo};
 use crate::error::AppError;
 
-pub(super) fn active(item: &Item) -> bool {
+pub(in crate::batch) fn active(item: &Item) -> bool {
     item.disposition.as_deref().unwrap_or("active") == "active"
 }
 
@@ -20,12 +20,12 @@ fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 #[derive(Default)]
-pub(super) struct Delivery {
+pub(in crate::batch) struct Delivery {
     pub candidate: Option<String>,
     pub problem: Option<&'static str>,
 }
 
-pub(super) fn deliveries(
+pub(in crate::batch) fn deliveries(
     directory: &Directory,
     batch: &Batch,
 ) -> Result<BTreeMap<String, Delivery>, AppError> {
@@ -115,27 +115,27 @@ struct OrderFile {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum OrderEntry {
+pub(in crate::batch) enum OrderEntry {
     Item(String),
     Pinned(PinnedEntry),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PinnedEntry {
+pub(in crate::batch) struct PinnedEntry {
     item: String,
     oid: String,
 }
 
 impl OrderEntry {
-    pub(super) fn item(&self) -> &str {
+    pub(in crate::batch) fn item(&self) -> &str {
         match self {
             Self::Item(item) => item,
             Self::Pinned(entry) => &entry.item,
         }
     }
 
-    pub(super) fn oid(&self) -> Option<&str> {
+    pub(in crate::batch) fn oid(&self) -> Option<&str> {
         match self {
             Self::Item(_) => None,
             Self::Pinned(entry) => Some(&entry.oid),
@@ -143,13 +143,13 @@ impl OrderEntry {
     }
 }
 
-pub(super) struct Order {
+pub(in crate::batch) struct Order {
     pub source: &'static str,
     pub repos: BTreeMap<String, Vec<OrderEntry>>,
 }
 
 impl Order {
-    pub(super) fn load(
+    pub(in crate::batch) fn load(
         directory: &Directory,
         batch: &Batch,
         explicit: Option<&Path>,
@@ -225,20 +225,20 @@ impl Order {
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) struct Checkout {
+pub(in crate::batch) struct Checkout {
     pub root: PathBuf,
     pub head: String,
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) struct ObservedItem {
+pub(in crate::batch) struct ObservedItem {
     pub local: Option<String>,
     pub cached_remote: Option<String>,
     pub checkout: Result<Option<Checkout>, &'static str>,
 }
 
 impl ObservedItem {
-    pub(super) fn current<'a>(&'a self, item: &Item) -> Option<&'a str> {
+    pub(in crate::batch) fn current<'a>(&'a self, item: &Item) -> Option<&'a str> {
         if item.delivery == "remote" {
             self.cached_remote.as_deref().or(self.local.as_deref())
         } else {
@@ -248,7 +248,7 @@ impl ObservedItem {
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) struct ObservedRepo {
+pub(in crate::batch) struct ObservedRepo {
     pub root: PathBuf,
     common: PathBuf,
     remote_url: String,
@@ -261,7 +261,11 @@ pub(super) struct ObservedRepo {
 }
 
 impl ObservedRepo {
-    pub(super) fn read(repo: &Repo, items: &[&Item], local: &Local) -> Result<Self, &'static str> {
+    pub(in crate::batch) fn read(
+        repo: &Repo,
+        items: &[&Item],
+        local: &Local,
+    ) -> Result<Self, &'static str> {
         let binding = local.repos.get(&repo.id).ok_or("REPO_UNBOUND")?;
         let root = std::fs::canonicalize(&binding.root).map_err(|_| "REPO_UNAVAILABLE")?;
         let common = git_path(&root, "--git-common-dir").map_err(|_| "REPO_UNAVAILABLE")?;

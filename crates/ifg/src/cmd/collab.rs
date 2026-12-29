@@ -200,6 +200,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
                     ..
                 },
         } => return crate::batch::preflight::run(batch, order.as_deref(), *strict, *summary),
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Integration(args),
+        } => return args.run(cli).await,
         _ => {}
     }
     if matches!(

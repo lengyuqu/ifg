@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(root)
+        // The shallow-clone fixture uses two disposable repositories. Keep
+        // transport local to the fixture's Git subprocess, never the CLI.
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
             "GIT_CONFIG_GLOBAL",
@@ -744,3 +747,6 @@ fn isolated_merge_uses_builtin_attributes_from_the_left_input() {
     assert_eq!(cli["pairs"][0]["merge"]["status"], "clean");
     assert_eq!(cli["ordered_steps"][1]["merge"]["result_tree"], expected);
 }
+
+#[path = "batch_p12/integration.rs"]
+mod p12_integration;
