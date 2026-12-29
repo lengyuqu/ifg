@@ -186,6 +186,23 @@ impl AppError {
         if let AppError::UnsupportedCollabCapability { capability, .. } = self {
             report["error"]["capability"] = json!(capability);
         }
+        if let AppError::Client(ClientError::Api {
+            code: Some(code),
+            details,
+            ..
+        }) = self
+        {
+            if code == "BUDGET_TOO_SMALL" {
+                report["error"]["code"] = json!(code);
+                if let Some(needed) = details
+                    .as_deref()
+                    .and_then(|value| value.get("needed_bytes"))
+                    .and_then(Value::as_u64)
+                {
+                    report["error"]["details"] = json!({"needed_bytes": needed});
+                }
+            }
+        }
         report
     }
 

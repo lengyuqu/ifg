@@ -1,5 +1,8 @@
 //! Agent collaboration commands. Session credentials are scoped to one host
 //! and repository, and are never printed or accepted as command-line flags.
+
+mod task_context;
+
 use std::path::Path;
 
 use ifg_client::{collab_segment, Method, Secret, SessionCredentials};
@@ -150,6 +153,10 @@ pub(super) fn show(cli: &Cli, value: &Value) {
 
 pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Result<(), AppError> {
     match command {
+        CollabCommand::Task {
+            command:
+                command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),
+        } => return task_context::run(command, file, cli).await,
         CollabCommand::Resume(args) => return super::collab_batch::resume(args, file, cli).await,
         CollabCommand::Verify(args) => return super::collab_batch::verify(args, file, cli).await,
         CollabCommand::Batch {
@@ -304,6 +311,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
             CollabSessionCommand::End => (Method::POST, format!("sessions/{session_id}/end"), None),
         },
         CollabCommand::Task { command } => match command {
+            CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. } => {
+                unreachable!()
+            }
             CollabTaskCommand::List {
                 status,
                 cursor,
