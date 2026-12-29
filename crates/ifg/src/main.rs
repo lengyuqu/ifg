@@ -298,6 +298,8 @@ fn parse_failure_with_migration_hint(
                     (Some("batch"), Some("dispatch")) => Some("batch dispatch"),
                     (Some("batch"), Some("init")) => Some("batch init"),
                     (Some("batch"), Some("prepare")) => Some("batch prepare"),
+                    (Some("batch"), Some("resources")) => Some("batch resources"),
+                    (Some("batch"), Some("runs")) => Some("batch runs"),
                     (Some("batch"), Some("check")) => Some("batch check"),
                     (Some("batch"), Some("submit")) => Some("batch submit"),
                     (Some("batch"), Some("review")) => Some("batch review"),

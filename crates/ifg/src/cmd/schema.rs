@@ -239,6 +239,10 @@ const WRITE: &[&str] = &[
     "collab template create",
     "collab template publish",
     "collab template create-task",
+    "collab batch resources collect",
+    "collab batch resources register",
+    "collab batch runs collect",
+    "collab batch runs import",
     "collab batch check",
     "collab batch submit",
     "collab batch review",
@@ -349,7 +353,7 @@ fn node<'a>(cmd: &'a ClapCommand, path: Vec<&'a str>, globals: &[&str]) -> Value
         path.as_slice(),
         ["collab", "task", "context" | "overlaps"]
             | ["collab", "group", "list"]
-            | ["collab", "batch", _]
+            | ["collab", "batch", _, ..]
     );
     let single_report =
         collaboration_read || matches!(path.as_slice(), ["collab", "resume" | "verify"]);
