@@ -1,10 +1,15 @@
-//! Read-only batch observations. Manifest and review records never execute actions.
+//! Local collaboration batches. Reading a manifest or a review never executes actions.
+pub mod changes;
 pub mod observe;
+/// Explicit local preparation, kept separate from read-only observation.
+pub mod prepare;
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
+
+pub(crate) mod targets;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,5 +136,7 @@ pub enum Worktree {
     Unbound,
 }
 
+pub mod checks;
 pub mod evaluate;
 pub mod platform;
+pub mod preflight;

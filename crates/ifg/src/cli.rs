@@ -235,6 +235,13 @@ impl Cli {
     pub fn batch_collab_summary(&self) -> Option<bool> {
         match &self.command {
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Prepare(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Resume(args),
                 ..
             } => Some(args.options.summary),
@@ -248,6 +255,13 @@ impl Cli {
                 ..
             } => Some(*summary),
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Checks(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Verify(args),
                 ..
             } => Some(args.options.summary),
@@ -258,6 +272,13 @@ impl Cli {
                     }
                     | CollabCommand::Group {
                         command: CollabGroupCommand::List { summary, .. },
+                    },
+                ..
+            } => Some(*summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Preflight { summary, .. },
                     },
                 ..
             } => Some(*summary),
@@ -1758,7 +1779,7 @@ pub enum CollabCommand {
     Resume(CollabResumeArgs),
     /// Verify whether a batch or subset meets the requirements of a stage
     Verify(CollabVerifyArgs),
-    /// Discover saved batch plans on this machine
+    /// Work with local batch plans, worktrees and delivery records
     Batch {
         #[command(subcommand)]
         command: CollabBatchCommand,
@@ -1876,6 +1897,9 @@ pub enum CollabCommand {
     },
 }
 
+#[path = "batch/prepare/args.rs"]
+pub mod prepare_args;
+
 #[derive(Debug, clap::Args)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["batch", "group", "task"])))]
 pub struct CollabResumeArgs {
@@ -1897,6 +1921,9 @@ pub struct CollabResumeArgs {
     #[command(flatten)]
     pub options: CollabBatchOutput,
 }
+
+#[path = "batch/checks/args.rs"]
+pub mod checks_args;
 
 #[derive(Debug, clap::Args)]
 pub struct CollabVerifyArgs {
@@ -1942,6 +1969,8 @@ pub struct CollabBatchOutput {
 
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
+    #[command(flatten)]
+    Prepare(prepare_args::Commands),
     /// List batch.json plans in the direct subdirectories of a local root
     ///
     /// Reads only local plan metadata. Omit --session-file, --host and -R.
@@ -1949,10 +1978,30 @@ pub enum CollabBatchCommand {
         /// Directory containing the batch directories
         #[arg(long, value_name = "DIR")]
         root: PathBuf,
+        /// Print a human-readable list of plans and scan issues (default: JSON)
+        #[arg(long)]
+        summary: bool,
+    },
+    /// Check actual changes and try the selected merge order in isolation
+    Preflight {
+        /// Directory containing batch.json and local.json
+        #[arg(long, value_name = "DIR")]
+        batch: PathBuf,
+        /// Explicit order file (otherwise p1/order.json or manifest order)
+        #[arg(long, value_name = "FILE")]
+        order: Option<PathBuf>,
+        /// Require current, selected deliveries and a successful ordered merge
+        #[arg(long)]
+        strict: bool,
+        /// Use only local facts (preflight always runs without network access)
+        #[arg(long)]
+        offline: bool,
         /// Print a human-readable summary (default: JSON)
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Checks(checks_args::Commands),
 }
 
 /// `ifg collab template …`: repository-admin managed immutable template

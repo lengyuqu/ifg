@@ -786,6 +786,8 @@ ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 
 换终端后，用 `ifg collab batch list --root ./handoffs` 查本机批次，或用 `ifg -R OWNER/REPO collab group list` 在锚仓[查找协调组](docs/collab-discovery.md)。进入任务所属仓库后可[查询任务上下文和声明路径重叠](docs/collab-context.md)。判断能否集成仍需核对清单和交付证据。
 
+三组并行开发时，主控用 `ifg collab batch init` 和 `prepare` [准备批次和独立工作树](docs/collab-prepare.md)。各组[按改动选测并提交证据](docs/collab-checks.md)。主控逐项认可后，用 `ifg collab verify --batch DIR` 核对交付，再用 [`ifg collab batch preflight --batch DIR --strict`](docs/collab-preflight.md) 在临时目录中预检组合顺序。
+
 ## 文档
 
 - [ifg 项目设计](docs/architecture/ifg-project-design-2026-11.md)：结构、关键决策、内部设计、测试、发布与里程碑

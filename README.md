@@ -795,6 +795,8 @@ Use `ifg collab resume --batch ./round-17 --summary` to recover a batch and `ifg
 
 In a new terminal, [find a saved batch or coordination group](docs/collab-discovery.md) with `ifg collab batch list --root ./handoffs` or `ifg -R OWNER/REPO collab group list`. Use the task repository for [task context and declared path overlaps](docs/collab-context.md). Only the confirmed batch plan and delivery evidence establish readiness.
 
+For parallel work, [prepare a local batch](docs/collab-prepare.md) with `ifg collab batch init` and `prepare`. Each group can [run focused checks and submit evidence](docs/collab-checks.md). After review, run `ifg collab verify --batch DIR` to verify the evidence and [`ifg collab batch preflight --batch DIR --strict`](docs/collab-preflight.md) to try the proposed merge order in isolation.
+
 ## Documentation
 
 - [ifg project design](docs/architecture/ifg-project-design-2026-11.md): structure, key decisions, internal design, testing, release and milestones

@@ -152,11 +152,25 @@ pub(super) fn show(cli: &Cli, value: &Value) {
 }
 
 pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Result<(), AppError> {
+    if matches!(command, CollabCommand::Batch { .. })
+        && (file.is_some() || cli.repo.is_some() || cli.host.is_some())
+    {
+        return Err(AppError::Usage(
+            "collab batch uses local records only; omit --session-file, --host and --repo/-R"
+                .into(),
+        ));
+    }
     match command {
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Prepare(args),
+        } => return args.run(crate::input::enabled()),
         CollabCommand::Task {
             command:
                 command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),
         } => return task_context::run(command, file, cli).await,
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Checks(args),
+        } => return args.run(crate::input::enabled()),
         CollabCommand::Resume(args) => return super::collab_batch::resume(args, file, cli).await,
         CollabCommand::Verify(args) => return super::collab_batch::verify(args, file, cli).await,
         CollabCommand::Batch {
@@ -170,6 +184,16 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
                     summary,
                 },
         } => return discovery::list_groups(*limit, cursor.as_deref(), *summary, file, cli).await,
+        CollabCommand::Batch {
+            command:
+                CollabBatchCommand::Preflight {
+                    batch,
+                    order,
+                    strict,
+                    summary,
+                    ..
+                },
+        } => return crate::batch::preflight::run(batch, order.as_deref(), *strict, *summary),
         _ => {}
     }
     if matches!(

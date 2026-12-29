@@ -16,7 +16,7 @@ ifg collab resume -R acme/forge --task TASK_ID --json --no-input
 
 ## Prepare a batch directory
 
-Keep the records outside the working trees. The coordinator maintains `batch.json`, private machine bindings in `local.json`, and candidate selections and evidence acknowledgements in `review.json`. Each contributor supplies one `deliveries/<item>/<attempt>.json` per attempt. The CLI reads these files and leaves updates to the coordinator.
+Keep the records outside the working trees. The coordinator maintains `batch.json`, private machine bindings in `local.json`, and candidate selections and evidence acknowledgements in `review.json`. Each contributor supplies one `deliveries/<item>/<attempt>.json` per attempt. The read-only `resume` and `verify` commands consume these files. To create them, [prepare a batch](collab-prepare.md), then [submit and review the evidence](collab-checks.md). After verification, [preflight](collab-preflight.md) checks the proposed combination separately.
 
 This example is a minimal `batch.json`. Replace `base_oid` with the full dispatch starting commit of your repository. Use a canonical path for a local bare remote such as `/srv/git/cli.git`; an ordinary network Git repository uses an identity such as `github.com/acme/cli`.
 
