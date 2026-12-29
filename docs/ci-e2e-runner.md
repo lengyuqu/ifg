@@ -59,6 +59,7 @@ bash scripts/e2e-docker.sh --projects
 bash scripts/e2e-docker.sh --release-trust
 bash scripts/e2e-docker.sh --auth-refresh
 bash scripts/e2e-docker.sh --collab-registry
+bash scripts/e2e-docker.sh --collab-context
 bash scripts/e2e-docker.sh --project-links
 bash scripts/e2e-docker.sh --issue-pr-actions
 bash scripts/e2e-docker.sh --search-output
@@ -110,7 +111,8 @@ bash scripts/e2e-docker.sh --repo-governance
 - `--projects` 验证个人跨仓项目、状态和版本冲突、可见性、仓库生命周期与旧看板兼容性。
 - `--release-trust` 验证显式默认版本、并发更新、清单签名、信任与仓库改名转移。
 - `--auth-refresh` 自动启动两个独立实例，验证凭据诊断、重新授权、组织权限和跨实例隔离。
-- `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。
+- `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。新终端从锚仓发现组，再读取关联任务。授权、撤权前后分别核对可见链接和任务上下文。
+- `--collab-context` 验证任务上下文、路径重叠提示、分页、会话结束与改派，以及读取前后的任务与已读水位。两个协作专项均核对构建提交和干净标记。
 
 - `--project-links`、`--issue-pr-actions` 使用 Python 3 选择回环端口和独立匿名卷，重启测试实例后复核归档及关闭数据。
 - `--search-output` 验证跨仓筛选、输出、分页及撤权。

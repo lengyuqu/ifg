@@ -164,6 +164,14 @@
 - `resume` 生成报告即返回 0。`verify` 仅在 `complete: true` 且 `verdict: "ready"` 时返回 0，其他有效报告返回 1。无报告的错误保持 stdout 为空，JSON 模式在 stderr 最后一行输出错误对象。脚本应同时判断退出码和报告结论。
 - `--summary` 输出人读摘要并与 `--json` 互斥。这两个入口拒绝模板、字段投影、jq 和 JSONL。参见 [批次交接指南](collab-batch.md)。
 
+## 协作发现与任务查询
+
+以下四个只读命令默认输出单个 JSON 对象，支持显式 `--json` 或互斥的 `--summary`。它们拒绝 `--session-file`、模板、字段投影、jq 与 JSONL。失败且没有可用报告时，stdout 为空，stderr 末行是结构化错误。取得部分本地清单时，仍从 stdout 读取报告并检查退出码。
+
+- [本机批次列表](collab-discovery.md) 的 `items` 使用相对目录名。检查 `scan_complete`、`issues` 和各条目的 `conflict`，不要按标题自动选择。
+- `collab group list` 只返回锚仓一页摘要，保留 `as_of` 和 `next_cursor`。旧服务端缺少 `group_list` 时可按已知 ID 恢复。`resume --group` 的 `discovery` 区分 `visible_link_count`、`unique_task_count`、`commit_only_link_count`，不能据此推断完整交付范围。
+- [任务查询](collab-context.md) 的 `task context` 默认预算 16384 字节。检查各分区的省略和截断标记。`task overlaps` 只提供声明的重叠提示，`authority` 为 `hint`。
+
 ## `ifg schema` 文档
 
 `ifg schema [COMMAND...]` 从 clap 定义在运行时生成一个 JSON 对象，供 agent 发现命令。不带参数时列出全部命令；给出命令路径（如 `ifg schema pr merge`）时，`commands` 只含该子树。未知路径返回用法错误（退出码 2）。
@@ -182,7 +190,7 @@
 - `about`：字符串或 `null`，简短描述。
 - `args`：参数数组。每项含 `name`、`long`（如 `"--merge"`，无则 `null`）、`short`（如 `"-R"`，无则 `null`）、`positional`、`required`、`takes_value`、`multiple`（布尔）、`possible_values`（字符串数组或 `null`）、`help`（字符串或 `null`）。
 - `subcommands`：子命令对象数组；叶子命令为 `[]`。
-- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。`events watch` 仅支持流式 `--jsonl`，因此该字段为 `false`。`collab resume` 和 `collab verify` 的此字段为 `true`，支持单份 JSON 报告。
+- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。`events watch` 仅支持流式 `--jsonl`，因此该字段为 `false`。`collab resume`、`collab verify` 及上述四个协作查询的此字段为 `true`，只支持单份 JSON 报告，不支持模板。
 - `fields_supported`、`jq_supported`、`jsonl_supported`（1.x 新增）：叶子命令为布尔值，表示是否接受对应的全局结构化输出选项；非叶子命令为 `null`。`events watch` 的 `jsonl_supported` 与 `fields_supported` 为 `true`，`jq_supported` 为 `false`。
 - `effect`：叶子命令为 `"read"`、`"write"` 或 `"destructive"`；非叶子命令为 `null`。`api` 固定为 `write`，因为其 HTTP 方法在运行时决定。
 - `accepts_idempotency_key`：叶子命令为布尔值，表示是否接受全局参数 `--idempotency-key`（见 README 的“幂等写入”一节）；非叶子命令为 `null`。取值来自 `cmd::IDEMPOTENT_WRITES` 表，该表只列出一次请求、且路由受服务端支持的写命令。

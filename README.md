@@ -793,6 +793,8 @@ A session file contains a secret shown only once, bound to the server URL and re
 
 Use `ifg collab resume --batch ./round-17 --summary` to recover a batch and `ifg collab verify --batch ./round-17 --stage combine --no-input` to check whether it can begin combination acceptance. A plain Git batch works without an IronForge login. With a known IronForge group or task, `resume --group ID` or `resume --task ID` shows the visible context. The setup guide includes manifest examples, offline behavior, and exit codes. [Batch handoff guide](docs/collab-batch.md)
 
+In a new terminal, [find a saved batch or coordination group](docs/collab-discovery.md) with `ifg collab batch list --root ./handoffs` or `ifg -R OWNER/REPO collab group list`. Use the task repository for [task context and declared path overlaps](docs/collab-context.md). Only the confirmed batch plan and delivery evidence establish readiness.
+
 ## Documentation
 
 - [ifg project design](docs/architecture/ifg-project-design-2026-11.md): structure, key decisions, internal design, testing, release and milestones

@@ -1422,7 +1422,14 @@ async fn batch_resume_discovers_visible_group_links_and_task_context() {
             "Discovery group",
         ],
     );
-    let group_id = group["id"].as_str().unwrap();
+    // A fresh reader knows only the anchor. A title is not a stable identifier.
+    let fresh = Harness::new();
+    let list_args = ["-R", &anchor, "collab", "group", "list", "--no-input"];
+    let before = fresh.json(&reader.pat, &list_args);
+    assert_eq!(before["items"].as_array().unwrap().len(), 1);
+    assert_eq!(before["items"][0]["id"], group["id"]);
+    assert!(before["next_cursor"].is_null());
+    let group_id = before["items"][0]["id"].as_str().unwrap();
     let link = h.json(
         &owner.pat,
         &[
@@ -1458,12 +1465,67 @@ async fn batch_resume_discovers_visible_group_links_and_task_context() {
     assert_eq!(group_report["counts"]["required"], Value::Null);
     assert_eq!(group_report["items"][0]["id"], link["id"]);
     assert_eq!(group_report["items"][0]["task_id"], task_id);
-    let hidden = h.json(&reader.pat, &group_args);
+    let discovery = &group_report["discovery"];
+    assert_eq!(discovery["visible_link_count"], 1);
+    assert_eq!(discovery["unique_task_count"], 1);
+    assert_eq!(discovery["commit_only_link_count"], 0);
+    assert_eq!(discovery["local_batch_bound"], false);
+    let listed = fresh.json(&reader.pat, &list_args);
+    assert_eq!(listed["items"], before["items"]);
+    let hidden = fresh.json(&reader.pat, &group_args);
+    assert_eq!(hidden["discovery"]["visible_link_count"], 0);
+    assert_eq!(hidden["discovery"]["unique_task_count"], 0);
     assert_eq!(hidden["discovery"]["links_complete"], true);
     assert_eq!(hidden["counts"]["required"], Value::Null);
     assert_eq!(hidden["counts"]["located"], 0);
     assert!(hidden["discovery"]["group_version"].is_null());
     assert!(!hidden.to_string().contains(task_id));
+
+    add_collaborator(
+        &owner.pat,
+        &owner.username,
+        "target",
+        &reader.username,
+        "read",
+    )
+    .await;
+    let restored = fresh.json(&reader.pat, &group_args);
+    assert_eq!(restored["verdict"], "unknown");
+    assert_eq!(restored["items"][0]["task_id"], task_id);
+    let restored_id = restored["items"][0]["task_id"].as_str().unwrap();
+    let context_args = [
+        "-R",
+        &target_repo,
+        "collab",
+        "task",
+        "context",
+        restored_id,
+        "--sections",
+        "work_packages",
+    ];
+    let context = fresh.json(&reader.pat, &context_args);
+    assert_eq!(context["task_id"], task_id);
+    assert_eq!(context["sections"][1]["name"], "work_packages");
+    assert_eq!(context["sections"][1]["items"][0]["id"], package["id"]);
+    let overlaps = fresh.json(
+        &reader.pat,
+        &[
+            "-R",
+            &target_repo,
+            "collab",
+            "task",
+            "overlaps",
+            restored_id,
+        ],
+    );
+    assert_eq!(overlaps["authority"], "hint");
+    remove_collaborator(&owner.pat, &owner.username, "target", reader.id).await;
+    let revoked = fresh.json(&reader.pat, &group_args);
+    assert_eq!(revoked["items"], hidden["items"]);
+    assert_eq!(
+        fresh.json(&reader.pat, &list_args)["items"],
+        before["items"]
+    );
 
     let task_args = [
         "-R",

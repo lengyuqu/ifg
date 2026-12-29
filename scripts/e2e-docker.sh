@@ -63,7 +63,7 @@ unset IFG_E2E_CONTAINER P1_E2E_CONTAINER_ID IFG_E2E_EXPECTED_COMMIT IFG_E2E_EXPE
 bind=127.0.0.1::8080
 storage=(--tmpfs "/data:rw,exec,mode=1777")
 case "$scenario" in
-    --project-links|--issue-pr-actions|--search-output|--automation-git|--collab-context)
+    --project-links|--issue-pr-actions|--search-output|--automation-git|--collab-registry|--collab-context)
         if [[ "$image" == "$baseline" ]]; then
             IFG_E2E_BUILD_COMMIT=$(sed -n 's/^ironforge_reported_commit = "\([^"]*\)"/\1/p' Cargo.toml)
         fi
