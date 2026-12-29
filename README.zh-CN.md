@@ -788,6 +788,8 @@ ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 
 三组并行开发时，主控用 `ifg collab batch init` 和 `prepare` [准备批次和独立工作树](docs/collab-prepare.md)。各组[按改动选测并提交证据](docs/collab-checks.md)。主控逐项认可后，用 `ifg collab verify --batch DIR` 核对交付，再用 [`ifg collab batch preflight --batch DIR --strict`](docs/collab-preflight.md) 在临时目录中预检组合顺序。
 
+需要平台协作时，可[按固定模板向 IronForge 派工](docs/collab-dispatch.md)。主控可[盘点构建目录并采集验证记录](docs/collab-resources.md)，换终端后用 `ifg collab batch integration --batch DIR --offline --summary` [恢复集成进度](docs/collab-integration.md)。纯 Git 批次无需配置 IronForge。
+
 ## 文档
 
 - [ifg 项目设计](docs/architecture/ifg-project-design-2026-11.md)：结构、关键决策、内部设计、测试、发布与里程碑

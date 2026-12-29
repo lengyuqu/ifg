@@ -18,7 +18,7 @@ ifg collab batch integration --batch "$batch" --record-run "$full_run_id"
 ifg collab batch integration --batch "$batch" --record-pr "cli=$pr_number" --github --require-ci
 ```
 
-候选使用完整提交 OID。命令核对实际目标、P0 已选交付、预检顺序、候选的父提交与文件树。同分支多项交付必须使用同一头。同一头已经包含时跳过重复的合并步骤。可用 `--candidate-target OID` 固定预期目标。手工解决冲突或补充提交时，提供全部实际变更的 `--extra-path PATH` 与一条 `--extra-reason TEXT`。工作树或分支推进时，报告指出受影响的候选和运行。
+候选使用完整提交 OID。若第一个分支可快进，也支持用 `git merge --no-ff` 保留合并提交，此时仍逐步核对实际父提交及额外改动。命令核对实际目标、P0 已选交付、预检顺序、候选的父提交与文件树。同分支多项交付必须使用同一头。同一头已经包含时跳过重复的合并步骤。可用 `--candidate-target OID` 固定预期目标。手工解决冲突或补充提交时，提供全部实际变更的 `--extra-path PATH` 与一条 `--extra-reason TEXT`。工作树或分支推进时，报告指出受影响的候选和运行。
 
 `--record-run` 读取 `p1/integration-runs/<run-id>/result.json`，校验 B4 封存摘要及当前批次、提交、文件树。报告可以展示人工、未完成及定向运行。完整门禁由对应仓库的受控 `full` 记录证明。纯客户端、仅 Markdown 变更的候选可用 ifg 的受控 `docs` 记录。跨仓阶段要求匹配基线所选场景的受控 `e2e` 记录。
 

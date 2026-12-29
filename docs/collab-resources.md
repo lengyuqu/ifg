@@ -75,6 +75,21 @@ verify its digest, and require the live server to report the full expected
 commit and a clean build. The reported container image ID must match the
 candidate's pinned image ID.
 
+### Reading the result
+
+A successful `runs collect` exits 0. A failed or incomplete validation exits
+1 and still emits the recorded result. Keep the run ID for diagnosis.
+`runs show` returns 0 when the record can be read, even if the recorded
+check failed. Use `outcome` to judge the check. A successful import
+indicates that the transcript was saved as manual evidence.
+
+Only collect from a trusted candidate. The isolated checkout runs its
+build scripts, tests and gate script with the current user's privileges.
+Git subprocesses may use local file transport for disposable fixtures.
+Cargo resolves dependencies offline. The full gate runs the repository's
+`scripts/check.sh --full` and requests unabridged Cargo output so the
+collector can match case names, counts and skipped tests.
+
 ## External transcripts
 
 ```sh

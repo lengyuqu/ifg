@@ -183,6 +183,17 @@
 | review | 认可和撤销使用本次预览的 `review_digest`。交付文件的 `delivery_digest` 有独立用途。每个交付项分别认可。 |
 | [preflight](collab-preflight.md) | 分仓核对 `pairs`、`ordered_steps` 与 `issues`。早期报告可以包含冲突并返回 0，严格模式在技术预检未通过时返回 1。预检不替代 `collab verify` 的交付判断或组合测试。 |
 
+### 平台派工和集成跟踪
+
+以下命令都在 `ifg collab batch` 下。将 `--batch DIR` 放在 `resources`、`runs` 的动作名之前。默认查询不写入记录。
+
+| 命令 | 自动化使用约定 |
+|---|---|
+| [dispatch](collab-dispatch.md) | 预览检查 `status` 与 `plan_digest`。按摘要显式派工，逐项核对 `actions`。需要更新任务绑定时，使用单独的 `--publish` 写入本机清单的新修订。 |
+| [resources](collab-resources.md) | 默认读取已有快照。显式 `collect` 后按 `conflicts`、`recommendation` 与 `suggested_parallel_builds` 安排并发，未知容量不能作零处理。 |
+| [runs](collab-resources.md) | `collect` 未通过或证据不完整时退出 1 并保留报告。检查 `run_id`、`outcome`、`source`、候选、步骤和构建身份。`show` 与 `import` 成功仅表示读取或导入成功。 |
+| [integration](collab-integration.md) | 依据 `first_incomplete`、`stages` 和 `can_continue` 恢复工作。离线观察保留时点，显式启用在线来源才能核对当前 PR。查询未就绪时使用 `--strict` 获得退出码 1。 |
+
 ## `ifg schema` 文档
 
 `ifg schema [COMMAND...]` 从 clap 定义在运行时生成一个 JSON 对象，供 agent 发现命令。不带参数时列出全部命令；给出命令路径（如 `ifg schema pr merge`）时，`commands` 只含该子树。未知路径返回用法错误（退出码 2）。
