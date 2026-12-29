@@ -144,6 +144,9 @@ fn show(record: &RunRecord, summary: bool) -> Result<(), AppError> {
                     counts.ignored_e2e,
                     counts.filtered
                 );
+                for name in &counts.failed_cases {
+                    println!("    failed · {name}");
+                }
             } else {
                 println!(
                     "  {} · {}",

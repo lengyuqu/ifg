@@ -181,7 +181,7 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
                 return None;
             }
             let is_e2e = e2e_targets.contains(&suite.name);
-            for (name, _, skipped) in std::mem::take(&mut suite.cases) {
+            for (name, case_failed, skipped) in std::mem::take(&mut suite.cases) {
                 let name = if suite.name.is_empty() {
                     name
                 } else {
@@ -193,6 +193,9 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
                     }
                     total.skipped_cases.push(name);
                 } else {
+                    if case_failed {
+                        total.failed_cases.push(name.clone());
+                    }
                     total.cases.push(name);
                 }
             }
@@ -237,7 +240,7 @@ fn valid_case(name: &str) -> bool {
 fn nextest(text: &str, e2e_targets: &[String]) -> Option<Counts> {
     let mut result = Counts::default();
     let mut summary = None;
-    let mut failures = 0u64;
+    let mut failures = std::collections::BTreeSet::new();
     let mut cases = std::collections::BTreeSet::new();
     let mut skipped = std::collections::BTreeSet::new();
     for line in text.lines().map(str::trim) {
@@ -267,14 +270,17 @@ fn nextest(text: &str, e2e_targets: &[String]) -> Option<Counts> {
         } else if let Some((kind, case)) = nextest_case(line) {
             if kind == "SKIP" {
                 skipped.insert(case);
-            } else if cases.insert(case) && kind != "PASS" {
-                failures += 1;
+            } else {
+                if kind != "PASS" {
+                    failures.insert(case.clone());
+                }
+                cases.insert(case);
             }
         }
     }
     let (passed, failed, skipped_count) = summary?;
     if passed.checked_add(failed)? != cases.len() as u64
-        || failed != failures
+        || failed != failures.len() as u64
         || skipped_count != skipped.len() as u64
         || !cases.is_disjoint(&skipped)
     {
@@ -284,6 +290,7 @@ fn nextest(text: &str, e2e_targets: &[String]) -> Option<Counts> {
     result.failed = failed;
     result.skipped = skipped_count;
     result.cases = cases.into_iter().collect();
+    result.failed_cases = failures.into_iter().collect();
     result.skipped_cases = skipped.into_iter().collect();
     result.ignored_e2e_cases = result
         .skipped_cases
@@ -359,6 +366,13 @@ mod tests {
             (1, 1, 1)
         );
         assert!(nextest(raw.lines().nth(2).unwrap(), &[]).is_none());
+    }
+
+    #[test]
+    fn nextest_preserves_the_failing_case_once_across_summary_repeats() {
+        let logs = "FAIL [0.5s] (1/1) ifg::cli example\nSummary [0.5s] 1 test run: 0 passed, 1 failed, 0 skipped\nFAIL [0.5s] ifg::cli example\n";
+        let counts = nextest(logs, &[]).unwrap();
+        assert_eq!(counts.failed_cases, ["ifg::cli example"]);
     }
 
     #[test]

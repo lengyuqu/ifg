@@ -55,6 +55,9 @@ pub(crate) struct Counts {
     pub filtered: u64,
     pub ignored_e2e: u64,
     pub cases: Vec<String>,
+    // Preserve the digest of existing v1 records when names were not recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_cases: Vec<String>,
     pub skipped_cases: Vec<String>,
     pub ignored_e2e_cases: Vec<String>,
 }

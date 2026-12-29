@@ -80,9 +80,12 @@ fn resources_are_explicit_and_resolve_shared_targets() {
             .unwrap(),
         0,
     );
+    // Use only the two fixture configs even inside an isolated full run.
     let collected = parse(
         leaf(&fixture, "resources")
             .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
             .args([
                 "collect",
                 "--repo-id",
@@ -287,6 +290,10 @@ fn failed_collection_exits_nonzero_and_keeps_a_readable_result() {
     let failed = parse(collect(&f, "cargo", "ifg:collab_checks", &[]), 1);
     assert_eq!(failed["outcome"], "failed");
     assert_eq!(failed["steps"][0]["counts"]["failed"], 1);
+    assert_eq!(
+        failed["steps"][0]["counts"]["failed_cases"],
+        json!(["collab_checks::regression"])
+    );
     let shown = parse(
         leaf(&f, "runs")
             .args(["show", failed["run_id"].as_str().unwrap()])

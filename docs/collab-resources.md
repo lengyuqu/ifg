@@ -78,7 +78,8 @@ candidate's pinned image ID.
 ### Reading the result
 
 A successful `runs collect` exits 0. A failed or incomplete validation exits
-1 and still emits the recorded result. Keep the run ID for diagnosis.
+1 and still emits the recorded result. Keep the run ID for diagnosis. When available,
+`steps[].counts.failed_cases` lists the tests to rerun.
 `runs show` returns 0 when the record can be read, even if the recorded
 check failed. Use `outcome` to judge the check. A successful import
 indicates that the transcript was saved as manual evidence.
