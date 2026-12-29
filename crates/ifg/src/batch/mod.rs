@@ -1,5 +1,6 @@
 //! Local collaboration batches. Reading a manifest or a review never executes actions.
 pub mod changes;
+pub mod dispatch;
 pub mod observe;
 /// Explicit local preparation, kept separate from read-only observation.
 pub mod prepare;
@@ -9,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(crate) mod run_record;
 pub(crate) mod targets;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -138,5 +140,8 @@ pub enum Worktree {
 
 pub mod checks;
 pub mod evaluate;
+pub mod integration;
 pub mod platform;
 pub mod preflight;
+pub mod resources;
+pub mod runs;

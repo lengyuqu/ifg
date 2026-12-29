@@ -10,7 +10,7 @@ use crate::batch::observe::records::full_oid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Status {
+pub(in crate::batch) enum Status {
     Clean,
     Conflict,
     Unknown,
@@ -18,7 +18,7 @@ pub(super) enum Status {
 }
 
 #[derive(Serialize)]
-pub(super) struct Merge {
+pub(in crate::batch) struct Merge {
     pub status: Status,
     pub reason: &'static str,
     pub left_oid: String,
@@ -27,10 +27,13 @@ pub(super) struct Merge {
     pub conflict_paths: Vec<String>,
     pub result_oid: Option<String>,
     pub result_tree: Option<String>,
+    // Only meaningful within the isolated object store during reconciliation.
+    #[serde(skip)]
+    pub conflict_tree: Option<String>,
 }
 
 impl Merge {
-    pub(super) fn unavailable(
+    pub(in crate::batch) fn unavailable(
         left: &str,
         right: &str,
         status: Status,
@@ -45,11 +48,12 @@ impl Merge {
             conflict_paths: Vec::new(),
             result_oid: None,
             result_tree: None,
+            conflict_tree: None,
         }
     }
 }
 
-pub(super) fn failure(error: GitFailure) -> &'static str {
+pub(in crate::batch) fn failure(error: GitFailure) -> &'static str {
     match error {
         GitFailure::Timeout => "GIT_TIMEOUT",
         GitFailure::DiskFull => "TEMP_STORAGE_FULL",
@@ -58,13 +62,13 @@ pub(super) fn failure(error: GitFailure) -> &'static str {
     }
 }
 
-pub(super) struct Isolated {
+pub(in crate::batch) struct Isolated {
     directory: tempfile::TempDir,
     custom_default: bool,
 }
 
 impl Isolated {
-    pub(super) fn open(root: &Path, oid: &str) -> Result<Self, &'static str> {
+    pub(in crate::batch) fn open(root: &Path, oid: &str) -> Result<Self, &'static str> {
         if git(root, &["rev-parse", "--is-shallow-repository"])
             .and_then(|output| output.text())
             .map_err(failure)?
@@ -113,11 +117,15 @@ impl Isolated {
         })
     }
 
-    pub(super) fn path(&self) -> &Path {
+    pub(in crate::batch) fn path(&self) -> &Path {
         self.directory.path()
     }
 
-    pub(super) fn bases(&self, left: &str, right: &str) -> Result<Vec<String>, &'static str> {
+    pub(in crate::batch) fn bases(
+        &self,
+        left: &str,
+        right: &str,
+    ) -> Result<Vec<String>, &'static str> {
         let result = git(self.path(), &["merge-base", "--all", left, right]).map_err(failure)?;
         if result.status.code() == Some(1) && result.stdout.is_empty() {
             return Ok(Vec::new());
@@ -135,7 +143,7 @@ impl Isolated {
         Ok(bases)
     }
 
-    pub(super) fn tree(&self, oid: &str) -> Result<String, &'static str> {
+    pub(in crate::batch) fn tree(&self, oid: &str) -> Result<String, &'static str> {
         git(
             self.path(),
             &["rev-parse", "--verify", &format!("{oid}^{{tree}}")],
@@ -149,7 +157,7 @@ impl Isolated {
         })
     }
 
-    pub(super) fn simulate(&self, left: &str, right: &str, commit: bool) -> Merge {
+    pub(in crate::batch) fn simulate(&self, left: &str, right: &str, commit: bool) -> Merge {
         let mut outcome = Merge::unavailable(left, right, Status::Unknown, "MERGE_UNAVAILABLE");
         let result = self.simulate_inner(&mut outcome, commit);
         if let Err(reason) = result {
@@ -221,6 +229,7 @@ impl Isolated {
             if outcome.conflict_paths.is_empty() {
                 return Err("CONFLICT_PATH_UNAVAILABLE");
             }
+            outcome.conflict_tree = Some(tree.to_owned());
             outcome.status = Status::Conflict;
             outcome.reason = "MERGE_CONFLICT";
             return Ok(());

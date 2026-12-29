@@ -56,7 +56,7 @@ impl Fixture {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-m", "base"]);
         let base = git(&repo, &["rev-parse", "HEAD"]);
-        git(&path, &["clone", "--bare", "checkout", "origin.git"]);
+        git(&path, &["init", "--bare", "-b", "main", "origin.git"]);
         git(
             &repo,
             &["remote", "add", "origin", remote.to_str().unwrap()],
@@ -775,3 +775,6 @@ fn preview_separates_sibling_scopes_without_losing_shared_paths() {
         );
     }
 }
+
+#[path = "batch_p12/resources.rs"]
+mod p12_resources;

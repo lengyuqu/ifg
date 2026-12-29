@@ -242,6 +242,13 @@ impl Cli {
                 ..
             } => Some(args.summary()),
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Dispatch(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Resume(args),
                 ..
             } => Some(args.options.summary),
@@ -258,6 +265,13 @@ impl Cli {
                 command:
                     CollabCommand::Batch {
                         command: CollabBatchCommand::Checks(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Resources(args),
                     },
                 ..
             } => Some(args.summary()),
@@ -282,6 +296,13 @@ impl Cli {
                     },
                 ..
             } => Some(*summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Integration(args),
+                    },
+                ..
+            } => Some(args.summary()),
             _ => None,
         }
     }
@@ -1897,6 +1918,9 @@ pub enum CollabCommand {
     },
 }
 
+#[path = "batch/dispatch/args.rs"]
+pub mod dispatch_args;
+
 #[path = "batch/prepare/args.rs"]
 pub mod prepare_args;
 
@@ -1921,6 +1945,9 @@ pub struct CollabResumeArgs {
     #[command(flatten)]
     pub options: CollabBatchOutput,
 }
+
+#[path = "batch/resources/args.rs"]
+pub mod resources_args;
 
 #[path = "batch/checks/args.rs"]
 pub mod checks_args;
@@ -1967,10 +1994,15 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
+#[path = "batch/integration/args.rs"]
+pub mod integration_args;
+
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
     #[command(flatten)]
     Prepare(prepare_args::Commands),
+    #[command(flatten)]
+    Dispatch(dispatch_args::Commands),
     /// List batch.json plans in the direct subdirectories of a local root
     ///
     /// Reads only local plan metadata. Omit --session-file, --host and -R.
@@ -1982,6 +2014,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Resources(resources_args::Commands),
     /// Check actual changes and try the selected merge order in isolation
     Preflight {
         /// Directory containing batch.json and local.json
@@ -2000,6 +2034,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Integration(integration_args::Commands),
     #[command(flatten)]
     Checks(checks_args::Commands),
 }

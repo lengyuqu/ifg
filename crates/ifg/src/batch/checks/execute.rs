@@ -114,7 +114,7 @@ fn docs(root: &Path, base: &str, head: &str, paths: &[&str]) -> ResultFacts {
     result
 }
 
-fn markdown(root: &Path, path: &Path) -> bool {
+pub(in crate::batch) fn markdown(root: &Path, path: &Path) -> bool {
     let absolute = root.join(path);
     match fs::symlink_metadata(&absolute) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
@@ -257,7 +257,7 @@ fn cargo(root: &Path, package: &str, target: &str, case: Option<&str>) -> Result
     facts
 }
 
-fn standard_harness(root: &Path, manifest: &str, target: &str) -> bool {
+pub(in crate::batch) fn standard_harness(root: &Path, manifest: &str, target: &str) -> bool {
     let Some(source) = read_file(root, Path::new(manifest)) else {
         return false;
     };
@@ -393,7 +393,7 @@ fn environment_variables() -> BTreeMap<OsString, OsString> {
         .collect()
 }
 
-fn cargo_command(root: &Path, tool: &str) -> Command {
+pub(in crate::batch) fn cargo_command(root: &Path, tool: &str) -> Command {
     let mut command = Command::new(tool);
     command
         .current_dir(root)
@@ -411,7 +411,7 @@ fn cargo_command(root: &Path, tool: &str) -> Command {
     command
 }
 
-pub(super) fn fingerprint(root: &Path, selection: Selection) -> Result<String, AppError> {
+pub(in crate::batch) fn fingerprint(root: &Path, selection: Selection) -> Result<String, AppError> {
     let mut hash = Sha256::new();
     hash.update(format!(
         "{}/{}\n",
@@ -575,7 +575,10 @@ fn hash_binary(hash: &mut Sha256, binary: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-fn capture(mut command: Command, timeout: Duration) -> Option<(ExitStatus, Vec<u8>)> {
+pub(in crate::batch) fn capture(
+    mut command: Command,
+    timeout: Duration,
+) -> Option<(ExitStatus, Vec<u8>)> {
     let output = tempfile::tempfile().ok()?;
     command
         .stdin(Stdio::null())

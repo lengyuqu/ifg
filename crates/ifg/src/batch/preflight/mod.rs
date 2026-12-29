@@ -1,7 +1,7 @@
 //! Git-only preflight. Reports are local observations of pinned inputs.
 
-mod inputs;
-mod merge;
+pub(super) mod inputs;
+pub(super) mod merge;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};

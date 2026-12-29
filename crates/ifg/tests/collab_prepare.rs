@@ -695,3 +695,6 @@ fn dual_repo_batches_flow_from_preparation_through_review_and_ordered_preflight(
         .sum();
     assert_eq!(pairs, 1);
 }
+
+#[path = "batch_p12/dispatch.rs"]
+mod p12_dispatch;

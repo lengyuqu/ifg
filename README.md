@@ -797,6 +797,8 @@ In a new terminal, [find a saved batch or coordination group](docs/collab-discov
 
 For parallel work, [prepare a local batch](docs/collab-prepare.md) with `ifg collab batch init` and `prepare`. Each group can [run focused checks and submit evidence](docs/collab-checks.md). After review, run `ifg collab verify --batch DIR` to verify the evidence and [`ifg collab batch preflight --batch DIR --strict`](docs/collab-preflight.md) to try the proposed merge order in isolation.
 
+For a multi-repository round, [dispatch pinned tasks](docs/collab-dispatch.md) to IronForge when needed. The coordinator can [check build directories and collect run evidence](docs/collab-resources.md), then [recover integration progress](docs/collab-integration.md) with `ifg collab batch integration --batch DIR --offline --summary`. Git-only batches work without an IronForge instance.
+
 ## Documentation
 
 - [ifg project design](docs/architecture/ifg-project-design-2026-11.md): structure, key decisions, internal design, testing, release and milestones

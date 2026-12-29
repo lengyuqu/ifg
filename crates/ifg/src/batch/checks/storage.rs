@@ -10,7 +10,7 @@ use super::{new_id, usage};
 
 const MAX_RECORD: usize = 4 * 1024 * 1024;
 
-pub(super) fn directory(path: &Path) -> Result<PathBuf, AppError> {
+pub(in crate::batch) fn directory(path: &Path) -> Result<PathBuf, AppError> {
     if path.components().any(|part| part == Component::ParentDir) {
         return Err(usage("directory traversal is not allowed"));
     }
@@ -240,21 +240,21 @@ fn lock_file(file: File) -> Result<File, AppError> {
     Ok(file)
 }
 
-pub(super) struct Writer(imp::Writer);
+pub(in crate::batch) struct Writer(imp::Writer);
 impl Writer {
-    pub(super) fn open(path: &Path) -> Result<Self, AppError> {
+    pub(in crate::batch) fn open(path: &Path) -> Result<Self, AppError> {
         imp::Writer::open(path).map(Self)
     }
 
-    pub(super) fn child(&self, name: &str) -> Result<Self, AppError> {
+    pub(in crate::batch) fn child(&self, name: &str) -> Result<Self, AppError> {
         self.0.child(name).map(Self)
     }
 
-    pub(super) fn lock(&self, name: &str) -> Result<File, AppError> {
+    pub(in crate::batch) fn lock(&self, name: &str) -> Result<File, AppError> {
         self.0.lock(name)
     }
 
-    pub(super) fn save(
+    pub(in crate::batch) fn save(
         &self,
         name: &str,
         value: &Value,
@@ -269,13 +269,13 @@ impl Writer {
     }
 }
 
-pub(super) fn readonly(path: &Path) -> io::Result<File> {
+pub(in crate::batch) fn readonly(path: &Path) -> io::Result<File> {
     imp::readonly(path)
 }
 
 // A completed child must get a chance to seal its outcome even if another
 // process has started its short record update in the meantime.
-pub(super) fn lock_to_seal(writer: &Writer, name: &str) -> Result<File, AppError> {
+pub(in crate::batch) fn lock_to_seal(writer: &Writer, name: &str) -> Result<File, AppError> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
         match writer.lock(name) {
