@@ -168,6 +168,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
             command:
                 command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),
         } => return task_context::run(command, file, cli).await,
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Checks(args),
+        } => return args.run(crate::input::enabled()),
         CollabCommand::Resume(args) => return super::collab_batch::resume(args, file, cli).await,
         CollabCommand::Verify(args) => return super::collab_batch::verify(args, file, cli).await,
         CollabCommand::Batch {

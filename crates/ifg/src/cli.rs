@@ -255,6 +255,13 @@ impl Cli {
                 ..
             } => Some(*summary),
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Checks(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Verify(args),
                 ..
             } => Some(args.options.summary),
@@ -1908,6 +1915,9 @@ pub struct CollabResumeArgs {
     pub options: CollabBatchOutput,
 }
 
+#[path = "batch/checks/args.rs"]
+pub mod checks_args;
+
 #[derive(Debug, clap::Args)]
 pub struct CollabVerifyArgs {
     /// Directory containing batch.json
@@ -1965,6 +1975,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Checks(checks_args::Commands),
 }
 
 /// `ifg collab template …`: repository-admin managed immutable template
