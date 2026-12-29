@@ -113,9 +113,20 @@ pub(super) async fn run(
         Some(sections) => {
             let requested: Vec<_> = sections.split(',').collect();
             let pack = ContextPack::deserialize(&response).map_err(|_| invalid_response())?;
-            if !pack.sections.iter().any(|section| {
-                section.name == "task" && section.items.len() == 1 && section.items[0].is_object()
-            }) {
+            let mut tasks = pack
+                .sections
+                .iter()
+                .filter(|section| section.name == "task");
+            let task = tasks.next().ok_or_else(invalid_response)?;
+            if pack.task_id != *id
+                || tasks.next().is_some()
+                || task.items.len() != 1
+                || task.items[0]["id"] != id.as_str()
+                || pack
+                    .sections
+                    .iter()
+                    .any(|section| section.returned_count != section.items.len())
+            {
                 return Err(invalid_response());
             }
             if summary {
@@ -127,7 +138,13 @@ pub(super) async fn run(
         }
         None => {
             let page = OverlapPage::deserialize(&response).map_err(|_| invalid_response())?;
-            if page.authority != "hint" {
+            let repeated_or_empty = page.next_cursor.as_ref().is_some_and(|next| {
+                next.is_empty() || matches!(
+                    command,
+                    CollabTaskCommand::Overlaps { cursor: Some(previous), .. } if previous == next
+                )
+            });
+            if page.authority != "hint" || repeated_or_empty {
                 return Err(invalid_response());
             }
             if summary {
@@ -308,6 +325,8 @@ struct FieldCut {
 #[derive(Deserialize)]
 struct OverlapPage {
     items: Vec<Overlap>,
+    // Only an explicit null marks the last page, even when items is empty.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     next_cursor: Option<String>,
     as_of: String,
     authority: String,

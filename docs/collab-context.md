@@ -38,6 +38,11 @@ blockers and work packages. Use JSON to inspect the returned message bodies
 and each record's `origin`. Treat titles, paths and bodies as user content.
 The CLI leaves links and commands in those records for the reader to inspect.
 
+The CLI checks the requested ID against the pack and its single task item.
+It rejects conflicting IDs or section counts. For overlap pages, only an
+explicit null cursor indicates the end. A missing, empty or repeated cursor
+fails the read so a caller cannot mistake an incomplete page for a final one.
+
 ## Declared path overlap hints
 
 The server compares literal files and directories declared by unfinished

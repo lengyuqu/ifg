@@ -423,3 +423,63 @@ fn schema_describes_account_scoped_single_object_reads() {
         assert!(args.iter().all(|arg| arg["long"] != "--session-file"));
     }
 }
+
+#[tokio::test]
+async fn rejects_inconsistent_context_instead_of_reporting_the_wrong_task() {
+    let mut wrong_pack = context(vec![task()]);
+    wrong_pack["task_id"] = json!("other-task");
+    let mut wrong_task = context(vec![task()]);
+    wrong_task["sections"][0]["items"][0]["id"] = json!("other-task");
+    let mut wrong_count = context(vec![task()]);
+    wrong_count["sections"][0]["returned_count"] = json!(0);
+    for body in [
+        wrong_pack,
+        wrong_task,
+        wrong_count,
+        context(vec![task(), task()]),
+    ] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        capabilities(&server, json!([{"name":"context_pack"}]), 1).await;
+        get("tasks/t1/context")
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = ifg(&server, &home).args(["context", "t1"]).assert().code(1);
+        let error = json_error(out.get_output());
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid collaboration response"));
+        assert!(!error.to_string().contains("other-task"));
+    }
+}
+
+#[tokio::test]
+async fn rejects_missing_empty_and_repeated_overlap_cursors() {
+    for cursor in [None, Some(""), Some("again")] {
+        let server = MockServer::start().await;
+        let home = TempDir::new().unwrap();
+        capabilities(&server, json!([{"name":"overlaps"}]), 1).await;
+        let mut body = json!({"items":[],"as_of":AS_OF,"authority":"hint","not_covered":[]});
+        if let Some(cursor) = cursor {
+            body["next_cursor"] = json!(cursor);
+        }
+        get("tasks/t1/overlaps")
+            .and(query_param("cursor", "again"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = ifg(&server, &home)
+            .args(["overlaps", "t1", "--cursor", "again", "--summary"])
+            .assert()
+            .code(1);
+        let error = json_error(out.get_output());
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid collaboration response"));
+    }
+}
