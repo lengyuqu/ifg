@@ -116,15 +116,3 @@ pub enum RunKind {
     Full,
     E2e,
 }
-
-impl RunKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cargo => "cargo",
-            Self::Nextest => "nextest",
-            Self::Docs => "docs",
-            Self::Full => "full",
-            Self::E2e => "e2e",
-        }
-    }
-}

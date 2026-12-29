@@ -28,6 +28,18 @@ const TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const FACT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK: &str = ".ifg-p1.lock";
 
+impl RunKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cargo => "cargo",
+            Self::Nextest => "nextest",
+            Self::Docs => "docs",
+            Self::Full => "full",
+            Self::E2e => "e2e",
+        }
+    }
+}
+
 pub(super) fn run(args: &RunsArgs) -> Result<(), AppError> {
     let ctx = Context::open(&args.batch)?;
     match &args.action {
