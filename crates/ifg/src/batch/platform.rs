@@ -1,0 +1,391 @@
+//! Observe tasks on the caller's selected IronForge deployment. A batch can
+//! narrow the selection but never supplies credentials or an HTTP destination.
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use ifg_client::{collab_segment, Client, Collaboration, Method};
+use serde_json::Value;
+use tokio::time::{timeout_at, Instant};
+
+use super::{Repo, Snapshot};
+use crate::{cli::Cli, cmd::bootstrap, config, error::AppError};
+
+type Read<T> = Result<T, &'static str>;
+const UNBOUND: &str = "PLATFORM_UNBOUND";
+const UNAVAILABLE: &str = "PLATFORM_UNAVAILABLE";
+const MISMATCH: &str = "PLATFORM_MISMATCH";
+const CHANGED: &str = "OBSERVATION_CHANGED";
+const SCOPE: &str = "SCOPE_CONFLICT";
+const GROUP_PAGE_SIZE: u64 = 100;
+const GROUP_PAGE_LIMIT: usize = 32;
+
+fn endpoint<'a>(repo: &'a Repo, base: &str) -> Read<(&'a str, &'a str, i64)> {
+    let id = repo.repo_id.filter(|id| *id > 0).ok_or(UNBOUND)?;
+    let (prefix, name) = repo.identity.rsplit_once('/').ok_or(UNBOUND)?;
+    let (origin, owner) = prefix.rsplit_once('/').ok_or(UNBOUND)?;
+    let host = config::host_key_for_url(base).ok_or(UNBOUND)?;
+    let url = url::Url::parse(base).map_err(|_| UNBOUND)?;
+    let expected = format!("{host}{}", url.path().trim_end_matches('/'));
+    if origin != expected
+        || [owner, name].iter().any(|s| {
+            s.is_empty()
+                || matches!(*s, "." | "..")
+                || s.contains(['?', '#', '\\', '@'])
+                || s.chars().any(char::is_control)
+        })
+    {
+        return Err(MISMATCH);
+    }
+    Ok((owner, name, id))
+}
+
+async fn repository<'a>(client: &'a Client, repo: &Repo, base: &str) -> Read<Collaboration<'a>> {
+    let (owner, name, id) = endpoint(repo, base)?;
+    let data = client
+        .repos()
+        .get_raw(owner, name)
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if data["id"] != id || data["name"] != name {
+        return Err(MISMATCH);
+    }
+    Ok(client.collaboration(owner, name))
+}
+
+#[derive(PartialEq)]
+struct TaskData {
+    task: Value,
+    status: Value,
+    dependencies: Value,
+}
+
+// Keep all evidence identities and outcomes when comparing live evaluations.
+// Timestamps describing *when we read* the same data change at every request.
+fn strip_observation_times(status: &mut Value) {
+    if let Some(obj) = status.as_object_mut() {
+        obj.remove("evaluated_at");
+    }
+    for key in ["/conditions", "/defined/conditions"] {
+        if let Some(conditions) = status.pointer_mut(key).and_then(Value::as_array_mut) {
+            for c in conditions {
+                if let Some(evidence) = c.get_mut("evidence").and_then(Value::as_array_mut) {
+                    for row in evidence {
+                        if let Some(obj) = row.as_object_mut() {
+                            obj.remove("resolved_at");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn task_read(collab: &Collaboration<'_>, id: &str) -> Read<TaskData> {
+    let path = format!("tasks/{}", collab_segment(id));
+    let status_path = format!("{path}/completion-status");
+    let deps_path = format!("{path}/dependencies");
+    let (task, status, dependencies) = tokio::join!(
+        collab.request(Method::GET, &path, None, None),
+        collab.request(Method::GET, &status_path, None, None),
+        collab.request(Method::GET, &deps_path, None, None),
+    );
+    let task = task.map_err(|_| UNAVAILABLE)?;
+    if task["id"] != id
+        || task["version"].as_i64().is_none_or(|v| v <= 0)
+        || !task["status"].is_string()
+    {
+        return Err(MISMATCH);
+    }
+    // Failed optional endpoints must not hide other observations. Never retain
+    // data after an explicit denial; an absent section is unknown to the judge.
+    let section = |result: Result<Value, ifg_client::Error>| match result {
+        Ok(value) => Ok(value),
+        Err(e) if e.is_forbidden() || e.is_unauthorized() => Err(UNAVAILABLE),
+        Err(_) => Ok(Value::Null),
+    };
+    let mut status = section(status)?;
+    let dependencies = section(dependencies)?;
+    if !status.is_null() {
+        if status["task_id"] != id || !status["conditions"].is_array() {
+            return Err(MISMATCH);
+        }
+        if status["task_version"] != task["version"] || status["declared_status"] != task["status"]
+        {
+            return Err(CHANGED);
+        }
+    }
+    if !dependencies.is_null()
+        && (dependencies["task_id"] != id
+            || !dependencies["dependencies"].is_array()
+            || !dependencies["blocked_by"].is_array()
+            || !dependencies["graph_version"].is_i64()
+            || dependencies["status_source"] != "declared")
+    {
+        return Err(MISMATCH);
+    }
+    strip_observation_times(&mut status);
+    Ok(TaskData {
+        task,
+        status,
+        dependencies,
+    })
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Links {
+    tasks: BTreeMap<(i64, String), (i64, Option<String>)>,
+    commits: BTreeSet<(i64, String)>,
+}
+
+async fn links(collab: &Collaboration<'_>, group: &str, anchor: i64) -> Read<Links> {
+    let detail = collab
+        .get_group(group, Some(GROUP_PAGE_SIZE))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if detail["anchor_repo_id"] != anchor || detail["id"] != group {
+        return Err(MISMATCH);
+    }
+    let mut page = detail["links"].clone();
+    let mut found = Links::default();
+    let mut cursors = BTreeSet::new();
+    for _ in 0..GROUP_PAGE_LIMIT {
+        for row in page["items"].as_array().ok_or(MISMATCH)? {
+            if row["group_id"] != group {
+                return Err(MISMATCH);
+            }
+            let id = row["target_repo"]["id"].as_i64().ok_or(MISMATCH)?;
+            let commit = if row["commit"].is_null() {
+                None
+            } else {
+                if row["commit"]["commit_state"] != "available" {
+                    return Err(UNAVAILABLE);
+                }
+                Some(row["commit"]["sha"].as_str().ok_or(MISMATCH)?.to_owned())
+            };
+            if row["task"].is_null() {
+                if !found.commits.insert((id, commit.ok_or(MISMATCH)?)) {
+                    return Err(SCOPE);
+                }
+                continue;
+            }
+            let task = row["task"]["id"].as_str().ok_or(MISMATCH)?;
+            let version = row["task"]["version"].as_i64().ok_or(MISMATCH)?;
+            if found
+                .tasks
+                .insert((id, task.to_owned()), (version, commit))
+                .is_some()
+            {
+                return Err(SCOPE);
+            }
+        }
+        if page["has_more"] == false && page["next_cursor"].is_null() {
+            return Ok(found);
+        }
+        let cursor = page["next_cursor"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(MISMATCH)?;
+        if page["has_more"] != true || !cursors.insert(cursor.to_owned()) {
+            return Err(CHANGED);
+        }
+        page = collab
+            .group_links(group, Some(GROUP_PAGE_SIZE), Some(cursor))
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+    }
+    Err(UNAVAILABLE)
+}
+
+async fn stable_group(client: &Client, base: &str, snap: &Snapshot, group: &str) -> Read<Links> {
+    let anchor = snap.batch.anchor.as_deref().ok_or(UNBOUND)?;
+    let repo = snap
+        .batch
+        .repos
+        .iter()
+        .find(|r| r.id == anchor && r.kind == "ironforge")
+        .ok_or(UNBOUND)?;
+    let collab = repository(client, repo, base).await?;
+    let id = repo.repo_id.ok_or(UNBOUND)?;
+    let first = links(&collab, group, id).await?;
+    let current = links(&collab, group, id).await?;
+    if current != first && links(&collab, group, id).await? != current {
+        return Err(CHANGED);
+    }
+    repository(client, repo, base).await?;
+    Ok(current)
+}
+
+// Compare visible links to the explicit manifest. An absent link might be
+// hidden. Do not infer how many hidden objects exist or print their names.
+fn compare_group(snap: &mut Snapshot, links: Read<Links>) {
+    let full = snap
+        .batch
+        .items
+        .iter()
+        .all(|item| snap.facts.contains_key(&item.id));
+    let mut seen = BTreeSet::new();
+    let mut commits = BTreeSet::new();
+    for item in &snap.batch.items {
+        let Some(repo) = snap
+            .batch
+            .repos
+            .iter()
+            .find(|r| r.id == item.repo && r.kind == "ironforge")
+        else {
+            continue;
+        };
+        let Some(facts) = snap.facts.get_mut(&item.id) else {
+            continue;
+        };
+        let Some(repo_id) = repo.repo_id else {
+            facts.issues.push(UNBOUND.into());
+            continue;
+        };
+        let group = match &links {
+            Ok(group) => group,
+            Err(code) => {
+                facts.issues.push((*code).into());
+                continue;
+            }
+        };
+        let oid = facts.delivery["candidate_oid"].as_str();
+        if let Some(sha) = oid {
+            commits.insert((repo_id, sha.to_owned()));
+        }
+        let Some(task) = &item.task_id else {
+            if !oid.is_some_and(|sha| group.commits.contains(&(repo_id, sha.to_owned()))) {
+                facts.issues.push(UNAVAILABLE.into());
+            }
+            continue;
+        };
+        let key = (repo_id, task.clone());
+        seen.insert(key.clone());
+        match group.tasks.get(&key) {
+            None => facts.issues.push(UNAVAILABLE.into()),
+            Some((v, _)) if facts.task["version"] != *v => facts.issues.push(CHANGED.into()),
+            Some((_, Some(sha))) if oid != Some(sha.as_str()) => facts.issues.push(SCOPE.into()),
+            _ => {}
+        }
+    }
+    // A subset cannot attest to unrelated links. A whole-batch verification
+    // must never silently omit an unexpected visible task or commit.
+    if full
+        && links.is_ok_and(|g| {
+            g.tasks.keys().any(|key| !seen.contains(key)) || !g.commits.is_subset(&commits)
+        })
+    {
+        for facts in snap.facts.values_mut() {
+            facts.issues.push(SCOPE.into());
+        }
+    }
+}
+
+pub async fn enrich(cli: &Cli, snap: &mut Snapshot, offline: bool) -> Result<(), AppError> {
+    let mut by_repo = BTreeMap::<String, BTreeMap<String, Vec<String>>>::new();
+    for item in &snap.batch.items {
+        if !snap.facts.contains_key(&item.id) {
+            continue;
+        }
+        let Some(id) = item.task_id.as_ref() else {
+            continue;
+        };
+        if snap
+            .batch
+            .repos
+            .iter()
+            .any(|r| r.id == item.repo && r.kind == "ironforge")
+        {
+            by_repo
+                .entry(item.repo.clone())
+                .or_default()
+                .entry(id.clone())
+                .or_default()
+                .push(item.id.clone());
+        }
+    }
+    let group = snap.batch.group_id.clone().filter(|_| {
+        snap.batch.items.iter().any(|i| {
+            snap.facts.contains_key(&i.id)
+                && snap
+                    .batch
+                    .repos
+                    .iter()
+                    .any(|r| r.id == i.repo && r.kind == "ironforge")
+        })
+    });
+    if by_repo.is_empty() && group.is_none() {
+        return Ok(());
+    }
+    let ctx = if offline {
+        None
+    } else {
+        bootstrap(cli).ok().filter(|c| c.host.token.is_some())
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for (repo_key, tasks) in by_repo {
+        let repo = snap
+            .batch
+            .repos
+            .iter()
+            .find(|r| r.id == repo_key)
+            .ok_or_else(|| AppError::Usage("unbound batch repository".into()))?;
+        let fetch = async {
+            let ctx = ctx.as_ref().ok_or(UNAVAILABLE)?;
+            let collab = repository(&ctx.client, repo, &ctx.host.url).await?;
+            let mut readings = BTreeMap::new();
+            for id in tasks.keys() {
+                readings.insert(id.clone(), task_read(&collab, id).await);
+            }
+            for (id, initial) in &mut readings {
+                let latest = task_read(&collab, id).await;
+                *initial = if latest.is_ok() && latest != *initial {
+                    if task_read(&collab, id).await == latest {
+                        latest
+                    } else {
+                        Err(CHANGED)
+                    }
+                } else {
+                    latest
+                };
+            }
+            repository(&ctx.client, repo, &ctx.host.url).await?;
+            Ok::<_, &'static str>(readings)
+        };
+        let readings = timeout_at(deadline, fetch)
+            .await
+            .unwrap_or(Err(UNAVAILABLE));
+        for (id, items) in tasks {
+            let result = readings
+                .as_ref()
+                .map_err(|e| *e)
+                .and_then(|all| all[&id].as_ref().map_err(|e| *e));
+            for key in items {
+                let facts = snap.facts.entry(key).or_default();
+                match result {
+                    Ok(row) => {
+                        facts.task = row.task.clone();
+                        facts.completion = row.status.clone();
+                        facts.dependencies = row.dependencies.clone();
+                    }
+                    Err(code) => facts.issues.push(code.into()),
+                }
+            }
+        }
+    }
+    if let Some(group) = &group {
+        let result = match ctx {
+            Some(ctx) => timeout_at(
+                deadline,
+                stable_group(&ctx.client, &ctx.host.url, snap, group),
+            )
+            .await
+            .unwrap_or(Err(UNAVAILABLE)),
+            None => Err(UNAVAILABLE),
+        };
+        compare_group(snap, result);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

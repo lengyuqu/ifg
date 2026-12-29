@@ -145,6 +145,11 @@ pub(super) fn show(cli: &Cli, value: &Value) {
 }
 
 pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Result<(), AppError> {
+    match command {
+        CollabCommand::Resume(args) => return super::collab_batch::resume(args, file, cli).await,
+        CollabCommand::Verify(args) => return super::collab_batch::verify(args, file, cli).await,
+        _ => {}
+    }
     if matches!(
         command,
         CollabCommand::Template { .. }
@@ -831,7 +836,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
             ),
             None,
         ),
-        CollabCommand::Template { .. }
+        CollabCommand::Resume(_)
+        | CollabCommand::Verify(_)
+        | CollabCommand::Template { .. }
         | CollabCommand::Group { .. }
         | CollabCommand::Health { .. }
         | CollabCommand::Search { .. } => {

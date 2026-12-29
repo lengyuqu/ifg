@@ -1035,6 +1035,7 @@ dependencies = [
  "keyring",
  "reqwest",
  "rpassword",
+ "rustix",
  "serde",
  "serde-saphyr",
  "serde_json",

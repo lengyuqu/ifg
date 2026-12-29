@@ -5,6 +5,7 @@
 //! the error to an exit code. `repo`/`issue`/`pr`/`ci`/`release` land in
 //! M2/M3.
 
+pub mod batch;
 mod cli;
 mod cmd;
 mod config;
@@ -116,7 +117,11 @@ fn real_main() -> std::process::ExitCode {
         std::env::var(input::ENV_VAR).ok().as_deref(),
     ));
     output::init(cli.no_color);
-    init_tracing(cli.verbose);
+    // Batch reports omit raw response data. HTTP tracing could expose
+    // that data through request URLs, cursors, or response headers.
+    if cli.batch_collab_summary().is_none() {
+        init_tracing(cli.verbose);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -267,6 +272,28 @@ fn parse_failure_with_migration_hint(
     error: clap::Error,
     args: &[std::ffi::OsString],
 ) -> std::process::ExitCode {
+    let words = command_word_indices(&Cli::command(), args);
+    if let [group, leaf] = words.as_slice() {
+        if error.use_stderr() && args[*group] == "collab" {
+            if let Some(command @ ("resume" | "verify")) = args[*leaf].to_str() {
+                // Parser errors may include values such as local paths or server URLs.
+                let problem = match error.kind() {
+                    clap::error::ErrorKind::ArgumentConflict => "conflicting arguments",
+                    clap::error::ErrorKind::MissingRequiredArgument => "missing required arguments",
+                    clap::error::ErrorKind::InvalidValue => "invalid argument value",
+                    _ => "invalid arguments",
+                };
+                let diagnostic =
+                    error::AppError::Usage(format!("{problem}; see `ifg collab {command} --help`"));
+                let summary = args
+                    .iter()
+                    .skip(*leaf + 1)
+                    .take_while(|arg| *arg != "--")
+                    .any(|arg| arg == "--summary");
+                return report_migration_error(&diagnostic, !summary || json_requested());
+            }
+        }
+    }
     if let Some(diagnostic) = strict_gh::json_fields_error(args, &error) {
         return report_migration_error(&diagnostic, true);
     }

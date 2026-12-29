@@ -213,13 +213,29 @@ impl Cli {
     /// stderr. `--template` keeps its historical behavior (no error object).
     #[allow(dead_code)]
     pub fn machine_error_json(&self) -> bool {
-        self.json
+        self.batch_collab_summary() == Some(false)
+            || self.json
             || self.output_fields.is_some()
             || self.jq.is_some()
             || self.jsonl
             || self.items
             || self.list_fields
             || self.strict_fields
+    }
+
+    #[allow(dead_code)]
+    pub fn batch_collab_summary(&self) -> Option<bool> {
+        match &self.command {
+            Command::Collab {
+                command: CollabCommand::Resume(args),
+                ..
+            } => Some(args.options.summary),
+            Command::Collab {
+                command: CollabCommand::Verify(args),
+                ..
+            } => Some(args.options.summary),
+            _ => None,
+        }
     }
 }
 
@@ -549,6 +565,11 @@ pub enum Command {
         command: EventsCommand,
     },
     /// Coordinate agent sessions, tasks, messages and handoffs
+    ///
+    /// Use `resume --batch DIR` to show a batch report and `verify --batch DIR`
+    /// to check its current stage. Use `resume --group ID` or `resume --task ID`
+    /// to discover visible context on IronForge. These commands only read, use
+    /// JSON by default and accept `--summary` or `--offline`.
     Collab {
         /// Private file holding this agent's session credentials
         #[arg(long, global = true)]
@@ -1698,6 +1719,10 @@ pub enum WikiCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum CollabCommand {
+    /// Resume a batch or discover the visible context of a known group or task
+    Resume(CollabResumeArgs),
+    /// Verify whether a batch or subset meets the requirements of a stage
+    Verify(CollabVerifyArgs),
     /// Register, list, heartbeat or end agent sessions
     Session {
         #[command(subcommand)]
@@ -1809,6 +1834,70 @@ pub enum CollabCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
+}
+
+#[derive(Debug, clap::Args)]
+#[command(group(clap::ArgGroup::new("scope").required(true).args(["batch", "group", "task"])))]
+pub struct CollabResumeArgs {
+    /// Directory containing batch.json
+    #[arg(long, value_name = "DIR")]
+    pub batch: Option<PathBuf>,
+    /// Discover visible links from a known IronForge coordination group
+    #[arg(long, value_name = "GROUP_ID")]
+    pub group: Option<String>,
+    /// Discover context and reported evidence from a known IronForge task
+    #[arg(long, value_name = "TASK_ID")]
+    pub task: Option<String>,
+    /// Batch stage to report (default: combine)
+    #[arg(long, requires = "batch")]
+    pub stage: Option<CollabBatchStage>,
+    /// Batch item to select; repeat to select additional items
+    #[arg(long = "item", requires = "batch", value_name = "ID")]
+    pub selected_items: Vec<String>,
+    #[command(flatten)]
+    pub options: CollabBatchOutput,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CollabVerifyArgs {
+    /// Directory containing batch.json
+    #[arg(long, value_name = "DIR")]
+    pub batch: PathBuf,
+    /// Batch stage to verify (default: combine)
+    #[arg(long)]
+    pub stage: Option<CollabBatchStage>,
+    /// Batch item to select; repeat to select additional items
+    #[arg(long = "item", value_name = "ID")]
+    pub selected_items: Vec<String>,
+    #[command(flatten)]
+    pub options: CollabBatchOutput,
+}
+
+#[derive(Debug, Default, Clone, Copy, clap::ValueEnum)]
+pub enum CollabBatchStage {
+    Handoff,
+    #[default]
+    Combine,
+}
+
+impl CollabBatchStage {
+    #[allow(dead_code)]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Handoff => "handoff",
+            Self::Combine => "combine",
+        }
+    }
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CollabBatchOutput {
+    /// Use local observations only; skip remote Git and IronForge requests
+    #[arg(long)]
+    pub offline: bool,
+    /// Print a human-readable summary (default output is one JSON report)
+    #[arg(long)]
+    pub summary: bool,
 }
 
 /// `ifg collab template …`: repository-admin managed immutable template

@@ -154,6 +154,16 @@
 | `skill publish` | `POST …/skills/publish` 的 `PublishOutcome` 原样（`name`、`version`、`content_digest`、`archive_digest`、`commit`、`existing`、`package_id`、`version_id`）。首次发布为 HTTP 201 `existing:false`；相同版本相同内容的重复请求为 HTTP 200 `existing:true` 且成功；同版本不同内容返回 409 `VERSION_IMMUTABLE`（冲突错误，退出码 1，保留 `error.reason`）；无写权限 403（退出码 4）。服务端从 Git ref 的树构建，不上传工作目录，也不创建 Release 或标签（与 `gh skill publish` 不同）；不接受 `--idempotency-key`。 |
 | `schema` | 命令树描述对象，见下节。本地生成，不访问网络，不读取配置或令牌。 |
 
+## 批次交接报告
+
+`collab resume` 和 `collab verify` 默认在 stdout 输出一个 `ifg.collab.report/1` 对象，显式 `--json` 等价。报告的 `observed_at` 为 UTC RFC 3339 时间。字段和原因码可在同一主版本中追加。
+
+- `batch_id`、`revision` 与 `stage` 标识批次和适用阶段。`scope.kind` 为 `batch`、`subset` 或 `discovery`。`scope.selected` 指选定项，`scope.added_dependencies` 指按依赖纳入的项。
+- `verdict` 为 `ready`、`blocked`、`stale` 或 `unknown`。`complete` 说明所需事实是否完整。`counts` 独立记录必需数、定位数、完整数、各主状态计数及可选数。发现模式的批次 ID、修订、阶段和批次计数为 `null`，`counts.located` 记录可见数，`scope.known` 与 `complete` 均为 `false`。
+- `items` 包含稳定 ID、声明状态、实际判定、已采纳的检查来源与证据 ID、原因和后续动作。批次项可含完整 Git 对象 ID 及依赖根因。组发现项的 ID 是链接 ID，已有任务另通过 `task_id` 标识。任务发现项的 `completion` 分开列出默认和自定义条件，`dependencies` 保存服务端声明，`work_packages` 列出可见工作包及版本。权限、分页和其他可恢复问题见 `reasons[].code` 与 `section`。
+- `resume` 生成报告即返回 0。`verify` 仅在 `complete: true` 且 `verdict: "ready"` 时返回 0，其他有效报告返回 1。无报告的错误保持 stdout 为空，JSON 模式在 stderr 最后一行输出错误对象。脚本应同时判断退出码和报告结论。
+- `--summary` 输出人读摘要并与 `--json` 互斥。这两个入口拒绝模板、字段投影、jq 和 JSONL。参见 [批次交接指南](collab-batch.md)。
+
 ## `ifg schema` 文档
 
 `ifg schema [COMMAND...]` 从 clap 定义在运行时生成一个 JSON 对象，供 agent 发现命令。不带参数时列出全部命令；给出命令路径（如 `ifg schema pr merge`）时，`commands` 只含该子树。未知路径返回用法错误（退出码 2）。
@@ -172,7 +182,7 @@
 - `about`：字符串或 `null`，简短描述。
 - `args`：参数数组。每项含 `name`、`long`（如 `"--merge"`，无则 `null`）、`short`（如 `"-R"`，无则 `null`）、`positional`、`required`、`takes_value`、`multiple`（布尔）、`possible_values`（字符串数组或 `null`）、`help`（字符串或 `null`）。
 - `subcommands`：子命令对象数组；叶子命令为 `[]`。
-- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。`events watch` 仅支持流式 `--jsonl`，因此该字段为 `false`。
+- `json_supported`：叶子命令为布尔值，表示是否接受 `--json` / `--template`（`view` 命令加 `--web` 时不接受，该限制未在此表示）；非叶子命令为 `null`。`events watch` 仅支持流式 `--jsonl`，因此该字段为 `false`。`collab resume` 和 `collab verify` 的此字段为 `true`，支持单份 JSON 报告。
 - `fields_supported`、`jq_supported`、`jsonl_supported`（1.x 新增）：叶子命令为布尔值，表示是否接受对应的全局结构化输出选项；非叶子命令为 `null`。`events watch` 的 `jsonl_supported` 与 `fields_supported` 为 `true`，`jq_supported` 为 `false`。
 - `effect`：叶子命令为 `"read"`、`"write"` 或 `"destructive"`；非叶子命令为 `null`。`api` 固定为 `write`，因为其 HTTP 方法在运行时决定。
 - `accepts_idempotency_key`：叶子命令为布尔值，表示是否接受全局参数 `--idempotency-key`（见 README 的“幂等写入”一节）；非叶子命令为 `null`。取值来自 `cmd::IDEMPOTENT_WRITES` 表，该表只列出一次请求、且路由受服务端支持的写命令。
@@ -183,7 +193,7 @@
 
 ## 结构化输出修饰选项（`--fields`、`--jq`、`--jsonl`）
 
-以下选项是全局参数，但只对 `cmd::STRUCTURED_OUTPUT` 表中的命令（即支持 `--json` 的命令）生效；其他命令在发起任何请求或本地副作用之前以退出码 2 拒绝。`events watch` 是流式特例，只接受 `--jsonl`（以及与之搭配的 `--fields`）。
+以下选项是全局参数，支持情况由 `ifg schema` 的对应字段标明；其他命令在发起任何请求或本地副作用之前以退出码 2 拒绝。`events watch` 是流式特例，只接受 `--jsonl`（以及与之搭配的 `--fields`）。
 
 | 选项 | 行为 | 与其它选项的关系 |
 | --- | --- | --- |

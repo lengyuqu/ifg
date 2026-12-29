@@ -228,3 +228,36 @@ fn project_number_type_and_query_are_discoverable() {
     assert!(help.contains("then OR"));
     assert!(help.contains("field:KEY:empty"));
 }
+
+#[test]
+fn collab_batch_reports_only_allow_single_document_output() {
+    let home = TempDir::new().unwrap();
+    for command in ["resume", "verify"] {
+        let out = bare_ifg(&home)
+            .args(["schema", "collab", command])
+            .assert()
+            .success();
+        let schema = stdout_json(out.get_output());
+        let leaf = &schema["commands"][0];
+        assert_eq!(leaf["effect"], "read");
+        assert_eq!(leaf["json_supported"], true);
+        for flag in [
+            "fields_supported",
+            "jq_supported",
+            "jsonl_supported",
+            "accepts_idempotency_key",
+        ] {
+            assert_eq!(leaf[flag], false);
+        }
+        let args = leaf["args"].as_array().unwrap();
+        let arg = |long| args.iter().find(|arg| arg["long"] == long).unwrap();
+        assert_eq!(arg("--batch")["required"], command == "verify");
+        assert_eq!(arg("--item")["multiple"], true);
+        assert_eq!(
+            arg("--stage")["possible_values"],
+            serde_json::json!(["handoff", "combine"])
+        );
+        assert_eq!(arg("--summary")["takes_value"], false);
+        assert_eq!(arg("--offline")["takes_value"], false);
+    }
+}

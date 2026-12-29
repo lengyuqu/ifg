@@ -18,6 +18,7 @@ pub mod ci_environments;
 pub mod ci_retention;
 mod ci_scopes;
 pub mod collab;
+mod collab_batch;
 pub mod collab_registry;
 pub mod commit;
 pub mod dashboard;
@@ -665,6 +666,26 @@ pub(crate) fn resolve_create_template(cli: &mut Cli) -> Result<(), AppError> {
 /// silently accept structured-output flags. Validate before any side effect.
 /// `matches` is the parse result behind `cli`; it gives the leaf command path.
 pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), AppError> {
+    if let Some(summary) = cli.batch_collab_summary() {
+        if cli.template.is_some()
+            || cli.output_fields.is_some()
+            || cli.jq.is_some()
+            || cli.jsonl
+            || cli.items
+            || cli.list_fields
+            || cli.strict_fields
+        {
+            return Err(AppError::Usage(
+                "collab resume and verify support a single JSON report or --summary; output filters and templates are unavailable".into(),
+            ));
+        }
+        if summary && cli.json {
+            return Err(AppError::Usage(
+                "--summary and --json are mutually exclusive".into(),
+            ));
+        }
+        return Ok(());
+    }
     if !cli.structured() {
         return Ok(());
     }
