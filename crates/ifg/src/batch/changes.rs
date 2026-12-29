@@ -118,15 +118,9 @@ fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<Stri
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
     )?
     .text()?;
-    copy_if_present(Path::new(&index), &overlay.path().join("index"))?;
-    let shared = git(root, &["rev-parse", "--shared-index-path"])?.text()?;
-    if !shared.is_empty() {
-        let source = root.join(shared);
-        let name = source.file_name().ok_or(GitFailure::Unavailable)?;
-        if !copy_if_present(&source, &overlay.path().join(name))? {
-            return Err(GitFailure::Unavailable);
-        }
-    }
+    let index = Path::new(&index);
+    copy_if_present(index, &overlay.path().join("index"))?;
+    copy_shared_indexes(root, index, overlay.path())?;
 
     // Preserve the repository's excludes and attributes for accurate path
     // discovery. The overlay's config defines no executable filters or hooks.
@@ -145,7 +139,9 @@ fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<Stri
         args.extend(["-c", config.as_str()]);
     }
 
-    let visible = git(root, &["ls-files", "-v", "-z"])?.success()?;
+    let mut visible_args = args.clone();
+    visible_args.extend(["ls-files", "-v", "-z"]);
+    let visible = git(root, &visible_args)?.success()?;
     let mut tracked = Vec::new();
     for record in nul_records(&visible.stdout)? {
         let path = read_path(record.get(2..).ok_or(GitFailure::Unavailable)?)?;
@@ -170,7 +166,8 @@ fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<Stri
         return Err(GitFailure::Unavailable);
     }
 
-    args.extend([
+    let mut status_args = args.clone();
+    status_args.extend([
         "status",
         "--porcelain=v1",
         "-z",
@@ -178,13 +175,14 @@ fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<Stri
         "--ignore-submodules=dirty",
         "--untracked-files=all",
     ]);
-    let output = git(root, &args)?.success()?;
+    let output = git(root, &status_args)?.success()?;
     let mut paths = nul_paths(&output.stdout, 3)?;
 
     // Git's regular status can run a child status in a submodule under that
     // submodule's own configuration. Inspect initialized submodules ourselves
     // so their configuration cannot execute a filter or fsmonitor.
-    let index = git(root, &["ls-files", "--stage", "-z"])?.success()?;
+    args.extend(["ls-files", "--stage", "-z"]);
+    let index = git(root, &args)?.success()?;
     let mut submodules = BTreeSet::new();
     for record in nul_records(&index.stdout)? {
         if let Some(entry) = record.strip_prefix(b"160000 ") {
@@ -214,6 +212,54 @@ fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<Stri
         }
     }
     Ok(paths)
+}
+
+// Merely reading a split index with Git freshens its shared index file,
+// even with optional locking disabled. Run all index readers on copies.
+fn copy_shared_indexes(root: &Path, index: &Path, overlay: &Path) -> Result<(), GitFailure> {
+    const MAX_ENTRIES: usize = 4096;
+    const MAX_SHARED_INDEXES: usize = 64;
+    const MAX_SHARED_BYTES: u64 = 256 * 1024 * 1024;
+
+    let common = git_path(root, "--git-common-dir")?;
+    let index_directory = index.parent().ok_or(GitFailure::Unavailable)?;
+    let mut remaining_indexes = MAX_SHARED_INDEXES;
+    let mut remaining_bytes = MAX_SHARED_BYTES;
+    let directories = std::iter::once(common.as_path())
+        .chain((index_directory != common).then_some(index_directory));
+    for directory in directories {
+        for (position, entry) in fs::read_dir(directory)
+            .map_err(GitFailure::from_io)?
+            .enumerate()
+        {
+            if position >= MAX_ENTRIES {
+                return Err(GitFailure::OutputTooLarge);
+            }
+            let entry = entry.map_err(GitFailure::from_io)?;
+            let name = entry.file_name();
+            if !name
+                .to_str()
+                .and_then(|name| name.strip_prefix("sharedindex."))
+                .is_some_and(full_oid)
+            {
+                continue;
+            }
+            let metadata = entry.metadata().map_err(GitFailure::from_io)?;
+            if !metadata.is_file() || metadata.file_type().is_symlink() {
+                return Err(GitFailure::Unavailable);
+            }
+            remaining_indexes = remaining_indexes
+                .checked_sub(1)
+                .ok_or(GitFailure::OutputTooLarge)?;
+            remaining_bytes = remaining_bytes
+                .checked_sub(metadata.len())
+                .ok_or(GitFailure::OutputTooLarge)?;
+            if !copy_if_present(&entry.path(), &overlay.join(name))? {
+                return Err(GitFailure::Unavailable);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn worktree_config(root: &Path) -> Result<Vec<String>, GitFailure> {
