@@ -206,25 +206,32 @@ fn composition(
 
     for input in inputs {
         let merged = repository.simulate(&left, &input.oid, false);
-        if let Some(oid) = merged.result_oid {
-            left = oid;
-            continue;
-        }
+        // Even when a fast-forward was possible, the coordinator may have
+        // retained a merge commit. Verify its parents and tree before using
+        // that commit as the left parent of the next step.
+        let position = history.iter().find_map(|entry| match entry.as_slice() {
+            [oid, parent, input_parent] if *parent == left && *input_parent == input.oid => {
+                Some(*oid)
+            }
+            _ => None,
+        });
+        let Some(position) = position else {
+            if let Some(oid) = merged.result_oid {
+                left = oid;
+                continue;
+            }
+            return Err(reject(if merged.status == Status::Unknown {
+                merged.reason
+            } else {
+                "CANDIDATE_ORDER_OR_PARENTS_MISMATCH"
+            }));
+        };
         let expected_tree = match merged.status {
             Status::Clean => merged.result_tree,
             Status::Conflict => merged.conflict_tree,
             _ => return Err(reject(merged.reason)),
         }
         .ok_or_else(|| reject("CANDIDATE_EXPECTED_TREE_UNAVAILABLE"))?;
-        let position = history
-            .iter()
-            .find_map(|entry| match entry.as_slice() {
-                [oid, parent, input_parent] if *parent == left && *input_parent == input.oid => {
-                    Some(*oid)
-                }
-                _ => None,
-            })
-            .ok_or_else(|| reject("CANDIDATE_ORDER_OR_PARENTS_MISMATCH"))?;
         let changes = diff_paths(repository.path(), &expected_tree, position)
             .map_err(|_| reject("CANDIDATE_PATHS_UNAVAILABLE"))?;
         actual_extras.extend(changes);

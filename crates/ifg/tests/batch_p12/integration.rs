@@ -192,6 +192,15 @@ fn offline_cli_scope_and_run_eligibility_are_read_only() {
 
 #[test]
 fn candidate_checks_real_inputs_order_and_sealed_state() {
+    check_candidate_order("--ff-only");
+}
+
+#[test]
+fn candidate_accepts_a_verified_first_merge_instead_of_a_fast_forward() {
+    check_candidate_order("--no-ff");
+}
+
+fn check_candidate_order(first_mode: &str) {
     let (mut fixture, repo, _, first) = single();
     let second = fixture.worktree(&repo, "another", "main");
     edit(&second, &[("second.md", "second")]);
@@ -206,7 +215,7 @@ fn candidate_checks_real_inputs_order_and_sealed_state() {
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("CANDIDATE_ORDER_OR_PARENTS_MISMATCH"));
 
     git(&repo.root, &["checkout", "-qb", "combine"]);
-    git(&repo.root, &["merge", "--ff-only", &first]);
+    git(&repo.root, &["merge", first_mode, "--no-edit", &first]);
     git(&repo.root, &["merge", "--no-ff", "--no-edit", &second_oid]);
     edit(&repo.root, &[("unrelated.md", "manual")]);
     let head = commit(&repo.root);
