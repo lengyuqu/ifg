@@ -115,6 +115,7 @@ fn marker(profile: &str, title: &str) -> Option<&'static str> {
 #[derive(Default)]
 struct Suite {
     name: String,
+    isolated_e2e: bool,
     count: Option<u64>,
     cases: Vec<(String, bool, bool)>,
 }
@@ -132,7 +133,14 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
             if suite.count.is_some() || !suite.name.is_empty() {
                 return None;
             }
-            suite.name = target_name(header)?.to_owned();
+            let name = target_name(header)?;
+            suite.isolated_e2e =
+                e2e_targets.iter().any(|target| target == name) && e2e_artifact(header);
+            suite.name = if suite.isolated_e2e {
+                format!("ifg-e2e::{name}")
+            } else {
+                name.to_owned()
+            };
         } else if let Some(number) = line.strip_prefix("running ") {
             if let Some(number) = number
                 .strip_suffix(" tests")
@@ -180,7 +188,6 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
             {
                 return None;
             }
-            let is_e2e = e2e_targets.contains(&suite.name);
             for (name, case_failed, skipped) in std::mem::take(&mut suite.cases) {
                 let name = if suite.name.is_empty() {
                     name
@@ -188,7 +195,7 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
                     format!("{}::{name}", suite.name)
                 };
                 if skipped {
-                    if is_e2e {
+                    if suite.isolated_e2e {
                         total.ignored_e2e_cases.push(name.clone());
                     }
                     total.skipped_cases.push(name);
@@ -212,6 +219,20 @@ fn cargo(text: &str, e2e_targets: &[String]) -> Option<Counts> {
     }
     total.ignored_e2e = total.ignored_e2e_cases.len() as u64;
     Some(total)
+}
+
+// The CLI and E2E crates can have identically named suites and cases.
+// Cargo's build/<package>/<hash>/out layout identifies the package. A
+// legacy deps/<binary> path cannot prove that a skip belongs to ifg-e2e.
+fn e2e_artifact(header: &str) -> bool {
+    let Some((_, binary)) = header.rsplit_once(" (") else {
+        return false;
+    };
+    let mut parts = binary.rsplit(['/', '\\']).skip(1);
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("out"), Some(_), Some("ifg-e2e"), Some("build"))
+    )
 }
 
 fn target_name(header: &str) -> Option<&str> {
@@ -344,7 +365,7 @@ mod tests {
     #[test]
     fn counts_complete_cargo_targets_and_refuses_truncated_or_compressed_reports() {
         let logs = concat!(
-            "     Running tests/foo.rs (target/debug/deps/foo-1a2b3c4d)\n",
+            "     Running tests/foo.rs (target/debug/build/ifg-e2e/1a2b3c4d/out/foo-1a2b3c4d)\n",
             "running 2 tests\ntest first ... ok\ntest second ... ignored, fixture\n",
             "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",
             "   Doc-tests ifg\nrunning 1 test\ntest a.rs - b ... ok\n",
@@ -352,9 +373,30 @@ mod tests {
         );
         let counts = cargo(logs, &["foo".into()]).unwrap();
         assert_eq!((counts.passed, counts.ignored_e2e), (2, 1));
-        assert_eq!(counts.skipped_cases, ["foo::second"]);
+        assert_eq!(counts.skipped_cases, ["ifg-e2e::foo::second"]);
         assert!(cargo(&logs[..logs.rfind("test result:").unwrap()], &[]).is_none());
         assert!(cargo("test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s", &[]).is_none());
+    }
+
+    #[test]
+    fn cargo_distinguishes_same_named_tests_in_client_and_e2e_packages() {
+        let mut raw = String::new();
+        for path in [
+            "target/debug/build/ifg/11111111/out/search-11111111",
+            r"target\debug\build\ifg-e2e\22222222\out\search-22222222.exe",
+            "target/debug/deps/search-33333333",
+        ] {
+            raw.push_str(&format!("Running tests/search.rs ({path})\n"));
+            raw.push_str("running 1 test\ntest deadline ... ignored\n");
+            raw.push_str("test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.0s\n");
+        }
+        let counts = cargo(&raw, &["search".into()]).unwrap();
+        assert_eq!(counts.skipped, 3);
+        assert_eq!(counts.ignored_e2e, 1);
+        assert_eq!(counts.ignored_e2e_cases, ["ifg-e2e::search::deadline"]);
+        assert!(!counts
+            .ignored_e2e_cases
+            .contains(&"search::deadline".to_owned()));
     }
 
     #[test]

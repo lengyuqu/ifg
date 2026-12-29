@@ -63,7 +63,11 @@ space for the isolated build when collecting a full or E2E run.
 
 A run records actual passed, failed, skipped, and filtered counts alongside
 the covered tests when the output supplies them. Ignored workspace E2E tests
-are reported separately from a dedicated E2E run. Review others by passing an
+are reported separately from a dedicated E2E run. The Cargo collector
+requires a known E2E target and a binary path identifying the `ifg-e2e`
+package. Its case names start with `ifg-e2e::`. A matching filename alone
+does not exempt a skip, including on older Cargo layouts without a package
+in the path. Review other skipped cases by passing an
 exact recorded skipped test name and reason with repeatable
 `--allow-skip 'CASE=REASON'`. A zero-execution run, a missing tool or step,
 and incomplete output leave the evidence incomplete.
