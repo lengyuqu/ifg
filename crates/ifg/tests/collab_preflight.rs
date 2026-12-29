@@ -674,3 +674,73 @@ fn distinguishes_temporary_storage_failures_from_conflicts() {
 fn distinguishes_timeout_from_conflicts_and_continues_the_report() {
     merge_git_failure("sleep 60; exit 128", "GIT_TIMEOUT");
 }
+
+#[test]
+fn leaves_shared_index_bytes_and_mtime_unchanged() {
+    use std::time::{Duration, SystemTime};
+
+    let mut fixture = Fixture::new();
+    let repo = fixture.repo("cli", &[("tracked", "base\n")]);
+    let worktree = fixture.worktree(&repo, "branch-a", "main");
+    fixture.item("A", "cli", "branch-a", &worktree, &["tracked"]);
+    fixture.save();
+
+    git(&worktree, &["update-index", "--split-index"]);
+    let shared_index = worktree.join(git(&worktree, &["rev-parse", "--shared-index-path"]));
+    let timestamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&shared_index)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(timestamp))
+        .unwrap();
+    let original = fs::read(&shared_index).unwrap();
+    let safety_timestamp = fs::metadata(&shared_index).unwrap().modified().unwrap();
+    edit(&worktree, &[("tracked", "local edit\n")]);
+
+    let report = fixture.report(&[], 0);
+    let cli = &report["repositories"][0];
+    assert_eq!(
+        cli["items"]["A"]["worktree_paths"],
+        json!(["tracked"]),
+        "{cli}"
+    );
+    assert_eq!(fs::read(&shared_index).unwrap(), original);
+    assert_eq!(
+        fs::metadata(shared_index).unwrap().modified().unwrap(),
+        safety_timestamp
+    );
+}
+
+#[test]
+fn isolated_merge_uses_builtin_attributes_from_the_left_input() {
+    let mut fixture = Fixture::new();
+    let repo = fixture.repo(
+        "cli",
+        &[("file", "base\n"), (".gitattributes", "file merge=union\n")],
+    );
+    let mut commits = Vec::new();
+    for (id, branch, contents) in [("A", "branch-a", "first\n"), ("B", "branch-b", "second\n")] {
+        let worktree = fixture.worktree(&repo, branch, "main");
+        edit(&worktree, &[("file", contents)]);
+        let oid = commit(&worktree);
+        fixture.record(id, &oid);
+        fixture.item(id, "cli", branch, &worktree, &["file"]);
+        commits.push(oid);
+    }
+    fixture.save();
+    let expected = git(
+        &repo.root,
+        &[
+            &format!("--attr-source={}", commits[0]),
+            "merge-tree",
+            "--write-tree",
+            &commits[0],
+            &commits[1],
+        ],
+    );
+    let report = fixture.report(&["--strict"], 0);
+    let cli = &report["repositories"][0];
+    assert_eq!(cli["pairs"][0]["merge"]["status"], "clean");
+    assert_eq!(cli["ordered_steps"][1]["merge"]["result_tree"], expected);
+}

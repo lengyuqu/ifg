@@ -191,6 +191,7 @@ impl Isolated {
         let output = git(
             self.path(),
             &[
+                &format!("--attr-source={left}"),
                 "merge-tree",
                 "--write-tree",
                 "--name-only",

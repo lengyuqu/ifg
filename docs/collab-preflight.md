@@ -58,7 +58,8 @@ diagnostics for review.
 - `containments` shows when one head already contains another. `pairs`
   compares independent heads and reports both declared and actual path
   overlap. An overlapping path can merge cleanly. Distinct repositories
-  appear independently in the report.
+  appear independently in the report. The `dependencies` field lists
+  declared links between items in different repositories.
 - `ordered_steps` simulates the exact sequence from the observed target and
   records the input commits, resulting tree, and conflict paths. A conflict
   stops the sequence. Separate pair results may still be clean.
@@ -81,6 +82,6 @@ temporary directory. Preflight leaves source worktrees, indexes, refs,
 stashes and object stores intact. It disables hooks and executable filters,
 reports custom merge drivers as requiring manual review, and distinguishes
 text conflicts from missing Git data, timeout and storage failures. Git must
-provide `merge-tree --write-tree` and `check-attr --source` for divergent
-merge simulations. A shallow history or an observation that still changes
+provide `merge-tree --write-tree` with `--attr-source` and
+`check-attr --source` for divergent merge simulations. A shallow history or an observation that still changes
 after one retry is reported as unknown.
