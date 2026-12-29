@@ -43,8 +43,8 @@ pub fn collect(root: &Path, base: &str) -> Result<Changes, AppError> {
     };
     let (Ok(committed), Ok(first), Ok(second)) = (
         diff_paths(&root, &base_oid, &result.head),
-        worktree_paths(&root, &result.head),
-        worktree_paths(&root, &result.head),
+        worktree_paths(&root, &result.head, 0),
+        worktree_paths(&root, &result.head, 0),
     ) else {
         return Ok(result);
     };
@@ -103,7 +103,10 @@ pub(super) fn diff_paths(
     nul_paths(&output.stdout, 0)
 }
 
-pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>, GitFailure> {
+fn worktree_paths(root: &Path, head: &str, depth: usize) -> Result<BTreeSet<String>, GitFailure> {
+    if depth >= 32 {
+        return Err(GitFailure::Unavailable);
+    }
     let overlay = tempfile::tempdir().map_err(GitFailure::from_io)?;
     let git_dir = overlay.path().to_str().ok_or(GitFailure::Unavailable)?;
     let work_tree = root.to_str().ok_or(GitFailure::Unavailable)?;
@@ -120,7 +123,9 @@ pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>
     if !shared.is_empty() {
         let source = root.join(shared);
         let name = source.file_name().ok_or(GitFailure::Unavailable)?;
-        fs::copy(&source, overlay.path().join(name)).map_err(GitFailure::from_io)?;
+        if !copy_if_present(&source, &overlay.path().join(name))? {
+            return Err(GitFailure::Unavailable);
+        }
     }
 
     // Preserve the repository's excludes and attributes for accurate path
@@ -134,22 +139,46 @@ pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>
         copy_if_present(Path::new(&path), &overlay.path().join(name))?;
     }
 
-    let output = git(
+    let mut args = vec!["--git-dir", git_dir, "--work-tree", work_tree];
+    let configs = worktree_config(root)?;
+    for config in &configs {
+        args.extend(["-c", config.as_str()]);
+    }
+
+    let visible = git(root, &["ls-files", "-v", "-z"])?.success()?;
+    let mut tracked = Vec::new();
+    for record in nul_records(&visible.stdout)? {
+        let path = read_path(record.get(2..).ok_or(GitFailure::Unavailable)?)?;
+        if record[0].is_ascii_lowercase()
+            || (record[0] == b'S' && root.join(path).symlink_metadata().is_ok())
+        {
+            return Err(GitFailure::Unavailable);
+        }
+        tracked.push(path);
+    }
+    let mut attr_args = args.clone();
+    attr_args.extend(["check-attr", "-z", "--stdin"]);
+    if has_custom_attributes(
         root,
-        &[
-            "--git-dir",
-            git_dir,
-            "--work-tree",
-            work_tree,
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--ignore-submodules=dirty",
-            "--untracked-files=all",
-        ],
-    )?
-    .success()?;
+        &attr_args,
+        "filter",
+        tracked.iter().copied(),
+        |value| !matches!(value, b"unspecified" | b"unset"),
+    )? {
+        // A clean filter could change whether Git sees a tracked path as
+        // dirty. Report incomplete instead of relying on raw comparison.
+        return Err(GitFailure::Unavailable);
+    }
+
+    args.extend([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=dirty",
+        "--untracked-files=all",
+    ]);
+    let output = git(root, &args)?.success()?;
     let mut paths = nul_paths(&output.stdout, 3)?;
 
     // Git's regular status can run a child status in a submodule under that
@@ -161,7 +190,7 @@ pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>
         if let Some(entry) = record.strip_prefix(b"160000 ") {
             let entry = std::str::from_utf8(entry).map_err(|_| GitFailure::Unavailable)?;
             let (_, path) = entry.split_once('\t').ok_or(GitFailure::Unavailable)?;
-            submodules.insert(path);
+            submodules.insert(read_path(path.as_bytes())?);
         }
     }
     for path in submodules {
@@ -177,7 +206,7 @@ pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>
             return Err(GitFailure::Unavailable);
         }
         let nested_head = revision(&nested, "HEAD").ok_or(GitFailure::Unavailable)?;
-        if !worktree_paths(&nested, &nested_head)?.is_empty() {
+        if !worktree_paths(&nested, &nested_head, depth + 1)?.is_empty() {
             paths.insert(path.to_owned());
         }
         if revision(&nested, "HEAD").as_ref() != Some(&nested_head) {
@@ -187,10 +216,36 @@ pub(super) fn worktree_paths(root: &Path, head: &str) -> Result<BTreeSet<String>
     Ok(paths)
 }
 
-fn copy_if_present(source: &Path, destination: &Path) -> Result<(), GitFailure> {
-    match fs::copy(source, destination) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+fn worktree_config(root: &Path) -> Result<Vec<String>, GitFailure> {
+    let output = git(
+        root,
+        &[
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^core\.(attributesfile|autocrlf|eol|excludesfile|filemode|ignorecase|precomposeunicode|symlinks|trustctime|checkstat)$",
+        ],
+    )?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    nul_records(&output.success()?.stdout)?
+        .map(|record| {
+            let record = std::str::from_utf8(record).map_err(|_| GitFailure::Unavailable)?;
+            let (key, value) = record.split_once('\n').ok_or(GitFailure::Unavailable)?;
+            Ok(format!("{key}={value}"))
+        })
+        .collect()
+}
+
+pub(super) fn copy_if_present(source: &Path, destination: &Path) -> Result<bool, GitFailure> {
+    match fs::symlink_metadata(source) {
+        Ok(metadata) if metadata.is_file() => {
+            fs::copy(source, destination).map_err(GitFailure::from_io)?;
+            Ok(true)
+        }
+        Ok(_) => Err(GitFailure::Unavailable),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(GitFailure::from_io(error)),
     }
 }
@@ -243,17 +298,21 @@ fn nul_paths(bytes: &[u8], prefix: usize) -> Result<BTreeSet<String>, GitFailure
     nul_records(bytes)?
         .map(|record| {
             let path = record.get(prefix..).ok_or(GitFailure::Unavailable)?;
-            let path = std::str::from_utf8(path).map_err(|_| GitFailure::Unavailable)?;
-            if path.is_empty()
-                || !Path::new(path)
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_)))
-            {
-                return Err(GitFailure::Unavailable);
-            }
-            Ok(path.to_owned())
+            read_path(path).map(str::to_owned)
         })
         .collect()
+}
+
+fn read_path(path: &[u8]) -> Result<&str, GitFailure> {
+    let path = std::str::from_utf8(path).map_err(|_| GitFailure::Unavailable)?;
+    if path.is_empty()
+        || !Path::new(path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(GitFailure::Unavailable);
+    }
+    Ok(path)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -315,6 +374,44 @@ impl GitOutput {
 }
 
 pub(super) fn git(root: &Path, args: &[&str]) -> Result<GitOutput, GitFailure> {
+    run_git(root, args, Stdio::null())
+}
+
+pub(super) fn has_custom_attributes<'a>(
+    root: &Path,
+    options: &[&str],
+    attribute: &str,
+    paths: impl Iterator<Item = &'a str>,
+    is_custom: impl Fn(&[u8]) -> bool,
+) -> Result<bool, GitFailure> {
+    use std::io::Write;
+
+    let mut input = tempfile::tempfile().map_err(GitFailure::from_io)?;
+    let mut count = 0;
+    for path in paths {
+        input
+            .write_all(path.as_bytes())
+            .map_err(GitFailure::from_io)?;
+        input.write_all(b"\0").map_err(GitFailure::from_io)?;
+        count += 1;
+    }
+    if count == 0 {
+        return Ok(false);
+    }
+    input
+        .seek(SeekFrom::Start(0))
+        .map_err(GitFailure::from_io)?;
+    let mut args = options.to_vec();
+    args.push(attribute);
+    let output = run_git(root, &args, input.into())?.success()?;
+    let records = nul_records(&output.stdout)?.collect::<Vec<_>>();
+    if records.len() != count * 3 {
+        return Err(GitFailure::Unavailable);
+    }
+    Ok(records.chunks_exact(3).any(|fields| is_custom(fields[2])))
+}
+
+fn run_git(root: &Path, args: &[&str], input: Stdio) -> Result<GitOutput, GitFailure> {
     let mut stdout = tempfile::tempfile().map_err(GitFailure::from_io)?;
     let mut stderr = tempfile::tempfile().map_err(GitFailure::from_io)?;
     let mut command = Command::new("git");
@@ -350,7 +447,7 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<GitOutput, GitFailure> {
             "core.hooksPath=",
         ])
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(stdout.try_clone().map_err(GitFailure::from_io)?)
         .stderr(stderr.try_clone().map_err(GitFailure::from_io)?);
     #[cfg(unix)]
