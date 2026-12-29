@@ -406,10 +406,11 @@ pub(super) fn has_custom_attributes<'a>(
     args.push(attribute);
     let output = run_git(root, &args, input.into())?.success()?;
     let records = nul_records(&output.stdout)?.collect::<Vec<_>>();
-    if records.len() != count * 3 {
+    let (attributes, trailing) = records.as_chunks::<3>();
+    if !trailing.is_empty() || attributes.len() != count {
         return Err(GitFailure::Unavailable);
     }
-    Ok(records.chunks_exact(3).any(|fields| is_custom(fields[2])))
+    Ok(attributes.iter().any(|[_, _, value]| is_custom(value)))
 }
 
 fn run_git(root: &Path, args: &[&str], input: Stdio) -> Result<GitOutput, GitFailure> {
