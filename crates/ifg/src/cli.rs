@@ -261,6 +261,13 @@ impl Cli {
                     },
                 ..
             } => Some(*summary),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Preflight(args),
+                    },
+                ..
+            } => Some(args.summary()),
             _ => None,
         }
     }
@@ -1758,7 +1765,7 @@ pub enum CollabCommand {
     Resume(CollabResumeArgs),
     /// Verify whether a batch or subset meets the requirements of a stage
     Verify(CollabVerifyArgs),
-    /// Discover saved batch plans on this machine
+    /// Work with local batch plans, worktrees and delivery records
     Batch {
         #[command(subcommand)]
         command: CollabBatchCommand,
@@ -1940,6 +1947,9 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
+#[path = "batch/preflight/args.rs"]
+pub mod preflight_args;
+
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
     /// List batch.json plans in the direct subdirectories of a local root
@@ -1953,6 +1963,8 @@ pub enum CollabBatchCommand {
         #[arg(long)]
         summary: bool,
     },
+    #[command(flatten)]
+    Preflight(preflight_args::Commands),
 }
 
 /// `ifg collab template …`: repository-admin managed immutable template

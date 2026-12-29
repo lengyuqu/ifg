@@ -1,4 +1,5 @@
-//! Read-only batch observations. Manifest and review records never execute actions.
+//! Local collaboration batches. Reading a manifest or a review never executes actions.
+pub mod changes;
 pub mod observe;
 
 use std::collections::BTreeMap;
@@ -133,3 +134,4 @@ pub enum Worktree {
 
 pub mod evaluate;
 pub mod platform;
+pub mod preflight;
