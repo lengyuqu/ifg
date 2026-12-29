@@ -95,6 +95,22 @@ impl Collaboration<'_> {
         .await
     }
 
+    /// `GET …/collaboration/groups`: one page of group summaries at this anchor.
+    pub async fn list_groups(
+        &self,
+        limit: Option<u64>,
+        cursor: Option<&str>,
+    ) -> Result<Value, Error> {
+        let path = with_query(
+            "groups",
+            &[
+                ("limit", limit.map(|n| n.to_string())),
+                ("cursor", cursor.map(str::to_string)),
+            ],
+        );
+        self.request(Method::GET, &path, None, None).await
+    }
+
     /// `POST …/collaboration/groups`.
     pub async fn create_group(
         &self,

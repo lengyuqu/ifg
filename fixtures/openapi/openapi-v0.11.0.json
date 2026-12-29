@@ -12307,6 +12307,74 @@
       }
     },
     "/repos/{owner}/{name}/collaboration/groups": {
+      "get": {
+        "tags": [
+          "Collaboration"
+        ],
+        "operationId": "list_groups",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, default 50, clamped to 1–100",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque continuation for this account and anchor repository",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Group summaries owned by this anchor, ordered by created_at DESC and id DESC, independent of link visibility",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupListPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination parameter or cursor"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Collaboration read access to the anchor denied"
+          },
+          "404": {
+            "description": "No such anchor repository"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Collaboration"
@@ -41278,6 +41346,65 @@
             "items": {
               "$ref": "#/components/schemas/RequestView"
             }
+          }
+        }
+      },
+      "GroupListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "anchor_repo_id",
+          "title",
+          "created_at",
+          "origin"
+        ],
+        "properties": {
+          "anchor_repo_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "description": "Always `user_content`."
+          },
+          "title": {
+            "type": "string",
+            "description": "User content shared with all collaboration readers of the anchor."
+          }
+        }
+      },
+      "GroupListPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Time this page was observed, independent of preceding pages."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupListItem"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass this opaque value back unchanged to read the next page. `null` on the last page."
           }
         }
       },

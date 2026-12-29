@@ -11,6 +11,8 @@ use crate::output;
 
 mod discovery;
 
+pub(super) use discovery::valid_id;
+
 pub(super) async fn resume(
     args: &CollabResumeArgs,
     session_file: Option<&Path>,
@@ -177,14 +179,40 @@ fn summary(report: &Value) {
     let scope = &report["scope"];
     let counts = &report["counts"];
     let discovery = scope["kind"] == "discovery";
+    let group = report["discovery"]["kind"] == "group";
     if discovery {
         let source = &report["discovery"];
-        output::line!(
-            "Visible {} {} · scope unknown · {} located",
-            label(&source["kind"]),
-            label(&source["id"]),
-            counts["located"],
-        );
+        if group && source["anchor_repo"].is_string() {
+            output::line!(
+                "Anchor {} · coordination group {} · {}",
+                label(&source["anchor_repo"]),
+                label(&source["id"]),
+                if source["links_complete"] == true {
+                    "visible links read"
+                } else {
+                    "visible link read incomplete"
+                }
+            );
+            let count = |key: &str| {
+                source[key]
+                    .as_u64()
+                    .map_or("unknown".into(), |n| n.to_string())
+            };
+            output::line!(
+                "Visible links {} · unique tasks {} · commit-only links {} · expected total unknown",
+                count("visible_link_count"),
+                count("unique_task_count"),
+                count("commit_only_link_count")
+            );
+            output::line!("Delivery verdict unknown · local batch unbound");
+        } else {
+            output::line!(
+                "Visible {} {} · scope unknown · {} located",
+                label(&source["kind"]),
+                label(&source["id"]),
+                counts["located"],
+            );
+        }
     } else {
         output::line!(
             "Batch {} · revision {} · {} · {} scope · {}",
@@ -221,11 +249,29 @@ fn summary(report: &Value) {
     let items = &report["items"];
     if discovery {
         for item in list(items) {
+            if item["next_action"] == "inspect_linked_commit" {
+                output::line!(
+                    "  {} · commit {} · {}",
+                    label(&item["repo"]),
+                    label(&item["linked_oid"]),
+                    label(&item["linked_commit_state"])
+                );
+                continue;
+            }
             let state = item["declared_status"].as_str().unwrap_or("unknown");
             let id = item["task_id"]
                 .as_str()
                 .unwrap_or_else(|| label(&item["id"]));
             output::line!("  {id} · {} · declared {state}", label(&item["repo"]));
+            if item["next_action"] == "read_task_context"
+                && item["repo"].is_string()
+                && item["task_id"].is_string()
+            {
+                output::line!(
+                    "    Read task details with ifg -R {} collab task view {id}",
+                    label(&item["repo"])
+                );
+            }
             if let Some(owner) = item["owner"].as_str() {
                 output::line!("    Owner session: {owner}");
             }
@@ -244,6 +290,9 @@ fn summary(report: &Value) {
             if let Some(overall) = item["completion"]["defined"]["overall"].as_str() {
                 output::line!("    Custom completion conditions: {overall}");
             }
+        }
+        if group {
+            output::line!("To check the batch, provide the confirmed local directory to ifg collab resume --batch DIR.");
         }
         return;
     }

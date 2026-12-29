@@ -14,16 +14,16 @@ bash scripts/e2e-docker.sh
 
 若镜像不存在，先从可核对来源恢复该精确镜像；不要悄悄改为 `latest`。镜像 ID 和能力接口报告的构建提交记录在 `Cargo.toml`；能力接口自报信息不是供应链签名。更新基线时须同步镜像来源、`Cargo.toml`、OpenAPI 快照并重新验证。
 
-IronForge 0.11.0 发布后的 P2 开发基线使用 [IronForge 提交 `86a9e30a7fed`](https://github.com/lengyuqu/ironforge/commit/86a9e30a7fedaa5b684ebefbfb8af5c1e85437d9) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:dea51d1a57667dfff008cad2c3d36583ff618e20a4ee469c54ad35e10baa1307`，服务端版本为 `0.11.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.11.0.json`。
+IronForge 0.11.0 发布后的多 Agent 协作 P0 第二阶段开发基线使用 [IronForge 提交 `74c4c6bfe1d9`](https://github.com/lengyuqu/ironforge/commit/74c4c6bfe1d9615e355b846c63058a030c19ed15) 的源码归档和仓库 Dockerfile，在 Linux arm64 环境构建。镜像 ID 为 `sha256:be5c6bec560ca8365428075c435f703ab7f0a7d4b791693800b3b627f8a4bee7`，服务端版本为 `0.11.0`。完整提交号与干净构建标记由隔离实例的能力接口核实。经认证的 OpenAPI 快照位于 `fixtures/openapi/openapi-v0.11.0.json`。
 
 在 IronForge 仓库重建时可使用以下命令。重新构建后请核对镜像 ID，并用新建的临时账户重新获取和比较快照。
 
 ```bash
-sha=86a9e30a7fedaa5b684ebefbfb8af5c1e85437d9
+sha=74c4c6bfe1d9615e355b846c63058a030c19ed15
 git archive "$sha" | docker build \
   --build-arg IRONFORGE_BUILD_COMMIT="$sha" \
   --build-arg IRONFORGE_BUILD_DIRTY=false \
-  -t ironforge:ifg-016-p2-86a9e30a7fed -
+  -t ironforge:ifg-p02-74c4c6bfe1d9 -
 ```
 
 ## 2. 注册与开关
@@ -59,6 +59,7 @@ bash scripts/e2e-docker.sh --projects
 bash scripts/e2e-docker.sh --release-trust
 bash scripts/e2e-docker.sh --auth-refresh
 bash scripts/e2e-docker.sh --collab-registry
+bash scripts/e2e-docker.sh --collab-context
 bash scripts/e2e-docker.sh --project-links
 bash scripts/e2e-docker.sh --issue-pr-actions
 bash scripts/e2e-docker.sh --search-output
@@ -110,7 +111,8 @@ bash scripts/e2e-docker.sh --repo-governance
 - `--projects` 验证个人跨仓项目、状态和版本冲突、可见性、仓库生命周期与旧看板兼容性。
 - `--release-trust` 验证显式默认版本、并发更新、清单签名、信任与仓库改名转移。
 - `--auth-refresh` 自动启动两个独立实例，验证凭据诊断、重新授权、组织权限和跨实例隔离。
-- `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。
+- `--collab-registry` 验证模板版本、任务组关联、健康度与搜索、MCP 注册表和分发预览。新终端从锚仓发现组，再读取关联任务。授权、撤权前后分别核对可见链接和任务上下文。
+- `--collab-context` 验证任务上下文、路径重叠提示、分页、会话结束与改派，以及读取前后的任务与已读水位。两个协作专项均核对构建提交和干净标记。
 
 - `--project-links`、`--issue-pr-actions` 使用 Python 3 选择回环端口和独立匿名卷，重启测试实例后复核归档及关闭数据。
 - `--search-output` 验证跨仓筛选、输出、分页及撤权。

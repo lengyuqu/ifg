@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
@@ -67,7 +68,36 @@ impl Directory {
         Ok(Self { root: root.into() })
     }
 
-    fn open_file(&self, path: &[&str]) -> Result<File, RecordError> {
+    pub(super) fn children(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<OsString, RecordError>> + '_, RecordError> {
+        use std::os::unix::ffi::OsStrExt;
+
+        use rustix::fs::{statat, AtFlags, Dir, FileType};
+
+        let entries = Dir::read_from(&self.root).map_err(unix_error)?;
+        Ok(entries.filter_map(|entry| {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => return Some(Err(unix_error(error))),
+            };
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                return None;
+            }
+            // Inspect the entry itself relative to the open directory, even
+            // on filesystems that do not supply a type in the dirent.
+            match statat(&self.root, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Directory => {
+                    Some(Ok(std::ffi::OsStr::from_bytes(name.to_bytes()).to_owned()))
+                }
+                Ok(_) => None,
+                Err(error) => Some(Err(unix_error(error))),
+            }
+        }))
+    }
+
+    fn open_file(&self, path: &[impl AsRef<OsStr>]) -> Result<File, RecordError> {
         use rustix::fs::{openat, Mode, OFlags};
 
         let (filename, dirs) = path.split_last().ok_or(RecordError::Invalid)?;
@@ -76,7 +106,7 @@ impl Directory {
         for dirname in dirs {
             parent = openat(
                 &parent,
-                *dirname,
+                dirname.as_ref(),
                 no_follow | OFlags::DIRECTORY,
                 Mode::empty(),
             )
@@ -86,7 +116,7 @@ impl Directory {
         // NONBLOCK lets us reject a FIFO by inspecting the opened descriptor.
         Ok(openat(
             &parent,
-            *filename,
+            filename.as_ref(),
             no_follow | OFlags::NONBLOCK,
             Mode::empty(),
         )
@@ -130,15 +160,37 @@ impl Directory {
         })
     }
 
-    fn open_file(&self, path: &[&str]) -> Result<File, RecordError> {
+    pub(super) fn children(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<OsString, RecordError>> + '_, RecordError> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+        Ok(std::fs::read_dir(&self.root)?.filter_map(|entry| {
+            let (entry, metadata) = match entry.and_then(|entry| {
+                let metadata = entry.metadata()?;
+                Ok((entry, metadata))
+            }) {
+                Ok(pair) => pair,
+                Err(error) => return Some(Err(error.into())),
+            };
+            if metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+                Some(Ok(entry.file_name()))
+            } else {
+                None
+            }
+        }))
+    }
+
+    fn open_file(&self, path: &[impl AsRef<OsStr>]) -> Result<File, RecordError> {
         let (filename, dirs) = path.split_last().ok_or(RecordError::Invalid)?;
         let mut pathname = self.root.clone();
         let mut handles = Vec::new();
         for dirname in dirs {
-            pathname.push(dirname);
+            pathname.push(Path::new(dirname));
             handles.push(windows_open(&pathname, true)?);
         }
-        pathname.push(filename);
+        pathname.push(Path::new(filename));
         windows_open(&pathname, false)
     }
 }
@@ -170,7 +222,7 @@ fn windows_open(path: &Path, directory: bool) -> Result<File, RecordError> {
 }
 
 impl Directory {
-    pub(super) fn read(&self, path: &[&str]) -> Result<(Value, Vec<u8>), RecordError> {
+    pub(super) fn read(&self, path: &[impl AsRef<OsStr>]) -> Result<(Value, Vec<u8>), RecordError> {
         let file = self.open_file(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.len() > RECORD_LIMIT {
@@ -309,6 +361,10 @@ pub(super) fn manifest(directory: &Directory) -> Result<Batch, AppError> {
     let (value, _) = directory
         .read(&["batch.json"])
         .map_err(|err| err.input("batch.json"))?;
+    parse_manifest(value)
+}
+
+pub(super) fn parse_manifest(value: Value) -> Result<Batch, AppError> {
     let batch: Batch =
         serde_json::from_value(value).map_err(|_| invalid_manifest("invalid structure"))?;
     if batch.schema != "ifg.collab.batch/1" {

@@ -10,6 +10,7 @@ use super::{Batch, Facts, Item, Snapshot};
 use records::{Directory, Local, RecordError};
 
 mod git;
+pub(crate) mod inventory;
 mod records;
 
 #[cfg(test)]

@@ -784,6 +784,8 @@ ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 
 用 `ifg collab resume --batch ./round-17 --summary` 恢复交接现场，用 `ifg collab verify --batch ./round-17 --stage combine --no-input` 判断能否开始组合验收。普通 Git 批次无需登录 IronForge。已知协调组或任务可用 `resume --group ID` 或 `resume --task ID` 查看可见上下文。清单示例、离线行为和退出码见 [批次交接指南](docs/collab-batch.md#中文说明)。
 
+换终端后，用 `ifg collab batch list --root ./handoffs` 查本机批次，或用 `ifg -R OWNER/REPO collab group list` 在锚仓[查找协调组](docs/collab-discovery.md)。进入任务所属仓库后可[查询任务上下文和声明路径重叠](docs/collab-context.md)。判断能否集成仍需核对清单和交付证据。
+
 ## 文档
 
 - [ifg 项目设计](docs/architecture/ifg-project-design-2026-11.md)：结构、关键决策、内部设计、测试、发布与里程碑
