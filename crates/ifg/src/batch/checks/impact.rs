@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::super::{Batch, Check, Item};
 use super::{digest, policy, usage};
+use crate::batch::targets::{CLI, TESTS};
 use crate::error::AppError;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -11,8 +12,6 @@ pub(super) enum Selection {
     Docs,
     Cargo(&'static str, &'static str),
 }
-
-use crate::batch::targets::{CLI, TESTS};
 
 impl Selection {
     pub(super) fn for_check(check: &Check) -> Result<Self, AppError> {
@@ -97,22 +96,54 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     if is_docs(path) {
         return ("markdown", &["docs"]);
     }
-    if path.starts_with("crates/ifg-client/") || path.starts_with("docs/openapi/") {
+    if path.starts_with("crates/ifg-client/")
+        || path.starts_with("fixtures/openapi/")
+        || path.starts_with("docs/openapi/")
+        || path == "scripts/sync-openapi.sh"
+    {
         return (
             "client_contract",
             &["ifg-client:contract", "relevant-isolated-e2e"],
         );
     }
-    if let Some(target) = path
-        .strip_prefix("crates/ifg/tests/")
-        .and_then(|path| path.strip_suffix(".rs"))
-    {
-        if let Some((_, name)) = TESTS
-            .iter()
-            .find(|(package, name)| *package == CLI && *name == target)
-        {
-            return ("test_target", std::slice::from_ref(name));
+    if let Some(relative) = path.strip_prefix("crates/ifg/src/batch/") {
+        match relative.split('/').next() {
+            Some("prepare") => return ("batch_prepare", &["ifg:collab_prepare"]),
+            Some("checks") => return ("batch_checks", &["ifg:collab_checks"]),
+            Some("preflight") => return ("batch_preflight", &["ifg:collab_preflight"]),
+            Some("changes.rs") => {
+                return (
+                    "git_changes",
+                    &["ifg:collab_checks", "ifg:collab_preflight"],
+                )
+            }
+            Some("targets.rs") => {
+                return (
+                    "fixed_targets",
+                    &["ifg:collab_prepare", "ifg:collab_checks"],
+                )
+            }
+            Some("observe") => {
+                return (
+                    "batch_observation",
+                    &[
+                        "ifg:collab_batch_cli",
+                        "ifg:collab_batch_workflow",
+                        "ifg:collab_discovery",
+                        "ifg:collab_prepare",
+                        "ifg:collab_checks",
+                        "ifg:collab_preflight",
+                    ],
+                )
+            }
+            _ => {}
         }
+    }
+    if path == "crates/ifg/src/cmd/collab/task_context.rs" {
+        return ("task_context", &["ifg:collab_context"]);
+    }
+    if path == "crates/ifg/src/cmd/collab_discovery.rs" {
+        return ("discovery", &["ifg:collab_discovery"]);
     }
     if path.starts_with("crates/ifg/src/batch/")
         || path == "crates/ifg/src/cmd/collab.rs"
@@ -166,7 +197,9 @@ pub(super) fn report(batch: &Batch, item: &Item, paths: &[String]) -> Value {
     let mut suggestions: BTreeMap<String, BTreeMap<&str, Vec<&str>>> = BTreeMap::new();
     let mut unknown = Vec::new();
     let mut shared = Vec::new();
-    for path in paths {
+    // Use the same item scope as execution and review. Undeclared paths
+    // still belong to every active item sharing this branch.
+    for path in item_paths(batch, item, paths) {
         let owners = peers(batch, item)
             .filter(|peer| in_scope(peer, path))
             .map(|peer| peer.id.as_str())
@@ -179,18 +212,28 @@ pub(super) fn report(batch: &Batch, item: &Item, paths: &[String]) -> Value {
             };
             shared.push(json!({"path": path, "affected_items": affected}));
         }
+        // An integration test can select itself only if the runner supports it.
+        if let Some((package, target)) = path
+            .strip_prefix("crates/")
+            .and_then(|p| p.strip_suffix(".rs"))
+            .and_then(|p| p.split_once("/tests/"))
+            .filter(|pair| TESTS.contains(pair))
+        {
+            suggestions
+                .entry(format!("{package}:{target}"))
+                .or_default()
+                .entry("test_target")
+                .or_default()
+                .push(path);
+            continue;
+        }
         let (rule, targets) = classify(path);
         if targets.is_empty() {
             unknown.push(path);
         }
         for target in targets {
-            let selection = if rule == "test_target" {
-                format!("ifg:{target}")
-            } else {
-                (*target).to_owned()
-            };
             suggestions
-                .entry(selection)
+                .entry((*target).to_owned())
                 .or_default()
                 .entry(rule)
                 .or_default()

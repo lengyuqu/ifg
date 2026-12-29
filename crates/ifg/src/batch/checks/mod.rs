@@ -701,6 +701,18 @@ fn report(ctx: &Context, command: &str) -> Result<Value, AppError> {
     }))
 }
 
+// JSON strings keep newlines and terminal controls out of the human report.
+fn print_paths(label: &str, paths: &Value) {
+    if let Some(paths) = paths.as_array() {
+        for path in paths.iter().take(3) {
+            println!("    {label} · {path}");
+        }
+        if paths.len() > 3 {
+            println!("    {} more paths in JSON", paths.len() - 3);
+        }
+    }
+}
+
 fn show(report: &Value, summary: bool) -> Result<(), AppError> {
     if summary {
         println!(
@@ -713,7 +725,16 @@ fn show(report: &Value, summary: bool) -> Result<(), AppError> {
         if let Some(suggestions) = report["impact"]["suggestions"].as_array() {
             for row in suggestions {
                 println!("  {}", row["selection"].as_str().unwrap_or_default());
+                if let Some(rules) = row["rules"].as_object() {
+                    for (rule, paths) in rules {
+                        print_paths(rule, paths);
+                    }
+                }
             }
+            print_paths(
+                "Review unmapped changes",
+                &report["impact"]["uncovered_paths"],
+            );
         }
         if let Some(counts) = report["run"]["result"]["result"]["counts"].as_object() {
             println!(

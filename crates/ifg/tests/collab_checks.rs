@@ -665,3 +665,113 @@ fn a_symlink_cannot_redirect_the_batch_lock_or_run_storage() {
     assert_ne!(f.leaf("check", "B1", &args).status.code(), Some(0));
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
+
+#[test]
+fn preview_routes_changes_to_their_own_suites_and_explains_the_scope() {
+    let f = Fixture::new();
+    f.manifest(&[("B1", "docs", &["docs/"])], docs_check());
+    let changes: &[(&str, &[&str])] = &[
+        (
+            "crates/ifg/src/batch/prepare/git.rs",
+            &["ifg:collab_prepare"],
+        ),
+        (
+            "crates/ifg/src/batch/checks/review.rs",
+            &["ifg:collab_checks"],
+        ),
+        (
+            "crates/ifg/src/batch/preflight/merge.rs",
+            &["ifg:collab_preflight"],
+        ),
+        (
+            "crates/ifg/src/batch/targets.rs",
+            &["ifg:collab_prepare", "ifg:collab_checks"],
+        ),
+        (
+            "crates/ifg/src/batch/changes.rs",
+            &["ifg:collab_preflight", "ifg:collab_checks"],
+        ),
+        (
+            "crates/ifg/src/cmd/collab/task_context.rs",
+            &["ifg:collab_context"],
+        ),
+        ("fixtures/openapi/uncovered.txt", &["ifg-client:contract"]),
+        (
+            "crates/rg-http/tests/collab_groups_tests.rs",
+            &["rg-http:collab_groups_tests"],
+        ),
+    ];
+    for (name, _) in changes {
+        let file = f.repo.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "change").unwrap();
+    }
+    fs::write(f.repo.join("unexpected.cfg"), "needs review").unwrap();
+    let preview = parse(f.leaf("check", "B1", &[]), 0);
+    let impact = &preview["impact"];
+    for (path, expected) in changes {
+        for selection in *expected {
+            let matched = impact["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["selection"] == *selection)
+                .flat_map(|row| row["rules"].as_object().unwrap().values())
+                .flat_map(|paths| paths.as_array().unwrap());
+            assert_eq!(
+                matched.filter(|p| *p == path).count(),
+                1,
+                "{selection}: {path}"
+            );
+        }
+    }
+    assert_eq!(impact["uncovered_paths"], json!(["unexpected.cfg"]));
+    let output = f.leaf("check", "B1", &["--summary"]);
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for name in [
+        "ifg:collab_prepare",
+        "crates/ifg/src/batch/prepare/git.rs",
+        "unexpected.cfg",
+        "IMPACT_REVIEW_REQUIRED",
+    ] {
+        assert!(text.contains(name), "{text}");
+    }
+    assert!(!f.repo.join("target").exists());
+    assert!(!f.batch.join("p1").exists());
+}
+
+#[test]
+fn preview_separates_sibling_scopes_without_losing_shared_paths() {
+    let f = Fixture::new();
+    f.manifest(
+        &[
+            ("B1", "docs", &["docs/"]),
+            ("B2", "docs", &["crates/ifg/src/batch/"]),
+        ],
+        docs_check(),
+    );
+    for name in [
+        "docs/guide.md",
+        "crates/ifg/src/batch/prepare/git.rs",
+        "crates/ifg/src/cli.rs",
+    ] {
+        let file = f.repo.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "example").unwrap();
+    }
+    for (item, expected, excluded) in [
+        ("B1", "docs", "ifg:collab_prepare"),
+        ("B2", "ifg:collab_prepare", "docs"),
+    ] {
+        let preview = parse(f.leaf("check", item, &[]), 0);
+        let suggestions = preview["impact"]["suggestions"].as_array().unwrap();
+        assert!(suggestions.iter().any(|row| row["selection"] == expected));
+        assert!(!suggestions.iter().any(|row| row["selection"] == excluded));
+        assert!(suggestions.iter().any(|row| row["selection"] == "ifg:cli"));
+        assert_eq!(
+            preview["impact"]["shared_paths"][0]["affected_items"],
+            json!(["B1", "B2"])
+        );
+    }
+}
