@@ -225,6 +225,7 @@ fn failures_need_a_later_linked_retest_of_the_original_coverage() {
         .expected
         .insert("required_cases".into(), json!(["a", "b"]));
     let mut failed = run("search-cli", "cli", A2, "failed");
+    failed["details"]["passed"] = json!(4);
     failed["details"]["covered_cases"] = json!(["a", "b", "c"]);
     failed["details"]["failed"] = json!(1);
     let mut passed = run("search-cli", "cli", A2, "passed");
@@ -589,4 +590,82 @@ fn optional_item_uses_only_its_effective_required_stage() {
         "CHECK_POLICY_MISSING"
     ));
     assert_eq!(missing_policy["verdict"], "blocked");
+}
+
+#[test]
+fn passing_docs_and_builds_cannot_override_execution_facts() {
+    let mut snapshot = fixture();
+    for kind in ["docs", "build"] {
+        snapshot.batch.checks[3].kind = kind.into();
+        let mut record = run("manual-links", "cli", B2, "passed");
+        record["details"] = json!({"selection":"manual-links","exit_code":0});
+        delivery(&mut snapshot, "B2", B2, vec![record.clone()]);
+        assert_eq!(report(&snapshot, "handoff", &["B2"])["verdict"], "ready");
+        for (key, value, expected) in [
+            ("exit_code", json!(1), "blocked"),
+            ("failed", json!(2), "blocked"),
+            ("worktree", json!("dirty"), "stale"),
+            ("exit_code", json!("0"), "unknown"),
+        ] {
+            let mut invalid = record.clone();
+            invalid["details"][key] = value;
+            delivery(&mut snapshot, "B2", B2, vec![invalid]);
+            assert_eq!(
+                report(&snapshot, "handoff", &["B2"])["verdict"],
+                expected,
+                "{kind} / {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn case_lists_must_agree_with_test_counts_and_each_other() {
+    let mut snapshot = fixture();
+    let policy = &mut snapshot.batch.checks[1].expected;
+    policy.insert("required_cases".into(), json!(["one", "two"]));
+    policy.insert("optional_cases".into(), json!(["extra"]));
+    let mut record = run("search-cli", "cli", A2, "passed");
+    record["details"]["passed"] = json!(2);
+    record["details"]["covered_cases"] = json!(["one", "two"]);
+    record["details"]["skipped"] = json!(1);
+    record["details"]["skipped_cases"] = json!(["extra"]);
+    delivery(&mut snapshot, "A2", A2, vec![record.clone()]);
+    assert_eq!(report(&snapshot, "handoff", &["A2"])["verdict"], "ready");
+    for (field, value) in [
+        ("passed", json!(1)),
+        ("skipped", json!(0)),
+        ("covered_cases", json!(["one", "two", "two"])),
+        ("skipped_cases", json!(["extra", "extra"])),
+    ] {
+        let mut invalid = record.clone();
+        invalid["details"][field] = value;
+        delivery(&mut snapshot, "A2", A2, vec![invalid]);
+        assert_eq!(
+            report(&snapshot, "handoff", &["A2"])["verdict"],
+            "blocked",
+            "{field}"
+        );
+    }
+    record["details"]["passed"] = json!(3);
+    record["details"]["covered_cases"] = json!(["one", "two", "extra"]);
+    delivery(&mut snapshot, "A2", A2, vec![record]);
+    assert_eq!(report(&snapshot, "handoff", &["A2"])["verdict"], "blocked");
+}
+
+#[test]
+fn linked_smaller_retest_does_not_replace_an_unnamed_suite_failure() {
+    let mut snapshot = fixture();
+    let mut failed = run("search-cli", "cli", A2, "failed");
+    failed["details"]["failed"] = json!(1);
+    let mut retry = run("search-cli", "cli", A2, "passed");
+    retry["id"] = json!("retry");
+    retry["supersedes"] = failed["id"].clone();
+    retry["observed_at"] = json!("2026-12-29T01:02:00Z");
+    retry["details"]["passed"] = json!(1);
+    delivery(&mut snapshot, "A2", A2, vec![failed.clone(), retry.clone()]);
+    assert_eq!(report(&snapshot, "handoff", &["A2"])["verdict"], "blocked");
+    retry["details"]["passed"] = json!(6);
+    delivery(&mut snapshot, "A2", A2, vec![failed, retry]);
+    assert_eq!(report(&snapshot, "handoff", &["A2"])["verdict"], "ready");
 }

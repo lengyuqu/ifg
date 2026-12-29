@@ -135,7 +135,9 @@ pub(super) fn evaluate(
     let has_current = runs.iter().any(|run| run.applicable);
     for run in &runs {
         if (has_current && !run.applicable && run.decision.verdict == Verdict::Stale)
-            || runs.iter().any(|replacement| supersedes(replacement, run))
+            || runs
+                .iter()
+                .any(|replacement| supersedes(check, replacement, run))
         {
             continue;
         }
@@ -303,8 +305,7 @@ fn evaluate_run<'a>(
         Some("failed") => (Verdict::Blocked, "CHECK_FAILED"),
         Some("cancelled") => (Verdict::Blocked, "CHECK_CANCELLED"),
         Some("skipped") => (Verdict::Blocked, "CHECK_SKIPPED"),
-        Some("passed") if check.kind == "test" => test_result(check, details),
-        Some("passed") => (Verdict::Ready, ""),
+        Some("passed") => passed_result(check, details),
         Some(_) => (Verdict::Unknown, "RESULT_UNKNOWN"),
     };
     if !matches!(verdict, Verdict::Ready | Verdict::Blocked)
@@ -327,59 +328,86 @@ fn cases(value: &Value) -> Option<BTreeSet<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
 }
 
-fn test_result(check: &Check, details: &Value) -> (Verdict, &'static str) {
+// Documentation and build checks do not require test counts. If the record
+// does include execution facts, they must agree with the claimed success.
+fn passed_result(check: &Check, details: &Value) -> (Verdict, &'static str) {
+    if check.kind == "manual" {
+        return (Verdict::Ready, "");
+    }
     if details["failed"].as_u64().is_some_and(|failed| failed > 0)
         || details["exit_code"].as_i64().is_some_and(|code| code != 0)
     {
         return (Verdict::Blocked, "CHECK_FAILED");
     }
-    if details["passed"].as_u64() == Some(0) || details["compile_only"].as_bool() == Some(true) {
+    if details.get("exit_code").is_some_and(|v| !v.is_i64())
+        || details.get("failed").is_some_and(|v| !v.is_u64())
+    {
+        return (Verdict::Unknown, "RESULT_UNKNOWN");
+    }
+    match field(details, "worktree") {
+        Some("dirty") => return (Verdict::Stale, "EVIDENCE_WORKTREE_DIRTY"),
+        Some("clean") => {}
+        _ if check.kind == "test" || details.get("worktree").is_some() => {
+            return (Verdict::Unknown, "RESULT_UNKNOWN");
+        }
+        _ => {}
+    }
+    if check.kind != "test" {
+        return (Verdict::Ready, "");
+    }
+    if details["passed"] == 0 || details["compile_only"] == true {
         return (Verdict::Blocked, "CHECK_NOT_EXECUTED");
     }
-    match (
+    let (Some(passed), Some(skipped), Some(0), Some(0)) = (
         details["passed"].as_u64(),
-        details["failed"].as_u64(),
         details["skipped"].as_u64(),
+        details["failed"].as_u64(),
         details["exit_code"].as_i64(),
-        field(details, "worktree"),
-    ) {
-        (Some(_), Some(0), Some(skipped), Some(0), Some("clean")) => {
-            if let Some(required) = check.expected.get("required_cases") {
-                let Some(required) = cases(required) else {
-                    return (Verdict::Blocked, "CHECK_POLICY_INVALID");
-                };
-                if cases(&details["covered_cases"])
-                    .is_none_or(|covered| !required.is_subset(&covered))
-                {
-                    return (Verdict::Blocked, "CHECK_COVERAGE_INCOMPLETE");
-                }
-            }
-            if skipped > 0 {
-                let skipped_cases = cases(&details["skipped_cases"]);
-                let allowed = check.expected.get("optional_cases").and_then(cases);
-                if skipped_cases
-                    .zip(allowed)
-                    .is_none_or(|(skipped_cases, allowed)| {
-                        skipped_cases.len() as u64 != skipped
-                            || !skipped_cases.is_subset(&allowed)
-                            || check
-                                .expected
-                                .get("required_cases")
-                                .and_then(cases)
-                                .is_some_and(|required| !skipped_cases.is_disjoint(&required))
-                    })
-                {
-                    return (Verdict::Blocked, "CHECK_COVERAGE_INCOMPLETE");
-                }
-            }
-            (Verdict::Ready, "")
-        }
-        (_, _, _, _, Some("dirty")) => (Verdict::Stale, "EVIDENCE_WORKTREE_DIRTY"),
-        _ => (Verdict::Unknown, "RESULT_UNKNOWN"),
+    ) else {
+        return (Verdict::Unknown, "RESULT_UNKNOWN");
+    };
+    if details.get("compile_only").is_some_and(|v| !v.is_boolean()) {
+        return (Verdict::Unknown, "RESULT_UNKNOWN");
+    }
+    match validate_coverage(check, details, passed, skipped) {
+        Ok(()) => (Verdict::Ready, ""),
+        Err(code) => (Verdict::Blocked, code),
     }
 }
 
-fn supersedes(new: &Run<'_>, old: &Run<'_>) -> bool {
+fn case_names(value: Option<&Value>) -> Option<BTreeSet<&str>> {
+    let Some(value) = value else {
+        return Some(BTreeSet::new());
+    };
+    let names = cases(value)?;
+    (names.len() == value.as_array()?.len() && names.iter().all(|name| !name.trim().is_empty()))
+        .then_some(names)
+}
+
+fn validate_coverage(
+    check: &Check,
+    details: &Value,
+    passed: u64,
+    skipped: u64,
+) -> Result<(), &'static str> {
+    const INVALID: &str = "CHECK_POLICY_INVALID";
+    const INCOMPLETE: &str = "CHECK_COVERAGE_INCOMPLETE";
+    let required = case_names(check.expected.get("required_cases")).ok_or(INVALID)?;
+    let optional = case_names(check.expected.get("optional_cases")).ok_or(INVALID)?;
+    let covered = case_names(details.get("covered_cases")).ok_or(INCOMPLETE)?;
+    let omitted = case_names(details.get("skipped_cases")).ok_or(INCOMPLETE)?;
+    if covered.len() as u64 > passed
+        || omitted.len() as u64 != skipped
+        || !required.is_subset(&covered)
+        || !omitted.is_subset(&optional)
+        || !omitted.is_disjoint(&covered)
+    {
+        return Err(INCOMPLETE);
+    }
+    Ok(())
+}
+
+fn supersedes(check: &Check, new: &Run<'_>, old: &Run<'_>) -> bool {
     if new.decision.verdict != Verdict::Ready
         || !old.applicable
         || old.decision.verdict == Verdict::Ready
@@ -397,6 +425,20 @@ fn supersedes(new: &Run<'_>, old: &Run<'_>) -> bool {
     }
     let old_details = &old.record["details"];
     let new_details = &new.record["details"];
+    // Named cases can be a partial list. Even with the same selection, a
+    // narrower passing run cannot account for all previously executed cases.
+    if check.kind == "test" {
+        let executed = old_details["passed"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_add(old_details["failed"].as_u64().unwrap_or(0));
+        if new_details["passed"]
+            .as_u64()
+            .is_none_or(|passed| passed < executed)
+        {
+            return false;
+        }
+    }
     let coverage = &old_details["covered_cases"];
     if !coverage.is_null() {
         let Some(old_cases) = cases(coverage) else {
