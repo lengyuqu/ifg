@@ -744,3 +744,6 @@ fn isolated_merge_uses_builtin_attributes_from_the_left_input() {
     assert_eq!(cli["pairs"][0]["merge"]["status"], "clean");
     assert_eq!(cli["ordered_steps"][1]["merge"]["result_tree"], expected);
 }
+
+#[path = "batch_p12/integration.rs"]
+mod p12_integration;

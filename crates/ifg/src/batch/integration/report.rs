@@ -1,0 +1,900 @@
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::batch::changes::{collect, diff_paths, git, git_path, revision};
+use crate::batch::run_record::{hash, RunRecord};
+use crate::batch::Repo;
+use crate::error::AppError;
+
+use super::baseline::{self, Baseline};
+use super::candidate::{self, Candidate};
+use super::remote::{CiState, Observed, PullObservation, PullState};
+use super::{delivery_ready, IntegrationArgs, Scope, State};
+
+#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Verdict {
+    Ready,
+    Blocked,
+    Stale,
+    Unknown,
+}
+
+#[derive(Serialize)]
+struct Stage<'a> {
+    id: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repo: Option<&'a str>,
+    verdict: Verdict,
+    required: bool,
+    source: &'static str,
+    reasons: Vec<String>,
+    action: &'static str,
+    details: Value,
+}
+
+impl<'a> Stage<'a> {
+    fn new(
+        id: &'static str,
+        repo: Option<&'a str>,
+        verdict: Verdict,
+        reason: &str,
+        action: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            repo,
+            verdict,
+            required: true,
+            source: "local",
+            reasons: vec![reason.into()],
+            action,
+            details: Value::Null,
+        }
+    }
+
+    fn details(mut self, details: Value) -> Self {
+        self.details = details;
+        self
+    }
+
+    fn source(mut self, source: &'static str) -> Self {
+        self.source = source;
+        self
+    }
+
+    fn optional(mut self) -> Self {
+        self.required = false;
+        self
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Report<'a> {
+    schema: &'static str,
+    batch_id: &'a str,
+    revision: u64,
+    manifest_digest: String,
+    scope: &'static str,
+    observed_at: &'a str,
+    offline: bool,
+    online_sources: Vec<&'static str>,
+    writes_performed: bool,
+    first_incomplete: Option<usize>,
+    stages: Vec<Stage<'a>>,
+    can_continue: Vec<Value>,
+    runs: Vec<Value>,
+}
+
+pub(super) fn is_server(repo: &Repo) -> bool {
+    matches!(repo.id.as_str(), "srv" | "server" | "ironforge")
+        || repo
+            .identity
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("ironforge"))
+}
+
+impl<'a> Report<'a> {
+    pub(super) fn make(
+        scope: &'a Scope,
+        state: &'a State,
+        deliveries: &Value,
+        observations: &'a BTreeMap<String, Observed<PullObservation>>,
+        time: &'a str,
+        args: &IntegrationArgs,
+        changed: bool,
+    ) -> Self {
+        let runs = state.runs(&scope.dir);
+        let servers = scope
+            .repos()
+            .filter(|repo| is_server(repo))
+            .collect::<Vec<_>>();
+        let clients = scope
+            .repos()
+            .filter(|repo| !is_server(repo))
+            .collect::<Vec<_>>();
+        let cross_repo = !servers.is_empty() && !clients.is_empty();
+        let repositories = servers
+            .iter()
+            .chain(&clients)
+            .map(|repo| View::new(scope, state, observations, repo))
+            .collect::<Vec<_>>();
+        let mut stages = vec![delivery(deliveries, &repositories)];
+        let mut can_continue = Vec::new();
+        let mut baseline_ready = None;
+        for (index, view) in repositories.iter().enumerate() {
+            let server = index < servers.len();
+            let docs = !server && !cross_repo && view.docs_only();
+            stages.push(view.candidate_stage(scope));
+            if !server && cross_repo {
+                if servers.len() == 1 && clients.len() == 1 {
+                    let latest = state.baselines.iter().rev().find(|entry| {
+                        entry.client_repo == view.repo.id
+                            && entry.server_repo == repositories[0].repo.id
+                    });
+                    let stage = view.baseline(&repositories[0], latest);
+                    baseline_ready = latest.filter(|_| stage.verdict == Verdict::Ready);
+                    stages.push(stage);
+                } else {
+                    stages.push(Stage::new(
+                        "baseline",
+                        Some(&view.repo.id),
+                        Verdict::Blocked,
+                        "BASELINE_SCOPE_AMBIGUOUS",
+                        "bind each server and client in a separate integration batch",
+                    ));
+                }
+                stages.push(view.validation(
+                    "client_e2e",
+                    &runs,
+                    baseline_ready,
+                    false,
+                    "run the controlled E2E against this candidate and verified image",
+                ));
+                if baseline_ready.is_none() {
+                    can_continue.push(json!({"repo": view.repo.id, "action": "run independent client documentation, help and targeted checks"}));
+                }
+            }
+            stages.push(view.validation(
+                if server {
+                    "server_full"
+                } else if docs {
+                    "client_docs"
+                } else {
+                    "client_full"
+                },
+                &runs,
+                None,
+                docs,
+                if docs {
+                    "record a controlled documentation run"
+                } else {
+                    "record a controlled full run for this candidate"
+                },
+            ));
+            stages.extend(view.pull_stages());
+        }
+        for view in &repositories {
+            stages.push(view.synchronize());
+            stages.push(view.smoke(&runs, state));
+            stages.push(
+                Stage::new(
+                    "resources",
+                    Some(&view.repo.id),
+                    Verdict::Unknown,
+                    "RESOURCE_REVIEW_OPTIONAL",
+                    "review the post-sync resource inventory",
+                )
+                .optional()
+                .source("local"),
+            );
+        }
+        // Independent candidates and gate results stay visible even if an
+        // earlier repository is waiting for its authorization or evidence.
+        for stage in stages.iter().filter(|stage| {
+            stage.verdict == Verdict::Unknown
+                && matches!(
+                    stage.id,
+                    "candidate" | "server_full" | "client_docs" | "client_full"
+                )
+        }) {
+            can_continue.push(json!({"repo": stage.repo, "action": stage.action}));
+        }
+        let first_incomplete = stages
+            .iter()
+            .position(|stage| stage.required && stage.verdict != Verdict::Ready);
+        let online_sources: Vec<_> = [(args.github, "github"), (args.ironforge, "ironforge")]
+            .into_iter()
+            .filter_map(|(enabled, source)| enabled.then_some(source))
+            .collect();
+        Self {
+            schema: "ifg.collab.integration/1", batch_id: &scope.batch.batch_id, revision: scope.batch.revision,
+            manifest_digest: format!("sha256:{}", scope.digest),
+            scope: if cross_repo { "server_then_client" } else if !servers.is_empty() { "server_only" } else { "client_only" },
+            observed_at: time, offline: online_sources.is_empty(), online_sources, writes_performed: changed,
+            first_incomplete, stages, can_continue,
+            runs: runs.iter().map(|run| match run {
+                Ok(run) => json!({"run_id":run.run_id,"repo":run.repo,"candidate_oid":run.candidate_oid,"tree_oid":run.tree_oid,
+                    "kind":run.kind,"selection":run.selection,"source":run.source,"outcome":run.outcome,"observed_at":run.observed_at}),
+                Err(id) => json!({"run_id":id,"outcome":"unavailable","reason":"RUN_RECORD_MISSING_OR_INVALID"}),
+            }).collect(),
+        }
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.first_incomplete.is_none()
+    }
+
+    pub(super) fn write(&self, summary: bool) -> Result<(), AppError> {
+        let mut out = io::stdout().lock();
+        let io_error = |_| AppError::Io("could not write integration report".into());
+        if summary {
+            writeln!(out, "{} r{} integration", self.batch_id, self.revision).map_err(io_error)?;
+            if let Some(index) = self.first_incomplete {
+                let stage = &self.stages[index];
+                writeln!(
+                    out,
+                    "First incomplete: {} {} ({})",
+                    stage.repo.unwrap_or("batch"),
+                    stage.id,
+                    stage.reasons.join(", ")
+                )
+                .map_err(io_error)?;
+                writeln!(out, "Next: {}", stage.action).map_err(io_error)?;
+            } else {
+                writeln!(out, "All required stages confirmed").map_err(io_error)?;
+            }
+            for action in &self.can_continue {
+                writeln!(
+                    out,
+                    "Can continue: {} {}",
+                    action["repo"].as_str().unwrap_or("batch"),
+                    action["action"].as_str().unwrap_or("")
+                )
+                .map_err(io_error)?;
+            }
+            for stage in &self.stages {
+                let label = match stage.verdict {
+                    Verdict::Ready => "ready",
+                    Verdict::Blocked => "blocked",
+                    Verdict::Stale => "stale",
+                    Verdict::Unknown => "unknown",
+                };
+                writeln!(
+                    out,
+                    "  {} {} {} · {} · {}",
+                    stage.repo.unwrap_or("batch"),
+                    stage.id,
+                    label,
+                    stage.source,
+                    stage.reasons.join(", ")
+                )
+                .map_err(io_error)?;
+            }
+        } else {
+            let mut json = serde_json::to_value(self)
+                .map_err(|_| AppError::Io("could not encode integration report".into()))?;
+            json["verdict"] = if self.ready() {
+                "ready".into()
+            } else {
+                json["stages"][self.first_incomplete.unwrap_or_default()]["verdict"].clone()
+            };
+            json["first_incomplete"] = self
+                .first_incomplete
+                .map_or(Value::Null, |index| json["stages"][index].clone());
+            serde_json::to_writer(&mut out, &json)
+                .map_err(|_| AppError::Io("could not encode integration report".into()))?;
+            writeln!(out).map_err(io_error)?;
+        }
+        out.flush().map_err(io_error)
+    }
+}
+
+fn delivery<'a>(report: &Value, repositories: &[View<'a>]) -> Stage<'a> {
+    let current = report["verdict"] == "ready" && report["complete"] == true;
+    let historically_confirmed = !repositories.is_empty()
+        && repositories.iter().all(|view| {
+            delivery_ready(report, &view.repo.id)
+                || (view
+                    .candidate
+                    .is_some_and(|candidate| candidate.delivery_ready)
+                    && view.merged().is_ok()
+                    && historical_delivery_applicable(report, &view.repo.id))
+        });
+    let (verdict, reason) = if current || historically_confirmed {
+        (
+            Verdict::Ready,
+            if current {
+                "DELIVERIES_VERIFIED"
+            } else {
+                "VERIFIED_DELIVERIES_INCLUDED_IN_MERGE"
+            },
+        )
+    } else {
+        let verdict = match report["verdict"].as_str() {
+            Some("blocked") => Verdict::Blocked,
+            Some("stale") => Verdict::Stale,
+            _ => Verdict::Unknown,
+        };
+        (verdict, "DELIVERY_VERIFY_INCOMPLETE")
+    };
+    Stage::new("delivery", None, verdict, reason, "verify selected deliveries and their prerequisites")
+        .source("p0_verify")
+        .details(json!({
+            "counts":report["counts"],"reasons":report["reasons"],
+            "items":report["items"].as_array().into_iter().flatten().map(|item| json!({
+                "id":item["id"],"verdict":item["verdict"],"reasons":item["reasons"],"required":item["required"]
+            })).collect::<Vec<_>>()
+        }))
+}
+
+fn historical_delivery_applicable(report: &Value, repo: &str) -> bool {
+    // A merged PR can prove delivery when topic refs were removed. Current
+    // review or policy failures still apply, including revoked evidence.
+    report["items"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .filter(|item| item["repo"] == repo && item["required"] == true)
+            .all(|item| {
+                item["candidate_oid"].is_string()
+                    && item["reasons"].as_array().is_some_and(|reasons| {
+                        reasons.iter().all(|reason| {
+                            matches!(
+                                reason["code"].as_str(),
+                                Some(
+                                    "REMOTE_MISSING"
+                                        | "REMOTE_MISSING_AT_TARGET"
+                                        | "REMOTE_UNAVAILABLE"
+                                        | "WORKTREE_UNAVAILABLE"
+                                        | "LOCAL_CANDIDATE_UNAVAILABLE"
+                                )
+                            )
+                        })
+                    })
+            })
+    })
+}
+
+struct View<'a> {
+    repo: &'a Repo,
+    root: Observed<PathBuf>,
+    candidate: Option<&'a Candidate>,
+    pr: Option<&'a super::remote::PullBinding>,
+    live: Option<&'a Observed<PullObservation>>,
+}
+
+impl<'a> View<'a> {
+    fn new(
+        scope: &Scope,
+        state: &'a State,
+        observations: &'a BTreeMap<String, Observed<PullObservation>>,
+        repo: &'a Repo,
+    ) -> Self {
+        Self {
+            repo,
+            root: candidate::root(repo, &scope.local),
+            candidate: state.candidate(&repo.id),
+            pr: state.pull(&repo.id),
+            live: observations.get(&repo.id),
+        }
+    }
+
+    fn stage(
+        &self,
+        id: &'static str,
+        verdict: Verdict,
+        reason: &str,
+        action: &'static str,
+    ) -> Stage<'a> {
+        Stage::new(id, Some(&self.repo.id), verdict, reason, action)
+    }
+
+    fn candidate_stage(&self, scope: &Scope) -> Stage<'a> {
+        let stage = |verdict, reason| {
+            self.stage(
+                "candidate",
+                verdict,
+                reason,
+                "compose and record the real candidate against the current target",
+            )
+        };
+        let Some(record) = self.candidate else {
+            return stage(Verdict::Unknown, "CANDIDATE_NOT_RECORDED");
+        };
+        let details = json!(record);
+        let Ok(root) = &self.root else {
+            return stage(Verdict::Unknown, root_reason(&self.root)).details(details);
+        };
+        if candidate::tree(root, &record.oid).as_deref() != Some(&record.tree_oid) {
+            return stage(Verdict::Unknown, "CANDIDATE_OBJECT_OR_TREE_UNAVAILABLE")
+                .details(details);
+        }
+        match candidate::inputs(scope, self.repo) {
+            Ok(inputs) if inputs == record.inputs => {}
+            Ok(_) => return stage(Verdict::Stale, "CANDIDATE_INPUTS_CHANGED").details(details),
+            Err(_) => {
+                return stage(Verdict::Unknown, "CANDIDATE_INPUTS_UNAVAILABLE").details(details)
+            }
+        }
+        if self.merged().is_err() {
+            let observed = match candidate::observed_repo(&scope.batch, &scope.local, self.repo) {
+                Ok(value) => value,
+                Err(reason) => return stage(Verdict::Unknown, reason).details(details),
+            };
+            let historical_merge = self
+                .pr
+                .and_then(|pr| pr.observation.as_ref())
+                .is_some_and(|obs| confirmed_merge(root, record, obs).is_ok());
+            let live_target = self
+                .live
+                .and_then(|obs| obs.as_ref().ok())
+                .map(|obs| obs.target_oid.as_str());
+            let target = live_target.or(observed.target.as_deref());
+            match target {
+                None => return stage(Verdict::Unknown, "TARGET_UNAVAILABLE").details(details),
+                Some(target) if target != record.target_oid && !historical_merge => {
+                    return stage(Verdict::Stale, "CANDIDATE_TARGET_CHANGED").details(details)
+                }
+                _ => {}
+            }
+            if !historical_merge
+                && !candidate::observed_input_heads(
+                    &scope.batch,
+                    self.repo,
+                    &observed,
+                    &record.inputs,
+                )
+            {
+                return stage(Verdict::Stale, "DELIVERY_HEAD_CHANGED").details(details);
+            }
+        }
+        stage(Verdict::Ready, "CANDIDATE_COMPOSITION_VERIFIED").details(details)
+    }
+
+    fn docs_only(&self) -> bool {
+        let Some(candidate) = self.candidate else {
+            return false;
+        };
+        let Ok(root) = &self.root else { return false };
+        diff_paths(root, &candidate.target_oid, &candidate.oid)
+            .is_ok_and(|paths| !paths.is_empty() && paths.iter().all(|path| path.ends_with(".md")))
+    }
+
+    fn current_observation(&self) -> Option<&'a PullObservation> {
+        self.live.and_then(|observed| observed.as_ref().ok())
+    }
+
+    fn merged(&self) -> Observed<&'a str> {
+        let root = self.root.as_ref().map_err(|reason| *reason)?;
+        let candidate = self.candidate.ok_or("CANDIDATE_NOT_RECORDED")?;
+        let observation = self
+            .current_observation()
+            .ok_or("LIVE_PR_OBSERVATION_REQUIRED")?;
+        confirmed_merge(root, candidate, observation)
+    }
+
+    fn pull_stages(&self) -> [Stage<'a>; 3] {
+        let pr_stage = |verdict, reason| {
+            self.stage(
+                "pull_request",
+                verdict,
+                reason,
+                "bind the PR and read its exact head and target",
+            )
+        };
+        let ci_stage = |verdict, reason| {
+            self.stage(
+                "ci",
+                verdict,
+                reason,
+                "check required CI for this exact PR head",
+            )
+        };
+        let merge_stage = |verdict, reason, action| self.stage("merge", verdict, reason, action);
+        let verify = "look up the existing PR and target before deciding whether a merge is needed";
+        let Some(pr) = self.pr else {
+            return [
+                pr_stage(Verdict::Unknown, "PR_NOT_BOUND"),
+                ci_stage(Verdict::Unknown, "CI_NOT_QUERIED").optional(),
+                merge_stage(Verdict::Unknown, "PR_MERGE_NOT_PROVEN", verify),
+            ];
+        };
+        let historical = pr.observation.as_ref();
+        let Some(obs) = self.current_observation() else {
+            let reason = self
+                .live
+                .and_then(|current| current.as_ref().err().copied())
+                .unwrap_or(if historical.is_some() {
+                    "HISTORICAL_OBSERVATION_ONLY"
+                } else {
+                    "PR_SOURCE_NOT_QUERIED"
+                });
+            return [
+                pr_stage(Verdict::Unknown, reason)
+                    .source(if historical.is_some() {
+                        "historical"
+                    } else {
+                        "manual_binding"
+                    })
+                    .details(json!({"number":pr.number,"observation":historical})),
+                if pr.require_ci {
+                    ci_stage(Verdict::Unknown, "CI_LIVE_RESULT_UNAVAILABLE")
+                } else {
+                    ci_stage(Verdict::Unknown, "CI_NOT_QUERIED").optional()
+                },
+                merge_stage(Verdict::Unknown, "PR_MERGE_NOT_PROVEN", verify),
+            ];
+        };
+        let (pr_status, pr_reason) = if obs.head_oid != pr.candidate {
+            (Verdict::Stale, "PR_HEAD_CHANGED")
+        } else {
+            match obs.state {
+                PullState::Closed => (Verdict::Blocked, "PR_CLOSED_UNMERGED"),
+                PullState::Draft => (Verdict::Blocked, "PR_DRAFT"),
+                _ => (Verdict::Ready, "PR_HEAD_AND_TARGET_VERIFIED"),
+            }
+        };
+        let source = obs.source.name();
+        let ci = if pr.require_ci {
+            match (pr_status, obs.ci) {
+                (Verdict::Stale, _) => ci_stage(Verdict::Stale, "CI_HEAD_CHANGED"),
+                (_, CiState::Passed) => ci_stage(Verdict::Ready, "CI_PASSED"),
+                (_, CiState::Failed) => ci_stage(Verdict::Blocked, "CI_FAILED"),
+                (_, CiState::Pending) => ci_stage(Verdict::Blocked, "CI_PENDING"),
+                _ => ci_stage(Verdict::Unknown, "CI_RESULT_UNAVAILABLE"),
+            }
+        } else {
+            ci_stage(Verdict::Unknown, "CI_NOT_QUERIED").optional()
+        };
+        let merge = match self.merged() {
+            Ok(oid) => merge_stage(Verdict::Ready, "PR_MERGE_CONTAINED_IN_TARGET", "compare the local target and exact merged commit")
+                .details(json!({"merge_oid":oid,"target_oid":obs.target_oid,
+                    "same_tree": self.root.as_ref().ok().and_then(|root| candidate::tree(root, oid))
+                        .zip(self.candidate.map(|candidate| candidate.tree_oid.as_str())).is_some_and(|(tree, expected)| tree == expected)})),
+            Err("PR_HEAD_CHANGED") => merge_stage(Verdict::Stale, "PR_HEAD_CHANGED", verify),
+            Err("PR_OPEN") if pr_status == Verdict::Ready =>
+                merge_stage(Verdict::Blocked, "PR_OPEN", "confirm preceding gates and let the coordinator decide whether to merge"),
+            Err(reason) => merge_stage(Verdict::Unknown, reason, verify),
+        };
+        [
+            pr_stage(pr_status, pr_reason)
+                .source(source)
+                .details(json!({"number":pr.number,"observation":obs})),
+            ci.source(source),
+            merge.source(source),
+        ]
+    }
+
+    fn baseline(&self, server: &View<'_>, baseline: Option<&Baseline>) -> Stage<'a> {
+        let stage = |verdict, reason| {
+            self.stage(
+                "baseline",
+                verdict,
+                reason,
+                "refresh the image and authenticated OpenAPI for the proven server merge",
+            )
+        };
+        let Some(baseline) = baseline else {
+            return stage(Verdict::Unknown, "BASELINE_NOT_RECORDED");
+        };
+        let value = json!(baseline);
+        let Some(client) = self.candidate else {
+            return stage(Verdict::Unknown, "CLIENT_CANDIDATE_NOT_RECORDED").details(value);
+        };
+        if client.oid != baseline.client_candidate {
+            return stage(Verdict::Stale, "BASELINE_CLIENT_CANDIDATE_CHANGED").details(value);
+        }
+        let latest_merge = match server.merged() {
+            Ok(merge) => merge,
+            Err(reason) => {
+                return stage(Verdict::Unknown, reason)
+                    .source("historical")
+                    .details(value)
+            }
+        };
+        if latest_merge != baseline.server_commit {
+            return stage(Verdict::Stale, "IMAGE_MERGE_CHANGED").details(value);
+        }
+        if !baseline.reasons.is_empty() {
+            let mut stage = stage(Verdict::Stale, "BASELINE_MISMATCH")
+                .source("recorded_authenticated_baseline")
+                .details(value);
+            stage.reasons.clone_from(&baseline.reasons);
+            return stage;
+        }
+        if !self
+            .root
+            .as_ref()
+            .is_ok_and(|root| baseline::files_match(root, client, baseline))
+        {
+            return stage(Verdict::Unknown, "BASELINE_CANDIDATE_FILES_UNAVAILABLE").details(value);
+        }
+        stage(Verdict::Ready, "BASELINE_MATCHES_MERGE_AND_CANDIDATE")
+            .source("recorded_authenticated_baseline")
+            .details(value)
+    }
+
+    fn validation(
+        &self,
+        id: &'static str,
+        runs: &[Result<RunRecord, &str>],
+        baseline: Option<&Baseline>,
+        docs: bool,
+        action: &'static str,
+    ) -> Stage<'a> {
+        let stage = |verdict, reason| self.stage(id, verdict, reason, action).source("b4");
+        let Some(candidate) = self.candidate else {
+            return stage(Verdict::Unknown, "CANDIDATE_NOT_RECORDED");
+        };
+        if id == "client_e2e" && baseline.is_none() {
+            return stage(Verdict::Unknown, "E2E_BASELINE_UNAVAILABLE");
+        }
+        let profile = if is_server(self.repo) {
+            "ironforge"
+        } else {
+            "ifg"
+        };
+        let matches = |run: &RunRecord| {
+            if let Some(baseline) = baseline {
+                run.kind == "e2e" && run.selection == baseline.e2e_selection
+            } else {
+                (run.kind == "full" || (docs && run.kind == "docs")) && run.selection == profile
+            }
+        };
+        let applicable = runs
+            .iter()
+            .filter_map(|result| result.as_ref().ok())
+            .filter(|run| run.repo == self.repo.id && run.source == "controlled" && matches(run))
+            .collect::<Vec<_>>();
+        let Some(run) = latest(applicable.iter().copied().filter(|run| {
+            run.candidate_oid == candidate.oid && run.tree_oid == candidate.tree_oid
+        })) else {
+            return if applicable.is_empty() {
+                stage(Verdict::Unknown, "NO_MATCHING_CONTROLLED_RUN")
+            } else {
+                stage(Verdict::Stale, "RUN_CANDIDATE_OR_TREE_CHANGED")
+            };
+        };
+        let data = json!({"run_id":run.run_id,"selection":run.selection,"kind":run.kind,
+            "observed_at":run.observed_at,"steps":run.steps,"build":run.build});
+        if runs.iter().any(Result::is_err) {
+            return stage(Verdict::Unknown, "RUN_RECORD_MISSING_OR_INVALID").details(data);
+        }
+        if run.outcome != "passed" {
+            return stage(
+                if run.outcome == "failed" {
+                    Verdict::Blocked
+                } else {
+                    Verdict::Unknown
+                },
+                "RUN_DID_NOT_PROVE_SUCCESS",
+            )
+            .details(data);
+        }
+        if !self.root.as_ref().is_ok_and(|root| matches_lock(root, run)) {
+            return stage(Verdict::Unknown, "RUN_LOCKFILE_IDENTITY_UNCONFIRMED").details(data);
+        }
+        if let Some(baseline) = baseline {
+            if !run.build.as_ref().is_some_and(|build| {
+                build.image_id.as_deref() == Some(&baseline.image_id)
+                    && build.server_commit.as_deref() == Some(&baseline.server_commit)
+                    && build.server_dirty == Some(false)
+                    && build.binary_source.as_deref() == Some("candidate_build")
+            }) {
+                return stage(Verdict::Stale, "E2E_BUILD_OR_IMAGE_CHANGED").details(data);
+            }
+        }
+        stage(Verdict::Ready, "CONTROLLED_RUN_VERIFIED").details(data)
+    }
+
+    fn synchronize(&self) -> Stage<'a> {
+        let stage = |verdict, reason| {
+            self.stage(
+                "sync",
+                verdict,
+                reason,
+                "inspect local changes and synchronize the target manually",
+            )
+        };
+        if self.merged().is_err() {
+            return stage(Verdict::Unknown, "LIVE_MERGE_PROOF_REQUIRED");
+        }
+        let Ok(root) = &self.root else {
+            return stage(Verdict::Unknown, root_reason(&self.root));
+        };
+        let Some(observed) = self.current_observation() else {
+            return stage(Verdict::Unknown, "LIVE_TARGET_REQUIRED");
+        };
+        let target = &observed.target_oid;
+        let local = revision(root, &self.repo.target_ref);
+        let local_value = local.as_deref();
+        let current_checkout = checkout(root, &self.repo.target_ref).and_then(|checkout| {
+            let changes = collect(&checkout, "HEAD").ok()?;
+            (changes.complete && Some(changes.head.as_str()) == local_value).then_some(changes)
+        });
+        let (verdict, reason) = match local.as_deref() {
+            None => (Verdict::Unknown, "LOCAL_TARGET_UNAVAILABLE"),
+            Some(local) if local == target => {
+                if current_checkout.is_some() {
+                    (Verdict::Ready, "LOCAL_TARGET_SYNCHRONIZED")
+                } else {
+                    (Verdict::Unknown, "LOCAL_TARGET_WORKTREE_UNAVAILABLE")
+                }
+            }
+            Some(local) => match (
+                candidate::ancestor(root, local, target),
+                candidate::ancestor(root, target, local),
+            ) {
+                (Some(true), _) => (Verdict::Stale, "LOCAL_TARGET_BEHIND"),
+                (_, Some(true)) => (Verdict::Stale, "LOCAL_TARGET_AHEAD"),
+                (Some(false), Some(false)) => (Verdict::Stale, "LOCAL_TARGET_DIVERGED"),
+                _ => (Verdict::Unknown, "TARGET_ANCESTRY_UNAVAILABLE"),
+            },
+        };
+        let details = json!({"target_ref":self.repo.target_ref,"target_oid":target,"local_oid":local,
+            "worktree_paths":current_checkout.as_ref().map(|changes| &changes.paths)});
+        if current_checkout
+            .as_ref()
+            .is_some_and(|changes| changes.dirty)
+        {
+            let mut blocked =
+                stage(Verdict::Blocked, "LOCAL_TARGET_WORKTREE_DIRTY").details(details);
+            if verdict != Verdict::Ready {
+                blocked.reasons.push(reason.into());
+            }
+            blocked
+        } else {
+            stage(verdict, reason).details(details)
+        }
+    }
+
+    fn smoke(&self, runs: &[Result<RunRecord, &str>], state: &State) -> Stage<'a> {
+        let stage = |verdict, reason| {
+            self.stage(
+                "smoke",
+                verdict,
+                reason,
+                "after synchronizing, record a controlled smoke run for the current target",
+            )
+        };
+        if self.merged().is_err() {
+            return stage(Verdict::Unknown, "LIVE_MERGE_PROOF_REQUIRED");
+        }
+        let Some(observed) = self.current_observation() else {
+            return stage(Verdict::Unknown, "LIVE_TARGET_REQUIRED");
+        };
+        let Ok(root) = &self.root else {
+            return stage(Verdict::Unknown, root_reason(&self.root));
+        };
+        let benchmark = latest(
+            runs.iter()
+                .filter_map(|result| result.as_ref().ok())
+                .filter(|run| {
+                    run.repo == self.repo.id
+                        && run.candidate_oid == observed.target_oid
+                        && run.source == "controlled"
+                        && state
+                            .runs
+                            .iter()
+                            .any(|reference| reference.id == run.run_id && reference.post_sync)
+                        && (matches!(run.kind.as_str(), "cargo" | "nextest" | "full")
+                            || (run.kind == "docs" && self.docs_only()))
+                        && candidate::tree(root, &run.candidate_oid).as_deref()
+                            == Some(&run.tree_oid)
+                        && matches_lock(root, run)
+                }),
+        );
+        match benchmark {
+            Some(run) if run.outcome == "passed" && !runs.iter().any(Result::is_err) => {
+                stage(Verdict::Ready, "CURRENT_TARGET_RUN_VERIFIED")
+                    .details(json!({"run_id":run.run_id,"target_oid":observed.target_oid}))
+            }
+            _ => stage(Verdict::Unknown, "CURRENT_TARGET_SMOKE_UNPROVEN")
+                .details(json!({"target_oid":observed.target_oid})),
+        }
+    }
+}
+
+fn matches_lock(root: &Path, run: &RunRecord) -> bool {
+    run.kind == "docs"
+        || run
+            .inputs
+            .as_ref()
+            .and_then(|inputs| inputs.lock_sha256.as_ref())
+            .is_some_and(|expected| {
+                candidate::blob(root, &run.candidate_oid, "Cargo.lock")
+                    .is_ok_and(|lock| hash(&lock) == *expected)
+            })
+}
+
+fn latest<'a>(runs: impl Iterator<Item = &'a RunRecord>) -> Option<&'a RunRecord> {
+    runs.max_by_key(|run| crate::time::parse_rfc3339(&run.observed_at))
+}
+
+fn checkout(root: &Path, target_ref: &str) -> Option<PathBuf> {
+    let result = git(root, &["worktree", "list", "--porcelain", "-z"])
+        .ok()?
+        .success()
+        .ok()?;
+    let common = git_path(root, "--git-common-dir").ok()?;
+    for record in result
+        .stdout
+        .split(|byte| *byte == 0)
+        .collect::<Vec<_>>()
+        .split(|part| part.is_empty())
+    {
+        let Some(path) = record
+            .first()
+            .and_then(|part| part.strip_prefix(b"worktree "))
+        else {
+            continue;
+        };
+        if record
+            .iter()
+            .any(|part| part.strip_prefix(b"branch ") == Some(target_ref.as_bytes()))
+        {
+            let path = PathBuf::from(std::str::from_utf8(path).ok()?);
+            let valid = git_path(&path, "--git-common-dir").ok()? == common
+                && git(&path, &["symbolic-ref", "--quiet", "HEAD"])
+                    .ok()?
+                    .text()
+                    .ok()?
+                    .as_str()
+                    == target_ref;
+            return valid.then_some(path);
+        }
+    }
+    None
+}
+
+pub(super) fn synced_target(root: &Path, repo: &Repo, target: &str) -> bool {
+    revision(root, &repo.target_ref).as_deref() == Some(target)
+        && checkout(root, &repo.target_ref).is_some_and(|path| {
+            collect(&path, "HEAD")
+                .is_ok_and(|changes| changes.complete && !changes.dirty && changes.head == target)
+        })
+}
+
+fn root_reason(root: &Observed<PathBuf>) -> &'static str {
+    root.as_ref().err().copied().unwrap_or("REPO_UNAVAILABLE")
+}
+
+pub(super) fn confirmed_merge<'a>(
+    root: &Path,
+    candidate: &Candidate,
+    observed: &'a PullObservation,
+) -> Observed<&'a str> {
+    if observed.head_oid != candidate.oid {
+        return Err("PR_HEAD_CHANGED");
+    }
+    if observed.state != PullState::Merged {
+        return Err(match observed.state {
+            PullState::Open => "PR_OPEN",
+            PullState::Draft => "PR_DRAFT",
+            _ => "PR_CLOSED_UNMERGED",
+        });
+    }
+    let oid = observed
+        .merge_oid
+        .as_deref()
+        .ok_or("PR_MERGE_OID_UNAVAILABLE")?;
+    match candidate::ancestor(root, oid, &observed.target_oid) {
+        Some(true) => {}
+        Some(false) => return Err("PR_MERGE_NOT_CONTAINED_IN_TARGET"),
+        None => return Err("MERGE_TARGET_ANCESTRY_UNAVAILABLE"),
+    }
+    if candidate::ancestor(root, &candidate.target_oid, oid) != Some(true) {
+        return Err("MERGE_BASE_NOT_PROVEN");
+    }
+    if candidate::ancestor(root, &candidate.oid, oid) != Some(true)
+        && candidate::tree(root, oid).as_deref() != Some(&candidate.tree_oid)
+    {
+        return Err("MERGE_CANDIDATE_EQUIVALENCE_UNPROVEN");
+    }
+    Ok(oid)
+}
