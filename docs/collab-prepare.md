@@ -30,6 +30,8 @@ ifg --no-input collab batch init --preset single-repo \
   --item-test "B1=ifg:collab_discovery"
 ```
 
+Preset selections are limited to the [fixed Cargo test targets](../crates/ifg/src/batch/targets.rs) used by the local check runner. For a server item in the dual-repository example, use options such as `--item-path A1=crates/rg-http/src/api/collab_groups.rs --item-test A1=rg-http:collab_groups_tests`. Import an existing manifest for other policies. Importing one does not authorize new commands.
+
 After preparing this batch and committing the B1 changes, run its generated check in the bound worktree.
 
 ```sh

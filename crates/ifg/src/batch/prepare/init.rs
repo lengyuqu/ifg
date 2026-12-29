@@ -244,16 +244,10 @@ fn customize(manifest: &mut Value, args: &InitArgs) -> Result<(), AppError> {
             for name in names {
                 let (package, target) = name
                     .split_once(':')
-                    .filter(|(package, target)| {
-                        matches!(*package, "ifg" | "ifg-client")
-                            && !target.is_empty()
-                            && target
-                                .bytes()
-                                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-                    })
+                    .filter(|pair| crate::batch::targets::TESTS.contains(pair))
                     .ok_or_else(|| {
                         invalid(format!(
-                            "--item-test for {id} expects ifg:TARGET or ifg-client:TARGET"
+                            "--item-test for {id} requires a supported PACKAGE:TARGET selection"
                         ))
                     })?;
                 let check = format!("test-{package}-{target}");

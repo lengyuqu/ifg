@@ -560,3 +560,30 @@ fn rejects_symlink_paths_and_bypasses_configured_checkout_hooks() {
     assert!(!fixture.worktree("A-srv").join("hook-marker").exists());
     assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
 }
+
+#[test]
+fn prepare_accepts_server_targets_but_rejects_unrunnable_preset_selections() {
+    let fixture = Fixture::new();
+    status(
+        &fixture.init("dual-repo", &["--item-test", "A1=ifg:missing_test"]),
+        2,
+    );
+    assert!(!fixture.spec.exists());
+    let generated = fixture.init(
+        "dual-repo",
+        &[
+            "--item-path",
+            "A1=crates/rg-http/src/api/collab_groups.rs",
+            "--item-test",
+            "A1=rg-http:collab_groups_tests",
+            "--item-test",
+            "A1=rg-mcp:collab_mcp",
+        ],
+    );
+    status(&generated, 0);
+    let spec = read(&fixture.spec);
+    assert_eq!(
+        spec["manifest"]["items"][0]["required_checks"],
+        json!(["test-rg-http-collab_groups_tests", "test-rg-mcp-collab_mcp"])
+    );
+}
