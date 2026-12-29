@@ -244,8 +244,55 @@ fn controlled_cargo_measures_cases_and_manual_or_dirty_runs_stay_incomplete() {
 
     fs::write(fixture.repo.join("README.md"), "uncommitted\n").unwrap();
     let dirty_before = git_dir_changes(&fixture.repo);
-    let dirty = parse(collect(&fixture, "cargo", "ifg:collab_checks", &[]), 0);
+    let dirty = parse(collect(&fixture, "cargo", "ifg:collab_checks", &[]), 1);
     assert_eq!(dirty["outcome"], "incomplete");
     assert_eq!(dirty["steps"], json!([]));
     assert_eq!(git_dir_changes(&fixture.repo), dirty_before);
+}
+
+#[test]
+fn controlled_checks_can_use_local_git_fixtures_without_network_transports() {
+    let f = fixture();
+    f.rust_source(
+        r#"
+#[test]
+fn isolated_git() {
+    assert_eq!(std::env::var("GIT_ALLOW_PROTOCOL").unwrap(), "file");
+    let dest = std::path::PathBuf::from(std::env::var_os("CARGO_TARGET_DIR").unwrap()).join("empty.git");
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "--bare", "-q"]).arg(&dest).output().unwrap().status;
+    assert!(init.success());
+    let cloned = std::process::Command::new("git")
+        .args(["clone", "--bare", "-q"]).arg(&dest).arg(dest.with_file_name("copy.git"))
+        .output().unwrap().status;
+    assert!(cloned.success());
+}
+"#,
+    );
+    f.commit();
+    let before = git_dir_changes(&f.repo);
+    let run = parse(collect(&f, "cargo", "ifg:collab_checks", &[]), 0);
+    assert_eq!(run["outcome"], "passed");
+    assert_eq!(run["steps"][0]["counts"]["passed"], 1);
+    assert_eq!(git_dir_changes(&f.repo), before);
+    assert!(!f.repo.join("target/copy.git").exists());
+}
+
+#[test]
+fn failed_collection_exits_nonzero_and_keeps_a_readable_result() {
+    let f = fixture();
+    f.rust_source("#[test] fn regression() { assert_eq!(1, 2); }\n");
+    f.commit();
+    let failed = parse(collect(&f, "cargo", "ifg:collab_checks", &[]), 1);
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["steps"][0]["counts"]["failed"], 1);
+    let shown = parse(
+        leaf(&f, "runs")
+            .args(["show", failed["run_id"].as_str().unwrap()])
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(shown, failed);
 }

@@ -46,7 +46,13 @@ pub(super) fn run(args: &RunsArgs) -> Result<(), AppError> {
         Some(RunAction::Show { run_id }) => {
             show(&run_record::load(&ctx.dir, run_id)?, args.summary)?
         }
-        Some(RunAction::Collect(spec)) => show(&record(&ctx, spec, None)?, args.summary)?,
+        Some(RunAction::Collect(spec)) => {
+            let run = record(&ctx, spec, None)?;
+            show(&run, args.summary)?;
+            if run.outcome != "passed" {
+                return Err(AppError::Exit(crate::error::EXIT_GENERAL));
+            }
+        }
         Some(RunAction::Import {
             spec,
             transcript,
@@ -436,6 +442,12 @@ fn collect(
         RunKind::Full => {
             let mut command = build_command(&root, &target, "bash");
             command.args(["scripts/check.sh", "--full"]);
+            // The full workspace gate may have an explicit concurrency budget.
+            if let Ok(threads) = std::env::var("RUST_TEST_THREADS") {
+                if threads.parse::<usize>().is_ok_and(|n| n > 0) {
+                    command.env("RUST_TEST_THREADS", threads);
+                }
+            }
             let output = observe(command, TIMEOUT);
             record.steps =
                 transcript::full(&record.selection, output.code, output.bytes(), &targets);
@@ -543,6 +555,9 @@ fn build_command(root: &Path, target: &Path, tool: &str) -> Command {
     command
         .env("CARGO_TARGET_DIR", target)
         .env("CARGO_BUILD_BUILD_DIR", target)
+        // The workspace tests clone and push disposable local fixtures.
+        // Retain the network transport restriction for Git.
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .env("CARGOY_DISABLE", "1")
         .env("CARGO_TERM_COLOR", "never")
         .env("NEXTEST_STATUS_LEVEL", "all")
