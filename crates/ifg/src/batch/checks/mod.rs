@@ -503,7 +503,7 @@ fn check(args: &CheckArgs) -> Result<(), AppError> {
         if !old.result.belongs(&ctx, &snapshot, selection)
             || !old.result.eligible
             || old.result.case.is_some()
-            || old.result.result.outcome != "failed"
+            || policy_outcome(check, &old.result.result)? != "failed"
             || old.result.document_paths != paths
         {
             return Err(usage(
@@ -575,7 +575,7 @@ fn check(args: &CheckArgs) -> Result<(), AppError> {
     }
     let supersedes: Vec<_> = replaced
         .iter()
-        .filter(|old| covers(&result, &old.result))
+        .filter(|old| result.outcome == "passed" && covers(&result, &old.result))
         .map(|old| old.run_id.clone())
         .collect();
     if supersedes.len() != replaced.len() {
@@ -669,22 +669,27 @@ fn result_policy(check: &Check, result: &ResultFacts) -> Result<bool, AppError> 
     } && result.exit_code == Some(0))
 }
 
+fn policy_outcome<'a>(check: &Check, result: &'a ResultFacts) -> Result<&'a str, AppError> {
+    if result.execution_outcome == "passed" && !result_policy(check, result)? {
+        return Ok("failed");
+    }
+    Ok(&result.execution_outcome)
+}
+
 fn covers(new: &ResultFacts, old: &ResultFacts) -> bool {
-    new.outcome == "passed"
-        && old.outcome == "failed"
-        && match &old.counts {
-            Some(previous) => new.counts.as_ref().is_some_and(|current| {
-                current.passed >= previous.passed.saturating_add(previous.failed)
-                    && previous
-                        .ran()
-                        .iter()
-                        .all(|name| current.covered_cases.contains(*name))
-            }),
-            None => {
-                old.steps.contains_key("git_diff_check")
-                    || old.steps.get("no_test_transcript") == Some(&true)
-            }
+    match &old.counts {
+        Some(previous) => new.counts.as_ref().is_some_and(|current| {
+            current.passed >= previous.passed.saturating_add(previous.failed)
+                && previous
+                    .ran()
+                    .iter()
+                    .all(|name| current.covered_cases.contains(*name))
+        }),
+        None => {
+            old.steps.contains_key("git_diff_check")
+                || old.steps.get("no_test_transcript") == Some(&true)
         }
+    }
 }
 
 fn report(ctx: &Context, command: &str) -> Result<Value, AppError> {

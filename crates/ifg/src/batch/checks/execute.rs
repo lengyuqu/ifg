@@ -45,6 +45,7 @@ impl Counts {
 #[serde(deny_unknown_fields)]
 pub(super) struct ResultFacts {
     pub(super) outcome: String,
+    pub(super) execution_outcome: String,
     pub(super) exit_code: Option<i32>,
     pub(super) counts: Option<Counts>,
     pub(super) steps: BTreeMap<String, bool>,
@@ -55,6 +56,7 @@ impl ResultFacts {
     fn with_code(outcome: &str, exit_code: Option<i32>, reason: Option<&str>) -> Self {
         Self {
             outcome: outcome.into(),
+            execution_outcome: outcome.into(),
             exit_code,
             counts: None,
             steps: BTreeMap::new(),

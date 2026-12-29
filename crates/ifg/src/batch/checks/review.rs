@@ -55,10 +55,7 @@ fn make_evidence(run: &Run, check: &Check, extends: &[String]) -> Result<Option<
     }) {
         return Ok(None);
     }
-    let mut outcome = run.result.outcome.as_str();
-    if outcome == "passed" && !result_policy(check, &run.result)? {
-        outcome = "failed";
-    }
+    let outcome = policy_outcome(check, &run.result)?;
     Ok(Some(json!({
         "id": evidence_id(&run.run_id, &check.id), "check_id": check.id,
         "source": "agent_report", "observed_at": run.observed_at,
@@ -174,6 +171,10 @@ impl<'a> Prepared<'a> {
             .values()
             .map(|run| run.result.selection.clone())
             .collect();
+        let retries: BTreeSet<_> = runs
+            .values()
+            .flat_map(|run| run.result.supersedes.iter().cloned())
+            .collect();
         let p1 = storage::directory(&self.ctx.path.join("p1"))?;
         let path = storage::directory(&p1.join("runs"))?;
         let directory = Directory::open(&path).map_err(|err| err.input("run inventory"))?;
@@ -210,15 +211,17 @@ impl<'a> Prepared<'a> {
                 continue;
             }
             let old = self.ctx.run_record(id)?;
-            if old.result.result.outcome != "failed"
-                || !self
-                    .ctx
-                    .item()
-                    .required_checks
-                    .iter()
-                    .filter_map(|id| policy(&self.ctx.batch, id))
-                    .any(|check| self.applicable(&old.result, check))
-            {
+            let mut include = retries.contains(id);
+            for check_id in &self.ctx.item().required_checks {
+                let check = policy(&self.ctx.batch, check_id).expect("declared check");
+                if self.applicable(&old.result, check)
+                    && policy_outcome(check, &old.result.result)? == "failed"
+                {
+                    include = true;
+                    break;
+                }
+            }
+            if !include {
                 continue;
             }
             runs.insert(id.to_owned(), old);
@@ -254,7 +257,11 @@ impl<'a> Prepared<'a> {
                             "RETRY_SCOPE_MISMATCH: replacement does not cover the original result",
                         ));
                     }
-                    replaces.push(old_id.clone());
+                    if policy_outcome(check, &run.result)? == "passed"
+                        && policy_outcome(check, &old.result)? == "failed"
+                    {
+                        replaces.push(old_id.clone());
+                    }
                 }
                 rows.extend(make_evidence(run, check, &replaces)?);
                 if rows.len() > MAX_RUNS {

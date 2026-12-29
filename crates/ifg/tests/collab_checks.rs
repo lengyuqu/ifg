@@ -552,6 +552,34 @@ fn optional_case() {}
 }
 
 #[test]
+fn shared_run_is_evaluated_against_each_items_case_policy() {
+    let f = Fixture::new();
+    f.rust_source("#[test] fn run() {}\n#[test] #[ignore] fn optional_case() {}\n");
+    f.commit();
+    f.manifest(
+        &[("B1", "required", &[]), ("B2", "optional", &[])],
+        json!([
+            {"id": "required", "kind": "test", "accepts": ["local_review"],
+                "expected": {"selection": "ifg:collab_checks", "required_cases": ["run", "optional_case"]}},
+            {"id": "optional", "kind": "test", "accepts": ["local_review"],
+                "expected": {"selection": "ifg:collab_checks", "required_cases": ["run"],
+                    "optional_cases": ["optional_case"]}},
+        ]),
+    );
+    let run = f.run("B1", "required", &[], 1);
+    assert_eq!(
+        run["run"]["result"]["result"]["execution_outcome"],
+        "passed"
+    );
+    let run_id = id(&run, "run_id");
+    let blocked = parse(f.leaf("submit", "B1", &["--run-id", &run_id]), 1);
+    assert_eq!(blocked["evidence"][0]["outcome"], "failed");
+    let eligible = parse(f.leaf("submit", "B2", &["--run-id", &run_id]), 0);
+    assert_eq!(eligible["evidence"][0]["outcome"], "passed");
+    assert_eq!(eligible["evidence"][0]["details"]["run_id"], run_id);
+}
+
+#[test]
 fn rejects_zero_tests_missing_required_cases_and_unapproved_skip() {
     let f = Fixture::new();
     f.rust_source("pub fn no_cases() {}\n");
