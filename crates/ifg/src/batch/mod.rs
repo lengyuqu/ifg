@@ -1,10 +1,14 @@
 //! Read-only batch observations. Manifest and review records never execute actions.
 pub mod observe;
+/// Explicit local preparation, kept separate from read-only observation.
+pub mod prepare;
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
+
+pub(crate) mod targets;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

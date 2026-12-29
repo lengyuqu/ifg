@@ -9,9 +9,9 @@ use crate::error::AppError;
 use super::{Batch, Facts, Item, Snapshot};
 use records::{Directory, Local, RecordError};
 
-mod git;
+pub(crate) mod git;
 pub(crate) mod inventory;
-mod records;
+pub(crate) mod records;
 
 #[cfg(test)]
 mod tests;

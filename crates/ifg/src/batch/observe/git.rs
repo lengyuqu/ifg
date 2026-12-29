@@ -433,7 +433,7 @@ fn is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Option<bool> {
     }
 }
 
-fn authorized_transport(
+pub(crate) fn authorized_transport(
     repo: &Repo,
     raw: &str,
     offline: bool,

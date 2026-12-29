@@ -17,7 +17,7 @@ const RECORD_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_REPOS: usize = 32;
 const MAX_ITEMS: usize = 256;
 
-pub(super) struct Directory {
+pub(crate) struct Directory {
     #[cfg(unix)]
     root: File,
     #[cfg(windows)]
@@ -29,14 +29,14 @@ pub(super) struct Directory {
 }
 
 #[derive(Debug)]
-pub(super) enum RecordError {
+pub(crate) enum RecordError {
     Missing,
     Invalid,
     Unavailable,
 }
 
 impl RecordError {
-    pub(super) fn input(self, name: &str) -> AppError {
+    pub(crate) fn input(self, name: &str) -> AppError {
         match self {
             Self::Missing => AppError::NotFound(format!("{name} was not found")),
             Self::Invalid => {
@@ -59,7 +59,7 @@ impl From<io::Error> for RecordError {
 
 #[cfg(unix)]
 impl Directory {
-    pub(super) fn open(path: &Path) -> Result<Self, RecordError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, RecordError> {
         use rustix::fs::{open, Mode, OFlags};
 
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
@@ -68,7 +68,7 @@ impl Directory {
         Ok(Self { root: root.into() })
     }
 
-    pub(super) fn children(
+    pub(crate) fn children(
         &self,
     ) -> Result<impl Iterator<Item = Result<OsString, RecordError>> + '_, RecordError> {
         use std::os::unix::ffi::OsStrExt;
@@ -136,7 +136,7 @@ fn unix_error(error: rustix::io::Errno) -> RecordError {
 
 #[cfg(windows)]
 impl Directory {
-    pub(super) fn open(path: &Path) -> Result<Self, RecordError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, RecordError> {
         use std::path::Component;
 
         // Opening a reparse point affects only the final component. Hold each
@@ -160,7 +160,7 @@ impl Directory {
         })
     }
 
-    pub(super) fn children(
+    pub(crate) fn children(
         &self,
     ) -> Result<impl Iterator<Item = Result<OsString, RecordError>> + '_, RecordError> {
         use std::os::windows::fs::MetadataExt;
@@ -222,7 +222,7 @@ fn windows_open(path: &Path, directory: bool) -> Result<File, RecordError> {
 }
 
 impl Directory {
-    pub(super) fn read(&self, path: &[impl AsRef<OsStr>]) -> Result<(Value, Vec<u8>), RecordError> {
+    pub(crate) fn read(&self, path: &[impl AsRef<OsStr>]) -> Result<(Value, Vec<u8>), RecordError> {
         let file = self.open_file(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.len() > RECORD_LIMIT {
@@ -237,7 +237,7 @@ impl Directory {
         Ok((json.0, bytes))
     }
 
-    pub(super) fn optional(&self, name: &str) -> Result<Option<Value>, AppError> {
+    pub(crate) fn optional(&self, name: &str) -> Result<Option<Value>, AppError> {
         match self.read(&[name]) {
             Ok((value, _)) => Ok(Some(value)),
             Err(RecordError::Missing) => Ok(None),
@@ -314,7 +314,7 @@ impl<'de> Deserialize<'de> for UniqueJson {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Local {
+pub(crate) struct Local {
     schema: String,
     batch_id: String,
     #[serde(default)]
@@ -325,13 +325,13 @@ pub(super) struct Local {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Binding {
+pub(crate) struct Binding {
     pub root: PathBuf,
     pub remote: String,
 }
 
 impl Local {
-    pub(super) fn load(directory: &Directory, batch: &Batch) -> Result<Self, AppError> {
+    pub(crate) fn load(directory: &Directory, batch: &Batch) -> Result<Self, AppError> {
         let Some(value) = directory.optional("local.json")? else {
             return Ok(Self::default());
         };
@@ -357,14 +357,14 @@ impl Local {
     }
 }
 
-pub(super) fn manifest(directory: &Directory) -> Result<Batch, AppError> {
+pub(crate) fn manifest(directory: &Directory) -> Result<Batch, AppError> {
     let (value, _) = directory
         .read(&["batch.json"])
         .map_err(|err| err.input("batch.json"))?;
     parse_manifest(value)
 }
 
-pub(super) fn parse_manifest(value: Value) -> Result<Batch, AppError> {
+pub(crate) fn parse_manifest(value: Value) -> Result<Batch, AppError> {
     let batch: Batch =
         serde_json::from_value(value).map_err(|_| invalid_manifest("invalid structure"))?;
     if batch.schema != "ifg.collab.batch/1" {
@@ -476,7 +476,7 @@ pub(super) fn parse_manifest(value: Value) -> Result<Batch, AppError> {
     Ok(batch)
 }
 
-pub(super) fn selections<'a>(
+pub(crate) fn selections<'a>(
     review: &'a Value,
     batch: &Batch,
 ) -> Result<BTreeMap<&'a str, Option<&'a Value>>, AppError> {
@@ -526,7 +526,7 @@ fn valid_repo(repo: &Repo) -> bool {
         && full_oid(&repo.base_oid)
 }
 
-pub(super) fn full_oid(oid: &str) -> bool {
+pub(crate) fn full_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64)
         && oid.bytes().all(|ch| ch.is_ascii_hexdigit())
         && oid.bytes().any(|ch| ch != b'0')
@@ -561,7 +561,7 @@ fn id(value: &str) -> bool {
             && stem.as_bytes()[3].is_ascii_digit())
 }
 
-pub(super) fn network_identity(value: &str, allow_prefix: bool) -> bool {
+pub(crate) fn network_identity(value: &str, allow_prefix: bool) -> bool {
     let Some((authority, path)) = value.split_once('/') else {
         return false;
     };

@@ -676,7 +676,7 @@ pub(crate) fn validate_output(cli: &Cli, matches: &ArgMatches) -> Result<(), App
             || cli.strict_fields
         {
             return Err(AppError::Usage(
-                "collab read commands support a single JSON report or --summary; output filters and templates are unavailable".into(),
+                "collab commands support a single JSON report or --summary; output filters and templates are unavailable".into(),
             ));
         }
         if summary && cli.json {

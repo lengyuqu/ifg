@@ -152,7 +152,18 @@ pub(super) fn show(cli: &Cli, value: &Value) {
 }
 
 pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Result<(), AppError> {
+    if matches!(command, CollabCommand::Batch { .. })
+        && (file.is_some() || cli.repo.is_some() || cli.host.is_some())
+    {
+        return Err(AppError::Usage(
+            "collab batch uses local records only; omit --session-file, --host and --repo/-R"
+                .into(),
+        ));
+    }
     match command {
+        CollabCommand::Batch {
+            command: CollabBatchCommand::Prepare(args),
+        } => return args.run(crate::input::enabled()),
         CollabCommand::Task {
             command:
                 command @ (CollabTaskCommand::Context { .. } | CollabTaskCommand::Overlaps { .. }),

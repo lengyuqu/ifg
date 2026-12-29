@@ -235,6 +235,13 @@ impl Cli {
     pub fn batch_collab_summary(&self) -> Option<bool> {
         match &self.command {
             Command::Collab {
+                command:
+                    CollabCommand::Batch {
+                        command: CollabBatchCommand::Prepare(args),
+                    },
+                ..
+            } => Some(args.summary()),
+            Command::Collab {
                 command: CollabCommand::Resume(args),
                 ..
             } => Some(args.options.summary),
@@ -1758,7 +1765,7 @@ pub enum CollabCommand {
     Resume(CollabResumeArgs),
     /// Verify whether a batch or subset meets the requirements of a stage
     Verify(CollabVerifyArgs),
-    /// Discover saved batch plans on this machine
+    /// Work with local batch plans, worktrees and delivery records
     Batch {
         #[command(subcommand)]
         command: CollabBatchCommand,
@@ -1876,6 +1883,9 @@ pub enum CollabCommand {
     },
 }
 
+#[path = "batch/prepare/args.rs"]
+pub mod prepare_args;
+
 #[derive(Debug, clap::Args)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["batch", "group", "task"])))]
 pub struct CollabResumeArgs {
@@ -1942,6 +1952,8 @@ pub struct CollabBatchOutput {
 
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
+    #[command(flatten)]
+    Prepare(prepare_args::Commands),
     /// List batch.json plans in the direct subdirectories of a local root
     ///
     /// Reads only local plan metadata. Omit --session-file, --host and -R.
