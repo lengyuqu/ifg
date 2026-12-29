@@ -79,6 +79,13 @@ unsafe_code = "deny"
 all = { level = "warn", priority = -1 }
 
 # Smaller distribution binaries without changing debug builds or test times.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -10,11 +10,16 @@ usage() {
     echo "--storage previews worktree build storage with cargoy (no tests or removals)"
 }
 
+use_cargoy() { [[ -z "${CARGOY_DISABLE:-}" ]] && command -v cargoy >/dev/null 2>&1; }
+
 case "${1:-}" in
     -p|--package)
         if [[ -z "${2:-}" || "$2" == -* ]]; then
             usage >&2
             exit 2
+        fi
+        if use_cargoy; then
+            exec cargoy test --locked "$@"
         fi
         exec cargo test --locked "$@"
         ;;
@@ -44,7 +49,11 @@ step "cargo fmt --check"
 cargo fmt --all --check
 
 step "cargo clippy"
-cargo clippy --workspace --all-targets --locked -- -D warnings
+if use_cargoy; then
+    cargoy clippy --workspace --all-targets --locked -- -D warnings
+else
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+fi
 
 step "man pages are generated"
 bash scripts/gen-man.sh --check
@@ -54,7 +63,11 @@ bash scripts/ci/test-release.sh
 python3 scripts/ci/test-release-channels.py
 
 step "cargo test"
-cargo test --workspace --locked
+if use_cargoy; then
+    cargoy test --workspace --locked
+else
+    cargo test --workspace --locked
+fi
 
 step "cargo audit"
 if cargo audit --version >/dev/null 2>&1; then
