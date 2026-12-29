@@ -179,8 +179,15 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
                 },
         } => return discovery::list_groups(*limit, cursor.as_deref(), *summary, file, cli).await,
         CollabCommand::Batch {
-            command: CollabBatchCommand::Preflight(args),
-        } => return args.run(crate::input::enabled()),
+            command:
+                CollabBatchCommand::Preflight {
+                    batch,
+                    order,
+                    strict,
+                    summary,
+                    ..
+                },
+        } => return crate::batch::preflight::run(batch, order.as_deref(), *strict, *summary),
         _ => {}
     }
     if matches!(

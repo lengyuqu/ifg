@@ -264,10 +264,10 @@ impl Cli {
             Command::Collab {
                 command:
                     CollabCommand::Batch {
-                        command: CollabBatchCommand::Preflight(args),
+                        command: CollabBatchCommand::Preflight { summary, .. },
                     },
                 ..
-            } => Some(args.summary()),
+            } => Some(*summary),
             _ => None,
         }
     }
@@ -1947,9 +1947,6 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
-#[path = "batch/preflight/args.rs"]
-pub mod preflight_args;
-
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
     /// List batch.json plans in the direct subdirectories of a local root
@@ -1959,12 +1956,28 @@ pub enum CollabBatchCommand {
         /// Directory containing the batch directories
         #[arg(long, value_name = "DIR")]
         root: PathBuf,
+        /// Print a human-readable list of plans and scan issues (default: JSON)
+        #[arg(long)]
+        summary: bool,
+    },
+    /// Check actual changes and try the selected merge order in isolation
+    Preflight {
+        /// Directory containing batch.json and local.json
+        #[arg(long, value_name = "DIR")]
+        batch: PathBuf,
+        /// Explicit order file (otherwise p1/order.json or manifest order)
+        #[arg(long, value_name = "FILE")]
+        order: Option<PathBuf>,
+        /// Require current, selected deliveries and a successful ordered merge
+        #[arg(long)]
+        strict: bool,
+        /// Use only local facts (preflight always runs without network access)
+        #[arg(long)]
+        offline: bool,
         /// Print a human-readable summary (default: JSON)
         #[arg(long)]
         summary: bool,
     },
-    #[command(flatten)]
-    Preflight(preflight_args::Commands),
 }
 
 /// `ifg collab template …`: repository-admin managed immutable template

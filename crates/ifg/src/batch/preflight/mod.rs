@@ -5,12 +5,11 @@ mod merge;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::cli::preflight_args::Commands;
 use crate::error::{AppError, EXIT_GENERAL};
 
 use super::changes::{collect, diff_paths, revision, Changes};
@@ -19,82 +18,78 @@ use super::{Item, Repo};
 use inputs::{active, Delivery, ObservedRepo, Order, OrderEntry};
 use merge::{Isolated, Merge, Status};
 
-impl Commands {
-    pub fn run(&self, _input_enabled: bool) -> Result<(), AppError> {
-        let Self::Preflight {
-            batch,
-            order,
-            strict,
-            offline: _,
-            summary,
-        } = self;
-        let directory = Directory::open(batch).map_err(|error| error.input("batch directory"))?;
-        let (manifest, bytes) = directory
-            .read(&["batch.json"])
-            .map_err(|error| error.input("batch.json"))?;
-        let batch = records::parse_manifest(manifest)?;
-        let local = Local::load(&directory, &batch)?;
-        let deliveries = inputs::deliveries(&directory, &batch)?;
-        let order = Order::load(&directory, &batch, order.as_deref())?;
-        let repositories = batch
-            .repos
-            .iter()
-            .filter_map(|repo| {
-                let items = batch
+pub(crate) fn run(
+    batch: &Path,
+    order: Option<&Path>,
+    strict: bool,
+    summary: bool,
+) -> Result<(), AppError> {
+    let directory = Directory::open(batch).map_err(|error| error.input("batch directory"))?;
+    let (manifest, bytes) = directory
+        .read(&["batch.json"])
+        .map_err(|error| error.input("batch.json"))?;
+    let batch = records::parse_manifest(manifest)?;
+    let local = Local::load(&directory, &batch)?;
+    let deliveries = inputs::deliveries(&directory, &batch)?;
+    let order = Order::load(&directory, &batch, order)?;
+    let repositories = batch
+        .repos
+        .iter()
+        .filter_map(|repo| {
+            let items = batch
+                .items
+                .iter()
+                .filter(|item| active(item) && item.repo == repo.id)
+                .collect::<Vec<_>>();
+            (!items.is_empty()).then(|| {
+                let entries = order.repos.get(&repo.id).map_or(&[][..], Vec::as_slice);
+                inspect(repo, &items, &local, &deliveries, entries, &order, strict)
+            })
+        })
+        .collect::<Vec<_>>();
+    let verdict = repositories
+        .iter()
+        .map(|repo| repo.verdict)
+        .max()
+        .unwrap_or_default();
+    let dependencies = batch
+        .items
+        .iter()
+        .filter(|item| active(item))
+        .flat_map(|item| {
+            item.dependencies.iter().filter_map(|dependency| {
+                let prerequisite = batch
                     .items
                     .iter()
-                    .filter(|item| active(item) && item.repo == repo.id)
-                    .collect::<Vec<_>>();
-                (!items.is_empty()).then(|| {
-                    let entries = order.repos.get(&repo.id).map_or(&[][..], Vec::as_slice);
-                    inspect(repo, &items, &local, &deliveries, entries, &order, *strict)
+                    .find(|other| other.id == dependency.item)?;
+                (item.repo != prerequisite.repo).then_some(CrossRepositoryDependency {
+                    item: &item.id,
+                    repo: &item.repo,
+                    prerequisite: &prerequisite.id,
+                    prerequisite_repo: &prerequisite.repo,
+                    at: &dependency.at,
+                    requires: &dependency.requires,
                 })
             })
-            .collect::<Vec<_>>();
-        let verdict = repositories
-            .iter()
-            .map(|repo| repo.verdict)
-            .max()
-            .unwrap_or_default();
-        let dependencies = batch
-            .items
-            .iter()
-            .filter(|item| active(item))
-            .flat_map(|item| {
-                item.dependencies.iter().filter_map(|dependency| {
-                    let prerequisite = batch
-                        .items
-                        .iter()
-                        .find(|other| other.id == dependency.item)?;
-                    (item.repo != prerequisite.repo).then_some(CrossRepositoryDependency {
-                        item: &item.id,
-                        repo: &item.repo,
-                        prerequisite: &prerequisite.id,
-                        prerequisite_repo: &prerequisite.repo,
-                        at: &dependency.at,
-                        requires: &dependency.requires,
-                    })
-                })
-            })
-            .collect();
-        let report = Report {
-            schema: "ifg.collab.preflight/1",
-            batch_id: &batch.batch_id,
-            revision: batch.revision,
-            manifest_digest: format!("sha256:{:x}", Sha256::digest(bytes)),
-            mode: if *strict { "strict" } else { "early" },
-            verdict: verdict.name(*strict),
-            offline: true,
-            order_source: order.source,
-            repositories,
-            dependencies,
-        };
-        report.write(*summary)?;
-        if *strict && verdict != Verdict::Clean {
-            return Err(AppError::Exit(EXIT_GENERAL));
-        }
-        Ok(())
+        })
+        .collect();
+    let report = Report {
+        schema: "ifg.collab.preflight/1",
+        batch_id: &batch.batch_id,
+        revision: batch.revision,
+        manifest_digest: format!("sha256:{:x}", Sha256::digest(bytes)),
+        mode: if strict { "strict" } else { "early" },
+        verdict: verdict.name(strict),
+        offline: true,
+        order_source: order.source,
+        repositories,
+        dependencies,
+    };
+    report.write(summary)?;
+    if strict && verdict != Verdict::Clean {
+        return Err(AppError::Exit(EXIT_GENERAL));
     }
+    Ok(())
 }
 
 #[derive(Serialize)]
