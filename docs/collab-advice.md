@@ -7,6 +7,8 @@ ifg collab batch resources --batch BATCH --advice
 
 `--summary` 显示各仓库已保存快照的采集时间、适用性、目录冲突、记录中的预算结论和未知条件。`--advice` 输出 `ifg.collab.resource-advice/1` JSON，可逐项查看检查原件、变化和建议。`--summary` 与 `--advice` 互斥。使用 [资源清单](collab-resources.md) 中原有的命令查看完整库存、显式补采集或登记目录。
 
+比对同一批次时，用 `batch_id`、`revision` 和 `manifest_digest` 共同确认范围。建议报告、精简恢复、精简集成和离线审核都以 `sha256:<hex>` 表示顶层清单摘要。磁盘记录仍沿用原格式。精简集成只列快照时间、状态、冲突数及历史容量摘要，目录明细和限制原因可用 `--advice` 展开。快照不适用时，不能把历史容量当作当前预算。
+
 ## 使用资源快照
 
 `before` 和 `after` 是采集时选择的标签。以 `observed_at` 了解实际采集时间。`previous_revision`、`manifest_mismatch`、`invalid` 和 `unavailable` 分别说明旧修订、同修订不同清单、损坏和无法读取。`observed_with_changes` 会列出采集后发现的注册目录、实际解析路径或环境目录覆盖变化。

@@ -708,3 +708,96 @@ fn cross_repository_advice_identifies_the_unconfirmed_server_baseline() {
         .unwrap()
         .contains(&json!("CURRENT_SERVER_BASELINE_UNCONFIRMED")));
 }
+
+fn compact_report(f: &Fixture, command: &[&str]) -> Value {
+    parse(
+        f.command()
+            .args(command)
+            .args(["--compact", "--offline", "--batch"])
+            .arg(&f.batch)
+            .output()
+            .unwrap(),
+        0,
+    )
+}
+
+#[test]
+fn combined_views_share_the_manifest_and_distinguish_a_missing_original() {
+    let f = Fixture::new();
+    f.manifest(&[("B1", "docs", &["README.md"])], docs_check());
+    fs::write(f.repo.join("README.md"), "# Current\n").unwrap();
+    f.commit();
+    let run = accepted(&f, "docs");
+    let original = f.batch.join(format!("p1/runs/{run}/result.json"));
+    let bytes = fs::read(&original).unwrap();
+    let expected = format!("sha256:{}", manifest_digest(&f));
+    for ready in [true, false, true] {
+        if ready {
+            fs::write(&original, &bytes).unwrap();
+        } else {
+            fs::remove_file(&original).unwrap();
+        }
+        let resume = compact_report(&f, &["resume"]);
+        let integration = compact_report(&f, &["batch", "integration"]);
+        let audit = compact_report(&f, &["batch", "audit"]);
+        let advice = advice(&f);
+        for view in [&resume, &integration, &audit, &advice] {
+            assert_eq!(view["manifest_digest"], expected);
+        }
+        let verdict = if ready { "ready" } else { "unknown" };
+        assert_eq!(resume["verdict"], verdict);
+        assert_eq!(audit["verdict"], verdict);
+        assert_eq!(audit["required_gaps"] == 0, ready);
+        assert_eq!(integration["delivery_counts"], resume["counts"]);
+        let item = &advice["revalidation"]["items"][0];
+        assert_eq!(item["formal_verdict"], verdict);
+        assert_eq!(item["checks"][0]["status"] == "reusable", ready);
+    }
+}
+
+#[test]
+fn combined_resource_views_validate_the_same_saved_phases() {
+    let f = Fixture::new();
+    f.manifest(&[("B1", "docs", &[])], docs_check());
+    let mut phase = snapshot("before", json!([]), json!({}), None);
+    phase["conflicts"] = json!([]);
+    let mut record = stored(&f, phase, Value::Null);
+    for expected in [
+        "observed",
+        "manifest_mismatch",
+        "capacity",
+        "revision",
+        "phase",
+    ] {
+        if expected == "manifest_mismatch" {
+            record["manifest_digest"] = json!("0".repeat(64));
+        } else if expected == "revision" {
+            record["inventory"]["before"]["filesystems"] = json!({});
+            record["inventory"]["before"]["revision"] = json!(2);
+        } else if expected == "phase" {
+            record["inventory"]["before"]["revision"] = json!(1);
+            record["inventory"]["before"]["phase"] = json!("after");
+        } else if expected == "capacity" {
+            record["manifest_digest"] = json!(manifest_digest(&f));
+            record["inventory"]["before"]["filesystems"] =
+                json!({"1":{"available_bytes":100,"total_bytes":2}});
+        }
+        seal(&mut record);
+        write_record(&f, &record);
+        let full = advice(&f);
+        let compact = compact_report(&f, &["batch", "integration"]);
+        let saved = &full["resources"]["repositories"][0]["before"];
+        let brief = &compact["resources"]["cli"]["before"];
+        assert_eq!(
+            saved["status"],
+            if matches!(expected, "capacity" | "revision" | "phase") {
+                "invalid"
+            } else {
+                expected
+            }
+        );
+        assert_eq!(brief["status"], saved["status"]);
+        assert_eq!(brief["observed_at"], saved["observed_at"]);
+        assert!(!brief.to_string().contains(f.repo.to_str().unwrap()));
+    }
+}

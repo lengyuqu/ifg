@@ -17,7 +17,7 @@ pub(super) fn run(ctx: &Context) -> Result<(), AppError> {
     ctx.current()?;
     crate::output::print_json(&json!({
         "schema":"ifg.collab.resource-advice/1", "source":"local_offline",
-        "batch_id":ctx.batch.batch_id, "revision":ctx.batch.revision, "manifest_digest":ctx.manifest_digest,
+        "batch_id":ctx.batch.batch_id, "revision":ctx.batch.revision, "manifest_digest":format!("sha256:{}", ctx.manifest_digest),
         "resources":resources,"revalidation":advice,
     }));
     Ok(())

@@ -16,7 +16,7 @@ use crate::batch::{changes, Batch, Repo};
 use crate::cli::resources_args::Commands;
 use crate::error::AppError;
 
-pub(crate) use inventory::snapshot_summary;
+pub(crate) use snapshot::snapshot_summary;
 
 impl Commands {
     pub async fn run(&self, _cli: &crate::cli::Cli) -> Result<(), AppError> {

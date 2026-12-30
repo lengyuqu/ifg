@@ -532,6 +532,59 @@ fn saved<'a>(
     )
 }
 
+/// The integration view uses the same validated observations as resource
+/// advice, but never exposes local paths, configured overrides or cache data.
+pub(crate) fn snapshot_summary(dir: &Path, manifest_digest: &str) -> Value {
+    let Ok(ctx) = Context::open(dir) else {
+        return json!({"status":"unavailable"});
+    };
+    if ctx.manifest_digest != manifest_digest {
+        return json!({"status":"changed"});
+    }
+    let mut result = BTreeMap::new();
+    for repo in &ctx.batch.repos {
+        let (view, _) = repository(&ctx, repo);
+        let before = &view["before"];
+        let after = &view["after"];
+        let status = if before["status"] == after["status"] {
+            match before["status"].as_str() {
+                Some("unobserved") if view.get("record_digest").is_none() => "missing",
+                Some("observed" | "observed_with_changes") => "saved",
+                Some(status) => status,
+                None => "unavailable",
+            }
+        } else {
+            "partial"
+        };
+        result.insert(
+            &repo.id,
+            json!({
+                "status": status,
+                "before": compact_phase(before),
+                "after": compact_phase(after),
+            }),
+        );
+    }
+    if ctx.current().is_err() {
+        return json!({"status":"changed"});
+    }
+    json!(result)
+}
+
+fn compact_phase(phase: &Value) -> Value {
+    let minimum = phase["filesystems"].as_object().and_then(|map| {
+        map.values()
+            .filter_map(|row| row["available_bytes"].as_u64())
+            .min()
+    });
+    json!({
+        "status":phase["status"], "source":phase["source"],
+        "observed_at":phase["observed_at"], "reasons":phase["reasons"],
+        "conflicts":phase["conflicts"].as_array().map(Vec::len),
+        "min_available_bytes":minimum, "estimate_bytes":phase["estimate_bytes"],
+    })
+}
+
 pub(super) fn report(ctx: &Context) -> Result<Value, AppError> {
     let (repositories, builds): (Vec<_>, Vec<_>) = ctx
         .batch
@@ -624,4 +677,25 @@ pub(super) fn summary(ctx: &Context) -> Result<(), AppError> {
         report["directory_coverage"].as_str().unwrap_or("unknown")
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn saved_inventory_projects_only_historical_values() {
+        let sample = json!({"status":"observed","source":"historical",
+            "observed_at":"2026-12-30T00:00:00Z",
+            "filesystems":{"1":{"available_bytes":11},"2":{"available_bytes":7}},
+            "conflicts":[{"path":"/private/path"}],"extra":["/private/path"]});
+        let projected = compact_phase(&sample);
+        assert_eq!(projected["min_available_bytes"], 7);
+        assert_eq!(projected["conflicts"], 1);
+        assert!(projected["estimate_bytes"].is_null());
+        assert!(!projected.to_string().contains("/private"));
+        let absent = compact_phase(&unavailable("unavailable", "RESOURCE_RECORD_UNAVAILABLE"));
+        assert!(absent["min_available_bytes"].is_null());
+        assert!(absent["conflicts"].is_null());
+    }
 }
