@@ -18,6 +18,9 @@ pub(in crate::batch) fn inputs(
     let mut selection_label = None;
     let mut impact_report = Value::Null;
     let mut observed_at = None;
+    let mut current_inputs = Value::Null;
+    let mut candidate_paths = Vec::new();
+    let mut original_inputs = Value::Null;
     let mut compare = || -> Result<(), &'static str> {
         let ctx = Context::load(path, item).map_err(|_| "CHECK_CONTEXT_UNAVAILABLE")?;
         let check = policy(&ctx.batch, check).ok_or("CHECK_POLICY_UNAVAILABLE")?;
@@ -32,6 +35,17 @@ pub(in crate::batch) fn inputs(
             return Err("CHANGE_FACTS_UNAVAILABLE");
         }
         let mut paths = facts.paths.clone();
+        candidate_paths = facts.paths.clone();
+        let current = checkout.snapshot(repo, &facts, selection);
+        if let Ok(snapshot) = &current {
+            current_inputs = json!({
+                "candidate_oid":snapshot.head,"tree_oid":snapshot.tree_oid,"base_oid":snapshot.base_oid,
+                "target_oid":snapshot.target_oid,"dirty":snapshot.dirty,"checkout_digest":snapshot.checkout_digest,
+                "environment_digest":snapshot.environment_digest,"paths_digest":snapshot.changes_digest,
+                "definition_digest":selection.definition(),
+                "platform":format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+            });
+        }
         let comparison = run_id
             .zip(run_digest)
             .map(|(id, expected)| original(&ctx, id, expected))
@@ -58,6 +72,12 @@ pub(in crate::batch) fn inputs(
         };
         let run = original.result;
         observed_at = Some(run.observed_at.clone());
+        original_inputs = json!({
+            "candidate_oid":run.snapshot.head,"tree_oid":run.snapshot.tree_oid,"base_oid":run.snapshot.base_oid,
+            "target_oid":run.snapshot.target_oid,"definition_digest":run.definition_digest,
+            "environment_digest":run.snapshot.environment_digest,"paths_digest":run.snapshot.changes_digest,
+            "complete_suite":run.eligible && run.case.is_none() && !run.snapshot.dirty,
+        });
         if run.definition_digest != selection.definition() || run.selection != selection.label() {
             changed.push("check_definition");
         }
@@ -91,7 +111,7 @@ pub(in crate::batch) fn inputs(
         if lock_differs {
             changed.push("cargo_lock");
         }
-        match checkout.snapshot(repo, &facts, selection) {
+        match current {
             Ok(current) => {
                 let old = run.snapshot;
                 if current.tree_oid != old.tree_oid {
@@ -124,6 +144,7 @@ pub(in crate::batch) fn inputs(
         "execution_policy":"batch_check", "selection":selection_label,
         "changed_inputs":changed, "unknown_conditions":unknown,
         "path_impact":impact_report, "run_observed_at":observed_at,
+        "current_inputs":current_inputs,"original_inputs":original_inputs,"candidate_paths":candidate_paths,
     })
 }
 

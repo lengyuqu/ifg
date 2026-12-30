@@ -1,6 +1,8 @@
 //! Explicit resource inventory for trusted local batch bindings.
 mod advice;
+mod budget;
 mod inventory;
+mod peaks;
 mod snapshot;
 
 use std::path::{Path, PathBuf};

@@ -28,6 +28,9 @@ pub struct ResourcesArgs {
     /// Explain saved snapshots and evidence applicability as JSON without collecting resources.
     #[arg(long, conflicts_with = "summary")]
     pub advice: bool,
+    /// Use an explicit disk budget input with --advice or --summary.
+    #[arg(long)]
+    pub budget: Option<PathBuf>,
     #[command(subcommand)]
     pub action: Option<ResourceAction>,
 }
@@ -49,6 +52,9 @@ pub enum ResourceAction {
         /// Estimated extra bytes per build from a comparable run.
         #[arg(long)]
         estimate_bytes: Option<u64>,
+        /// Import a bounded local peak series with --phase after.
+        #[arg(long)]
+        peak_sample: Option<PathBuf>,
     },
     /// Register an additional local build directory for the next collection.
     Register {

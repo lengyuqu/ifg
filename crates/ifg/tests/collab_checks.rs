@@ -784,3 +784,6 @@ mod p0_evidence;
 
 #[path = "batch_p21/advice.rs"]
 mod p21_advice;
+
+#[path = "batch_p22/budget.rs"]
+mod p22_budget;

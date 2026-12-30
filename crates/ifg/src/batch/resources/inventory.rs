@@ -14,7 +14,7 @@ use crate::batch::Repo;
 use crate::cli::resources_args::{Phase, ResourceAction, ResourcesArgs};
 use crate::error::AppError;
 
-use super::{git_text, now, usage, value, Context};
+use super::{git_text, usage, value, Context};
 
 const LOCK: &str = ".ifg-p1.lock";
 pub(super) const SCHEMA: &str = "ifg.collab.resource-snapshot/1";
@@ -33,7 +33,17 @@ pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
             "--advice is only available when reading saved resources",
         ));
     }
+    if args.budget.is_some() && (args.action.is_some() || !(args.advice || args.summary)) {
+        return Err(usage(
+            "--budget requires --advice or --summary on the resource read",
+        ));
+    }
     let ctx = Context::open(&args.batch)?;
+    let budget = args
+        .budget
+        .as_deref()
+        .map(|path| super::budget::Input::load(&ctx, path))
+        .transpose()?;
     match &args.action {
         Some(ResourceAction::Register { repo_id, path }) => {
             let repo = ctx.repo(repo_id)?;
@@ -70,12 +80,25 @@ pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
             sizes,
             reserve_bytes,
             estimate_bytes,
+            peak_sample,
         }) => {
             if *estimate_bytes == Some(0) {
                 return Err(usage("a build estimate must be greater than zero"));
             }
             let repo = ctx.repo(repo_id)?;
             ctx.root(repo)?;
+            if let Some(path) = peak_sample {
+                if !matches!(phase, Phase::After)
+                    || *sizes
+                    || *reserve_bytes != 0
+                    || estimate_bytes.is_some()
+                {
+                    return Err(usage(
+                        "--peak-sample requires --phase after and its own sampling input",
+                    ));
+                }
+                return super::peaks::collect(&ctx, repo, path, args.summary);
+            }
             let (mut inventory, previous) = load(&ctx, repo)?;
             let snapshot = collect(
                 &ctx,
@@ -101,8 +124,8 @@ pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
             save(&ctx, repo, &inventory)?;
             show(&snapshot, args.summary);
         }
-        None if args.advice => super::advice::run(&ctx)?,
-        None if args.summary => super::snapshot::summary(&ctx)?,
+        None if args.advice => super::advice::run(&ctx, budget.as_ref())?,
+        None if args.summary => super::advice::summary(&ctx, budget.as_ref())?,
         None => {
             let mut repositories = BTreeMap::new();
             for repo in &ctx.batch.repos {
@@ -255,6 +278,8 @@ struct Worktree {
     merged: Option<bool>,
     dirty: Option<bool>,
     issues: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layout_digest: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -270,9 +295,9 @@ struct Location {
 }
 
 #[derive(Serialize)]
-struct Capacity {
+pub(super) struct Capacity {
     total_bytes: u64,
-    available_bytes: u64,
+    pub available_bytes: u64,
 }
 
 fn collect(
@@ -302,6 +327,7 @@ fn collect(
                 merged: None,
                 dirty: None,
                 issues: vec!["WORKTREE_UNBOUND"],
+                layout_digest: None,
             }),
         }
     }
@@ -316,6 +342,7 @@ fn collect(
             merged: None,
             dirty: None,
             issues: Vec::new(),
+            layout_digest: None,
         };
         if ctx.checkout(repo, &path).is_err() {
             row.issues.push("WORKTREE_BINDING_MISMATCH");
@@ -345,8 +372,11 @@ fn collect(
             Some(1) => Some(false),
             _ => None,
         });
+        let layout_before = layout_digest(&path);
         match cargo_paths(&path) {
             Some((target, build)) => {
+                row.layout_digest =
+                    layout_before.filter(|digest| layout_digest(&path).as_ref() == Some(digest));
                 row.target = location(
                     target,
                     "cargo_metadata",
@@ -461,7 +491,7 @@ fn collect(
     Ok(json!({
         "schema":SCHEMA,"batch_id":ctx.batch.batch_id,"revision":ctx.batch.revision,"repository":repo.id,
         "phase":match phase { Phase::Before => "before", Phase::After => "after" },
-        "observed_at":now()?,"source":"local_cargo_metadata_and_filesystem","worktrees":rows,
+        "observed_at":crate::batch::integration::timestamp()?,"source":"local_cargo_metadata_and_filesystem","worktrees":rows,
         "extra":extra,"conflicts":conflicts,"filesystems":capacities,"reserve_bytes":reserve,
         "estimate_bytes":estimate,
         "cargo_directory_overrides":overrides,"suggested_parallel_builds":if !conflicts.is_empty() { Some(can_fit.unwrap_or(1).min(1)) } else { can_fit },
@@ -484,7 +514,69 @@ fn version(ctx: &Context, repo: &Repo, name: &str) -> Option<String> {
     .then_some(text)
 }
 
-fn cargo_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
+/// Check only Cargo's known layout inputs. Included config can introduce
+/// further files, so a collection cannot certify its layout with this check.
+pub(super) fn layout_digest(root: &Path) -> Option<String> {
+    use std::io::Read;
+
+    const LIMIT: u64 = 256 * 1024;
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".cargo")))
+        .map(|path| root.join(path));
+    let configs = root
+        .ancestors()
+        .map(|path| path.join(".cargo"))
+        .chain(cargo_home.iter().cloned())
+        .flat_map(|path| [path.join("config"), path.join("config.toml")]);
+    let toolchain = root.ancestors().flat_map(|path| {
+        [
+            path.join("rust-toolchain"),
+            path.join("rust-toolchain.toml"),
+        ]
+    });
+    let mut inputs = Vec::new();
+    for path in configs.chain(toolchain).chain([root.join("Cargo.toml")]) {
+        let fingerprint = match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= LIMIT => {
+                let mut bytes = Vec::new();
+                let path = path.canonicalize().ok()?;
+                let file = crate::batch::checks::storage::readonly(&path).ok()?;
+                if !file.metadata().ok()?.is_file() {
+                    return None;
+                }
+                file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 > LIMIT {
+                    return None;
+                }
+                if matches!(path.file_name()?.to_str()?, "config" | "config.toml") {
+                    let config = std::str::from_utf8(&bytes)
+                        .ok()?
+                        .parse::<toml::Table>()
+                        .ok()?;
+                    if config.contains_key("include") {
+                        return None;
+                    }
+                }
+                hash(&bytes)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            _ => return None,
+        };
+        inputs.push((path, fingerprint));
+    }
+    let inputs = serde_json::to_vec(&(
+        inputs,
+        cargo_home,
+        std::env::var_os("RUSTUP_TOOLCHAIN").map(PathBuf::from),
+        std::env::var_os("RUSTUP_HOME").map(PathBuf::from),
+        std::env::var_os("CARGO_BUILD_TARGET").map(PathBuf::from),
+    ))
+    .ok()?;
+    Some(hash(&inputs))
+}
+
+pub(super) fn cargo_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut command = cargo_command(root, "cargo");
     for key in [
         "CARGO_TARGET_DIR",
@@ -613,7 +705,7 @@ pub(super) fn file_identity(_: &fs::Metadata) -> Option<(u64, u64)> {
 }
 
 #[cfg(unix)]
-fn capacity(path: &Path) -> Option<Capacity> {
+pub(super) fn capacity(path: &Path) -> Option<Capacity> {
     let stat = rustix::fs::statvfs(path).ok()?;
     Some(Capacity {
         total_bytes: stat.f_blocks.checked_mul(stat.f_frsize)?,
@@ -622,7 +714,7 @@ fn capacity(path: &Path) -> Option<Capacity> {
 }
 
 #[cfg(not(unix))]
-fn capacity(_: &Path) -> Option<Capacity> {
+pub(super) fn capacity(_: &Path) -> Option<Capacity> {
     None
 }
 
