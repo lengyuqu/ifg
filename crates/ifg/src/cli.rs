@@ -1950,7 +1950,7 @@ pub struct CollabResumeArgs {
     #[arg(long = "item", requires = "batch", value_name = "ID")]
     pub selected_items: Vec<String>,
     /// Print one paginated JSON handoff report (at most 8192 bytes per page)
-    #[arg(long, requires = "batch", conflicts_with = "summary")]
+    #[arg(long, requires = "batch", conflicts_with_all = ["summary", "group", "task"])]
     pub compact: bool,
     /// Select a local manifest group and include its prerequisites
     #[arg(

@@ -196,11 +196,21 @@ fn refuses_ambiguous_output_scope_and_write_flags_before_reading() {
         assert_eq!(output.status.code(), Some(2), "{mode} {args:?}");
         assert!(output.stdout.is_empty());
     }
-    let offline_discovery = cargo_bin_cmd!("ifg")
-        .args(["collab", "resume", "--group", "G", "--compact"])
-        .output()
-        .unwrap();
-    assert_eq!(offline_discovery.status.code(), Some(2));
+    for scope in ["--group", "--task"] {
+        let discovery = cargo_bin_cmd!("ifg")
+            .current_dir(&fixture.root)
+            .env_remove("IRONFORGE_PAT")
+            .env_remove("IRONFORGE_URL")
+            .env("IRONFORGE_CONFIG_DIR", fixture.root.join("fixture-config"))
+            .args(["collab", "resume", scope, "G", "--compact"])
+            .output()
+            .unwrap();
+        assert_eq!(discovery.status.code(), Some(2), "{scope}");
+        assert!(discovery.stdout.is_empty());
+        let stderr = std::str::from_utf8(&discovery.stderr).unwrap();
+        let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+        assert_eq!(error["error"]["kind"], "usage");
+    }
     assert!(!fixture.root.join("p1").exists());
 }
 
