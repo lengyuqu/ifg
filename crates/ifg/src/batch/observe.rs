@@ -67,6 +67,14 @@ pub fn collect_selected(
         }
         facts.insert(item.id.clone(), observed);
     }
+    let (binding, issues) = super::dispatch::publication_issues(&directory, &batch, &bytes);
+    for (item, code) in issues {
+        if let Some(facts) = facts.get_mut(item) {
+            facts.publication_issue = Some(code);
+        }
+    }
+    let mut batch = batch;
+    batch.platform_binding = binding;
     drop(directory);
 
     for repo in &batch.repos {
@@ -86,11 +94,11 @@ pub fn collect_selected(
     })
 }
 
-fn observation_scope<'a>(
-    batch: &'a Batch,
+fn observation_scope(
+    batch: &Batch,
     stage: &str,
     selected: &[String],
-) -> Result<BTreeMap<&'a str, bool>, AppError> {
+) -> Result<BTreeMap<String, bool>, AppError> {
     let combine = match stage {
         "handoff" => false,
         "combine" => true,
@@ -100,7 +108,7 @@ fn observation_scope<'a>(
         return Ok(batch
             .items
             .iter()
-            .map(|item| (item.id.as_str(), combine))
+            .map(|item| (item.id.clone(), combine))
             .collect());
     }
     let items: BTreeMap<&str, &Item> = batch
@@ -123,7 +131,7 @@ fn observation_scope<'a>(
         {
             continue;
         }
-        observed.insert(item.id.as_str(), combine);
+        observed.insert(item.id.clone(), combine);
         match item.disposition.as_deref().unwrap_or("active") {
             "replaced" => {
                 if let Some(replacement) = item.replaced_by.as_deref().and_then(|id| items.get(id))

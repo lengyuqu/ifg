@@ -9,6 +9,7 @@ use super::{digest, invalid, json_digest};
 use crate::batch::observe::records::{self, Directory};
 use crate::batch::prepare::files;
 use crate::batch::Item;
+pub(super) use crate::batch::PlatformBinding as Binding;
 use crate::cli::dispatch_args::DispatchArgs;
 use crate::error::AppError;
 
@@ -48,13 +49,6 @@ pub(super) fn object_id(id: &str) -> bool {
                 byte.is_ascii_hexdigit()
             }
         })
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Binding {
-    Optional,
-    Required,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -125,6 +119,15 @@ impl Inputs {
             || data.items.is_empty()
         {
             return Err(invalid("invalid dispatch anchor, group title, or mapping"));
+        }
+
+        if batch
+            .platform_binding
+            .is_some_and(|binding| binding != data.binding)
+        {
+            return Err(invalid(
+                "dispatch mapping binding differs from the manifest platform_binding",
+            ));
         }
 
         let origin = crate::config::host_key_for_url(instance.as_str())

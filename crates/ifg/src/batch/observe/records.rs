@@ -223,6 +223,12 @@ fn windows_open(path: &Path, directory: bool) -> Result<File, RecordError> {
 
 impl Directory {
     pub(crate) fn read(&self, path: &[impl AsRef<OsStr>]) -> Result<(Value, Vec<u8>), RecordError> {
+        let bytes = self.read_bytes(path)?;
+        let json: UniqueJson = serde_json::from_slice(&bytes).map_err(|_| RecordError::Invalid)?;
+        Ok((json.0, bytes))
+    }
+
+    pub(crate) fn read_bytes(&self, path: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, RecordError> {
         let file = self.open_file(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.len() > RECORD_LIMIT {
@@ -233,8 +239,7 @@ impl Directory {
         if bytes.len() as u64 > RECORD_LIMIT {
             return Err(RecordError::Invalid);
         }
-        let json: UniqueJson = serde_json::from_slice(&bytes).map_err(|_| RecordError::Invalid)?;
-        Ok((json.0, bytes))
+        Ok(bytes)
     }
 
     pub(crate) fn optional(&self, name: &str) -> Result<Option<Value>, AppError> {
