@@ -373,25 +373,16 @@ fn one_docs_run_supports_two_independent_p0_reviews_and_revocation() {
         f.verify("B2", 1)["items"][0]["checks"][0]["verdict"],
         "ready"
     );
-    let stale = id(&second_preview, "review_digest");
-    assert_ne!(
-        f.leaf(
-            "review",
-            "B2",
-            &[
-                "--attempt",
-                &second_attempt,
-                "--accept",
-                &stale,
-                "--reason",
-                "Checked independently"
-            ]
-        )
-        .status
-        .code(),
-        Some(0)
-    );
-    let current = parse(f.leaf("review", "B2", &["--attempt", &second_attempt]), 0);
+    // Another item's acceptance must leave B2's preview valid.
+    let fresh = parse(f.leaf("review", "B2", &["--attempt", &second_attempt]), 0);
+    assert_eq!(fresh["review_digest"], second_preview["review_digest"]);
+    // But a competing reviewer of B1 must still obtain a new preview.
+    let conflict = f.leaf("review", "B1", &acceptance);
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("PLAN_CHANGED"));
+    let replay = parse(f.leaf("submit", "B2", &["--run-id", &run_id]), 0);
+    assert_eq!(replay["attempt_id"], second_attempt);
+    assert_eq!(replay["writes_performed"], false);
+    let current = second_preview;
     let basis_path = f.path.join("basis.json");
     fs::write(
         &basis_path,
@@ -787,3 +778,81 @@ mod p21_advice;
 
 #[path = "batch_p22/budget.rs"]
 mod p22_budget;
+
+#[test]
+fn prerequisite_review_changes_still_invalidate_previews() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest(
+        &[
+            ("B1", "docs", &["README.md"]),
+            ("B2", "docs", &["README.md"]),
+        ],
+        docs_check(),
+    );
+    manifest["items"][1]["dependencies"] =
+        json!([{"item":"B1","at":"combine","requires":"handoff"}]);
+    f.write_batch("batch.json", &manifest);
+    fs::write(f.repo.join("README.md"), "# Changed\n").unwrap();
+    f.commit();
+    let run = id(&f.run("B1", "docs", &[], 0), "run_id");
+    let preview = |item| {
+        let attempt = id(
+            &parse(f.leaf("submit", item, &["--run-id", &run]), 0),
+            "attempt_id",
+        );
+        let plan = parse(f.leaf("review", item, &["--attempt", &attempt]), 0);
+        (attempt, id(&plan, "review_digest"))
+    };
+    let accept = |item, pair: &(String, String)| {
+        f.leaf(
+            "review",
+            item,
+            &[
+                "--attempt",
+                &pair.0,
+                "--accept",
+                &pair.1,
+                "--reason",
+                "checked contents",
+            ],
+        )
+    };
+    let first = preview("B1");
+    let second = preview("B2");
+    assert_success(&accept("B1", &first));
+    let conflict = accept("B2", &second);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("PLAN_CHANGED"));
+    let updated = preview("B2");
+    assert_eq!(updated.0, second.0);
+    assert_ne!(updated.1, second.1);
+    assert_success(&accept("B2", &updated));
+}
+
+#[test]
+fn only_the_fixed_local_git_workflow_suite_enables_file_transport() {
+    let f = Fixture::new();
+    f.rust_source(
+        r#"#[test] fn ordinary() {
+        assert_eq!(std::env::var("GIT_ALLOW_PROTOCOL").unwrap(), "");
+    }"#,
+    );
+    fs::write(
+        f.repo.join("crates/ifg/tests/collab_batch_workflow.rs"),
+        r#"#[test] fn workflow() {
+        assert_eq!(std::env::var("GIT_ALLOW_PROTOCOL").unwrap(), "file");
+    }"#,
+    )
+    .unwrap();
+    let mut checks = test_check(&["ordinary"], &[]);
+    checks.as_array_mut().unwrap().push(
+        json!({"id":"workflow","kind":"test","accepts":["local_review"],
+        "expected":{"selection":"ifg:collab_batch_workflow","required_cases":["workflow"]}}),
+    );
+    f.manifest(&[("B1", "focused", &[]), ("B2", "workflow", &[])], checks);
+    f.commit();
+    for (item, check) in [("B1", "focused"), ("B2", "workflow")] {
+        let report = f.run(item, check, &[], 0);
+        assert_eq!(report["run"]["result"]["result"]["counts"]["passed"], 1);
+    }
+}

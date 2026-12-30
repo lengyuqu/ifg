@@ -204,6 +204,11 @@ fn limited_read(file: File, limit: u64) -> Option<Vec<u8>> {
 
 fn cargo(root: &Path, package: &str, target: &str, case: Option<&str>) -> ResultFacts {
     let mut command = cargo_command(root, "cargo");
+    // This fixed suite pushes to and fetches from its own temporary bare
+    // repository. Match the isolated runner without permitting remote Git.
+    if (package, target) == ("ifg", "collab_batch_workflow") {
+        command.env("GIT_ALLOW_PROTOCOL", "file");
+    }
     let target_path = root.join("target");
     if (target_path.exists() || fs::symlink_metadata(&target_path).is_ok())
         && !safe_metadata(root, Path::new("target")).is_some_and(|entry| entry.is_dir())

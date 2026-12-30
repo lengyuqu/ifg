@@ -28,3 +28,11 @@ Review previews the evidence and current acknowledgements without writing. Use t
 Review, resume, verify and the integration delivery stage check the original run records and look for applicable failures. A full failure with the same recorded inputs blocks the affected check as soon as its result is sealed. Recovery requires a full passing retry with `--supersedes`, submission and a new acknowledgement. A failure from a different candidate or input snapshot and a narrow `--case` run are outside this check. The report returns `unknown` when it cannot validate a required original. Review previews and delivery reports read the evidence without running tests.
 
 Use local acknowledgement only for checks accepting `local_review`. Older manual evidence without a run ID continues to use its delivery and acknowledgement. Platform checks retain their existing platform requirements. Coordinators who share an operating-system account rely on local file ownership and reviewer judgement for the independence of reviews.
+
+## Concurrent delivery
+
+Short batch writes wait up to three seconds for the record lock. Checks in the same worktree still exclude each other. Retrying the same submission with identical evidence returns its existing attempt ID and `writes_performed: false`. A new applicable failure changes the evidence and requires another review.
+
+A preview binds the selected item's review and its prerequisites. Independent reviewers can accept unrelated items from their original previews. An acceptance or revocation on the same item, or a changed prerequisite, requires a fresh preview. Reopen any preview issued before this upgrade.
+
+The fixed `ifg:collab_batch_workflow` suite needs the local Git file transport for its disposable bare repositories. Its focused run now uses the same file-only policy as the isolated runner. Other focused targets retain their existing transport policy. The two entry points still provide distinct evidence and use separate checkout and build scopes.
