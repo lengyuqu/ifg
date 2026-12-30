@@ -35,20 +35,50 @@ pub(crate) fn local_rows(
             let row = entries(&report["items"]).find(|row| row["id"] == item.id);
             let Some(row) = row else { continue };
             for dep in &item.dependencies {
-                if !observed
+                let target = observed
                     .batch
                     .items
                     .iter()
-                    .any(|candidate| candidate.id == dep.item && candidate.task_id.is_some())
-                {
-                    rows.push(json!({
-                        "kind":"unmapped_dependency","item":item.id,"dependency":dep.item,
-                        "at":dep.at,"requires":dep.requires,"source":"manifest",
-                        "status":if observed.batch.items.iter().any(|candidate| candidate.id == dep.item) {
-                            "no_platform_mapping"
-                        } else { "missing_local_item" },
-                    }));
-                }
+                    .find(|candidate| candidate.id == dep.item);
+                let status = match target {
+                    None => "missing_local_item",
+                    Some(other) if item.task_id.is_none() || other.task_id.is_none() => {
+                        "no_platform_mapping"
+                    }
+                    Some(other) if other.repo != item.repo => "cross_repository",
+                    Some(other) => {
+                        let facts = &observed.facts[&item.id];
+                        if facts.dependencies["task_id"].as_str() != item.task_id.as_deref()
+                            || facts.dependencies["status_source"] != "declared"
+                            || !facts.dependencies["dependencies"].is_array()
+                            || entries(&row["reasons"]).any(|r| {
+                                matches!(
+                                    r["code"].as_str(),
+                                    Some(
+                                        "PLATFORM_DEPENDENCY_INVALID"
+                                            | "PLATFORM_MISMATCH"
+                                            | "PLATFORM_DEPENDENCIES_UNAVAILABLE"
+                                            | "OBSERVATION_CHANGED"
+                                    )
+                                )
+                            })
+                        {
+                            "platform_unverified"
+                        } else if entries(&facts.dependencies["dependencies"]).any(|edge| {
+                            edge["depends_on_task_id"].as_str() == other.task_id.as_deref()
+                        }) {
+                            // This is only a declaration edge. The manifest retains its stage gate.
+                            "declaration_only"
+                        } else {
+                            "no_platform_edge"
+                        }
+                    }
+                };
+                rows.push(json!({
+                    "kind":if status=="declaration_only" {"dependency_mapping"} else {"unmapped_dependency"},
+                    "item":item.id,"dependency":dep.item, "at":dep.at,"requires":dep.requires,
+                    "source":"manifest", "status":status,
+                }));
             }
             let mut headline = json!({
                 "kind":"path_comparison","item":item.id,"source":"local_git",

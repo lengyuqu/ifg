@@ -556,6 +556,33 @@ fn matches_ironforge_http_binding_with_a_deployment_prefix() {
     assert_eq!(facts.worktree, Worktree::Clean);
     assert_eq!(facts.relation, Relation::Offline);
 
+    for (remote, valid) in [
+        (
+            "https://forge.invalid:8443/services/forge/acme/project.git",
+            true,
+        ),
+        (
+            "https://forge.invalid:8443/services/forge/acme/project",
+            true,
+        ),
+        (
+            "https://forge.invalid:8444/services/forge/acme/project.git",
+            false,
+        ),
+        (
+            "https://wrong.invalid:8443/services/forge/acme/project.git",
+            false,
+        ),
+        (
+            "https://forge.invalid:8443/services/forge/acme/other.git",
+            false,
+        ),
+        ("https://forge.invalid:8443/acme/project.git", false),
+    ] {
+        git(&f.root, &["remote", "set-url", "trusted", remote]);
+        let facts = &f.read(true).facts["A1"];
+        assert_eq!(facts.worktree == Worktree::Clean, valid, "{remote}");
+    }
     git(
         &f.root,
         &[

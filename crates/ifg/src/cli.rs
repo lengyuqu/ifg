@@ -2490,13 +2490,14 @@ pub enum CollabTaskCommand {
     },
     /// Show each completion condition as satisfied, unsatisfied, stale or unknown
     Status { id: String },
-    /// Claim an unowned or abandoned task as this session
+    /// Claim an unowned task or one whose owner session ended or expired. Offline is insufficient.
     Claim {
         id: String,
         #[arg(long)]
         key: String,
         #[arg(long)]
         expected_version: i64,
+        /// Current owner session ID. Omit only when the task is unowned.
         #[arg(long)]
         expected_owner: Option<String>,
         #[arg(long)]
@@ -2509,6 +2510,7 @@ pub enum CollabTaskCommand {
         key: String,
         #[arg(long)]
         expected_version: i64,
+        /// Current owner session ID. Omit only when the task is unowned.
         #[arg(long)]
         expected_owner: Option<String>,
         #[arg(long)]
@@ -2746,7 +2748,7 @@ pub enum CollabHandoffCommand {
         #[arg(long)]
         evidence: Vec<String>,
     },
-    /// Accept a handoff addressed to this session
+    /// Acknowledge a handoff. The task owner does not change.
     Accept {
         id: String,
         #[arg(long)]

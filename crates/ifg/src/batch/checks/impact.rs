@@ -45,6 +45,9 @@ impl Selection {
     pub(super) fn definition(self) -> String {
         let version = match self {
             Self::Docs => "docs-1/git-diff-check/markdown-local-links",
+            Self::Cargo("ifg", "collab_batch_workflow") => {
+                "cargo-2/test-offline-locked/fixed-package-and-target/libtest-pretty/git-file-only"
+            }
             Self::Cargo(_, _) => {
                 "cargo-1/test-offline-locked/fixed-package-and-target/libtest-pretty"
             }

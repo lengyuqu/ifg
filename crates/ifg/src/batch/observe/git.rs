@@ -510,16 +510,20 @@ fn network_transport(repo: &Repo, raw: &str) -> Option<&'static str> {
             path.trim_matches('/').to_owned(),
         )
     };
-    if ironforge && matches!(transport, "http" | "https") {
-        let mut parts = path.rsplitn(3, '/');
+    // IronForge serves Smart HTTP at both PREFIX/OWNER/REPO and
+    // PREFIX/git/OWNER/REPO. Only strip the transport segment at that boundary.
+    let stripped = path.strip_suffix(".git").unwrap_or(&path);
+    if ironforge && matches!(transport, "http" | "https") && stripped != expected_path {
+        let mut parts = stripped.rsplitn(3, '/');
         let (repo, owner, prefix) = (parts.next()?, parts.next()?, parts.next()?);
         path = if prefix == "git" {
             format!("{owner}/{repo}")
         } else {
             format!("{}/{owner}/{repo}", prefix.strip_suffix("/git")?)
         };
+    } else {
+        path.truncate(stripped.len());
     }
-    let path = path.strip_suffix(".git").unwrap_or(&path);
     let observed = format!("{authority}/{path}");
     (network_identity(&observed, ironforge)
         && expected_host.eq_ignore_ascii_case(&authority)

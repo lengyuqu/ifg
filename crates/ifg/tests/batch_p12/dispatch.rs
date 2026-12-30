@@ -148,6 +148,7 @@ fn assert_private(output: &Output) {
 #[derive(Default)]
 struct State {
     group: bool,
+    takeovers: Vec<Value>,
     tasks: BTreeMap<String, (String, Value, Value)>,
     links: BTreeMap<String, Value>,
     writes: Vec<(String, Value, String)>,
@@ -279,6 +280,7 @@ impl Respond for Server {
                 {
                     return reply(match part {
                         "template" => source.clone(),
+                        "takeovers" => json!({"items":state.takeovers,"next_cursor":null}),
                         "completion-status" => json!({
                             "task_id":id,"task_version":1,"declared_status":"done","conditions":[]
                         }),
@@ -321,7 +323,7 @@ impl Respond for Server {
             }
             let id = uuid(state.tasks.len() + 1);
             let task = json!({"id":id,"title":"Handle same","branch":body["branch"],
-                "owner_session_id":session,"paths":body["paths"],"version":1,"status":"done"});
+                "owner_session_id":body["owner_session_id"],"paths":body["paths"],"version":1,"status":"done"});
             let source = json!({
                 "task_id":id,"creator_kind":"session","creator_id":session,
                 "rules_commit":body["rules_ref"],"template_id":TEMPLATE,"template_version":body["version"],
@@ -587,5 +589,70 @@ async fn dispatch_refuses_git_mapping_and_changed_input_without_remote_writes() 
         .output()
         .unwrap();
     super::status(&rejected, 2);
+    assert!(state.0.lock().unwrap().writes.is_empty());
+}
+
+#[tokio::test]
+async fn separate_worker_sessions_and_verify_reassignment_without_recreating_tasks() {
+    let (server, state) = start().await;
+    let f = Fixture::new(&server.uri(), 3);
+    let old = f.preview();
+    let mut mapping = super::read(&f.mapping);
+    mapping["group_owners"] = json!([
+        {"repo":"target","group":"team-0","owner_session_id":REPLACEMENT},
+        {"repo":"target","group":"team-2","owner_session_id":REPLACEMENT}
+    ]);
+    mapping["items"][2]["owner_session_id"] = json!(ORIGINAL);
+    fs::write(&f.mapping, mapping.to_string()).unwrap();
+    let preview = f.preview();
+    let digest = preview["plan_digest"].as_str().unwrap();
+    assert_ne!(old["plan_digest"], digest);
+    assert_eq!(actions(&preview)[1]["creator_session_id"], ORIGINAL);
+    assert_eq!(
+        actions(&preview)[1]["initial_owner_session_id"],
+        REPLACEMENT
+    );
+    assert_eq!(actions(&preview)[3]["initial_owner_session_id"], ORIGINAL);
+    assert!(state.0.lock().unwrap().writes.is_empty());
+    let applied = f.run(&f.original, &["--apply", digest], 0);
+    let id = actions(&applied)[1]["object_id"].clone();
+    let writes = {
+        let mut state = state.0.lock().unwrap();
+        let (_, task, _) = state
+            .tasks
+            .values_mut()
+            .find(|(_, task, _)| task["id"] == id)
+            .unwrap();
+        task["owner_session_id"] = json!(ORIGINAL);
+        task["version"] = json!(3);
+        state.writes.len()
+    };
+    let no_history = f.run(&f.original, &["--apply", digest], 1);
+    assert_eq!(no_history["remote_requests"], 0);
+    state.0.lock().unwrap().takeovers.push(json!({
+        "task_id":id,"from_session_id":REPLACEMENT,"to_session_id":ORIGINAL,
+        "previous_task_version":2,"new_task_version":3,"outcome":"reassigned"
+    }));
+    for op in ["--apply", "--publish", "--publish"] {
+        let replay = f.run(&f.original, &[op, digest], 0);
+        assert_eq!(replay["remote_requests"], 0);
+        assert_eq!(actions(&replay)[1]["current_owner_session_id"], ORIGINAL);
+        assert_eq!(actions(&replay)[1]["owner_changed"], true);
+    }
+    assert_eq!(state.0.lock().unwrap().writes.len(), writes);
+}
+
+#[tokio::test]
+async fn missing_owner_is_rejected_before_creating_a_group() {
+    let (server, state) = start().await;
+    let f = Fixture::new(&server.uri(), 1);
+    let mut mapping = super::read(&f.mapping);
+    mapping["items"][0]["owner_session_id"] = json!(uuid(42));
+    fs::write(&f.mapping, mapping.to_string()).unwrap();
+    assert_eq!(f.preview()["status"], "blocked");
+    mapping["group_owners"] =
+        json!([{"repo":"anchor","group":"team-0","owner_session_id": ORIGINAL}]);
+    fs::write(&f.mapping, mapping.to_string()).unwrap();
+    super::status(&f.output(&f.original, &[]), 2);
     assert!(state.0.lock().unwrap().writes.is_empty());
 }

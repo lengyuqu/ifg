@@ -81,6 +81,9 @@ impl Execution<'_, '_> {
                 if group.is_none() {
                     return Err(Failure::Dependency.into());
                 }
+                if let Some(owner) = &target.template.owner_session_id {
+                    self.remote.live_id(&target.repo, owner).await?;
+                }
                 let pinned = action.template.as_ref().expect("task template");
                 // Use the frozen commit even if the source branch advanced.
                 if plan::pin(self.remote, target, pinned.rules_commit.as_deref()).await? != *pinned
@@ -236,7 +239,6 @@ async fn verify_task(
         .await?;
     let link = timed_read(collab.task_template(id)).await?;
     if task["id"] != id
-        || task["owner_session_id"] != action.session_id
         || task["branch"] != target.item.branch
         || task["paths"] != json!(target.item.paths)
         || json_digest(&task["title"]) != pinned.title_digest
@@ -250,8 +252,18 @@ async fn verify_task(
     {
         return Err(Failure::Mismatch);
     }
+    let expected = target.owner(&action.session_id);
+    let current = task["owner_session_id"].as_str().ok_or(Failure::Mismatch)?;
+    if current != expected {
+        ownership::verify(remote, &target.repo, &task, expected, current).await?;
+    }
+    if target.observed_owner.get_or_init(|| current.to_owned()) != current {
+        return Err(Failure::Mismatch);
+    }
     Ok(())
 }
+
+mod ownership;
 
 fn matches_link(row: &Value, group: &str, target: &Target, session: &str, task_id: &str) -> bool {
     row["group_id"] == group

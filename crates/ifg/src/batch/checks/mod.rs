@@ -493,7 +493,7 @@ fn check(args: &CheckArgs) -> Result<(), AppError> {
     let worktree_key = json_digest(&json!(&checkout.path));
     let checkout_lock;
     {
-        let _lock = writer.lock(LOCK)?;
+        let _lock = storage::lock_to_seal(&writer, LOCK)?;
         ctx.current()?;
         let p1 = writer.child("p1")?;
         checkout_lock = p1
@@ -532,7 +532,7 @@ fn check(args: &CheckArgs) -> Result<(), AppError> {
         replaced.push(old.result);
     }
     {
-        let _lock = writer.lock(LOCK)?;
+        let _lock = storage::lock_to_seal(&writer, LOCK)?;
         ctx.current()?;
         writer.child("p1")?.child("runs")?.child(&run_id)?.save(
             "intent.json",

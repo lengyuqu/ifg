@@ -66,3 +66,9 @@ Run a new preview after an interruption. If the digest still matches, use the sa
 A stale digest reports `PLAN_CHANGED`. A revised manifest must link directly to the previous revision and include the P0 change note. A new plan can retain resources with the same group, repository, start, branch and path. A branch or worktree from another task requires coordinator resolution, even if it points to the same commit. When checkout finished without enough evidence to establish its ownership or completeness, the command leaves it in place and reports the affected resource. Repository-configured checkout filters require a separate, explicit checkout workflow.
 
 Prepare uses the batch lock for local writes, disables Git hooks and automatic maintenance, forbids Git transports, and uses local commit objects. It does not fetch missing objects or launch the assigned agents. Keep `p1/plan.json`, `p1/actions` and Git's ownership records until the batch no longer needs to be resumed.
+
+## Starting in a new terminal
+
+The preparation report includes `cli_executable` and `cli_version`. Compare the executable you intend to use with the coordinator's selection. Verify `ifg collab batch check --help` and `ifg collab resume --help` before starting work. A missing command can mean an older installation is first on PATH. Use the verified binary explicitly in that terminal.
+
+IronForge Smart HTTP remotes can use either `https://host/OWNER/REPO.git` or `https://host/git/OWNER/REPO.git`. Keep the deployment prefix and port in the manifest. Git URLs do not select where the CLI sends platform requests.

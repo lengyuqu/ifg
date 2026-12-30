@@ -316,27 +316,38 @@ pub(super) fn submit(args: &SubmitArgs) -> Result<(), AppError> {
     let runs = prepared.collect_runs(&args.run_id)?;
     let evidence = prepared.evidence(&runs)?;
     let missing = missing_checks(ctx.item(), &evidence);
-    let attempt = new_id("attempt")?;
-    let delivery = json!({
+    let mut delivery = json!({
         "schema": DELIVERY_SCHEMA, "batch_id": ctx.batch.batch_id, "revision": ctx.batch.revision,
-        "item_id": ctx.item_id, "attempt_id": attempt, "candidate_oid": prepared.facts.head,
+        "item_id": ctx.item_id, "candidate_oid": prepared.facts.head,
         "declared_status": if missing.is_empty() { "done" } else { "blocked" },
         "evidence": evidence,
         "p1_run_ids": runs.keys().collect::<Vec<_>>(),
     });
+    // A retry after an interrupted reply must find the same immutable attempt.
+    // Include all applicable failures, not just the explicitly submitted run IDs.
+    let key = json_digest(&json!([ctx.manifest_digest, delivery]));
+    let attempt = format!("attempt-{}", key.trim_start_matches("sha256:"));
+    delivery["attempt_id"] = json!(attempt);
     prepared.unchanged()?;
     let writer = Writer::open(&ctx.path)?;
-    let digest = {
-        let _lock = writer.lock(LOCK)?;
+    let (digest, wrote) = {
+        let _lock = storage::lock_to_seal(&writer, LOCK)?;
         ctx.current()?;
         if ctx.run_epoch()? != epoch {
             return Err(changed());
         }
-        writer.child("deliveries")?.child(&ctx.item_id)?.save(
-            &format!("{attempt}.json"),
-            &delivery,
-            false,
-        )?
+        let file = format!("{attempt}.json");
+        match optional_record(&ctx.directory, &["deliveries", &ctx.item_id, &file])? {
+            Some((original, bytes)) if original == delivery => (digest(&bytes), false),
+            Some(_) => return Err(changed()),
+            None => (
+                writer
+                    .child("deliveries")?
+                    .child(&ctx.item_id)?
+                    .save(&file, &delivery, false)?,
+                true,
+            ),
+        }
     };
 
     let mut output = report(&ctx, "submit")?;
@@ -352,7 +363,7 @@ pub(super) fn submit(args: &SubmitArgs) -> Result<(), AppError> {
     } else {
         "blocked"
     });
-    output["writes_performed"] = json!(true);
+    output["writes_performed"] = json!(wrote);
     show(&output, args.summary)?;
     if !missing.is_empty() {
         return Err(AppError::Exit(1));
@@ -364,8 +375,6 @@ struct Preview {
     delivery: Value,
     delivery_digest: String,
     review: Value,
-    review_digest: String,
-    run_epoch: Option<String>,
     digest: String,
     evidence: Vec<Value>,
     failures: BTreeMap<String, Vec<String>>,
@@ -398,15 +407,12 @@ impl Preview {
             ));
         }
         let delivery_digest = digest(&bytes);
-        let (review, review_digest) = match optional_record(&ctx.directory, &["review.json"])? {
-            Some((review, bytes)) => (review, digest(&bytes)),
-            None => (
-                json!({
-                    "schema": REVIEW_SCHEMA, "batch_id": ctx.batch.batch_id, "revision": ctx.batch.revision,
-                    "selections": [], "acknowledgements": [],
-                }),
-                "absent".into(),
-            ),
+        let review = match optional_record(&ctx.directory, &["review.json"])? {
+            Some((review, _)) => review,
+            None => json!({
+                "schema": REVIEW_SCHEMA, "batch_id": ctx.batch.batch_id, "revision": ctx.batch.revision,
+                "selections": [], "acknowledgements": [],
+            }),
         };
         if review["schema"] != REVIEW_SCHEMA
             || review["batch_id"] != ctx.batch.batch_id
@@ -444,17 +450,15 @@ impl Preview {
             Err(error) => (Vec::new(), BTreeMap::new(), Some(error.to_string())),
         };
         let digest = json_digest(&json!({
-            "schema": "ifg.collab.review-preview/1", "manifest_digest": ctx.manifest_digest,
+            "schema": "ifg.collab.review-preview/2", "manifest_digest": ctx.manifest_digest,
             "local_digest": ctx.local_digest, "item": ctx.item_id, "attempt": attempt,
-            "delivery_digest": delivery_digest, "review_state_digest": review_digest,
+            "delivery_digest": delivery_digest, "review_state_digest": review_scope(ctx, &review),
             "evidence": evidence, "active_acknowledgements": active, "issue": issue, "failures": failures,
         }));
         Ok(Self {
             delivery,
             delivery_digest,
             review,
-            review_digest,
-            run_epoch,
             digest,
             evidence,
             failures,
@@ -462,6 +466,34 @@ impl Preview {
             issue,
         })
     }
+}
+
+/// Bind the preview to this item and its prerequisite closure. Other groups
+/// may finish between preview and acceptance without invalidating it.
+fn review_scope(ctx: &Context, review: &Value) -> String {
+    let mut pending = vec![ctx.item().id.as_str()];
+    let mut scope = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !scope.insert(id) {
+            continue;
+        }
+        if let Some(item) = ctx.batch.items.iter().find(|row| row.id == id) {
+            pending.extend(item.dependencies.iter().map(|edge| edge.item.as_str()));
+            pending.extend(item.replaced_by.as_deref());
+        }
+    }
+    let relevant = |field: &str| {
+        review[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["item_id"].as_str().is_some_and(|id| scope.contains(id)))
+            .collect::<Vec<_>>()
+    };
+    json_digest(&json!([
+        relevant("selections"),
+        relevant("acknowledgements")
+    ]))
 }
 
 fn valid_revision(record: &Value, batch: &Batch) -> bool {
@@ -612,20 +644,12 @@ pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
         prepared.unchanged()?;
     }
     let writer = Writer::open(&ctx.path)?;
-    let _lock = writer.lock(LOCK)?;
+    let _lock = storage::lock_to_seal(&writer, LOCK)?;
     ctx.current()?;
-    let current = preview;
-    let review_digest = optional_record(&ctx.directory, &["review.json"])?
-        .map_or_else(|| "absent".into(), |(_, bytes)| digest(&bytes));
-    let path = format!("{}.json", args.attempt);
-    let (_, delivery_bytes) = ctx
-        .directory
-        .read(&["deliveries", &ctx.item_id, &path])
-        .map_err(|err| err.input("delivery attempt"))?;
-    if review_digest != current.review_digest
-        || digest(&delivery_bytes) != current.delivery_digest
-        || (args.accept.is_some() && ctx.run_epoch()? != current.run_epoch)
-    {
+    // Re-read under the short write lock. Keep unrelated selections written
+    // while the reviewer was inspecting this attempt. No subprocess runs here.
+    let current = Preview::read(&ctx, &args.attempt)?;
+    if current.digest != preview.digest {
         return Err(changed());
     }
     let mut review = current.review;
@@ -709,6 +733,7 @@ pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
             .extend(new_acks);
         writer.save("review.json", &review, true)?;
     }
+    drop(_lock);
     show(&output, args.summary)
 }
 
