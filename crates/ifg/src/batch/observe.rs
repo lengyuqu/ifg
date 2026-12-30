@@ -28,9 +28,58 @@ pub fn collect_selected(
     stage: &str,
     selected: &[String],
 ) -> Result<Snapshot, AppError> {
+    Ok(collect_with_scope(dir, offline, stage, selected, None)?.snapshot)
+}
+
+pub(crate) struct SelectedSnapshot {
+    pub snapshot: Snapshot,
+    pub manifest_digest: String,
+    pub selected_items: Vec<String>,
+}
+
+/// Resolve an optional manifest group against the same revision used for observation.
+pub(crate) fn collect_with_scope(
+    dir: &Path,
+    offline: bool,
+    stage: &str,
+    selected: &[String],
+    group: Option<&str>,
+) -> Result<SelectedSnapshot, AppError> {
+    let mut data = read_inputs(dir, offline, stage, selected, group)?;
+    super::checks::review::observe(
+        dir,
+        &data.snapshot.batch,
+        &data.manifest_digest,
+        &mut data.snapshot.facts,
+    );
+    Ok(data)
+}
+
+fn read_inputs(
+    dir: &Path,
+    offline: bool,
+    stage: &str,
+    selected: &[String],
+    group: Option<&str>,
+) -> Result<SelectedSnapshot, AppError> {
     let directory = Directory::open(dir).map_err(|err| err.input("batch directory"))?;
     let (batch, bytes) = records::manifest(&directory)?;
-    let scope = observation_scope(&batch, stage, selected)?;
+    let selected_items = match group {
+        Some(group) => {
+            let items: Vec<_> = batch
+                .items
+                .iter()
+                .filter(|item| item.group == group)
+                .map(|item| item.id.clone())
+                .collect();
+            if items.is_empty() {
+                return Err(AppError::NotFound("group is absent from batch.json".into()));
+            }
+            items
+        }
+        None => selected.to_vec(),
+    };
+    let scope = observation_scope(&batch, stage, &selected_items)?;
     let local = Local::load(&directory, &batch)?;
     let review = directory.optional("review.json")?;
     let selections = match review.as_ref() {
@@ -86,11 +135,14 @@ pub fn collect_selected(
         git::observe(repo, &items, &local, &selections, offline, &mut facts);
     }
     let manifest_digest = format!("sha256:{:x}", Sha256::digest(bytes));
-    super::checks::review::observe(dir, &batch, &manifest_digest, &mut facts);
-    Ok(Snapshot {
-        batch,
-        review: review.unwrap_or(Value::Null),
-        facts,
+    Ok(SelectedSnapshot {
+        snapshot: Snapshot {
+            batch,
+            review: review.unwrap_or(Value::Null),
+            facts,
+        },
+        manifest_digest,
+        selected_items,
     })
 }
 
