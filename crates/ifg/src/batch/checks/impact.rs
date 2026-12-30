@@ -104,7 +104,9 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     }
     if matches!(
         path,
-        "crates/ifg/tests/batch_p12/resources.rs" | "crates/ifg/tests/batch_p0/evidence.rs"
+        "crates/ifg/tests/batch_p12/resources.rs"
+            | "crates/ifg/tests/batch_p0/evidence.rs"
+            | "crates/ifg/tests/batch_p21/advice.rs"
     ) {
         return ("test_target", &["ifg:collab_checks"]);
     }
