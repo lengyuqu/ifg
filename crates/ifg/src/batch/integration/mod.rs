@@ -16,7 +16,7 @@ use crate::batch::observe::records::{self, Directory, Local, RecordError};
 use crate::batch::prepare::files;
 use crate::batch::run_record::{self, hash, RunRecord};
 use crate::batch::scope::{self, IntegrationScope};
-use crate::batch::{evaluate, observe, Batch, Relation, Repo};
+use crate::batch::{compact, evaluate, observe, Batch, Relation, Repo, Snapshot};
 use crate::cli::integration_args::{Commands, IntegrationArgs};
 use crate::cli::Cli;
 use crate::error::{AppError, EXIT_GENERAL};
@@ -257,6 +257,20 @@ impl State {
 }
 
 async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
+    let attempts = if args.compact { 2 } else { 1 };
+    for _ in 0..attempts {
+        if run_once(cli, args).await? {
+            return Ok(());
+        }
+    }
+    Err(if args.compact {
+        AppError::Usage("COMPACT_OBSERVATION_CHANGED: restart at the first page".into())
+    } else {
+        reject("PLAN_CHANGED")
+    })
+}
+
+async fn run_once(cli: &Cli, args: &IntegrationArgs) -> Result<bool, AppError> {
     let scope = Scope::open(&args.batch)?;
     let records = args.record_candidate.is_some()
         || args.record_pr.is_some()
@@ -272,7 +286,11 @@ async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
     let (mut state, bytes) = scope.load()?;
     let time = timestamp()?;
     let remote = Remote::new(cli, args);
-    let deliveries = delivery_report(&scope, &remote, &time).await?;
+    let Some((snapshot, deliveries)) =
+        delivery_report(&scope, &remote, &time, args.compact).await?
+    else {
+        return Ok(false);
+    };
     let mut observations = BTreeMap::new();
     for repo in scope.repos().filter(|repo| remote.enabled(repo)) {
         if let Some((candidate, pull)) = state
@@ -304,11 +322,28 @@ async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
         args,
         changed,
     );
-    report.write(args.summary)?;
+    if args.compact {
+        let resources = super::resources::snapshot_summary(&scope.dir, &scope.digest);
+        let latest = Scope::open(&args.batch)?;
+        if latest.digest != scope.digest
+            || latest.plan_inputs != scope.plan_inputs
+            || latest.load()?.1 != bytes
+        {
+            return Ok(false);
+        }
+        compact::write(&report.compact(
+            &snapshot,
+            &deliveries,
+            resources,
+            args.cursor.as_deref(),
+        )?)?;
+    } else {
+        report.write(args.summary)?;
+    }
     if operation_failed || (args.strict && !report.ready()) {
         return Err(AppError::Exit(EXIT_GENERAL));
     }
-    Ok(())
+    Ok(true)
 }
 
 struct UpdateContext<'a> {
@@ -549,13 +584,23 @@ async fn delivery_report(
     scope: &Scope,
     remote: &Remote<'_>,
     time: &str,
-) -> Result<Value, AppError> {
-    let mut snapshot = observe::collect(&scope.dir, true)?;
-    if snapshot.batch.batch_id != scope.batch.batch_id
-        || snapshot.batch.revision != scope.batch.revision
-    {
-        return Err(reject("PLAN_CHANGED"));
-    }
+    compact: bool,
+) -> Result<Option<(Snapshot, Value)>, AppError> {
+    let mut snapshot = if compact {
+        let selected = observe::collect_with_scope(&scope.dir, true, "combine", &[], None)?;
+        if selected.manifest_digest.strip_prefix("sha256:") != Some(scope.digest.as_str()) {
+            return Ok(None);
+        }
+        selected.snapshot
+    } else {
+        let snapshot = observe::collect(&scope.dir, true)?;
+        if snapshot.batch.batch_id != scope.batch.batch_id
+            || snapshot.batch.revision != scope.batch.revision
+        {
+            return Ok(None);
+        }
+        snapshot
+    };
     for repo in snapshot
         .batch
         .repos
@@ -609,7 +654,8 @@ async fn delivery_report(
         }
     }
     remote.platform(&mut snapshot).await?;
-    evaluate::evaluate(&snapshot, "verify", "combine", &[], time)
+    let report = evaluate::evaluate(&snapshot, "verify", "combine", &[], time)?;
+    Ok(Some((snapshot, report)))
 }
 
 fn delivery_ready(report: &Value, repo: &str) -> bool {

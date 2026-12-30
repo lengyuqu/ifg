@@ -1,5 +1,6 @@
 //! Local collaboration batches. Reading a manifest or a review never executes actions.
 pub mod changes;
+pub(crate) mod compact;
 pub mod dispatch;
 pub mod observe;
 /// Explicit local preparation, kept separate from read-only observation.
@@ -132,6 +133,8 @@ pub struct Facts {
     pub task: Value,
     pub completion: Value,
     pub dependencies: Value,
+    /// Metadata obtained from the optional, explicitly requested handoff read.
+    pub(crate) handoff: Value,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Relation {

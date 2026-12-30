@@ -650,10 +650,13 @@ fn busy(_: &Path) -> Option<bool> {
 
 /// Read the saved inventories only. An optional, invalid snapshot is never
 /// a reason to fail an integration report or to start another collection.
-pub(crate) fn snapshot_summary(dir: &Path) -> Value {
+pub(crate) fn snapshot_summary(dir: &Path, manifest_digest: &str) -> Value {
     let Ok(ctx) = Context::open(dir) else {
         return json!({"status":"unavailable"});
     };
+    if ctx.manifest_digest != manifest_digest {
+        return json!({"status":"changed"});
+    }
     let mut result = BTreeMap::new();
     for repo in &ctx.batch.repos {
         let summary = match load(&ctx, repo) {

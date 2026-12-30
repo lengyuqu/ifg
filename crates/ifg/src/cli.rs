@@ -1942,6 +1942,23 @@ pub struct CollabResumeArgs {
     /// Batch item to select; repeat to select additional items
     #[arg(long = "item", requires = "batch", value_name = "ID")]
     pub selected_items: Vec<String>,
+    /// Print one paginated JSON handoff report (at most 8192 bytes per page)
+    #[arg(long, requires = "batch", conflicts_with = "summary")]
+    pub compact: bool,
+    /// Select a local manifest group and include its prerequisites
+    #[arg(
+        long,
+        requires = "compact",
+        conflicts_with = "selected_items",
+        value_name = "ID"
+    )]
+    pub for_group: Option<String>,
+    /// Continue from the previous page of the same compact view
+    #[arg(long, requires = "compact", value_name = "CURSOR")]
+    pub cursor: Option<String>,
+    /// Also read current IronForge handoff states for bound tasks
+    #[arg(long, requires = "compact", conflicts_with = "offline")]
+    pub ironforge: bool,
     #[command(flatten)]
     pub options: CollabBatchOutput,
 }
