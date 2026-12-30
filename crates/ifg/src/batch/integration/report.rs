@@ -14,7 +14,7 @@ use crate::error::AppError;
 use super::baseline::{self, Baseline};
 use super::candidate::{self, Candidate};
 use super::remote::{CiState, Observed, PullObservation, PullState};
-use super::{delivery_ready, IntegrationArgs, Scope, State};
+use super::{delivery_ready, Scope, State};
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,7 +99,7 @@ impl<'a> Report<'a> {
         deliveries: &Value,
         observations: &'a BTreeMap<String, Observed<PullObservation>>,
         time: &'a str,
-        args: &IntegrationArgs,
+        online: (bool, bool),
         changed: bool,
     ) -> Self {
         let runs = state.runs(&scope.dir);
@@ -223,7 +223,7 @@ impl<'a> Report<'a> {
         let first_incomplete = stages
             .iter()
             .position(|stage| stage.required && stage.verdict != Verdict::Ready);
-        let online_sources: Vec<_> = [(args.github, "github"), (args.ironforge, "ironforge")]
+        let online_sources: Vec<_> = [(online.0, "github"), (online.1, "ironforge")]
             .into_iter()
             .filter_map(|(enabled, source)| enabled.then_some(source))
             .collect();

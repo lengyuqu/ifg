@@ -1,5 +1,6 @@
 //! Read-only collaboration integration views with explicit local fact recording.
 
+pub(super) mod advice;
 mod baseline;
 mod candidate;
 mod remote;
@@ -301,7 +302,7 @@ async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
         &deliveries,
         &observations,
         &time,
-        args,
+        (args.github, args.ironforge),
         changed,
     );
     report.write(args.summary)?;
@@ -640,7 +641,7 @@ fn run_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn timestamp() -> Result<String, AppError> {
+pub(super) fn timestamp() -> Result<String, AppError> {
     let now = SystemTime::now();
     let utc =
         crate::time::format_rfc3339(now).ok_or_else(|| reject("OBSERVATION_TIME_UNAVAILABLE"))?;

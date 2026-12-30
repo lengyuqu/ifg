@@ -25,6 +25,9 @@ pub struct ResourcesArgs {
     pub batch: PathBuf,
     #[arg(long, global = true)]
     pub summary: bool,
+    /// Explain saved snapshots and evidence applicability as JSON without collecting resources.
+    #[arg(long, conflicts_with = "summary")]
+    pub advice: bool,
     #[command(subcommand)]
     pub action: Option<ResourceAction>,
 }

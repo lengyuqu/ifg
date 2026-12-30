@@ -224,7 +224,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     ("unmapped", &[])
 }
 
-pub(super) fn report(batch: &Batch, item: &Item, paths: &[String]) -> Value {
+pub(in crate::batch) fn report(batch: &Batch, item: &Item, paths: &[String]) -> Value {
     let mut suggestions: BTreeMap<String, BTreeMap<&str, Vec<&str>>> = BTreeMap::new();
     let mut unknown = Vec::new();
     let mut shared = Vec::new();

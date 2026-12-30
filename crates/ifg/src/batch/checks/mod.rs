@@ -1,5 +1,7 @@
 //! Focused local checks and P0-compatible handoff records.
 
+mod advice;
+pub(super) use advice::inputs as advice_inputs;
 pub(super) mod execute;
 pub(super) mod impact;
 pub(super) mod review;

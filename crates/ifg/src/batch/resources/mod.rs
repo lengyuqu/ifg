@@ -1,5 +1,7 @@
 //! Explicit resource inventory for trusted local batch bindings.
+mod advice;
 mod inventory;
+mod snapshot;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

@@ -1,0 +1,627 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::batch::Repo;
+use crate::error::AppError;
+
+use super::{inventory, Context};
+
+#[derive(Deserialize, Serialize)]
+struct Worktree {
+    items: Vec<String>,
+    path: Option<PathBuf>,
+    target: Option<Location>,
+    build_dir: Option<Location>,
+    #[serde(default)]
+    issues: Vec<String>,
+    dirty: Option<bool>,
+    merged: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Location {
+    configured: PathBuf,
+    resolved: PathBuf,
+    identity: Option<(u64, u64)>,
+    filesystem: Option<u64>,
+    allocated_bytes: Option<u64>,
+    exists: bool,
+    active: Option<bool>,
+    source: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Capacity {
+    total_bytes: u64,
+    available_bytes: u64,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    schema: String,
+    repository: String,
+    batch_id: String,
+    revision: u64,
+    phase: String,
+    observed_at: String,
+    source: String,
+    worktrees: Vec<Worktree>,
+    extra: Vec<Option<Location>>,
+    filesystems: BTreeMap<u64, Capacity>,
+    reserve_bytes: u64,
+    estimate_bytes: Option<u64>,
+    #[serde(default)]
+    cargo_directory_overrides: BTreeMap<String, PathBuf>,
+    shared_sccache: Value,
+}
+
+#[derive(Clone, Serialize)]
+struct Build<'a> {
+    repo: &'a str,
+    items: Vec<&'a str>,
+    groups: Vec<&'a str>,
+    repository_phase: &'a str,
+    kind: &'static str,
+    paths: Vec<PathObservation>,
+    unknown: bool,
+    binding_changed: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct PathObservation {
+    saved: PathBuf,
+    current: Option<PathBuf>,
+    #[serde(skip)]
+    saved_identity: Option<(u64, u64)>,
+    #[serde(skip)]
+    current_identity: Option<(u64, u64)>,
+    changed: bool,
+}
+
+struct Resolved {
+    path: PathBuf,
+    identity: Option<(u64, u64)>,
+    filesystem: Option<u64>,
+}
+
+impl PathObservation {
+    fn current(ctx: &Context, path: &Path) -> Option<Resolved> {
+        if !path.is_absolute() {
+            return None;
+        }
+        let (resolved, existing) = inventory::resolve(path)?;
+        let metadata = fs::metadata(&existing).ok()?;
+        if !metadata.is_dir() || !inventory::valid_build_root(ctx, &resolved) {
+            return None;
+        }
+        let identity = inventory::file_identity(&metadata);
+        Some(Resolved {
+            identity: if resolved == existing { identity } else { None },
+            filesystem: identity.map(|(device, _)| device),
+            path: resolved,
+        })
+    }
+
+    fn inspect(ctx: &Context, entry: &Location) -> Self {
+        let current = Self::current(ctx, &entry.configured);
+        let changed = current.as_ref().is_some_and(|path| {
+            path.path != entry.resolved
+                || path.identity != entry.identity
+                || path.filesystem != entry.filesystem
+        });
+        Self {
+            saved: entry.resolved.clone(),
+            saved_identity: entry.identity,
+            current_identity: current.as_ref().and_then(|path| path.identity),
+            current: current.map(|path| path.path),
+            changed,
+        }
+    }
+
+    fn registration(ctx: &Context, entry: &Path) -> Self {
+        let current = Self::current(ctx, entry);
+        Self {
+            saved: entry.to_owned(),
+            saved_identity: None,
+            current_identity: current.as_ref().and_then(|path| path.identity),
+            current: current.map(|path| path.path),
+            changed: true,
+        }
+    }
+}
+
+fn configured_overrides(snapshot: &Snapshot) -> bool {
+    [
+        "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
+    ]
+    .into_iter()
+    .any(|key| {
+        std::env::var_os(key).map(PathBuf::from)
+            != snapshot.cargo_directory_overrides.get(key).cloned()
+    })
+}
+
+impl Snapshot {
+    fn check(
+        ctx: &Context,
+        repo: &Repo,
+        revision: Option<u64>,
+        phase: &str,
+        data: Value,
+    ) -> Option<Self> {
+        let snapshot: Self = serde_json::from_value(data).ok()?;
+        (snapshot.schema == inventory::SCHEMA
+            && snapshot.repository == repo.id
+            && snapshot.batch_id == ctx.batch.batch_id
+            && Some(snapshot.revision) == revision
+            && snapshot.phase == phase
+            && snapshot.source == "local_cargo_metadata_and_filesystem"
+            && crate::time::parse_rfc3339(&snapshot.observed_at).is_some()
+            && snapshot.estimate_bytes != Some(0)
+            && snapshot
+                .filesystems
+                .values()
+                .all(|capacity| capacity.available_bytes <= capacity.total_bytes))
+        .then_some(snapshot)
+    }
+
+    fn builds<'a>(&self, ctx: &'a Context, repo: &'a Repo, phase: &'a str) -> Vec<Build<'a>> {
+        let mut builds = Vec::new();
+        for row in &self.worktrees {
+            // Multiple delivery items on the same repository and branch share one build.
+            let mut branches = BTreeMap::<_, Vec<_>>::new();
+            for item in ctx.batch.items.iter().filter(|item| {
+                item.repo == repo.id
+                    && item.disposition.as_deref().unwrap_or("active") == "active"
+                    && row.items.contains(&item.id)
+            }) {
+                branches.entry(item.branch.as_str()).or_default().push(item);
+            }
+            let paths = [&row.target, &row.build_dir]
+                .into_iter()
+                .flatten()
+                .map(|entry| PathObservation::inspect(ctx, entry))
+                .collect::<Vec<_>>();
+            for items in branches.values() {
+                let binding_matches = |item: &&crate::batch::Item| {
+                    ctx.local
+                        .worktrees
+                        .get(&item.id)
+                        .and_then(|path| path.canonicalize().ok())
+                        .zip(row.path.as_ref())
+                        .map(|(current, old)| &current == old)
+                };
+                let binding_changed = items
+                    .iter()
+                    .any(|item| binding_matches(item) == Some(false));
+                let unknown = paths.len() != 2
+                    || paths.iter().any(|path| path.current.is_none())
+                    || configured_overrides(self)
+                    || !items.iter().all(|item| binding_matches(item) == Some(true));
+                builds.push(Build {
+                    repo: &repo.id,
+                    items: items.iter().map(|item| item.id.as_str()).collect(),
+                    groups: distinct(items.iter().map(|item| item.group.as_str())),
+                    repository_phase: phase,
+                    kind: "worktree",
+                    paths: paths.clone(),
+                    unknown,
+                    binding_changed,
+                });
+            }
+        }
+        for item in ctx.batch.items.iter().filter(|item| {
+            item.repo == repo.id
+                && item.disposition.as_deref().unwrap_or("active") == "active"
+                && !self
+                    .worktrees
+                    .iter()
+                    .any(|row| row.items.contains(&item.id))
+        }) {
+            builds.push(Build {
+                repo: &repo.id,
+                items: vec![&item.id],
+                groups: vec![&item.group],
+                repository_phase: phase,
+                kind: "worktree",
+                paths: vec![],
+                unknown: true,
+                binding_changed: false,
+            });
+        }
+        for location in self.extra.iter().flatten() {
+            let path = PathObservation::inspect(ctx, location);
+            builds.push(Build {
+                repo: &repo.id,
+                items: vec![],
+                groups: vec![],
+                repository_phase: phase,
+                kind: "registered_directory",
+                unknown: path.current.is_none(),
+                binding_changed: false,
+                paths: vec![path],
+            });
+        }
+        builds
+    }
+
+    fn report(&self, status: &str, reasons: &[&str]) -> Value {
+        json!({
+            "status":status, "reasons":reasons, "source":"historical", "observed_at":self.observed_at,
+            "collector":self.source, "worktrees":self.worktrees, "extra":self.extra,
+            "filesystems":self.filesystems, "reserve_bytes":self.reserve_bytes,
+            "estimate_bytes":self.estimate_bytes,
+            "estimate_source":self.estimate_bytes.map(|_| "explicit_collection_input"),
+            "shared_sccache":self.shared_sccache,
+        })
+    }
+
+    fn budget(&self, builds: &[Build<'_>], conflicted: &BTreeSet<usize>) -> Value {
+        let mut unknown = false;
+        let mut ready = 0;
+        let mut known = 0;
+        let mut budget = self
+            .filesystems
+            .iter()
+            .map(|(id, capacity)| {
+                (
+                    *id,
+                    capacity.available_bytes.saturating_sub(self.reserve_bytes),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut seen = BTreeSet::new();
+        for (index, build) in builds.iter().enumerate() {
+            if build.kind != "worktree" || conflicted.contains(&index) {
+                continue;
+            }
+            let Some(estimate) = self.estimate_bytes else {
+                unknown = true;
+                continue;
+            };
+            let devices = self
+                .worktrees
+                .iter()
+                .find(|row| {
+                    build
+                        .items
+                        .iter()
+                        .all(|item| row.items.iter().any(|id| id == item))
+                })
+                .and_then(|row| {
+                    [&row.target, &row.build_dir]
+                        .into_iter()
+                        .map(|entry| entry.as_ref()?.filesystem)
+                        .collect::<Option<BTreeSet<_>>>()
+                });
+            let Some(devices) = devices else {
+                unknown = true;
+                continue;
+            };
+            if build.unknown
+                || build.paths.iter().any(|path| path.changed)
+                || devices.iter().any(|device| !budget.contains_key(device))
+                || !seen.insert(build.items.clone())
+            {
+                unknown = true;
+                continue;
+            }
+            known += 1;
+            if devices.iter().all(|device| budget[device] >= estimate) {
+                for device in devices {
+                    *budget.get_mut(&device).expect("known filesystem") -= estimate;
+                }
+                ready += 1;
+            }
+        }
+        let recommendation = if unknown {
+            "measure_current_capacity_and_paths"
+        } else if known == 0 {
+            "no_isolated_build_proven"
+        } else if ready == 0 {
+            "recorded_space_insufficient"
+        } else if known > ready {
+            "recorded_space_fits_subset"
+        } else {
+            "recorded_space_fits_isolated_builds"
+        };
+        json!({
+            "source":"historical", "recommendation":recommendation, "available_now":null,
+            "known_isolated_builds":known,
+            "fitting_isolated_builds":(!unknown && known > 0).then_some(ready),
+            "remaining_sample_budget_bytes":budget,
+        })
+    }
+}
+
+fn distinct<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    values
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A path conflict can be observed even when other inputs are unknown.
+fn conflicts(builds: &[Build<'_>]) -> (Vec<Value>, BTreeSet<usize>) {
+    let mut rows = Vec::new();
+    let mut affected = BTreeSet::new();
+    for (index, left) in builds.iter().enumerate() {
+        for (other, right) in builds.iter().enumerate().skip(index + 1) {
+            let mut matches = BTreeSet::new();
+            for a in &left.paths {
+                for b in &right.paths {
+                    if same_or_nested(&a.saved, a.saved_identity, &b.saved, b.saved_identity) {
+                        matches.insert(("historical", &a.saved, &b.saved));
+                    }
+                    if let Some((one, two)) = a.current.as_ref().zip(b.current.as_ref()) {
+                        if same_or_nested(one, a.current_identity, two, b.current_identity) {
+                            matches.insert(("local_path_resolution", one, two));
+                        }
+                    }
+                }
+            }
+            if !matches.is_empty() {
+                affected.extend([index, other]);
+                rows.push(json!({
+                    "left": {"repo":left.repo, "items":left.items, "groups":left.groups, "kind":left.kind},
+                    "right":{"repo":right.repo, "items":right.items, "groups":right.groups, "kind":right.kind},
+                    "paths":matches,
+                }));
+            }
+        }
+    }
+    (rows, affected)
+}
+
+fn same_or_nested(
+    a: &Path,
+    a_identity: Option<(u64, u64)>,
+    b: &Path,
+    b_identity: Option<(u64, u64)>,
+) -> bool {
+    inventory::overlaps(a, b) || a_identity.is_some() && a_identity == b_identity
+}
+
+fn unavailable(status: &str, reason: &str) -> Value {
+    json!({"status":status,"source":null,"observed_at":null,"reasons":[reason]})
+}
+
+fn repository<'a>(ctx: &'a Context, repo: &'a Repo) -> (Value, Vec<Build<'a>>) {
+    let phase = match inventory::read(ctx, repo) {
+        Ok(Some(record)) => {
+            let digest = record.file_digest.clone();
+            let report = saved(ctx, repo, record);
+            if inventory::read(ctx, repo)
+                .ok()
+                .flatten()
+                .is_some_and(|record| record.file_digest == digest)
+            {
+                return report;
+            }
+            unavailable("unavailable", "RESOURCE_RECORD_CHANGED_DURING_READ")
+        }
+        Ok(None) => unavailable("unobserved", "RESOURCE_NOT_COLLECTED"),
+        Err(error) => {
+            let code = error.reason();
+            unavailable(
+                if code == "RESOURCE_RECORD_UNAVAILABLE" {
+                    "unavailable"
+                } else {
+                    "invalid"
+                },
+                code,
+            )
+        }
+    };
+    (
+        json!({"repository":repo.id,"before":phase,"after":phase}),
+        vec![],
+    )
+}
+
+fn saved<'a>(
+    ctx: &'a Context,
+    repo: &'a Repo,
+    record: inventory::SavedInventory,
+) -> (Value, Vec<Build<'a>>) {
+    let revision = record.revision.as_u64();
+    let scope = match revision {
+        Some(revision) if revision > 0 && revision < ctx.batch.revision => {
+            Some(("previous_revision", "RESOURCE_PREVIOUS_REVISION"))
+        }
+        Some(revision)
+            if revision == ctx.batch.revision && record.manifest != ctx.manifest_digest =>
+        {
+            Some(("manifest_mismatch", "RESOURCE_MANIFEST_MISMATCH"))
+        }
+        Some(revision) if revision == ctx.batch.revision => None,
+        _ => Some(("invalid", "RESOURCE_REVISION_INVALID")),
+    };
+    let mut selected = vec![];
+    let mut outputs = BTreeMap::new();
+    let registrations = record.inventory.extra;
+    for (phase, data) in [
+        ("before", record.inventory.before),
+        ("after", record.inventory.after),
+    ] {
+        let value = match data {
+            Some(data) => match Snapshot::check(ctx, repo, revision, phase, data) {
+                Some(snapshot) => {
+                    if let Some((status, reason)) = scope {
+                        snapshot.report(status, &[reason])
+                    } else {
+                        let mut builds = snapshot.builds(ctx, repo, phase);
+                        let registered: BTreeSet<_> = registrations.iter().collect();
+                        let collected: BTreeSet<_> = snapshot
+                            .extra
+                            .iter()
+                            .flatten()
+                            .map(|location| &location.configured)
+                            .collect();
+                        let mut reasons = Vec::new();
+                        if registered != collected {
+                            reasons.push("RESOURCE_REGISTRATIONS_CHANGED");
+                            for path in registered.difference(&collected) {
+                                builds.push(Build {
+                                    repo: &repo.id,
+                                    items: vec![],
+                                    groups: vec![],
+                                    repository_phase: phase,
+                                    kind: "registered_after_collection",
+                                    paths: vec![PathObservation::registration(ctx, path)],
+                                    unknown: true,
+                                    binding_changed: false,
+                                });
+                            }
+                        }
+                        if builds.iter().any(|build| build.binding_changed) {
+                            reasons.push("RESOURCE_WORKTREE_BINDING_CHANGED");
+                        }
+                        if configured_overrides(&snapshot) {
+                            reasons.push("RESOURCE_DIRECTORY_OVERRIDES_CHANGED");
+                        }
+                        if builds
+                            .iter()
+                            .flat_map(|build| &build.paths)
+                            .any(|path| path.changed)
+                        {
+                            reasons.push("RESOURCE_PATHS_CHANGED");
+                        }
+                        let (conflicts, affected) = conflicts(&builds);
+                        let mut report = snapshot.report(
+                            if reasons.is_empty() {
+                                "observed"
+                            } else {
+                                "observed_with_changes"
+                            },
+                            &reasons,
+                        );
+                        report["conflicts"] = json!(conflicts);
+                        report["budget"] = snapshot.budget(&builds, &affected);
+                        report["directory_coverage"] = json!(if builds.is_empty()
+                            || builds.iter().any(|build| build.unknown)
+                        {
+                            "incomplete"
+                        } else {
+                            "observed"
+                        });
+                        selected = builds;
+                        report
+                    }
+                }
+                None => unavailable("invalid", "RESOURCE_SNAPSHOT_INVALID"),
+            },
+            None => unavailable("unobserved", "RESOURCE_NOT_COLLECTED"),
+        };
+        outputs.insert(phase, value);
+    }
+    (
+        json!({
+            "repository":repo.id, "inventory_revision":record.revision,
+            "inventory_manifest_digest":record.manifest, "record_digest":record.seal,
+            "registered_directories":registrations, "before":outputs["before"], "after":outputs["after"],
+        }),
+        selected,
+    )
+}
+
+pub(super) fn report(ctx: &Context) -> Result<Value, AppError> {
+    let (repositories, builds): (Vec<_>, Vec<_>) = ctx
+        .batch
+        .repos
+        .iter()
+        .map(|repo| repository(ctx, repo))
+        .unzip();
+    let builds: Vec<_> = builds.into_iter().flatten().collect();
+    let (conflicts, affected) = conflicts(&builds);
+    let coverage = if builds
+        .iter()
+        .any(|build| build.unknown || build.paths.iter().any(|path| path.changed))
+        || ctx.batch.items.iter().any(|item| {
+            item.disposition.as_deref().unwrap_or("active") == "active"
+                && !builds
+                    .iter()
+                    .any(|build| build.items.contains(&item.id.as_str()))
+        }) {
+        "incomplete"
+    } else {
+        "observed"
+    };
+    let builds: Vec<_> = builds
+        .iter()
+        .enumerate()
+        .map(|(index, build)| {
+            json!({
+                "build":build, "directory_advice":if affected.contains(&index) {
+                    "isolate_writable_directories"
+                } else if build.unknown || build.paths.iter().any(|path| path.changed) {
+                    "confirm_effective_directories"
+                } else if coverage == "incomplete" {
+                    "no_known_conflict_confirm_other_paths"
+                } else {
+                    "no_overlap_observed"
+                },
+            })
+        })
+        .collect();
+    ctx.current()?;
+    Ok(json!({
+        "repositories":repositories, "directory_coverage":coverage,
+        "conflicts":conflicts, "builds":builds, "capacity_now":null,
+    }))
+}
+
+pub(super) fn summary(ctx: &Context) -> Result<(), AppError> {
+    let report = report(ctx)?;
+    for repo in report["repositories"].as_array().into_iter().flatten() {
+        let mut phases = Vec::new();
+        for phase in ["before", "after"] {
+            let row = &repo[phase];
+            let status = row["status"].as_str().unwrap_or("unknown");
+            let seen = row["observed_at"].as_str().unwrap_or("unrecorded");
+            let recommendation = row["budget"]["recommendation"]
+                .as_str()
+                .unwrap_or("capacity_unknown");
+            let reasons = row["reasons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            phases.push(format!(
+                "{phase} {status} · {seen} · {recommendation} {reasons}"
+            ));
+        }
+        println!(
+            "{} · {} · {} · {} extra directories",
+            repo["repository"].as_str().unwrap_or_default(),
+            phases[0],
+            phases[1],
+            repo["registered_directories"]
+                .as_array()
+                .map_or(0, Vec::len)
+        );
+    }
+    for conflict in report["conflicts"].as_array().into_iter().flatten() {
+        println!(
+            "  {} {} and {} {} have overlapping writable paths",
+            conflict["left"]["repo"],
+            conflict["left"]["groups"],
+            conflict["right"]["repo"],
+            conflict["right"]["groups"]
+        );
+    }
+    println!(
+        "Directory coverage {} · capacity now unknown · --advice for details",
+        report["directory_coverage"].as_str().unwrap_or("unknown")
+    );
+    Ok(())
+}
