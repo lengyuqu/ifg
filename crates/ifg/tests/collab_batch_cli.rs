@@ -348,3 +348,6 @@ fn summary_is_human_readable_and_default_errors_stay_machine_readable() {
         .code(2);
     assert_eq!(error(invalid.get_output())["kind"], "usage");
 }
+
+#[path = "batch_p21/audit.rs"]
+mod audit;

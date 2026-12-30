@@ -753,3 +753,6 @@ mod p12_integration;
 
 #[path = "batch_p0/scope.rs"]
 mod p0_scope;
+
+#[path = "batch_p21/compact.rs"]
+mod p21_compact;

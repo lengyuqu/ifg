@@ -1,5 +1,7 @@
 //! Local collaboration batches. Reading a manifest or a review never executes actions.
+pub(crate) mod audit;
 pub mod changes;
+pub(crate) mod compact;
 pub mod dispatch;
 pub mod observe;
 /// Explicit local preparation, kept separate from read-only observation.
@@ -123,6 +125,7 @@ pub struct Facts {
     /// Selected delivery record and digest of its exact bytes.
     pub delivery: Value,
     pub digest: Option<String>,
+    pub(in crate::batch) audit_runs: checks::review::AuditRuns,
     pub(in crate::batch) run_evidence: BTreeMap<String, checks::review::RunEvidence>,
     /// Stable diagnostic codes only. Keep details out of machine output.
     pub issues: Vec<String>,
@@ -132,6 +135,8 @@ pub struct Facts {
     pub task: Value,
     pub completion: Value,
     pub dependencies: Value,
+    /// Metadata obtained from the optional, explicitly requested handoff read.
+    pub(crate) handoff: Value,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Relation {
@@ -159,6 +164,7 @@ pub enum Worktree {
 pub mod checks;
 pub mod evaluate;
 pub mod integration;
+pub(crate) mod paging;
 pub mod platform;
 pub mod preflight;
 pub mod resources;

@@ -781,3 +781,6 @@ mod p12_resources;
 
 #[path = "batch_p0/evidence.rs"]
 mod p0_evidence;
+
+#[path = "batch_p21/advice.rs"]
+mod p21_advice;

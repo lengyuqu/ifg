@@ -17,17 +17,22 @@ use crate::error::AppError;
 use super::{git_text, now, usage, value, Context};
 
 const LOCK: &str = ".ifg-p1.lock";
-const SCHEMA: &str = "ifg.collab.resource-snapshot/1";
+pub(super) const SCHEMA: &str = "ifg.collab.resource-snapshot/1";
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
-    extra: Vec<PathBuf>,
-    before: Option<Value>,
-    after: Option<Value>,
+pub(super) struct Inventory {
+    pub extra: Vec<PathBuf>,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
 }
 
 pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
+    if args.advice && args.action.is_some() {
+        return Err(usage(
+            "--advice is only available when reading saved resources",
+        ));
+    }
     let ctx = Context::open(&args.batch)?;
     match &args.action {
         Some(ResourceAction::Register { repo_id, path }) => {
@@ -96,6 +101,8 @@ pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
             save(&ctx, repo, &inventory)?;
             show(&snapshot, args.summary);
         }
+        None if args.advice => super::advice::run(&ctx)?,
+        None if args.summary => super::snapshot::summary(&ctx)?,
         None => {
             let mut repositories = BTreeMap::new();
             for repo in &ctx.batch.repos {
@@ -116,21 +123,7 @@ pub(super) fn run(args: &ResourcesArgs) -> Result<(), AppError> {
 
 fn show(report: &Value, summary: bool) {
     if summary {
-        if let Some(repositories) = report["repositories"].as_object() {
-            for (repo, record) in repositories {
-                let states = ["before", "after"].map(|phase| {
-                    record[phase]["observed_at"]
-                        .as_str()
-                        .unwrap_or("unobserved")
-                });
-                println!(
-                    "{repo} · before {} · after {} · {} extra directories",
-                    states[0],
-                    states[1],
-                    record["extra"].as_array().map_or(0, Vec::len)
-                );
-            }
-        } else if report["registered"].is_string() {
+        if report["registered"].is_string() {
             println!(
                 "{} · registered {}",
                 report["repository"], report["registered"]
@@ -152,42 +145,89 @@ fn show(report: &Value, summary: bool) {
     }
 }
 
-fn load(ctx: &Context, repo: &Repo) -> Result<(Inventory, Option<String>), AppError> {
+pub(super) struct SavedInventory {
+    pub revision: Value,
+    pub manifest: Value,
+    pub seal: String,
+    pub file_digest: String,
+    pub inventory: Inventory,
+}
+
+#[derive(Debug)]
+pub(super) enum ReadError {
+    Record(RecordError),
+    Digest,
+    Identity,
+    Payload,
+}
+
+impl ReadError {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Record(RecordError::Unavailable) => "RESOURCE_RECORD_UNAVAILABLE",
+            Self::Record(_) | Self::Payload => "RESOURCE_RECORD_INVALID",
+            Self::Digest => "RESOURCE_RECORD_DIGEST_MISMATCH",
+            Self::Identity => "RESOURCE_RECORD_IDENTITY_MISMATCH",
+        }
+    }
+
+    fn legacy(self) -> AppError {
+        match self {
+            Self::Record(error) => error.input("resource inventory"),
+            Self::Digest | Self::Identity => {
+                usage("RESOURCE_RECORD_INVALID: digest or identity differs")
+            }
+            Self::Payload => usage("invalid resource inventory"),
+        }
+    }
+}
+
+pub(super) fn read(ctx: &Context, repo: &Repo) -> Result<Option<SavedInventory>, ReadError> {
     let (mut record, bytes) =
         match ctx
             .directory
             .read(&["p1", "resources", &repo.id, "inventory.json"])
         {
             Ok(record) => record,
-            Err(RecordError::Missing) => return Ok((Inventory::default(), None)),
-            Err(err) => return Err(err.input("resource inventory")),
+            Err(RecordError::Missing) => return Ok(None),
+            Err(error) => return Err(ReadError::Record(error)),
         };
-    let digest = record
+    let seal = record
         .as_object_mut()
-        .and_then(|map| map.remove("record_digest"));
-    if digest.as_ref().and_then(Value::as_str)
-        != Some(
-            hash(&serde_json::to_vec(&record).map_err(|_| usage("invalid resource inventory"))?)
-                .as_str(),
-        )
-        || record["schema"] != SCHEMA
+        .and_then(|map| map.remove("record_digest"))
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or(ReadError::Digest)?;
+    let payload = serde_json::to_vec(&record).map_err(|_| ReadError::Payload)?;
+    if seal != hash(&payload) {
+        return Err(ReadError::Digest);
+    }
+    if record["schema"] != SCHEMA
         || record["repository"] != repo.id
         || record["batch_id"] != ctx.batch.batch_id
     {
-        return Err(usage("RESOURCE_RECORD_INVALID: digest or identity differs"));
+        return Err(ReadError::Identity);
     }
-    if record["revision"] != ctx.batch.revision || record["manifest_digest"] != ctx.manifest_digest
-    {
-        let mut previous: Inventory = serde_json::from_value(record["inventory"].take())
-            .map_err(|_| usage("invalid resource inventory"))?;
+    Ok(Some(SavedInventory {
+        revision: record["revision"].take(),
+        manifest: record["manifest_digest"].take(),
+        seal,
+        file_digest: hash(&bytes),
+        inventory: serde_json::from_value(record["inventory"].take())
+            .map_err(|_| ReadError::Payload)?,
+    }))
+}
+
+fn load(ctx: &Context, repo: &Repo) -> Result<(Inventory, Option<String>), AppError> {
+    let Some(record) = read(ctx, repo).map_err(ReadError::legacy)? else {
+        return Ok((Inventory::default(), None));
+    };
+    let mut inventory = record.inventory;
+    if record.revision != ctx.batch.revision || record.manifest != ctx.manifest_digest {
         // Extra paths are local registrations. Snapshots belong to one manifest.
-        previous.before = None;
-        previous.after = None;
-        return Ok((previous, Some(hash(&bytes))));
+        inventory.before = None;
+        inventory.after = None;
     }
-    let inventory = serde_json::from_value(record["inventory"].take())
-        .map_err(|_| usage("invalid resource inventory"))?;
-    Ok((inventory, Some(hash(&bytes))))
+    Ok((inventory, Some(record.file_digest)))
 }
 
 fn save(ctx: &Context, repo: &Repo, inventory: &Inventory) -> Result<(), AppError> {
@@ -476,11 +516,11 @@ fn cargo_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
         .then_some((target, build))
 }
 
-fn overlaps(left: &Path, right: &Path) -> bool {
+pub(super) fn overlaps(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
-fn valid_build_root(ctx: &Context, path: &Path) -> bool {
+pub(super) fn valid_build_root(ctx: &Context, path: &Path) -> bool {
     path.parent().is_some()
         && !overlaps(path, &ctx.dir)
         && !ctx
@@ -538,7 +578,7 @@ fn location(
 
 // Resolve existing symlinks and any remaining components using the deepest
 // existing parent. A broken alias is unknown rather than an independent target.
-fn resolve(path: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn resolve(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut current = path;
     let mut missing = VecDeque::new();
     loop {
@@ -562,13 +602,13 @@ fn resolve(path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 #[cfg(unix)]
-fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+pub(super) fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     Some((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
-fn file_identity(_: &fs::Metadata) -> Option<(u64, u64)> {
+pub(super) fn file_identity(_: &fs::Metadata) -> Option<(u64, u64)> {
     None
 }
 

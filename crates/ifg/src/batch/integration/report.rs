@@ -6,15 +6,17 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::batch::changes::{collect, diff_paths, git, git_path, revision};
+use crate::batch::compact::{self, project};
+use crate::batch::paging;
 use crate::batch::run_record::{hash, RunRecord};
 use crate::batch::scope::{self, IntegrationScope, RepositoryScope, Role};
-use crate::batch::Repo;
+use crate::batch::{Repo, Snapshot};
 use crate::error::AppError;
 
 use super::baseline::{self, Baseline};
 use super::candidate::{self, Candidate};
 use super::remote::{CiState, Observed, PullObservation, PullState};
-use super::{delivery_ready, IntegrationArgs, Scope, State};
+use super::{delivery_ready, Scope, State};
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,7 +101,7 @@ impl<'a> Report<'a> {
         deliveries: &Value,
         observations: &'a BTreeMap<String, Observed<PullObservation>>,
         time: &'a str,
-        args: &IntegrationArgs,
+        online: (bool, bool),
         changed: bool,
     ) -> Self {
         let runs = state.runs(&scope.dir);
@@ -223,7 +225,7 @@ impl<'a> Report<'a> {
         let first_incomplete = stages
             .iter()
             .position(|stage| stage.required && stage.verdict != Verdict::Ready);
-        let online_sources: Vec<_> = [(args.github, "github"), (args.ironforge, "ironforge")]
+        let online_sources: Vec<_> = [(online.0, "github"), (online.1, "ironforge")]
             .into_iter()
             .filter_map(|(enabled, source)| enabled.then_some(source))
             .collect();
@@ -243,6 +245,75 @@ impl<'a> Report<'a> {
 
     pub(super) fn ready(&self) -> bool {
         self.first_incomplete.is_none()
+    }
+
+    pub(super) fn compact(
+        &self,
+        snapshot: &Snapshot,
+        deliveries: &Value,
+        resources: Value,
+        cursor: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let first = self.first_incomplete.map(|index| {
+            project(
+                &stage_compact(&self.stages[index]),
+                &["id", "repo", "verdict", "source", "reasons", "action"],
+            )
+        });
+        let verdict = first
+            .as_ref()
+            .map_or(json!("ready"), |stage| stage["verdict"].clone());
+        let candidate = self
+            .stages
+            .iter()
+            .filter(|stage| stage.id == "candidate" && stage.details["oid"].is_string())
+            .min_by_key(|stage| first.as_ref().and_then(|row| row["repo"].as_str()) != stage.repo)
+            .map(|stage| project(&stage.details, &["repo", "oid", "target_oid", "tree_oid"]));
+        let required = self.stages.iter().filter(|stage| stage.required).count();
+        let ready = self
+            .stages
+            .iter()
+            .filter(|stage| stage.required && stage.verdict == Verdict::Ready)
+            .count();
+        let mut header = json!({
+            "schema":"ifg.collab.compact/1", "command":"integration",
+            "batch_id":self.batch_id,"revision":self.revision,"manifest_digest":self.manifest_digest,
+            "scope":self.scope,"scope_source":self.integration_scope.source,
+            "source":if self.offline {"offline"} else {"configured_sources"},
+            "online_sources":self.online_sources, "observed_at":self.observed_at,
+            "verdict":verdict, "complete":self.ready(),
+            "first_incomplete":first, "candidate":candidate,
+            "counts":{"required":required, "ready":ready, "pending":required-ready,
+                "optional":self.stages.len()-required, "can_continue":self.can_continue.len()},
+            "delivery_counts":deliveries["counts"],
+            "batch_counts":compact::batch_counts(&snapshot.batch, true),
+            "expand":["collab batch integration --batch BATCH", "collab resume --batch BATCH --compact",
+                "collab batch runs --batch BATCH show RUN_ID", "collab batch resources --batch BATCH"],
+        });
+        let mut rows = self.stages.iter().map(stage_compact).collect::<Vec<_>>();
+        // Keep the formally earliest incomplete stage on the first page,
+        // including when there are many independently observed repositories.
+        if let Some(index) = self.first_incomplete {
+            let first = rows.remove(index);
+            rows.insert(0, first);
+        }
+        for action in &self.can_continue {
+            let mut entry = action.clone();
+            entry["kind"] = json!("can_continue");
+            rows.push(entry);
+        }
+        if resources.to_string().len() <= 1200 {
+            header["resources"] = resources;
+        } else if let Some(by_repo) = resources.as_object() {
+            header["resource_repositories"] = json!(by_repo.len());
+            rows.extend(
+                by_repo
+                    .iter()
+                    .map(|(repo, value)| json!({"kind":"resources","repo":repo,"resources":value})),
+            );
+        }
+        rows.extend(compact::deliveries(snapshot, deliveries, false));
+        paging::page(header, "entries", rows, cursor)
     }
 
     pub(super) fn write(&self, summary: bool) -> Result<(), AppError> {
@@ -311,6 +382,83 @@ impl<'a> Report<'a> {
         }
         out.flush().map_err(io_error)
     }
+}
+
+fn stage_compact(stage: &Stage<'_>) -> Value {
+    let details = &stage.details;
+    let reference = match stage.id {
+        "candidate" => project(details, &["oid", "target_oid", "tree_oid"]),
+        "pull_request" => {
+            let mut result = project(details, &["number"]);
+            let observation = project(
+                &details["observation"],
+                &[
+                    "source",
+                    "head_oid",
+                    "target_oid",
+                    "merge_oid",
+                    "state",
+                    "ci",
+                ],
+            );
+            if observation
+                .as_object()
+                .is_some_and(|fields| !fields.is_empty())
+            {
+                result["observation"] = observation;
+                // Live observation timestamps are generated for every invocation.
+                if stage.source == "historical" {
+                    result["observation"]["observed_at"] =
+                        details["observation"]["observed_at"].clone();
+                }
+            }
+            result
+        }
+        "baseline" => project(
+            details,
+            &[
+                "server_repo",
+                "server_commit",
+                "client_candidate",
+                "image_id",
+                "build_commit",
+                "build_dirty",
+                "snapshot_sha256",
+                "authenticated_openapi_sha256",
+            ],
+        ),
+        _ => project(
+            details,
+            &[
+                "run_id",
+                "merge_oid",
+                "target_oid",
+                "local_oid",
+                "baseline_reasons",
+            ],
+        ),
+    };
+    let mut row = json!({
+        "kind":"stage","id":stage.id,"repo":stage.repo,"verdict":stage.verdict,
+        "required":stage.required,"source":stage.source,"reasons":stage.reasons,"action":stage.action,
+    });
+    if reference
+        .as_object()
+        .is_some_and(|fields| !fields.is_empty())
+    {
+        row["evidence_refs"] = reference;
+    }
+    let prerequisite = match stage.reasons.first().map(String::as_str) {
+        Some("LIVE_MERGE_PROOF_REQUIRED") => Some("merge"),
+        Some("PR_MERGE_NOT_PROVEN" | "CI_LIVE_RESULT_UNAVAILABLE") => Some("pull_request"),
+        Some("E2E_BASELINE_UNAVAILABLE") => Some("baseline"),
+        Some("CANDIDATE_NOT_RECORDED") if stage.id != "candidate" => Some("candidate"),
+        _ => None,
+    };
+    if let Some(prerequisite) = prerequisite {
+        row["blocked_by_stage"] = json!(prerequisite);
+    }
+    row
 }
 
 fn delivery<'a>(report: &Value, repositories: &[View<'a>]) -> Stage<'a> {
@@ -462,7 +610,10 @@ impl<'a> View<'a> {
             match target {
                 None => return stage(Verdict::Unknown, "TARGET_UNAVAILABLE").details(details),
                 Some(target) if target != record.target_oid && !historical_merge => {
-                    return stage(Verdict::Stale, "CANDIDATE_TARGET_CHANGED").details(details)
+                    let mut changed =
+                        stage(Verdict::Stale, "CANDIDATE_TARGET_CHANGED").details(details);
+                    changed.action = "check whether the current target contains the candidate before recomposing against it";
+                    return changed;
                 }
                 _ => {}
             }
@@ -503,14 +654,8 @@ impl<'a> View<'a> {
     }
 
     fn pull_stages(&self) -> [Stage<'a>; 3] {
-        let pr_stage = |verdict, reason| {
-            self.stage(
-                "pull_request",
-                verdict,
-                reason,
-                "bind the PR and read its exact head and target",
-            )
-        };
+        let pr_stage =
+            |verdict, reason, action| self.stage("pull_request", verdict, reason, action);
         let ci_stage = |verdict, reason| {
             self.stage(
                 "ci",
@@ -523,7 +668,11 @@ impl<'a> View<'a> {
         let verify = "look up the existing PR and target before deciding whether a merge is needed";
         let Some(pr) = self.pr else {
             return [
-                pr_stage(Verdict::Unknown, "PR_NOT_BOUND"),
+                pr_stage(
+                    Verdict::Unknown,
+                    "PR_NOT_BOUND",
+                    "look up an existing PR and verify its head and target before binding",
+                ),
                 ci_stage(Verdict::Unknown, "CI_NOT_QUERIED").optional(),
                 merge_stage(Verdict::Unknown, "PR_MERGE_NOT_PROVEN", verify),
             ];
@@ -539,28 +688,41 @@ impl<'a> View<'a> {
                     "PR_SOURCE_NOT_QUERIED"
                 });
             return [
-                pr_stage(Verdict::Unknown, reason)
-                    .source(if historical.is_some() {
-                        "historical"
-                    } else {
-                        "manual_binding"
+                pr_stage(Verdict::Unknown, reason, "refresh the bound PR and target from its configured remote")
+                    .source(match (self.live, historical) {
+                        (Some(Err(_)), _) => "remote_unavailable",
+                        (None, Some(_)) => "historical",
+                        _ => "manual_binding",
                     })
-                    .details(json!({"number":pr.number,"observation":historical})),
+                    .details(json!({"number":pr.number,"observation":historical.filter(|_| self.live.is_none())})),
                 if pr.require_ci {
                     ci_stage(Verdict::Unknown, "CI_LIVE_RESULT_UNAVAILABLE")
                 } else {
                     ci_stage(Verdict::Unknown, "CI_NOT_QUERIED").optional()
                 },
-                merge_stage(Verdict::Unknown, "PR_MERGE_NOT_PROVEN", verify),
+                merge_stage(Verdict::Unknown, "PR_MERGE_NOT_PROVEN",
+                    "refresh the bound PR and target from its configured remote"),
             ];
         };
-        let (pr_status, pr_reason) = if obs.head_oid != pr.candidate {
-            (Verdict::Stale, "PR_HEAD_CHANGED")
+        let (pr_status, pr_reason, pr_action) = if obs.head_oid != pr.candidate {
+            (Verdict::Stale, "PR_HEAD_CHANGED", "compare the bound PR head and target with the recorded candidate and recheck its evidence")
         } else {
             match obs.state {
-                PullState::Closed => (Verdict::Blocked, "PR_CLOSED_UNMERGED"),
-                PullState::Draft => (Verdict::Blocked, "PR_DRAFT"),
-                _ => (Verdict::Ready, "PR_HEAD_AND_TARGET_VERIFIED"),
+                PullState::Closed => (
+                    Verdict::Blocked,
+                    "PR_CLOSED_UNMERGED",
+                    "inspect the closed bound PR and its current target",
+                ),
+                PullState::Draft => (
+                    Verdict::Blocked,
+                    "PR_DRAFT",
+                    "inspect the draft bound PR and its readiness",
+                ),
+                _ => (
+                    Verdict::Ready,
+                    "PR_HEAD_AND_TARGET_VERIFIED",
+                    "inspect the bound PR and its exact head and target",
+                ),
             }
         };
         let source = obs.source.name();
@@ -580,13 +742,18 @@ impl<'a> View<'a> {
                 .details(json!({"merge_oid":oid,"target_oid":obs.target_oid,
                     "same_tree": self.root.as_ref().ok().and_then(|root| candidate::tree(root, oid))
                         .zip(self.candidate.map(|candidate| candidate.tree_oid.as_str())).is_some_and(|(tree, expected)| tree == expected)})),
-            Err("PR_HEAD_CHANGED") => merge_stage(Verdict::Stale, "PR_HEAD_CHANGED", verify),
+            Err("PR_HEAD_CHANGED") => merge_stage(Verdict::Stale, "PR_HEAD_CHANGED", pr_action),
             Err("PR_OPEN") if pr_status == Verdict::Ready =>
                 merge_stage(Verdict::Blocked, "PR_OPEN", "confirm preceding gates and let the coordinator decide whether to merge"),
+            Err("PR_CLOSED_UNMERGED" | "PR_DRAFT") =>
+                merge_stage(Verdict::Unknown, pr_reason, pr_action),
+            Err(reason) if obs.state == PullState::Merged =>
+                merge_stage(Verdict::Unknown, reason,
+                    "verify that the live target contains the recorded merge and that the merge includes the exact candidate"),
             Err(reason) => merge_stage(Verdict::Unknown, reason, verify),
         };
         [
-            pr_stage(pr_status, pr_reason)
+            pr_stage(pr_status, pr_reason, pr_action)
                 .source(source)
                 .details(json!({"number":pr.number,"observation":obs})),
             ci.source(source),
@@ -723,7 +890,18 @@ impl<'a> View<'a> {
                 "sync",
                 verdict,
                 reason,
-                "inspect local changes and synchronize the target manually",
+                match reason {
+                    "LIVE_MERGE_PROOF_REQUIRED" | "LIVE_TARGET_REQUIRED" => {
+                        "verify the bound PR merge and current target before inspecting local synchronization"
+                    }
+                    "LOCAL_TARGET_BEHIND" => {
+                        "check that the local target is clean and can fast-forward to the verified remote target"
+                    }
+                    "LOCAL_TARGET_AHEAD" | "LOCAL_TARGET_DIVERGED" => {
+                        "inspect local and verified remote target ancestry"
+                    }
+                    _ => "inspect the local target checkout and its changes",
+                },
             )
         };
         if self.merged().is_err() {
@@ -929,4 +1107,105 @@ pub(super) fn confirmed_merge<'a>(
         return Err("MERGE_CANDIDATE_EQUIVALENCE_UNPROVEN");
     }
     Ok(oid)
+}
+
+/// Expose the existing offline candidate and validation judgments without an
+/// integration write path or large embedded run transcripts.
+pub(super) fn audit_stages(
+    scope: &Scope,
+    state: &State,
+    selected_repos: &std::collections::BTreeSet<&str>,
+    runs: &[Result<RunRecord, &str>],
+) -> Vec<Value> {
+    let observations = BTreeMap::new();
+    let views = scope
+        .repos()
+        .filter_map(|repo| {
+            scope.integration.repositories.get(&repo.id).map(|plan| {
+                (
+                    repo.id.as_str(),
+                    View::new(scope, state, &observations, repo, plan),
+                )
+            })
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut rows = Vec::new();
+    for (id, view) in &views {
+        if !selected_repos.contains(id) || view.candidate.is_none() {
+            continue;
+        }
+        let record = view.candidate.expect("recorded candidate");
+        let candidate = if record.repo == view.repo.id
+            && crate::batch::observe::records::full_oid(&record.target_oid)
+        {
+            view.candidate_stage(scope)
+        } else {
+            view.stage(
+                "candidate",
+                Verdict::Unknown,
+                "CANDIDATE_RECORD_INVALID",
+                "",
+            )
+        };
+        let docs = view.plan.role != Role::Server
+            && scope.integration.kind != "server_then_client"
+            && view.docs_only();
+        let gate = if view.plan.role == Role::Server {
+            "server_full"
+        } else if docs {
+            "client_docs"
+        } else {
+            "client_full"
+        };
+        let validation = view.validation(gate, runs, None, docs, "");
+        let [pull, ci, _] = view.pull_stages();
+        let candidate_oid =
+            crate::batch::observe::records::full_oid(&record.oid).then_some(&record.oid);
+        let mut stages = vec![candidate, validation, pull.optional(), ci];
+        if let Some(contract) = view
+            .plan
+            .contract
+            .as_ref()
+            .filter(|entry| entry.requires_baseline_evidence())
+        {
+            if let Some(server) = views.get(contract.server.as_str()) {
+                let latest =
+                    state.baselines.iter().rev().find(|entry| {
+                        entry.client_repo == *id && entry.server_repo == contract.server
+                    });
+                let baseline = view.baseline(server, latest);
+                if contract.combined_e2e {
+                    let ready = latest.filter(|_| baseline.verdict == Verdict::Ready);
+                    stages.push(view.validation("client_e2e", runs, ready, false, ""));
+                }
+                if contract.baseline {
+                    stages.push(baseline);
+                }
+            }
+        }
+        rows.extend(stages.into_iter().map(|stage| {
+            let details = &stage.details;
+            let history = view.pr.and_then(|binding| binding.observation.as_ref());
+            let historical = (stage.id == "pull_request").then_some(history).flatten().map(|obs| {
+                let full = crate::batch::observe::records::full_oid;
+                json!({
+                    "source":obs.source.name(), "state":obs.state, "ci":obs.ci,
+                    "head_oid":full(&obs.head_oid).then_some(&obs.head_oid),
+                    "target_oid":full(&obs.target_oid).then_some(&obs.target_oid),
+                    "merge_oid":obs.merge_oid.as_deref().filter(|oid| full(oid)),
+                    "observed_at":crate::time::parse_rfc3339(&obs.observed_at).map(|_| &obs.observed_at),
+                })
+            });
+            json!({
+                "kind":"integration", "repo":stage.repo, "stage":stage.id,
+                "verdict":stage.verdict, "required":stage.required, "source":stage.source,
+                "candidate_oid":candidate_oid, "reason":stage.reasons.first(),
+                "run_id":details["run_id"],
+                "tree_oid":details["tree_oid"].as_str().filter(|oid| crate::batch::observe::records::full_oid(oid)),
+                "target_oid":details["target_oid"].as_str().filter(|oid| crate::batch::observe::records::full_oid(oid)),
+                "pr_number":details["number"], "historical":historical,
+            })
+        }));
+    }
+    rows
 }

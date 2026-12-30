@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ifg_client::{collab_segment, Client, Collaboration, Method};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::time::{timeout_at, Instant};
 
 use super::{Repo, Snapshot};
@@ -398,6 +398,128 @@ pub async fn enrich(cli: &Cli, snap: &mut Snapshot, offline: bool) -> Result<(),
         compare_group(snap, result);
     }
     Ok(())
+}
+
+/// Read handoff metadata separately from the delivery gate. A denied, slow,
+/// or changing handoff endpoint must not change a formal delivery verdict.
+pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Result<(), AppError> {
+    enrich(cli, snapshot, false).await?;
+    let ctx = bootstrap(cli).ok().filter(|ctx| ctx.host.token.is_some());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for repo in snapshot
+        .batch
+        .repos
+        .iter()
+        .filter(|repo| repo.kind == "ironforge")
+    {
+        let mut tasks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for item in snapshot
+            .batch
+            .items
+            .iter()
+            .filter(|item| item.repo == repo.id)
+        {
+            let Some(task) = item.task_id.as_deref() else {
+                continue;
+            };
+            let Some(facts) = snapshot.facts.get_mut(&item.id) else {
+                continue;
+            };
+            facts.handoff = json!({"source":"ironforge","status":"unavailable"});
+            if facts.task["id"] == task {
+                tasks.entry(task).or_default().push(&item.id);
+            }
+        }
+        let Some(ctx) = ctx.as_ref().filter(|_| !tasks.is_empty()) else {
+            continue;
+        };
+        let read = async {
+            let collab = repository(&ctx.client, repo, &ctx.host.url).await?;
+            let mut results = BTreeMap::new();
+            for id in tasks.keys() {
+                let before = handoff_read(&collab, id).await;
+                let after = handoff_read(&collab, id).await;
+                let current = match after {
+                    Ok(after) if Ok(&after) == before.as_ref() => Ok(after),
+                    Ok(after) if handoff_read(&collab, id).await == Ok(after.clone()) => Ok(after),
+                    Ok(_) => Err("HANDOFF_OBSERVATION_CHANGED"),
+                    Err(reason) => Err(reason),
+                };
+                results.insert(*id, current);
+            }
+            repository(&ctx.client, repo, &ctx.host.url).await?;
+            Ok::<_, &'static str>(results)
+        };
+        if let Ok(Ok(results)) = timeout_at(deadline, read).await {
+            for (id, items) in tasks {
+                let status = match &results[id] {
+                    Ok(value) => value.clone(),
+                    Err(reason) => {
+                        json!({"source":"ironforge","status":"unavailable","reason":reason})
+                    }
+                };
+                for item in items {
+                    if let Some(facts) = snapshot.facts.get_mut(item) {
+                        facts.handoff = status.clone();
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn handoff_read(collab: &Collaboration<'_>, id: &str) -> Read<Value> {
+    // Read one bounded page. The compact report makes partial absence
+    // explicit and points readers at the existing handoff-list command.
+    let path = format!("tasks/{}/handoffs?limit=10", collab_segment(id));
+    let value = collab
+        .request(Method::GET, &path, None, None)
+        .await
+        .map_err(|error| {
+            if error.is_unauthorized() || error.is_forbidden() {
+                "HANDOFF_ACCESS_DENIED"
+            } else {
+                "HANDOFF_UNAVAILABLE"
+            }
+        })?;
+    let items = value["items"]
+        .as_array()
+        .filter(|items| items.len() <= 10)
+        .ok_or("HANDOFF_RESPONSE_INVALID")?;
+    let complete = match value.get("next_cursor") {
+        Some(Value::Null) => true,
+        Some(Value::String(cursor)) if !cursor.is_empty() => false,
+        _ => return Err("HANDOFF_RESPONSE_INVALID"),
+    };
+    let mut accepted = None;
+    for item in items {
+        let reference = item["id"]
+            .as_str()
+            .filter(|id| {
+                id.len() <= 128
+                    && !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            })
+            .ok_or("HANDOFF_RESPONSE_INVALID")?;
+        match item["status"].as_str() {
+            Some("accepted") if item["task_id"] == id => {
+                if accepted.is_none() {
+                    accepted = Some(reference);
+                }
+            }
+            Some("pending" | "cancelled") if item["task_id"] == id => {}
+            _ => return Err("HANDOFF_RESPONSE_INVALID"),
+        }
+    }
+    let status = match (accepted, complete) {
+        (Some(_), _) => "accepted_observed",
+        (None, true) => "no_accepted_handoff",
+        (None, false) => "partial",
+    };
+    Ok(json!({"source":"ironforge","status":status,"id":accepted,"complete":complete}))
 }
 
 #[cfg(test)]

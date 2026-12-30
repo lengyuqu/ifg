@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use serde_json::{json, Value};
 
 use crate::batch::scope::{self, IntegrationScope};
-use crate::batch::{evaluate, observe, platform};
+use crate::batch::{compact, evaluate, observe, platform};
 use crate::cli::{Cli, CollabBatchOutput, CollabBatchStage, CollabResumeArgs, CollabVerifyArgs};
 use crate::error::{AppError, EXIT_GENERAL};
 use crate::output;
@@ -21,12 +21,26 @@ pub(super) async fn resume(
 ) -> Result<(), AppError> {
     validate_session_flag(session_file)?;
     if let Some(dir) = &args.batch {
+        if args
+            .for_group
+            .as_deref()
+            .is_some_and(|id| !discovery::valid_id(id))
+        {
+            return Err(AppError::Usage(
+                "--for-group needs a nonempty batch group ID".into(),
+            ));
+        }
         return run_batch(
             "resume",
             dir,
             args.stage,
             &args.selected_items,
             &args.options,
+            args.compact.then_some(compact::ResumeOptions {
+                group: args.for_group.as_deref(),
+                cursor: args.cursor.as_deref(),
+                ironforge: args.ironforge,
+            }),
             cli,
         )
         .await;
@@ -56,6 +70,7 @@ pub(super) async fn verify(
         args.stage,
         &args.selected_items,
         &args.options,
+        None,
         cli,
     )
     .await
@@ -76,6 +91,7 @@ async fn run_batch(
     stage: Option<CollabBatchStage>,
     items: &[String],
     options: &CollabBatchOutput,
+    compact_options: Option<compact::ResumeOptions<'_>>,
     cli: &Cli,
 ) -> Result<(), AppError> {
     if cli.repo.is_some() {
@@ -90,8 +106,27 @@ async fn run_batch(
     }
     let observed_at = timestamp()?;
     let stage = stage.unwrap_or_default().name();
-    let mut snapshot = observe::collect_selected(dir, options.offline, stage, items)?;
-    platform::enrich(cli, &mut snapshot, options.offline).await?;
+    let group = compact_options.as_ref().and_then(|args| args.group);
+    let mut observed = observe::collect_with_scope(dir, options.offline, stage, items, group)?;
+    for attempt in 0..2 {
+        if compact_options.as_ref().is_some_and(|args| args.ironforge) {
+            platform::enrich_handoffs(cli, &mut observed.snapshot).await?;
+        } else {
+            platform::enrich(cli, &mut observed.snapshot, options.offline).await?;
+        }
+        if compact_options.is_none() || compact::current_manifest(dir, &observed.manifest_digest)? {
+            break;
+        }
+        if attempt == 1 {
+            return Err(AppError::Usage(
+                "COMPACT_OBSERVATION_CHANGED: restart at the first page".into(),
+            ));
+        }
+        observed = observe::collect_with_scope(dir, options.offline, stage, items, group)?;
+    }
+    let manifest_digest = observed.manifest_digest;
+    let items = &observed.selected_items;
+    let snapshot = observed.snapshot;
     let mut report = evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?;
     let integration_scope = IntegrationScope::resolve(&snapshot.batch);
     if stage == "combine" && !integration_scope.resolved() {
@@ -112,7 +147,18 @@ async fn run_batch(
     }
     report["integration_scope"] = json!(integration_scope);
     let ready = report["verdict"] == "ready" && report["complete"] == true;
-    show(report, options.summary);
+    if let Some(args) = compact_options {
+        clean_report(&mut report, crate::context::env_pat().as_deref());
+        compact::write(&compact::resume(
+            &snapshot,
+            &report,
+            &manifest_digest,
+            options.offline,
+            args,
+        )?)?;
+    } else {
+        show(report, options.summary);
+    }
     if command == "verify" && !ready {
         return Err(AppError::Exit(EXIT_GENERAL));
     }

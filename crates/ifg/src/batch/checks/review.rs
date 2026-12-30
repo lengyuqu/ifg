@@ -4,7 +4,7 @@ use super::*;
 
 mod delivery;
 mod inventory;
-pub(in crate::batch) use delivery::{observe, RunEvidence};
+pub(in crate::batch) use delivery::{observe as observe_with_audit, AuditRuns, RunEvidence};
 use inventory::{epoch, Inventory, Subject};
 
 const DELIVERY_SCHEMA: &str = "ifg.collab.delivery/1";
@@ -186,6 +186,7 @@ impl<'a> Prepared<'a> {
             &self.ctx.batch,
             &self.ctx.manifest_digest,
             &subjects,
+            false,
         )?;
         for (selection, snapshot) in &self.snapshots {
             let subject = Subject::new(self.ctx.item(), &self.facts.head, selection);
@@ -709,4 +710,13 @@ pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
         writer.save("review.json", &review, true)?;
     }
     show(&output, args.summary)
+}
+
+pub(in crate::batch) fn observe(
+    path: &Path,
+    batch: &Batch,
+    manifest: &str,
+    facts: &mut BTreeMap<String, crate::batch::Facts>,
+) {
+    observe_with_audit(path, batch, manifest, facts, false);
 }
