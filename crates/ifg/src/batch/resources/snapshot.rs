@@ -20,6 +20,8 @@ struct Worktree {
     issues: Vec<String>,
     dirty: Option<bool>,
     merged: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout_digest: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -60,30 +62,45 @@ struct Snapshot {
 }
 
 #[derive(Clone, Serialize)]
-struct Build<'a> {
-    repo: &'a str,
-    items: Vec<&'a str>,
-    groups: Vec<&'a str>,
+pub(super) struct Build<'a> {
+    pub repo: &'a str,
+    pub items: Vec<&'a str>,
+    pub groups: Vec<&'a str>,
     repository_phase: &'a str,
-    kind: &'static str,
-    paths: Vec<PathObservation>,
-    unknown: bool,
+    pub kind: &'static str,
+    pub paths: Vec<PathObservation>,
+    pub unknown: bool,
     binding_changed: bool,
+    #[serde(skip)]
+    pub estimate_bytes: Option<u64>,
+    #[serde(skip)]
+    pub reserve_bytes: u64,
+    #[serde(skip)]
+    pub observed_at: Option<String>,
+    #[serde(skip)]
+    pub checkout: Option<PathBuf>,
+    #[serde(skip)]
+    pub layout_digest: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
-struct PathObservation {
+pub(super) struct PathObservation {
     saved: PathBuf,
-    current: Option<PathBuf>,
+    pub current: Option<PathBuf>,
+    #[serde(skip)]
+    pub filesystem: Option<u64>,
+    #[serde(skip)]
+    pub existing: Option<PathBuf>,
     #[serde(skip)]
     saved_identity: Option<(u64, u64)>,
     #[serde(skip)]
-    current_identity: Option<(u64, u64)>,
-    changed: bool,
+    pub current_identity: Option<(u64, u64)>,
+    pub changed: bool,
 }
 
 struct Resolved {
     path: PathBuf,
+    existing: PathBuf,
     identity: Option<(u64, u64)>,
     filesystem: Option<u64>,
 }
@@ -103,6 +120,7 @@ impl PathObservation {
             identity: if resolved == existing { identity } else { None },
             filesystem: identity.map(|(device, _)| device),
             path: resolved,
+            existing,
         })
     }
 
@@ -117,6 +135,8 @@ impl PathObservation {
             saved: entry.resolved.clone(),
             saved_identity: entry.identity,
             current_identity: current.as_ref().and_then(|path| path.identity),
+            filesystem: current.as_ref().and_then(|path| path.filesystem),
+            existing: current.as_ref().map(|path| path.existing.clone()),
             current: current.map(|path| path.path),
             changed,
         }
@@ -128,6 +148,8 @@ impl PathObservation {
             saved: entry.to_owned(),
             saved_identity: None,
             current_identity: current.as_ref().and_then(|path| path.identity),
+            filesystem: current.as_ref().and_then(|path| path.filesystem),
+            existing: current.as_ref().map(|path| path.existing.clone()),
             current: current.map(|path| path.path),
             changed: true,
         }
@@ -213,6 +235,11 @@ impl Snapshot {
                     paths: paths.clone(),
                     unknown,
                     binding_changed,
+                    estimate_bytes: self.estimate_bytes,
+                    reserve_bytes: self.reserve_bytes,
+                    observed_at: Some(self.observed_at.clone()),
+                    checkout: row.path.clone(),
+                    layout_digest: row.layout_digest.clone(),
                 });
             }
         }
@@ -233,6 +260,11 @@ impl Snapshot {
                 paths: vec![],
                 unknown: true,
                 binding_changed: false,
+                estimate_bytes: None,
+                reserve_bytes: 0,
+                observed_at: None,
+                checkout: None,
+                layout_digest: None,
             });
         }
         for location in self.extra.iter().flatten() {
@@ -245,6 +277,11 @@ impl Snapshot {
                 kind: "registered_directory",
                 unknown: path.current.is_none(),
                 binding_changed: false,
+                estimate_bytes: None,
+                reserve_bytes: self.reserve_bytes,
+                observed_at: None,
+                checkout: None,
+                layout_digest: None,
                 paths: vec![path],
             });
         }
@@ -380,7 +417,7 @@ fn conflicts(builds: &[Build<'_>]) -> (Vec<Value>, BTreeSet<usize>) {
     (rows, affected)
 }
 
-fn same_or_nested(
+pub(super) fn same_or_nested(
     a: &Path,
     a_identity: Option<(u64, u64)>,
     b: &Path,
@@ -445,6 +482,7 @@ fn saved<'a>(
         _ => Some(("invalid", "RESOURCE_REVISION_INVALID")),
     };
     let mut selected = vec![];
+    let mut selected_time = None;
     let mut outputs = BTreeMap::new();
     let registrations = record.inventory.extra;
     for (phase, data) in [
@@ -478,6 +516,11 @@ fn saved<'a>(
                                     paths: vec![PathObservation::registration(ctx, path)],
                                     unknown: true,
                                     binding_changed: false,
+                                    estimate_bytes: None,
+                                    reserve_bytes: 0,
+                                    observed_at: None,
+                                    checkout: None,
+                                    layout_digest: None,
                                 });
                             }
                         }
@@ -512,7 +555,11 @@ fn saved<'a>(
                         } else {
                             "observed"
                         });
-                        selected = builds;
+                        let observed = crate::time::parse_rfc3339(&snapshot.observed_at);
+                        if observed >= selected_time {
+                            selected = builds;
+                            selected_time = observed;
+                        }
                         report
                     }
                 }
@@ -585,7 +632,10 @@ fn compact_phase(phase: &Value) -> Value {
     })
 }
 
-pub(super) fn report(ctx: &Context) -> Result<Value, AppError> {
+pub(super) fn report(
+    ctx: &Context,
+    budget: Option<&super::budget::Input>,
+) -> Result<Value, AppError> {
     let (repositories, builds): (Vec<_>, Vec<_>) = ctx
         .batch
         .repos
@@ -594,6 +644,9 @@ pub(super) fn report(ctx: &Context) -> Result<Value, AppError> {
         .unzip();
     let builds: Vec<_> = builds.into_iter().flatten().collect();
     let (conflicts, affected) = conflicts(&builds);
+    let budget = budget
+        .map(|input| super::budget::plan(ctx, input, &builds))
+        .transpose()?;
     let coverage = if builds
         .iter()
         .any(|build| build.unknown || build.paths.iter().any(|path| path.changed))
@@ -625,14 +678,17 @@ pub(super) fn report(ctx: &Context) -> Result<Value, AppError> {
         })
         .collect();
     ctx.current()?;
-    Ok(json!({
+    let mut report = json!({
         "repositories":repositories, "directory_coverage":coverage,
         "conflicts":conflicts, "builds":builds, "capacity_now":null,
-    }))
+    });
+    if let Some(budget) = budget {
+        report["build_budget"] = budget;
+    }
+    Ok(report)
 }
 
-pub(super) fn summary(ctx: &Context) -> Result<(), AppError> {
-    let report = report(ctx)?;
+pub(super) fn summary(report: &Value) {
     for repo in report["repositories"].as_array().into_iter().flatten() {
         let mut phases = Vec::new();
         for phase in ["before", "after"] {
@@ -672,11 +728,31 @@ pub(super) fn summary(ctx: &Context) -> Result<(), AppError> {
             conflict["right"]["groups"]
         );
     }
-    println!(
-        "Directory coverage {} · capacity now unknown · --advice for details",
-        report["directory_coverage"].as_str().unwrap_or("unknown")
-    );
-    Ok(())
+    if let Some(status) = report["build_budget"]["status"].as_str() {
+        let budget = &report["build_budget"];
+        let selected = budget["selected_groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("Build budget {status} · selected [{}]", selected);
+        for (device, fs) in budget["filesystems"].as_object().into_iter().flatten() {
+            println!(
+                "  filesystem {device} · available {} · remaining {} bytes · {}",
+                fs["available_bytes"], fs["remaining_bytes"], fs["source"]
+            );
+        }
+        for (group, row) in budget["groups"].as_object().into_iter().flatten() {
+            println!("  group {group} · {} · {}", row["status"], row["reasons"]);
+        }
+    } else {
+        println!(
+            "Directory coverage {} · capacity now unknown · --advice for details",
+            report["directory_coverage"].as_str().unwrap_or("unknown")
+        );
+    }
 }
 
 #[cfg(test)]

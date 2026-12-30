@@ -42,6 +42,12 @@ fn read(
         })
         .collect::<BTreeMap<_, _>>();
     let original_runs = run_refs(&scope, &state);
+    let unavailable_runs: Vec<_> = state
+        .runs
+        .iter()
+        .zip(&original_runs)
+        .filter_map(|(reference, observed)| observed.is_none().then_some(reference.id.as_str()))
+        .collect();
     let formal = serde_json::to_value(report::Report::make(
         &scope,
         &state,
@@ -81,6 +87,12 @@ fn read(
             "repository":stage["repo"], "stage":stage["id"], "action":stage["action"],
             "reasons":stage["reasons"],
         })).collect();
+        let revalidation_gates: Vec<_> = relevant
+            .iter()
+            .copied()
+            .filter(|stage| stage["required"] == true && stage["id"] != "resources" && stage["id"] != "smoke")
+            .map(|stage| gate_advice(stage, &scope, &unavailable_runs))
+            .collect();
         let own_stage = |name: &str| own.iter().copied().find(|stage| stage["id"] == name);
         let full_gate = own_stage("server_full").or_else(|| own_stage("client_full")).or_else(|| own_stage("client_docs"));
         let full_run = full_gate
@@ -212,6 +224,14 @@ fn read(
                 "observed_target_oid":saved_target,"local_target_oid":local_oid,
                 "local_target_tree":local_tree,"changed_paths":local_paths,"changed_inputs":changed,
                 "suggested_targets":targets,"missing_gates":missing,"gates":gates,
+                "revalidation_gates":revalidation_gates,
+                "merged_candidate_plan":{
+                    "scope":"merged_candidate", "repository":repo.id, "status":status,
+                    "next_action":action, "candidate_oid":candidate.oid, "merge_oid":merge_oid,
+                    "observed_target_oid":saved_target, "local_target_oid":local_oid,
+                    "original_run":full_run.as_ref().map(run_source),
+                    "gate":"post_merge_smoke_and_current_target",
+                },
                 "conditions":{
                     "full_original":full_run.is_some(), "merge_ancestry":accepted_merge,
                     "same_merge_tree":same_merge_tree,"same_target_tree":same_target_tree,
@@ -230,6 +250,12 @@ fn read(
             json!({
                 "repository":repo.id, "source":"historical", "status":"confirm", "missing_gates":missing,
                 "gates":gates, "run":full_run.as_ref().map(run_source),
+                "revalidation_gates":revalidation_gates,
+                "merged_candidate_plan":{
+                    "scope":"merged_candidate", "repository":repo.id, "status":"confirm",
+                    "gate":"post_merge_smoke_and_current_target",
+                    "next_action":"resolve_unproven_gate_then_compare_merge_and_target",
+                },
                 "unknown_conditions":unknown_conditions,
                 "next_action":"resolve_unproven_gate_then_compare_merge_and_target",
             })
@@ -242,6 +268,57 @@ fn read(
         return Err("INTEGRATION_INPUTS_CHANGED_DURING_READ");
     }
     Ok(json!({"source":"historical", "status":"observed", "repositories":rows}))
+}
+
+fn gate_advice(stage: &Value, scope: &Scope, unavailable_runs: &[&str]) -> Value {
+    let verdict = stage["verdict"].as_str();
+    let name = stage["id"].as_str();
+    let is_validation = matches!(
+        name,
+        Some("server_full" | "client_full" | "client_docs" | "client_e2e")
+    );
+    let reasons: BTreeSet<_> = stage["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let (status, action) = if verdict == Some("ready") {
+        (
+            "observed_ready",
+            "retain_candidate_bound_gate_pending_live_confirmation",
+        )
+    } else if is_validation
+        && (reasons.contains("RUN_RECORD_MISSING_OR_INVALID")
+            || (!unavailable_runs.is_empty() && reasons.contains("NO_MATCHING_CONTROLLED_RUN")))
+    {
+        ("confirm", "recover_original_integration_run_or_repeat_gate")
+    } else if is_validation
+        && (matches!(verdict, Some("stale" | "blocked"))
+            || reasons.contains("NO_MATCHING_CONTROLLED_RUN")
+            || reasons.contains("RUN_DID_NOT_PROVE_SUCCESS"))
+    {
+        ("retest", "run_required_gate_on_final_candidate")
+    } else {
+        ("confirm", "resolve_missing_or_unconfirmed_gate_inputs")
+    };
+    let original = stage["details"]["run_id"]
+        .as_str()
+        .and_then(|id| crate::batch::run_record::load(&scope.dir, id).ok());
+    let fallback_selection = stage["repo"]
+        .as_str()
+        .and_then(|repo| scope.integration.repositories.get(repo))
+        .filter(|_| matches!(name, Some("server_full" | "client_full" | "client_docs")))
+        .map(|repo| repo.validation_profile.selection());
+    json!({
+        "scope":"combined_candidate","execution_policy":"integration_gate",
+        "repository":stage["repo"],"stage":name,"status":status,"next_action":action,
+        "verdict_with_saved_observation":verdict,"formal_action":stage["action"],
+        "selection":stage["details"]["selection"].as_str().or(fallback_selection),"reasons":reasons,
+        "baseline_reasons":stage["details"]["baseline_reasons"],
+        "unavailable_run_refs":if is_validation { unavailable_runs } else { &[] },
+        "observed_at":stage["details"]["observed_at"], "original_run":original.as_ref().map(run_source),
+    })
 }
 
 fn run_refs(scope: &Scope, state: &State) -> Vec<Option<String>> {
@@ -257,6 +334,8 @@ fn run_source(run: &RunRecord) -> Value {
         "id":run.run_id,"digest":run.record_digest,"observed_at":run.observed_at,"selection":run.selection,
         "execution_policy":"integration_run","environment_sha256":run.inputs.as_ref().map(|inputs| &inputs.environment_sha256),
         "platform":run.inputs.as_ref().map(|inputs| &inputs.platform),
+        "lock_sha256":run.inputs.as_ref().and_then(|inputs| inputs.lock_sha256.as_ref()),
+        "candidate_oid":run.candidate_oid,"tree_oid":run.tree_oid,"kind":run.kind,"outcome":run.outcome,
     })
 }
 

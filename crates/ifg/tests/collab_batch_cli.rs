@@ -351,3 +351,6 @@ fn summary_is_human_readable_and_default_errors_stay_machine_readable() {
 
 #[path = "batch_p21/audit.rs"]
 mod audit;
+
+#[path = "batch_p22/bundle.rs"]
+mod bundle;

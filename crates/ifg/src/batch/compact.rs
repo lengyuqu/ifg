@@ -9,12 +9,13 @@ use crate::error::AppError;
 
 use super::observe::records::Directory;
 use super::run_record::hash;
-use super::{paging, Batch, Facts, Snapshot};
+use super::{handoff, paging, snapshot, Batch, Facts, Snapshot};
 
 pub(crate) struct ResumeOptions<'a> {
     pub group: Option<&'a str>,
     pub cursor: Option<&'a str>,
     pub ironforge: bool,
+    pub since: Option<&'a Path>,
 }
 
 pub(crate) fn current_manifest(dir: &Path, observed_digest: &str) -> Result<bool, AppError> {
@@ -31,6 +32,8 @@ pub(crate) fn resume(
     manifest_digest: &str,
     offline: bool,
     args: ResumeOptions<'_>,
+    prior: Option<&snapshot::Document>,
+    detail_rows: Vec<Value>,
 ) -> Result<Value, AppError> {
     let mut rows = deliveries(snapshot, report, true);
     let first = rows
@@ -83,6 +86,33 @@ pub(crate) fn resume(
         reason["kind"] = json!("scope_reason");
     }
     rows.splice(0..0, reasons);
+    if args.group.is_some() {
+        for item in entries(&report["items"]) {
+            let task = platform_task(
+                item,
+                item["id"].as_str().and_then(|id| snapshot.facts.get(id)),
+            );
+            rows.extend(handoff::live_rows(snapshot, item, task, args.ironforge));
+        }
+        rows.extend(detail_rows);
+    }
+    if let Some(prior) = prior {
+        let current =
+            snapshot::Document::collect(snapshot, report, manifest_digest, args.ironforge, []);
+        let selection = (report["scope"]["kind"] != "batch").then(|| {
+            entries(&report["items"])
+                .filter_map(|item| item["id"].as_str())
+                .collect()
+        });
+        snapshot::append(
+            &mut header,
+            &mut rows,
+            prior,
+            &current,
+            args.group,
+            selection.as_ref(),
+        )?;
+    }
     paging::page(header, "entries", rows, args.cursor)
 }
 
@@ -201,6 +231,16 @@ fn delivery(
     }
     let platform_task = platform_task(item, facts);
     row["owner"] = owner(platform_task);
+    if row["owner"]["status"] != "unverified" {
+        if let Some(context) = facts.and_then(|facts| facts.handoff_context.as_object()) {
+            if let Some(state) = context.get("owner_state") {
+                row["owner"]["session_state"] = state.clone();
+            }
+            if let Some(eligibility) = context.get("claim") {
+                row["owner"]["claim"] = eligibility.clone();
+            }
+        }
+    }
     if let Some(task) = platform_task {
         let status = task["status"].as_str().filter(|status| {
             matches!(

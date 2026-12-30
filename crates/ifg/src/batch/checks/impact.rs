@@ -93,7 +93,10 @@ pub(super) fn item_paths<'a>(batch: &Batch, item: &Item, paths: &'a [String]) ->
 }
 
 fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
-    if path == "crates/ifg/tests/batch_p21/audit.rs" {
+    if matches!(
+        path,
+        "crates/ifg/tests/batch_p21/audit.rs" | "crates/ifg/tests/batch_p22/bundle.rs"
+    ) {
         return ("test_target", &["ifg:collab_batch_cli"]);
     }
     if matches!(
@@ -110,6 +113,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
         "crates/ifg/tests/batch_p12/resources.rs"
             | "crates/ifg/tests/batch_p0/evidence.rs"
             | "crates/ifg/tests/batch_p21/advice.rs"
+            | "crates/ifg/tests/batch_p22/budget.rs"
     ) {
         return ("test_target", &["ifg:collab_checks"]);
     }
@@ -128,6 +132,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
         "crates/ifg/tests/batch_p12/integration.rs"
             | "crates/ifg/tests/batch_p0/scope.rs"
             | "crates/ifg/tests/batch_p21/compact.rs"
+            | "crates/ifg/tests/batch_p22/snapshot.rs"
     ) {
         return ("test_target", &["ifg:collab_preflight"]);
     }
@@ -141,6 +146,9 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
             Some("preflight") => return ("batch_preflight", &["ifg:collab_preflight"]),
             Some("integration" | "scope.rs" | "compact" | "compact.rs") => {
                 return ("batch_integration", &["ifg:collab_preflight"])
+            }
+            Some("snapshot" | "snapshot.rs" | "handoff" | "handoff.rs") => {
+                return ("batch_snapshot", &["ifg:collab_preflight"])
             }
             Some("changes.rs") => {
                 return (

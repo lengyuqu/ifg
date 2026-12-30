@@ -1,10 +1,11 @@
 //! Explicit resource inventory for trusted local batch bindings.
 mod advice;
+mod budget;
 mod inventory;
+mod peaks;
 mod snapshot;
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -142,10 +143,6 @@ pub(super) fn git_text(root: &Path, args: &[&str]) -> Result<String, AppError> {
 
 pub(super) fn usage(message: &str) -> AppError {
     AppError::Usage(message.into())
-}
-
-pub(super) fn now() -> Result<String, AppError> {
-    crate::time::format_rfc3339(SystemTime::now()).ok_or_else(|| usage("local time is unavailable"))
 }
 
 pub(super) fn value<T: serde::Serialize>(record: &T) -> Result<Value, AppError> {

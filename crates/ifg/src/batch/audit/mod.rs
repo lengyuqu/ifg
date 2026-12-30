@@ -1,5 +1,8 @@
 //! Trace local records through the existing delivery evaluator and integration gates.
 
+mod bundle;
+mod export;
+mod recap;
 mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,19 +22,26 @@ pub(crate) fn run(args: &AuditArgs, explicit_json: bool) -> Result<(), AppError>
             "--compact and --json are mutually exclusive".into(),
         ));
     }
-    let time = integration::audit::observation_time()?;
-    let observed = stable(&args.batch, &args.item, &time)?;
-    let strict_gap;
-    let output = {
-        let (header, rows) = report::project(&observed);
-        strict_gap = header["required_gaps"].as_u64().unwrap_or_default() != 0;
-        if args.compact {
+    let (output, strict_gap) = if let Some(path) = args.from.as_deref() {
+        bundle::verify(path, args.batch.as_deref(), &args.rerun)?
+    } else {
+        let path = args.batch.as_deref().expect("required by clap");
+        let time = integration::audit::observation_time()?;
+        let observed = stable(path, &args.item, &time)?;
+        let (mut header, rows) = report::project(&observed);
+        let strict_gap = header["required_gaps"].as_u64().unwrap_or_default() != 0;
+        let output = if let Some(destination) = args.export.as_deref() {
+            export::write(destination, &observed, &header, rows)?
+        } else if args.compact {
             paging::page(header, "entries", rows, args.cursor.as_deref())?
         } else {
-            let mut report = header;
-            report["entries"] = json!(rows);
-            report
-        }
+            if args.recap {
+                header["recap"] = recap::recap(&rows, path, &observed);
+            }
+            header["entries"] = json!(rows);
+            header
+        };
+        (output, strict_gap)
     };
     let mut out = io::stdout().lock();
     let error = || AppError::Io("could not write audit report".into());

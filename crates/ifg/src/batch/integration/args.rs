@@ -14,7 +14,7 @@ impl Commands {
     }
 }
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Default, clap::Args)]
 #[command(group(clap::ArgGroup::new("integration_write").multiple(false).args([
     "record_candidate", "record_pr", "record_run", "record_baseline", "record_observation"
 ])))]
@@ -37,6 +37,9 @@ pub struct IntegrationArgs {
     /// Print one paginated JSON handoff report (at most 8192 bytes per page)
     #[arg(long, conflicts_with_all = ["summary", "integration_write"])]
     pub compact: bool,
+    /// Compare this compact view with an explicitly saved local snapshot
+    #[arg(long, requires = "compact", value_name = "FILE")]
+    pub since: Option<PathBuf>,
     /// Continue from the previous page of the same compact view
     #[arg(long, requires = "compact", value_name = "CURSOR")]
     pub cursor: Option<String>,

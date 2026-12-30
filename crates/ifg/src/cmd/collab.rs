@@ -162,6 +162,9 @@ pub async fn run(command: &CollabCommand, file: Option<&Path>, cli: &Cli) -> Res
     }
     match command {
         CollabCommand::Batch {
+            command: CollabBatchCommand::Snapshot { batch, out, .. },
+        } => return crate::batch::snapshot::save(cli, batch, out).await,
+        CollabCommand::Batch {
             command: CollabBatchCommand::Audit(args),
         } => return crate::batch::audit::run(args, cli.json),
         CollabCommand::Batch {

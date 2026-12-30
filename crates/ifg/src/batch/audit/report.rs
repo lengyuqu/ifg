@@ -219,6 +219,9 @@ pub(super) fn project(observed: &Observation) -> (Value, Vec<Value>) {
     let mut rows = gaps.rows(&items);
     for saved in &observed.integration {
         let mut row = saved.clone();
+        row.as_object_mut()
+            .expect("integration audit row")
+            .remove("bundle_inputs");
         let reason = field(&row, "reason");
         let (category, action) = if row["verdict"] == "ready" {
             ("verified", "inspect_candidate")

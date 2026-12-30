@@ -756,3 +756,6 @@ mod p0_scope;
 
 #[path = "batch_p21/compact.rs"]
 mod p21_compact;
+
+#[path = "batch_p22/snapshot.rs"]
+mod p22_snapshot;
