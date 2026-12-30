@@ -687,3 +687,111 @@ fn busy(path: &Path) -> Option<bool> {
 fn busy(_: &Path) -> Option<bool> {
     None
 }
+
+/// Read the saved inventories only. An optional, invalid snapshot is never
+/// a reason to fail an integration report or to start another collection.
+pub(crate) fn snapshot_summary(dir: &Path, manifest_digest: &str) -> Value {
+    let Ok(ctx) = Context::open(dir) else {
+        return json!({"status":"unavailable"});
+    };
+    if ctx.manifest_digest != manifest_digest {
+        return json!({"status":"changed"});
+    }
+    let mut result = BTreeMap::new();
+    for repo in &ctx.batch.repos {
+        let summary = match load(&ctx, repo) {
+            Err(_) => json!({"status":"invalid"}),
+            Ok((_, None)) => json!({"status":"missing"}),
+            Ok((inventory, Some(digest))) => {
+                if inventory.before.is_none() && inventory.after.is_none() {
+                    // A historical registration can outlive the batch revision.
+                    // Only inspect the identity of the exact envelope validated above.
+                    let status =
+                        match ctx
+                            .directory
+                            .read(&["p1", "resources", &repo.id, "inventory.json"])
+                        {
+                            Ok((v, bytes)) if hash(&bytes) == digest => {
+                                if v["revision"] != ctx.batch.revision
+                                    || v["manifest_digest"] != ctx.manifest_digest
+                                {
+                                    "previous_revision"
+                                } else {
+                                    "unobserved"
+                                }
+                            }
+                            _ => "changed",
+                        };
+                    json!({"status":status})
+                } else {
+                    let project = |phase: &str, snapshot: Option<&Value>| {
+                        snapshot.map(|v| {
+                            saved_phase(v, &ctx.batch.batch_id, ctx.batch.revision, &repo.id, phase)
+                        })
+                    };
+                    json!({"status":"saved","source":"historical",
+                        "before":project("before", inventory.before.as_ref()),
+                        "after":project("after", inventory.after.as_ref())})
+                }
+            }
+        };
+        result.insert(&repo.id, summary);
+    }
+    if ctx.current().is_err() {
+        return json!({"status":"changed"});
+    }
+    json!(result)
+}
+
+fn saved_phase(v: &Value, batch: &str, revision: u64, repo: &str, phase: &str) -> Value {
+    let at = v["observed_at"]
+        .as_str()
+        .filter(|s| s.len() <= 64 && crate::time::parse_rfc3339(s).is_some());
+    if at.is_none()
+        || v["schema"] != SCHEMA
+        || v["batch_id"] != batch
+        || v["revision"] != revision
+        || v["repository"] != repo
+        || v["phase"] != phase
+        || !v["conflicts"].is_array()
+    {
+        return json!({"status":"invalid"});
+    }
+    // Do not project registration paths, tool settings or per-file listings.
+    let fs = v["filesystems"].as_object();
+    let minimum = fs
+        .and_then(|map| {
+            map.values()
+                .map(|row| row["available_bytes"].as_u64())
+                .collect::<Option<Vec<_>>>()
+        })
+        .and_then(|values| values.into_iter().min());
+    json!({"observed_at":at,"conflicts":v["conflicts"].as_array().map(Vec::len),
+        "min_available_bytes":minimum,"estimate_bytes":v["estimate_bytes"].as_u64()})
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn saved_inventory_is_scoped_and_projects_only_historical_values() {
+        let sample = json!({"schema":SCHEMA,"repository":"cli","phase":"before",
+            "batch_id":"trial","revision":2,"observed_at":"2026-12-30T00:00:00Z",
+            "filesystems":{"one":{"available_bytes":11},"two":{"available_bytes":7}},
+            "conflicts":[{"path":"/private/path"}],"extra":["/private/path"]});
+        let projected = saved_phase(&sample, "trial", 2, "cli", "before");
+        assert_eq!(projected["min_available_bytes"], 7);
+        assert_eq!(projected["conflicts"], 1);
+        assert!(projected["estimate_bytes"].is_null());
+        assert!(!projected.to_string().contains("/private"));
+        assert_eq!(
+            saved_phase(&sample, "trial", 1, "cli", "before")["status"],
+            "invalid"
+        );
+        assert_eq!(
+            saved_phase(&sample, "trial", 2, "cli", "after")["status"],
+            "invalid"
+        );
+    }
+}

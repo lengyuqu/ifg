@@ -125,7 +125,9 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     }
     if matches!(
         path,
-        "crates/ifg/tests/batch_p12/integration.rs" | "crates/ifg/tests/batch_p0/scope.rs"
+        "crates/ifg/tests/batch_p12/integration.rs"
+            | "crates/ifg/tests/batch_p0/scope.rs"
+            | "crates/ifg/tests/batch_p21/compact.rs"
     ) {
         return ("test_target", &["ifg:collab_preflight"]);
     }
@@ -137,7 +139,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
             Some("checks") => return ("batch_checks", &["ifg:collab_checks"]),
             Some("resources" | "runs") => return ("batch_resources", &["ifg:collab_checks"]),
             Some("preflight") => return ("batch_preflight", &["ifg:collab_preflight"]),
-            Some("integration" | "scope.rs") => {
+            Some("integration" | "scope.rs" | "compact" | "compact.rs") => {
                 return ("batch_integration", &["ifg:collab_preflight"])
             }
             Some("changes.rs") => {

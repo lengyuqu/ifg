@@ -34,6 +34,12 @@ pub struct IntegrationArgs {
     /// Render a compact human-readable report
     #[arg(long)]
     pub summary: bool,
+    /// Print one paginated JSON handoff report (at most 8192 bytes per page)
+    #[arg(long, conflicts_with_all = ["summary", "integration_write"])]
+    pub compact: bool,
+    /// Continue from the previous page of the same compact view
+    #[arg(long, requires = "compact", value_name = "CURSOR")]
+    pub cursor: Option<String>,
     /// Exit 1 while a required integration stage is outstanding
     #[arg(long)]
     pub strict: bool,
