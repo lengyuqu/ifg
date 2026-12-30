@@ -93,6 +93,9 @@ pub(super) fn item_paths<'a>(batch: &Batch, item: &Item, paths: &'a [String]) ->
 }
 
 fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
+    if path == "crates/ifg/tests/batch_p21/audit.rs" {
+        return ("test_target", &["ifg:collab_batch_cli"]);
+    }
     if matches!(
         path,
         "crates/ifg/tests/batch_p12/dispatch.rs" | "crates/ifg/tests/batch_p0/binding.rs"
@@ -126,6 +129,7 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     }
     if let Some(relative) = path.strip_prefix("crates/ifg/src/batch/") {
         match relative.split('/').next() {
+            Some("audit" | "audit.rs") => return ("batch_audit", &["ifg:collab_batch_cli"]),
             Some("prepare") => return ("batch_prepare", &["ifg:collab_prepare"]),
             Some("dispatch") => return ("batch_dispatch", &["ifg:collab_prepare"]),
             Some("checks") => return ("batch_checks", &["ifg:collab_checks"]),
@@ -138,6 +142,12 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
                 return (
                     "git_changes",
                     &["ifg:collab_checks", "ifg:collab_preflight"],
+                )
+            }
+            Some("paging.rs") => {
+                return (
+                    "compact_paging",
+                    &["ifg:collab_batch_cli", "ifg:collab_preflight"],
                 )
             }
             Some("run_record.rs") => {
@@ -297,6 +307,10 @@ mod tests {
     #[test]
     fn nested_batch_tests_select_the_suite_that_includes_them() {
         for (target, source) in [
+            (
+                "ifg:collab_batch_cli",
+                include_str!("../../../tests/collab_batch_cli.rs"),
+            ),
             (
                 "ifg:collab_prepare",
                 include_str!("../../../tests/collab_prepare.rs"),
