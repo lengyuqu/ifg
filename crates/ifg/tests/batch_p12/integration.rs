@@ -31,7 +31,7 @@ fn stage<'a>(value: &'a Value, name: &str, repo: Option<&str>) -> &'a Value {
         .unwrap_or_else(|| panic!("missing stage {name} for {repo:?}: {value}"))
 }
 
-fn accepted(fixture: &mut Fixture, item: &str, repo: &str, candidate: &str) {
+pub(super) fn accepted(fixture: &mut Fixture, item: &str, repo: &str, candidate: &str) {
     let delivery = json!({
         "schema":"ifg.collab.delivery/1","batch_id":"round-preflight","revision":1,
         "item_id":item,"attempt_id":"first","candidate_oid":candidate,"declared_status":"done",
@@ -77,7 +77,14 @@ fn single() -> (Fixture, Repo, PathBuf, String) {
     (fixture, repo, worktree, head)
 }
 
-fn record_run(fixture: &Fixture, repo: &Repo, oid: &str, id: &str, kind: &str, outcome: &str) {
+pub(super) fn record_run(
+    fixture: &Fixture,
+    repo: &Repo,
+    repo_id: &str,
+    oid: &str,
+    id: &str,
+    kind: &str,
+) {
     let manifest_digest = format!(
         "{:x}",
         Sha256::digest(fs::read(fixture.root.join("batch.json")).unwrap())
@@ -101,9 +108,9 @@ fn record_run(fixture: &Fixture, repo: &Repo, oid: &str, id: &str, kind: &str, o
     };
     let mut data = json!({
         "schema":"ifg.collab.integration-run/1","batch_id":"round-preflight","revision":1,
-        "manifest_digest":manifest_digest,"repo":"cli","candidate_oid":oid,
+        "manifest_digest":manifest_digest,"repo":repo_id,"candidate_oid":oid,
         "tree_oid":git(&repo.root, &["rev-parse", &format!("{oid}^{{tree}}")]), "run_id":id,"kind":kind,
-        "selection":selection,"source":"controlled","outcome":outcome,"observed_at":"2026-01-01T02:00:00Z",
+        "selection":selection,"source":"controlled","outcome":"passed","observed_at":"2026-01-01T02:00:00Z",
         "steps":steps,"build":null,"inputs":{"environment_sha256":"1".repeat(64),"lock_sha256":lock_sha256,"platform":"fixture"},
         "reasons":[]
     });
@@ -126,6 +133,11 @@ fn offline_cli_scope_and_run_eligibility_are_read_only() {
     );
     assert_eq!(initial["schema"], "ifg.collab.integration/1");
     assert_eq!(initial["scope"], "client_only");
+    assert_eq!(initial["integration_scope"]["source"], "legacy_inferred");
+    assert_eq!(
+        initial["integration_scope"]["repositories"]["cli"]["basis"],
+        "legacy_repository_alias"
+    );
     assert_eq!(initial["first_incomplete"]["id"], "candidate");
     assert!(!fixture.root.join("p1").exists());
     assert!(!fixture.root.join(".ifg-p1.lock").exists());
@@ -150,7 +162,33 @@ fn offline_cli_scope_and_run_eligibility_are_read_only() {
         0,
     );
     assert_eq!(repeated["writes_performed"], false);
-    record_run(&fixture, &repo, &head, "cargo", "cargo", "passed");
+
+    let digest = recorded["manifest_digest"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("sha256:")
+        .unwrap();
+    let path = format!("p1/integration/{digest}/state.json");
+    let mut legacy: Value =
+        serde_json::from_slice(&fs::read(fixture.root.join(&path)).unwrap()).unwrap();
+    legacy["repositories"]["cli"]["candidates"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("integration_scope_digest");
+    legacy.as_object_mut().unwrap().remove("record_digest");
+    legacy["record_digest"] = json!(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&legacy).unwrap())
+    ));
+    fixture.write(&path, &legacy);
+    let resumed = report(command(&fixture, &["--offline"]).output().unwrap(), 0);
+    assert_eq!(
+        stage(&resumed, "candidate", Some("cli"))["verdict"],
+        "ready"
+    );
+    assert_eq!(resumed["writes_performed"], false);
+
+    record_run(&fixture, &repo, "cli", &head, "cargo", "cargo");
     let targeted = report(
         command(&fixture, &["--record-run", "cargo"])
             .output()
@@ -163,7 +201,7 @@ fn offline_cli_scope_and_run_eligibility_are_read_only() {
         "unknown"
     );
 
-    record_run(&fixture, &repo, &head, "docs", "docs", "passed");
+    record_run(&fixture, &repo, "cli", &head, "docs", "docs");
     let documented = report(
         command(&fixture, &["--record-run", "docs"])
             .output()
@@ -348,7 +386,7 @@ fn github_merge_survives_main_advancing_and_preserves_local_changes() {
             .unwrap(),
         0,
     );
-    record_run(&fixture, &repo, &head, "docs", "docs", "passed");
+    record_run(&fixture, &repo, "cli", &head, "docs", "docs");
     report(
         mocked(&fixture, &["--record-run", "docs"])
             .output()
@@ -434,7 +472,7 @@ fn github_merge_survives_main_advancing_and_preserves_local_changes() {
     );
     fs::remove_file(repo.root.join("keep.local")).unwrap();
     git(&repo.root, &["merge", "--ff-only", &later]);
-    record_run(&fixture, &repo, &later, "smoke", "docs", "passed");
+    record_run(&fixture, &repo, "cli", &later, "smoke", "docs");
     let synced = report(
         mocked(
             &fixture,
@@ -548,7 +586,15 @@ async fn ironforge_reads_exact_branch_and_pull_through_existing_api() {
 }
 
 #[cfg(unix)]
-fn record_e2e(fixture: &Fixture, repo: &Repo, oid: &str, id: &str, server: &str, image: &str) {
+fn record_e2e(
+    fixture: &Fixture,
+    repo: &Repo,
+    repo_id: &str,
+    oid: &str,
+    id: &str,
+    server: &str,
+    image: &str,
+) {
     let manifest_digest = format!(
         "{:x}",
         Sha256::digest(fs::read(fixture.root.join("batch.json")).unwrap())
@@ -556,7 +602,7 @@ fn record_e2e(fixture: &Fixture, repo: &Repo, oid: &str, id: &str, server: &str,
     let lock_sha256 = format!("{:x}", Sha256::digest(b"fixture"));
     let mut data = json!({
         "schema":"ifg.collab.integration-run/1","batch_id":"round-preflight","revision":1,
-        "manifest_digest":manifest_digest,"repo":"cli","candidate_oid":oid,
+        "manifest_digest":manifest_digest,"repo":repo_id,"candidate_oid":oid,
         "tree_oid":git(&repo.root, &["rev-parse", &format!("{oid}^{{tree}}")]), "run_id":id,
         "kind":"e2e","selection":"collab-context","source":"controlled","outcome":"passed",
         "observed_at":"2026-01-01T03:00:00Z",
@@ -586,8 +632,15 @@ async fn baseline_binds_clean_image_method_schema_and_batch_exemptions() {
 
     let forge = MockServer::start().await;
     let mut fixture = Fixture::new();
-    let server = fixture.repo("srv", &[("server.rs", "base")]);
-    let client = fixture.repo("cli", &[("Cargo.lock", "fixture")]);
+    let server = fixture.repo("backend", &[("server.rs", "base")]);
+    let client = fixture.repo("consumer", &[("Cargo.lock", "fixture")]);
+    fixture.batch["repos"][0]["role"] = json!("server");
+    fixture.batch["repos"][0]["validation_profile"] = json!("ironforge");
+    fixture.batch["repos"][1]["role"] = json!("client");
+    fixture.batch["repos"][1]["validation_profile"] = json!("ifg");
+    fixture.batch["repos"][1]["contract"] = json!({
+        "server": "backend", "baseline": true, "combined_e2e": true
+    });
     let server_tree = fixture.worktree(&server, "server-topic", "main");
     let client_tree = fixture.worktree(&client, "client-topic", "main");
     edit(&server_tree, &[("server.rs", "changed")]);
@@ -611,21 +664,27 @@ async fn baseline_binds_clean_image_method_schema_and_batch_exemptions() {
         ],
     );
     let old_head = commit(&client_tree);
-    fixture.item("A3", "srv", "server-topic", &server_tree, &["server.rs"]);
+    fixture.item(
+        "A3",
+        "backend",
+        "server-topic",
+        &server_tree,
+        &["server.rs"],
+    );
     fixture.item(
         "C3",
-        "cli",
+        "consumer",
         "client-topic",
         &client_tree,
         &["fixtures/openapi"],
     );
     fake_github(&mut fixture, &server, 0);
-    accepted(&mut fixture, "A3", "srv", &server_head);
-    accepted(&mut fixture, "C3", "cli", &old_head);
+    accepted(&mut fixture, "A3", "backend", &server_head);
+    accepted(&mut fixture, "C3", "consumer", &old_head);
     report(
         mocked(
             &fixture,
-            &["--record-candidate", &format!("srv={server_head}")],
+            &["--record-candidate", &format!("backend={server_head}")],
         )
         .output()
         .unwrap(),
@@ -634,7 +693,7 @@ async fn baseline_binds_clean_image_method_schema_and_batch_exemptions() {
     report(
         mocked(
             &fixture,
-            &["--record-candidate", &format!("cli={old_head}")],
+            &["--record-candidate", &format!("consumer={old_head}")],
         )
         .output()
         .unwrap(),
@@ -642,7 +701,7 @@ async fn baseline_binds_clean_image_method_schema_and_batch_exemptions() {
     );
     github_status(&fixture, &server_head, &server_head, &server_head);
     report(
-        mocked(&fixture, &["--github", "--record-pr", "srv=7"])
+        mocked(&fixture, &["--github", "--record-pr", "backend=7"])
             .output()
             .unwrap(),
         0,
@@ -692,7 +751,9 @@ cat docker-inspect.json
         "--github",
         "--ironforge",
         "--record-baseline",
-        "srv",
+        "backend",
+        "--baseline-client",
+        "consumer",
         "--baseline-container",
         &container,
         "--baseline-snapshot",
@@ -704,7 +765,7 @@ cat docker-inspect.json
     ];
     forge_baseline(&forge, &server.base, true, &fresh).await;
     let stale = report(call(&fixture, &baseline), 1);
-    let stale = stage(&stale, "baseline", Some("cli"));
+    let stale = stage(&stale, "baseline", Some("consumer"));
     assert_eq!(
         stale["reasons"],
         json!([
@@ -732,29 +793,40 @@ cat docker-inspect.json
         ],
     );
     let current = commit(&client_tree);
-    accepted(&mut fixture, "C3", "cli", &current);
+    accepted(&mut fixture, "C3", "consumer", &current);
     report(
-        mocked(&fixture, &["--record-candidate", &format!("cli={current}")])
-            .output()
-            .unwrap(),
+        mocked(
+            &fixture,
+            &["--record-candidate", &format!("consumer={current}")],
+        )
+        .output()
+        .unwrap(),
         0,
     );
     forge_baseline(&forge, &server_head, false, &fresh).await;
     let verified = report(call(&fixture, &baseline), 0);
-    let verified_baseline = stage(&verified, "baseline", Some("cli"));
+    let verified_baseline = stage(&verified, "baseline", Some("consumer"));
     assert_eq!(verified_baseline["verdict"], "ready");
     assert_eq!(verified_baseline["details"]["image_id"], image);
+    assert_eq!(verified_baseline["details"]["server_repo"], "backend");
+    assert_eq!(verified_baseline["details"]["client_repo"], "consumer");
+    assert!(
+        stage(&verified, "candidate", Some("consumer"))["details"]["integration_scope_digest"]
+            .as_str()
+            .is_some()
+    );
     assert_eq!(
         verified_baseline["details"]["contract"]["batch_exemptions_present"],
         json!([])
     );
     assert_eq!(
-        stage(&verified, "client_e2e", Some("cli"))["reasons"][0],
+        stage(&verified, "client_e2e", Some("consumer"))["reasons"][0],
         "NO_MATCHING_CONTROLLED_RUN"
     );
     record_e2e(
         &fixture,
         &client,
+        "consumer",
         &current,
         "old-image",
         &server_head,
@@ -765,12 +837,13 @@ cat docker-inspect.json
         0,
     );
     assert_eq!(
-        stage(&old_image, "client_e2e", Some("cli"))["reasons"][0],
+        stage(&old_image, "client_e2e", Some("consumer"))["reasons"][0],
         "E2E_BUILD_OR_IMAGE_CHANGED"
     );
     record_e2e(
         &fixture,
         &client,
+        "consumer",
         &current,
         "current-image",
         &server_head,
@@ -780,7 +853,10 @@ cat docker-inspect.json
         call(&fixture, &["--github", "--record-run", "current-image"]),
         0,
     );
-    assert_eq!(stage(&e2e, "client_e2e", Some("cli"))["verdict"], "ready");
+    assert_eq!(
+        stage(&e2e, "client_e2e", Some("consumer"))["verdict"],
+        "ready"
+    );
 
     git(
         &client_tree,
@@ -792,20 +868,23 @@ cat docker-inspect.json
         ],
     );
     let next = oid(&client_tree, "HEAD");
-    accepted(&mut fixture, "C3", "cli", &next);
+    accepted(&mut fixture, "C3", "consumer", &next);
     report(
-        mocked(&fixture, &["--record-candidate", &format!("cli={next}")])
-            .output()
-            .unwrap(),
+        mocked(
+            &fixture,
+            &["--record-candidate", &format!("consumer={next}")],
+        )
+        .output()
+        .unwrap(),
         0,
     );
     let refreshed = report(call(&fixture, &baseline), 0);
     assert_eq!(
-        stage(&refreshed, "baseline", Some("cli"))["verdict"],
+        stage(&refreshed, "baseline", Some("consumer"))["verdict"],
         "ready"
     );
     assert_eq!(
-        stage(&refreshed, "client_e2e", Some("cli"))["reasons"][0],
+        stage(&refreshed, "client_e2e", Some("consumer"))["reasons"][0],
         "RUN_CANDIDATE_OR_TREE_CHANGED"
     );
     assert_eq!(

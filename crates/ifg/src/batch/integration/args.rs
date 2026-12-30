@@ -62,8 +62,11 @@ pub struct IntegrationArgs {
     #[arg(long, requires = "record_run")]
     pub post_sync: bool,
     /// Record an authenticated baseline for the merged server repository
-    #[arg(long, requires_all = ["ironforge", "baseline_container", "baseline_snapshot", "batch_exemptions", "e2e_selection"], value_name = "SERVER_REPO")]
+    #[arg(long, requires_all = ["ironforge", "baseline_container", "baseline_snapshot", "batch_exemptions"], value_name = "SERVER_REPO")]
     pub record_baseline: Option<String>,
+    /// Client repository ID when the server supplies more than one baseline
+    #[arg(long, requires = "record_baseline", value_name = "CLIENT_REPO")]
+    pub baseline_client: Option<String>,
     /// Local Docker container ID serving the selected IronForge URL
     #[arg(long, requires = "record_baseline", value_name = "CONTAINER_ID")]
     pub baseline_container: Option<String>,
@@ -73,7 +76,7 @@ pub struct IntegrationArgs {
     /// JSON array of temporary client exemption lines owned by this batch
     #[arg(long, requires = "record_baseline", value_name = "FILE")]
     pub batch_exemptions: Option<PathBuf>,
-    /// Controlled B4 scenario required for this cross-repository baseline
+    /// Controlled B4 scenario when the contract requires combined E2E
     #[arg(long, requires = "record_baseline", value_name = "NAME")]
     pub e2e_selection: Option<String>,
     /// Refresh the stored observation of an already bound pull request

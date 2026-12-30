@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::batch::observe::records::{self, Directory, Local, RecordError};
 use crate::batch::prepare::files;
 use crate::batch::run_record::{self, hash, RunRecord};
+use crate::batch::scope::{self, IntegrationScope};
 use crate::batch::{evaluate, observe, Batch, Relation, Repo};
 use crate::cli::integration_args::{Commands, IntegrationArgs};
 use crate::cli::Cli;
@@ -40,6 +41,8 @@ struct Scope {
     batch: Batch,
     local: Local,
     digest: String,
+    integration: IntegrationScope,
+    integration_digest: String,
     plan_inputs: [Option<String>; 3],
 }
 
@@ -52,6 +55,11 @@ impl Scope {
             .read(&["batch.json"])
             .map_err(|error| error.input("batch.json"))?;
         let batch = records::parse_manifest(batch)?;
+        let integration = IntegrationScope::resolve(&batch);
+        let integration_digest = digest(
+            &serde_json::to_value(&integration)
+                .map_err(|_| reject("INTEGRATION_SCOPE_ENCODING"))?,
+        )?;
         let local = Local::load(&directory, &batch)?;
         let plan_inputs = Self::fingerprints(&directory)?;
         Ok(Self {
@@ -60,6 +68,8 @@ impl Scope {
             batch,
             local,
             digest: hash(&bytes),
+            integration,
+            integration_digest,
             plan_inputs,
         })
     }
@@ -95,6 +105,14 @@ impl Scope {
 
     fn repos(&self) -> impl Iterator<Item = &Repo> {
         self.batch.repos.iter().filter(|repo| self.active(repo))
+    }
+
+    fn candidate_matches(&self, candidate: &Candidate) -> bool {
+        match candidate.integration_scope_digest.as_deref() {
+            Some(seal) => seal == self.integration_digest,
+            // Older candidates are already bound to the exact legacy manifest.
+            None => self.integration.source == "legacy_inferred",
+        }
     }
 
     fn state_path(&self) -> PathBuf {
@@ -210,6 +228,11 @@ impl State {
         self.repositories.get(repo)?.candidates.last()
     }
 
+    fn scoped_candidate<'a>(&'a self, scope: &Scope, repo: &str) -> Option<&'a Candidate> {
+        self.candidate(repo)
+            .filter(|candidate| scope.candidate_matches(candidate))
+    }
+
     fn pull(&self, repo: &str) -> Option<&PullBinding> {
         let candidate = self.candidate(repo)?;
         self.repositories
@@ -235,13 +258,27 @@ impl State {
 
 async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
     let scope = Scope::open(&args.batch)?;
+    let records = args.record_candidate.is_some()
+        || args.record_pr.is_some()
+        || args.record_run.is_some()
+        || args.record_baseline.is_some()
+        || args.record_observation.is_some();
+    if !scope.integration.resolved() && records {
+        return Err(AppError::Usage(format!(
+            "INTEGRATION_SCOPE_UNRESOLVED: {}",
+            scope::CONFIRM
+        )));
+    }
     let (mut state, bytes) = scope.load()?;
     let time = timestamp()?;
     let remote = Remote::new(cli, args);
     let deliveries = delivery_report(&scope, &remote, &time).await?;
     let mut observations = BTreeMap::new();
     for repo in scope.repos().filter(|repo| remote.enabled(repo)) {
-        if let Some((candidate, pull)) = state.candidate(&repo.id).zip(state.pull(&repo.id)) {
+        if let Some((candidate, pull)) = state
+            .scoped_candidate(&scope, &repo.id)
+            .zip(state.pull(&repo.id))
+        {
             observations.insert(
                 repo.id.clone(),
                 remote.pull(repo, candidate, pull, &time).await,
@@ -332,8 +369,8 @@ impl UpdateContext<'_> {
                 .filter(|number| *number > 0)
                 .ok_or_else(|| AppError::Usage("PR number must be a positive integer".into()))?;
             let candidate = state
-                .candidate(id)
-                .ok_or_else(|| reject("CANDIDATE_NOT_RECORDED"))?;
+                .scoped_candidate(scope, id)
+                .ok_or_else(|| reject("SCOPE_MATCHING_CANDIDATE_NOT_RECORDED"))?;
             let mut binding = PullBinding {
                 candidate: candidate.oid.clone(),
                 number,
@@ -392,8 +429,8 @@ impl UpdateContext<'_> {
             let run = run_record::load(&scope.dir, id)?;
             let repo = scope.repo(&run.repo)?;
             let candidate = state
-                .candidate(&repo.id)
-                .ok_or_else(|| reject("CANDIDATE_NOT_RECORDED"))?;
+                .scoped_candidate(scope, &repo.id)
+                .ok_or_else(|| reject("SCOPE_MATCHING_CANDIDATE_NOT_RECORDED"))?;
             let root = candidate::root(repo, &scope.local).map_err(reject)?;
             let sync_target = live
                 .get(&repo.id)
@@ -426,13 +463,17 @@ impl UpdateContext<'_> {
             });
         } else if let Some(id) = &args.record_baseline {
             let repo = scope.repo(id)?;
-            if !report::is_server(repo) {
+            let client_repo = baseline_client(scope, id, args.baseline_client.as_deref())?;
+            let contract = &scope.integration.repositories[&client_repo.id].contract;
+            if contract.as_ref().is_some_and(|entry| entry.combined_e2e)
+                && args.e2e_selection.is_none()
+            {
                 return Err(AppError::Usage(
-                    "baseline requires the server repository ID".into(),
+                    "--e2e-selection is required by the selected contract".into(),
                 ));
             }
             let server = state
-                .candidate(id)
+                .scoped_candidate(scope, id)
                 .ok_or_else(|| reject("SERVER_CANDIDATE_NOT_RECORDED"))?;
             let server_root = candidate::root(repo, &scope.local).map_err(reject)?;
             let observed = live
@@ -441,13 +482,8 @@ impl UpdateContext<'_> {
                 .as_ref()
                 .map_err(|reason| reject(reason))?;
             let commit = report::confirmed_merge(&server_root, server, observed).map_err(reject)?;
-            let mut clients = scope.repos().filter(|repo| !report::is_server(repo));
-            let client_repo = clients
-                .next()
-                .filter(|_| clients.next().is_none())
-                .ok_or_else(|| reject("BASELINE_REQUIRES_ONE_CLIENT_REPOSITORY"))?;
             let client = state
-                .candidate(&client_repo.id)
+                .scoped_candidate(scope, &client_repo.id)
                 .ok_or_else(|| reject("CLIENT_CANDIDATE_NOT_RECORDED"))?;
             let root = candidate::root(client_repo, &scope.local).map_err(reject)?;
             let baseline = baseline::collect(
@@ -469,10 +505,7 @@ impl UpdateContext<'_> {
                         .batch_exemptions
                         .as_ref()
                         .expect("clap requires exemption file"),
-                    e2e_selection: args
-                        .e2e_selection
-                        .as_deref()
-                        .expect("clap requires scenario"),
+                    e2e_selection: args.e2e_selection.as_deref(),
                     time: self.time,
                 },
             )
@@ -485,6 +518,31 @@ impl UpdateContext<'_> {
         }
         Ok((true, false))
     }
+}
+
+fn baseline_client<'a>(
+    scope: &'a Scope,
+    server: &str,
+    selected_client: Option<&str>,
+) -> Result<&'a Repo, AppError> {
+    let mut matches = scope.repos().filter(|repo| {
+        selected_client.is_none_or(|id| repo.id == id)
+            && scope.integration.repositories[&repo.id]
+                .contract
+                .as_ref()
+                .is_some_and(|contract| {
+                    contract.server == server && contract.requires_baseline_evidence()
+                })
+    });
+    let client = matches
+        .next()
+        .ok_or_else(|| reject("BASELINE_CONTRACT_NOT_REQUIRED_OR_UNMAPPED"))?;
+    if matches.next().is_some() {
+        return Err(AppError::Usage(
+            "select the mapped client repository with --baseline-client".into(),
+        ));
+    }
+    Ok(client)
 }
 
 async fn delivery_report(

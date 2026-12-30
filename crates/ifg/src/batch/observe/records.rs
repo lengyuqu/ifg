@@ -524,6 +524,10 @@ fn valid_repo(repo: &Repo) -> bool {
             .strip_prefix("refs/heads/")
             .is_some_and(branch)
         && full_oid(&repo.base_oid)
+        && repo
+            .contract
+            .as_ref()
+            .is_none_or(|contract| id(&contract.server))
 }
 
 pub(crate) fn full_oid(oid: &str) -> bool {

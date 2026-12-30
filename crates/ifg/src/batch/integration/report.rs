@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::batch::changes::{collect, diff_paths, git, git_path, revision};
 use crate::batch::run_record::{hash, RunRecord};
+use crate::batch::scope::{self, IntegrationScope, RepositoryScope, Role};
 use crate::batch::Repo;
 use crate::error::AppError;
 
@@ -80,6 +81,7 @@ pub(super) struct Report<'a> {
     revision: u64,
     manifest_digest: String,
     scope: &'static str,
+    integration_scope: &'a IntegrationScope,
     observed_at: &'a str,
     offline: bool,
     online_sources: Vec<&'static str>,
@@ -88,15 +90,6 @@ pub(super) struct Report<'a> {
     stages: Vec<Stage<'a>>,
     can_continue: Vec<Value>,
     runs: Vec<Value>,
-}
-
-pub(super) fn is_server(repo: &Repo) -> bool {
-    matches!(repo.id.as_str(), "srv" | "server" | "ironforge")
-        || repo
-            .identity
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("ironforge"))
 }
 
 impl<'a> Report<'a> {
@@ -110,54 +103,76 @@ impl<'a> Report<'a> {
         changed: bool,
     ) -> Self {
         let runs = state.runs(&scope.dir);
-        let servers = scope
-            .repos()
-            .filter(|repo| is_server(repo))
-            .collect::<Vec<_>>();
-        let clients = scope
-            .repos()
-            .filter(|repo| !is_server(repo))
-            .collect::<Vec<_>>();
-        let cross_repo = !servers.is_empty() && !clients.is_empty();
-        let repositories = servers
-            .iter()
-            .chain(&clients)
-            .map(|repo| View::new(scope, state, observations, repo))
-            .collect::<Vec<_>>();
-        let mut stages = vec![delivery(deliveries, &repositories)];
+        let mut repositories = Vec::new();
+        let mut stages = Vec::new();
+        if scope.integration.resolved() {
+            repositories.extend(scope.repos().map(|repo| {
+                View::new(
+                    scope,
+                    state,
+                    observations,
+                    repo,
+                    &scope.integration.repositories[&repo.id],
+                )
+            }));
+            repositories.sort_by_key(|view| view.plan.role != Role::Server);
+        } else {
+            stages.push(
+                Stage::new(
+                    "integration_scope",
+                    None,
+                    Verdict::Blocked,
+                    "INTEGRATION_SCOPE_UNRESOLVED",
+                    scope::CONFIRM,
+                )
+                .source("manifest")
+                .details(json!(&scope.integration)),
+            );
+        }
+        stages.push(delivery(deliveries, &repositories));
+
         let mut can_continue = Vec::new();
-        let mut baseline_ready = None;
-        for (index, view) in repositories.iter().enumerate() {
-            let server = index < servers.len();
+        let cross_repo = scope.integration.kind == "server_then_client";
+        for view in &repositories {
+            let server = view.plan.role == Role::Server;
             let docs = !server && !cross_repo && view.docs_only();
             stages.push(view.candidate_stage(scope));
-            if !server && cross_repo {
-                if servers.len() == 1 && clients.len() == 1 {
-                    let latest = state.baselines.iter().rev().find(|entry| {
-                        entry.client_repo == view.repo.id
-                            && entry.server_repo == repositories[0].repo.id
-                    });
-                    let stage = view.baseline(&repositories[0], latest);
-                    baseline_ready = latest.filter(|_| stage.verdict == Verdict::Ready);
-                    stages.push(stage);
-                } else {
-                    stages.push(Stage::new(
-                        "baseline",
-                        Some(&view.repo.id),
-                        Verdict::Blocked,
-                        "BASELINE_SCOPE_AMBIGUOUS",
-                        "bind each server and client in a separate integration batch",
-                    ));
+            if let Some(contract) = view
+                .plan
+                .contract
+                .as_ref()
+                .filter(|contract| contract.requires_baseline_evidence())
+            {
+                let server_view = repositories
+                    .iter()
+                    .find(|entry| entry.repo.id == contract.server)
+                    .expect("validated contract server");
+                let latest = state.baselines.iter().rev().find(|entry| {
+                    entry.client_repo == view.repo.id && entry.server_repo == contract.server
+                });
+                let baseline = view.baseline(server_view, latest);
+                let ready = latest.filter(|_| baseline.verdict == Verdict::Ready);
+                let missing_proof = ready
+                    .is_none()
+                    .then(|| json!({"baseline_reasons": baseline.reasons}));
+                if contract.baseline {
+                    stages.push(baseline);
                 }
-                stages.push(view.validation(
-                    "client_e2e",
-                    &runs,
-                    baseline_ready,
-                    false,
-                    "run the controlled E2E against this candidate and verified image",
-                ));
-                if baseline_ready.is_none() {
-                    can_continue.push(json!({"repo": view.repo.id, "action": "run independent client documentation, help and targeted checks"}));
+                if contract.combined_e2e {
+                    let mut e2e = view.validation(
+                        "client_e2e",
+                        &runs,
+                        ready,
+                        false,
+                        "record authenticated image proof and run the controlled E2E",
+                    );
+                    if let Some(details) = missing_proof {
+                        e2e.details = details;
+                    }
+                    stages.push(e2e);
+                    if ready.is_none() {
+                        can_continue.push(json!({"repo": view.repo.id, "action": "run independent client documentation, help and targeted checks"}));
+                    }
                 }
             }
             stages.push(view.validation(
@@ -215,7 +230,7 @@ impl<'a> Report<'a> {
         Self {
             schema: "ifg.collab.integration/1", batch_id: &scope.batch.batch_id, revision: scope.batch.revision,
             manifest_digest: format!("sha256:{}", scope.digest),
-            scope: if cross_repo { "server_then_client" } else if !servers.is_empty() { "server_only" } else { "client_only" },
+            scope: scope.integration.kind, integration_scope: &scope.integration,
             observed_at: time, offline: online_sources.is_empty(), online_sources, writes_performed: changed,
             first_incomplete, stages, can_continue,
             runs: runs.iter().map(|run| match run {
@@ -235,6 +250,9 @@ impl<'a> Report<'a> {
         let io_error = |_| AppError::Io("could not write integration report".into());
         if summary {
             writeln!(out, "{} r{} integration", self.batch_id, self.revision).map_err(io_error)?;
+            for line in scope::summary(&json!(self.integration_scope)) {
+                writeln!(out, "{line}").map_err(io_error)?;
+            }
             if let Some(index) = self.first_incomplete {
                 let stage = &self.stages[index];
                 writeln!(
@@ -362,6 +380,7 @@ fn historical_delivery_applicable(report: &Value, repo: &str) -> bool {
 
 struct View<'a> {
     repo: &'a Repo,
+    plan: &'a RepositoryScope,
     root: Observed<PathBuf>,
     candidate: Option<&'a Candidate>,
     pr: Option<&'a super::remote::PullBinding>,
@@ -374,9 +393,11 @@ impl<'a> View<'a> {
         state: &'a State,
         observations: &'a BTreeMap<String, Observed<PullObservation>>,
         repo: &'a Repo,
+        plan: &'a RepositoryScope,
     ) -> Self {
         Self {
             repo,
+            plan,
             root: candidate::root(repo, &scope.local),
             candidate: state.candidate(&repo.id),
             pr: state.pull(&repo.id),
@@ -407,6 +428,9 @@ impl<'a> View<'a> {
             return stage(Verdict::Unknown, "CANDIDATE_NOT_RECORDED");
         };
         let details = json!(record);
+        if !scope.candidate_matches(record) {
+            return stage(Verdict::Stale, "CANDIDATE_INTEGRATION_SCOPE_CHANGED").details(details);
+        }
         let Ok(root) = &self.root else {
             return stage(Verdict::Unknown, root_reason(&self.root)).details(details);
         };
@@ -631,17 +655,18 @@ impl<'a> View<'a> {
         let Some(candidate) = self.candidate else {
             return stage(Verdict::Unknown, "CANDIDATE_NOT_RECORDED");
         };
-        if id == "client_e2e" && baseline.is_none() {
+        if id == "client_e2e"
+            && baseline
+                .and_then(|entry| entry.e2e_selection.as_ref())
+                .is_none()
+        {
             return stage(Verdict::Unknown, "E2E_BASELINE_UNAVAILABLE");
         }
-        let profile = if is_server(self.repo) {
-            "ironforge"
-        } else {
-            "ifg"
-        };
+        let profile = self.plan.validation_profile.selection();
         let matches = |run: &RunRecord| {
             if let Some(baseline) = baseline {
-                run.kind == "e2e" && run.selection == baseline.e2e_selection
+                run.kind == "e2e"
+                    && baseline.e2e_selection.as_deref() == Some(run.selection.as_str())
             } else {
                 (run.kind == "full" || (docs && run.kind == "docs")) && run.selection == profile
             }
@@ -782,8 +807,15 @@ impl<'a> View<'a> {
                             .runs
                             .iter()
                             .any(|reference| reference.id == run.run_id && reference.post_sync)
-                        && (matches!(run.kind.as_str(), "cargo" | "nextest" | "full")
-                            || (run.kind == "docs" && self.docs_only()))
+                        && match run.kind.as_str() {
+                            "cargo" | "nextest" => true,
+                            "full" => run.selection == self.plan.validation_profile.selection(),
+                            "docs" => {
+                                self.docs_only()
+                                    && run.selection == self.plan.validation_profile.selection()
+                            }
+                            _ => false,
+                        }
                         && candidate::tree(root, &run.candidate_oid).as_deref()
                             == Some(&run.tree_oid)
                         && matches_lock(root, run)

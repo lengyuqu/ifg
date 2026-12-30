@@ -23,6 +23,7 @@ impl Commands {
 pub enum Preset {
     SingleRepo,
     DualRepo,
+    ServerOnly,
 }
 
 #[derive(Debug, Args)]
@@ -30,6 +31,12 @@ pub struct InitArgs {
     /// Built-in example to use
     #[arg(long, value_enum, conflicts_with = "import")]
     pub preset: Option<Preset>,
+    /// Rename a preset repository ID (cli or srv) throughout the specification
+    #[arg(long, value_name = "PRESET_ID=ALIAS", conflicts_with = "import")]
+    pub repo_alias: Vec<String>,
+    /// Declare that a dual-repo preset needs no baseline refresh or combined E2E
+    #[arg(long, conflicts_with = "import")]
+    pub contract_unchanged: bool,
     /// Import an existing P0 batch.json including its check policies
     #[arg(long, value_name = "FILE")]
     pub import: Option<PathBuf>,
