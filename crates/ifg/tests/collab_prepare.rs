@@ -223,6 +223,10 @@ fn dual_repo_preview_is_read_only_and_apply_exposes_p0_bindings() {
     );
     let brief = fs::read_to_string(fixture.batch.join("p1/briefs/B.md")).unwrap();
     assert!(brief.contains("cli-owner"));
+    assert!(brief.contains("ifg --version"));
+    assert!(brief.contains("ifg collab batch check --help"));
+    assert_eq!(preview["cli_version"], env!("CARGO_PKG_VERSION"));
+    assert!(preview["cli_executable"].is_string());
     assert!(brief.contains("requires A1 handoff"));
     let p0 = fixture.run(&[
         "collab",

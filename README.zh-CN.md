@@ -776,7 +776,7 @@ ifg -R owner/repo collab overview --sections awaiting_me,in_progress --limit 10
 
 会话文件含仅展示一次的密钥，绑定服务端 URL 和仓库，Unix 创建权限为 `0600`，Windows 以受保护 DACL 仅授予属主（等价 `0600`）；不要提交或分享，保留该文件可在新进程中恢复会话。加载时复核文件仅属主可访问，被放宽或调包的文件会被拒绝。任务更新和交接接受/取消需传入最新 `--expected-version`；消息与交接的 `--key` 由调用方生成并在重试同一请求时复用，不同请求不能复用。任务、会话和交接列表返回 `next_cursor`；消息列表使用 `next_after_seq` 和 `--after-seq` 翻页。协作命令默认输出 JSON。会话和任务操作也支持 `--template`。
 
-`question view` 返回上下文及 `context_freshness`；回答时应先检查上下文，再明确传入读取到的版本和哈希，服务端会拒绝过期上下文。`task claim` 以会话身份接管空闲或已离线任务，活跃的原负责人可能导致拒绝；`task reassign` 以用户身份操作且不得携带会话文件。两者都要求调用方提供看到的任务版本、原负责人和幂等键；无负责人时省略 `--expected-owner`。问答与接管列表使用 `next_cursor` 翻页。
+`question view` 返回上下文及 `context_freshness`；回答时应先检查上下文，再明确传入读取到的版本和哈希，服务端会拒绝过期上下文。只有任务无人负责或原会话已结束、已过期时才可申请 `task claim`。短时离线仍需协调。接受交接只表示收到，负责人不变。用户可直接用 `task reassign` 改派，不携带会话文件。两种接管操作均需当前任务版本和幂等键，省略 `--expected-owner` 表示预期无人负责。问答与接管列表用 `next_cursor` 翻页。定向消息请查任务的 `message list`，收件箱不逐条列出消息。
 
 `condition set` 原样发送 `--file` 指定的 JSON 对象，因此文件须自带 `client_request_id`、`expected_version`（最近读取的版本，0 表示尚未定义）和 `conditions`；非对象或无效 JSON 返回用法错误且不发送请求。`condition confirm`、`usage report` 的 `--key` 为幂等键。预算和用量仅作参考，服务端不据此强制执行任何限制。
 

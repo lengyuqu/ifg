@@ -60,6 +60,16 @@ struct Mapping {
     group_title: String,
     #[serde(default)]
     items: Vec<TemplateMapping>,
+    #[serde(default)]
+    group_owners: Vec<GroupOwner>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GroupOwner {
+    repo: String,
+    group: String,
+    owner_session_id: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -71,12 +81,22 @@ pub(super) struct TemplateMapping {
     #[serde(default)]
     pub params: BTreeMap<String, String>,
     pub rules_ref: Option<String>,
+    // Preserve the definition digest of existing mappings without overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_session_id: Option<String>,
 }
 
 pub(super) struct Target {
     pub repo: Repository,
     pub item: Item,
     pub template: TemplateMapping,
+    pub observed_owner: std::sync::OnceLock<String>,
+}
+
+impl Target {
+    pub fn owner<'a>(&'a self, actor: &'a str) -> &'a str {
+        self.template.owner_session_id.as_deref().unwrap_or(actor)
+    }
 }
 
 pub(super) struct Inputs {
@@ -182,7 +202,20 @@ impl Inputs {
         }
         let mut targets = Vec::new();
         let mut items = BTreeSet::new();
-        for template in data.items {
+        let mut owners = BTreeMap::new();
+        for owner in data.group_owners {
+            if !object_id(&owner.owner_session_id)
+                || owners
+                    .insert((owner.repo, owner.group), owner.owner_session_id)
+                    .is_some()
+            {
+                return Err(invalid(
+                    "invalid or duplicate repository/group owner mapping",
+                ));
+            }
+        }
+        let mut used = BTreeSet::new();
+        for mut template in data.items {
             if !object_id(&template.template_id)
                 || template.version <= 0
                 || template.params.len() > 64
@@ -208,11 +241,31 @@ impl Inputs {
                     "dispatch item requires a bound IronForge repository on the selected instance",
                 )
             })?;
+            let key = (item.repo.clone(), item.group.clone());
+            if let Some(owner) = owners.get(&key) {
+                used.insert(key);
+                template
+                    .owner_session_id
+                    .get_or_insert_with(|| owner.clone());
+            }
+            if template
+                .owner_session_id
+                .as_deref()
+                .is_some_and(|id| !object_id(id))
+            {
+                return Err(invalid("invalid owner_session_id for dispatch item"));
+            }
             targets.push(Target {
+                observed_owner: Default::default(),
                 repo,
                 item: item.clone(),
                 template,
             });
+        }
+        if used.len() != owners.len() {
+            return Err(invalid(
+                "group_owners must refer to mapped items in the named batch repository",
+            ));
         }
         if data.binding == Binding::Required
             && batch.items.iter().any(|item| {

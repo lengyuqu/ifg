@@ -36,7 +36,22 @@ Supply a coordinator-approved JSON file with `--mapping`. An example with two it
 }
 ```
 
-The array fixes link order. Item IDs must be active and unique. Template IDs and explicit positive versions are repository-scoped. Parameter names must match the title pattern. The task uses the item's declared branch and paths, and the creating session owns it. The plan records the selected rules commit and a digest of the discovery result when a rules ref is supplied. IronForge does not infer whether anyone read those rules.
+The array fixes link order. Item IDs must be active and unique. Template IDs and explicit positive versions are repository-scoped. Parameter names must match the title pattern. The task uses the item's declared branch and paths, and defaults to the creating session as its owner. The plan records the selected rules commit and a digest of the discovery result when a rules ref is supplied. IronForge does not infer whether anyone read those rules.
+
+### Assign workers separately from the dispatcher
+
+Keep `--session OWNER/REPO=FILE` for the acting session of each repository. When several groups use that repository, include an optional `group_owners` array in the mapping. Use the repository ID from the batch and the public session ID from the same IronForge repository. The worker needs no access to the dispatcher’s session file.
+
+```json
+[
+  {"repo":"cli","group":"B","owner_session_id":"10000000-0000-4000-8000-000000000002"},
+  {"repo":"cli","group":"C","owner_session_id":"10000000-0000-4000-8000-000000000003"}
+]
+```
+
+An individual mapping item can specify `owner_session_id` to override its group. Owner labels in the manifest remain descriptive. Review `creator_session_id` and `initial_owner_session_id` in the preview. The effective assignment is bound to the approved digest. An invalid or ended worker blocks a new dispatch before the group is created.
+
+After a verified claim or reassignment, replay the original mapping. The CLI checks the task, creator, pinned template and complete takeover history. A verified change reports `owner_changed` and `current_owner_session_id` without moving the task back or creating another one. If the history cannot explain the change, inspect the task and its takeover history. Accepting a handoff alone does not transfer ownership.
 
 The anchor name comes from `--anchor` and its numeric ID comes from `anchor_repo_id`. If the manifest declares an anchor, both must match that repository. A declared `platform_binding` must match the mapping's `binding`. For a required binding, the anchor also needs a manifest repository entry, and every active required IronForge item needs a template mapping. For an optional binding, the explicit item list may cover a subset, and local delivery can continue independently. A batch with an existing platform group or task ID can only reuse the exact IDs established in its dispatch journal. To preview a local-only batch, omit `--mapping` and any session arguments. It reports `unbound` without an HTTP request.
 

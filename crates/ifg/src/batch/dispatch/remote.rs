@@ -124,12 +124,16 @@ impl Remote<'_> {
         repo: &Repository,
         session: &SessionCredentials,
     ) -> Result<(), Failure> {
+        self.live_id(repo, &session.id).await
+    }
+
+    pub async fn live_id(&self, repo: &Repository, id: &str) -> Result<(), Failure> {
         let mut path = "sessions?limit=100".to_string();
         let mut seen = BTreeSet::new();
         for _ in 0..MAX_PAGES {
             let page = self.get(repo, &path).await?;
             let entries = page["items"].as_array().ok_or(Failure::Unavailable)?;
-            if let Some(entry) = entries.iter().find(|entry| entry["id"] == session.id) {
+            if let Some(entry) = entries.iter().find(|entry| entry["id"] == id) {
                 return if matches!(entry["state"].as_str(), Some("online" | "offline")) {
                     Ok(())
                 } else {
@@ -238,7 +242,10 @@ pub(super) fn response_id(value: &Value) -> Result<String, Failure> {
         .ok_or(Failure::Mismatch)
 }
 
-fn cursor<'a>(page: &'a Value, seen: &mut BTreeSet<String>) -> Result<Option<&'a str>, Failure> {
+pub(super) fn cursor<'a>(
+    page: &'a Value,
+    seen: &mut BTreeSet<String>,
+) -> Result<Option<&'a str>, Failure> {
     match page.get("next_cursor") {
         Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if !value.is_empty() && seen.insert(value.clone()) => {

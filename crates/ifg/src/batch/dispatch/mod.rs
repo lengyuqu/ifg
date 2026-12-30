@@ -749,6 +749,14 @@ fn action_row(
     }
     if error.is_none() {
         if let Some(template) = &action.template {
+            let target = &inputs.targets[action.index.expect("task target")];
+            let owner = target.owner(&action.session_id);
+            value["creator_session_id"] = json!(action.session_id);
+            value["initial_owner_session_id"] = json!(owner);
+            if let Some(current) = target.observed_owner.get() {
+                value["current_owner_session_id"] = json!(current);
+                value["owner_changed"] = json!(current != owner);
+            }
             value["template"] = json!({
                 "id": template.id, "version": template.version, "snapshot_digest": template.snapshot_digest,
                 "rules_commit": template.rules_commit, "rules_digest": template.rules_digest
@@ -798,6 +806,17 @@ fn emit(args: &DispatchArgs, report: Value) {
                     row["op_id"].as_str().unwrap_or_default(),
                     row["status"].as_str().unwrap_or_default()
                 );
+                if let Some(owner) = row["initial_owner_session_id"].as_str() {
+                    println!(
+                        "  item {} · creator {} · initial owner {} · current owner {}",
+                        row["item_id"],
+                        row["creator_session_id"],
+                        owner,
+                        row["current_owner_session_id"]
+                            .as_str()
+                            .unwrap_or("unobserved")
+                    );
+                }
                 if let Some(reason) = row["detail"].as_str().or(row["reason"].as_str()) {
                     println!("  {reason}");
                 }

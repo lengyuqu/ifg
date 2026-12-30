@@ -119,6 +119,7 @@ pub(super) async fn plan(
         .live_session(&inputs.anchor, session(&inputs.anchor)?)
         .await?;
     let mut checked = BTreeSet::new();
+    let mut owners = BTreeSet::new();
     let action = |kind,
                   repo: &Repository,
                   target: Option<(usize, &Target)>,
@@ -158,6 +159,10 @@ pub(super) async fn plan(
                 .check_repo(&target.repo, account, false, rules)
                 .await?;
             remote.live_session(&target.repo, credentials).await?;
+        }
+        let owner = target.owner(&credentials.id);
+        if owner != credentials.id && owners.insert((&target.repo, owner)) {
+            remote.live_id(&target.repo, owner).await?;
         }
         let pinned = pin(remote, target, target.template.rules_ref.as_deref()).await?;
         actions.push(action(
@@ -283,7 +288,7 @@ pub(super) fn task_body(action: &Action, target: &Target) -> Value {
     let pinned = action.template.as_ref().expect("task has a template");
     json!({
         "client_task_id": action.op_id, "template_id": pinned.id, "version": pinned.version,
-        "params": target.template.params, "owner_session_id": action.session_id,
+        "params": target.template.params, "owner_session_id": target.owner(&action.session_id),
         "branch": target.item.branch, "paths": target.item.paths, "rules_ref": pinned.rules_commit
     })
 }

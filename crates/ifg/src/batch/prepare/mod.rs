@@ -117,6 +117,8 @@ impl Saved {
     }
 }
 
+const BRIEF_TOOLS: &str = "\nBefore starting, verify the coordinator-selected ifg executable in this terminal.\nRun `ifg --version`, `ifg collab batch check --help` and `ifg collab resume --help`.\nIf a command is missing, use the coordinator's verified binary path. A version string alone does not establish support.\n";
+
 impl Prepared {
     fn read(spec: &Path, batch: &Path) -> Result<Self, AppError> {
         let value = files::require_json(spec)?;
@@ -128,12 +130,23 @@ impl Prepared {
 
     fn from_plan(plan: Plan, batch: Batch) -> Result<Self, AppError> {
         let value = serde_json::to_value(&plan).map_err(|_| invalid("invalid plan"))?;
-        let digest = format!("sha256:{}", digest(&json_bytes(&value)?));
-        let files = outputs(&plan, &batch)?;
+        let plan_digest = format!("sha256:{}", digest(&json_bytes(&value)?));
+        let mut files = outputs(&plan, &batch)?;
+        let saved = Saved::read(&plan.batch.join("p1/plan.json"), &batch.batch_id)?;
+        for (name, contents) in &mut files {
+            if name.starts_with("p1/briefs")
+                && !saved.as_ref().is_some_and(|prior| {
+                    prior.plan_digest == plan_digest
+                        && prior.outputs.get(name) == Some(&digest(contents))
+                })
+            {
+                contents.extend_from_slice(BRIEF_TOOLS.as_bytes());
+            }
+        }
         Ok(Self {
             plan,
             value,
-            digest,
+            digest: plan_digest,
             batch,
             files,
         })
@@ -280,6 +293,8 @@ impl Prepared {
             "schema": "ifg.collab.batch-prepare/1", "observed_at": observed_at(),
             "batch_id": self.batch.batch_id, "revision": self.batch.revision,
             "platform_binding": self.batch.platform_binding,
+            "cli_version": env!("CARGO_PKG_VERSION"),
+            "cli_executable": std::env::current_exe().ok(),
             "batch": self.plan.batch, "plan_digest": self.digest,
             "manifest": "batch.json", "local": "local.json", "order": "p1/order.json",
             "items": self.batch.items.len(), "briefs": briefs, "worktrees": worktrees,
@@ -492,6 +507,11 @@ fn print_report(value: &Value, summary: bool) {
         value["revision"],
         value["verdict"].as_str().unwrap_or_default(),
         value["plan_digest"].as_str().unwrap_or_default(),
+    );
+    println!(
+        "CLI ifg {} at {}",
+        env!("CARGO_PKG_VERSION"),
+        value["cli_executable"]
     );
     for line in scope::summary(&value["integration_scope"]) {
         println!("{line}");
