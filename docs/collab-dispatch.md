@@ -57,6 +57,8 @@ Apply first establishes the coordination group, then creates template tasks, and
 
 Apply leaves the P0 manifest at its current revision. Repeat the command with `--publish PLAN_DIGEST` in place of `--apply` to verify the remote group, tasks and links and publish the next revision. In a prepared batch, publication updates `batch.json`, the prepared plan and the group briefs together with the existing local worktree and order records. The briefs show the revision and the group and task IDs. An optional mapping can be published when it has a manifest anchor. The original account can repeat a completed publication using the same revision and IDs.
 
+Publish required bindings before collecting run evidence. A required IronForge delivery backed by runs from a prior revision is stale for combination (`EVIDENCE_OUTDATED`). Run the selected checks again under the published manifest, submit the new results and acknowledge them. This does not require a new commit. Manual handoffs retain their existing revision rules.
+
 Use an online `verify` or `resume` to confirm the published tasks are in the expected group and repository. Offline checks report that the platform observations are unavailable.
 
 ## Interrupted dispatch

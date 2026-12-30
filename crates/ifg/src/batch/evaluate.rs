@@ -518,6 +518,19 @@ impl<'a> Own<'a> {
                 },
                 code,
             );
+        } else if accepted_delivery
+            && item.required
+            && repo.kind == "ironforge"
+            && batch.platform_binding == Some(super::PlatformBinding::Required)
+            && item.task_id.is_some()
+            && facts.delivery.get("p1_run_ids").is_some()
+            && facts.delivery["revision"]
+                .as_u64()
+                .is_some_and(|rev| rev < batch.revision)
+        {
+            // The published binding changes the manifest covered by a sealed run.
+            // Manual handoffs retain their original revision rules.
+            own.combine.code(Verdict::Stale, "EVIDENCE_OUTDATED");
         }
         own.check_delivery(item, repo, facts);
         if facts

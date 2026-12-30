@@ -97,22 +97,24 @@ fn approve(f: &Fixture) {
     };
     for ids in [["A1", ""], ["B1", "B2"], ["C1", "C2"]] {
         let root = Path::new(local["worktrees"][ids[0]].as_str().unwrap());
-        fs::create_dir_all(root.join("docs")).unwrap();
-        for id in ids.into_iter().filter(|id| !id.is_empty()) {
-            let item = manifest["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|item| item["id"] == id)
+        if manifest["revision"] == 1 {
+            fs::create_dir_all(root.join("docs")).unwrap();
+            for id in ids.into_iter().filter(|id| !id.is_empty()) {
+                let item = manifest["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["id"] == id)
+                    .unwrap();
+                fs::write(
+                    root.join(item["paths"][0].as_str().unwrap()),
+                    format!("# {id}\n"),
+                )
                 .unwrap();
-            fs::write(
-                root.join(item["paths"][0].as_str().unwrap()),
-                format!("# {id}\n"),
-            )
-            .unwrap();
+            }
+            git(root, &["add", "docs"]);
+            git(root, &["commit", "-m", "Document the group"]);
         }
-        git(root, &["add", "docs"]);
-        git(root, &["commit", "-m", "Document the group"]);
         let run = command(
             "check",
             &[
@@ -265,6 +267,11 @@ async fn legacy_required_dispatch_blocks_combine_after_apply() {
         .any(|issue| issue["code"] == "PLATFORM_BINDING_PENDING"));
 
     dispatch.run(&dispatch.original, &["--publish", approval], 0);
+    let prior = online(&f, &server.uri());
+    assert_eq!(prior["counts"]["ready"], 0);
+    assert!(has_reason(&prior, "EVIDENCE_OUTDATED"));
+    // Repeat the checks on the same commits under the published manifest.
+    approve(&f);
     assert_eq!(online(&f, &server.uri())["verdict"], "ready");
     state.remove_link();
     assert_eq!(online(&f, &server.uri())["verdict"], "unknown");
