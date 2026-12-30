@@ -93,7 +93,10 @@ pub(super) fn item_paths<'a>(batch: &Batch, item: &Item, paths: &'a [String]) ->
 }
 
 fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
-    if path == "crates/ifg/tests/batch_p21/audit.rs" {
+    if matches!(
+        path,
+        "crates/ifg/tests/batch_p21/audit.rs" | "crates/ifg/tests/batch_p22/bundle.rs"
+    ) {
         return ("test_target", &["ifg:collab_batch_cli"]);
     }
     if matches!(

@@ -805,3 +805,9 @@ fn show(report: &Value, summary: bool) -> Result<(), AppError> {
 fn submit(args: &SubmitArgs) -> Result<(), AppError> {
     review::submit(args)
 }
+
+/// The recap reads results outside the currently selected attempt too.
+/// Reuse the check seal and identity checks without opening a checkout.
+pub(super) fn verify_record(value: &Value, id: &str) -> bool {
+    record_id(id) && Sealed::verify(value.clone(), id).is_ok()
+}
