@@ -4,7 +4,7 @@
 
 The command-line client for [IronForge](https://github.com/lengyuqu/ironforge): work with repositories, issues, PRs, CI and releases from the terminal over the REST API, the way GitHub's `gh` and Gitea's `tea` do for those services.
 
-> v0.16.0 adds owner-wide code and commit search, Issue documents and links, cross-repository development branches, and exact cache key matching. Use IronForge 0.11.0 for the full feature set.
+> v0.17.0 adds multi-agent batch coordination, resource budgets and handoff reviews. Pair it with IronForge 0.12.0 for collaboration group discovery, team reviews and repository governance.
 
 ## What is IronForge, and where does `ifg` fit?
 
@@ -60,7 +60,7 @@ Manual installation:
 
 ```bash
 # Download the tar.gz for your architecture and the SHA256SUMS from the same Release
-archive='ifg-0.16.0-<target>.tar.gz'  # replace with the actual file name
+archive='ifg-0.17.0-<target>.tar.gz'  # replace with the actual file name
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows (PowerShell):
 
 ```powershell
-$archive = 'ifg-0.16.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.17.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw 'no unique checksum entry found; not installing' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,9 +88,14 @@ scripts/release.sh   # build artifacts for four targets into dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## On main since v0.16.0
+## New in v0.17.0
 
-These features require a build from main. Use the [matching server build](docs/ci-e2e-runner.md) for document history and recovery.
+Use [IronForge 0.12.0](docs/ci-e2e-runner.md) for server features. Keep batch records outside build directories to resume local work.
+
+- [Dispatch work](docs/collab-dispatch.md), [record focused checks](docs/collab-checks.md) and [check for conflicts](docs/collab-preflight.md) before integration.
+- [Find a batch or a collaboration group](docs/collab-discovery.md) from a new terminal. Review [snapshot differences](docs/collab-snapshot.md) and [resource estimates](docs/collab-budget.md) before resuming.
+- Share a [handoff bundle](docs/collab-bundle.md) for [independent review](docs/collab-audit.md). Budget suggestions do not clean up files or change concurrency.
+- Request team reviews, manage organization branch rules and explicitly grant maintainers permission to update a fork PR.
 
 - Use [`--strict-gh`](docs/p1-cli-automation.md) to catch common script migration mistakes before dispatch. Choose `--jq` for jq expressions, `--fields` for field selection, and an explicit `-X GET` or `-X POST` with API fields.
 - [Issue and PR shortcuts](docs/p1-issue-pr-actions.md) include same-host Issue URLs, `-L` for list limits, `pr merge --match-head-commit`, and browser views for Issue lists, PR lists and PR diffs.

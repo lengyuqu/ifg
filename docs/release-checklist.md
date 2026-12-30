@@ -34,7 +34,7 @@ IFG_E2E_BINARY="$PWD/dist/candidate/ifg" bash scripts/e2e-docker.sh --repo-merge
 在 ifg 根目录复验本地下载的正式发布件和两个渠道的检出文件。示例版本应替换为实际版本。脚本不会联网或写入清单。
 
 ```sh
-python3 scripts/check-release-channels.py 0.16.0 ./release-assets \
+python3 scripts/check-release-channels.py 0.17.0 ./release-assets \
   ../homebrew-ifg/Formula/ifg.rb ../scoop-ifg/bucket/ifg.json
 ```
 

@@ -4,7 +4,7 @@
 
 [IronForge](https://github.com/lengyuqu/ironforge) 的命令行客户端：在终端里通过 REST API 操作仓库、Issue、PR、CI 和 Release，定位类似 GitHub 的 `gh`、Gitea 的 `tea`。
 
-> v0.16.0 支持按用户或组织检索代码和提交、管理 Issue 文档与链接、跨仓创建开发分支及精确匹配缓存键。完整功能请配合 IronForge 0.11.0 使用。
+> v0.17.0 支持多 Agent 批次协作、资源预算和交接审核。配合 IronForge 0.12.0 可发现协作组、请求团队评审和配置仓库治理。
 
 ## IronForge 是什么？`ifg` 在其中的位置
 
@@ -60,7 +60,7 @@ SSH 克隆：`ifg repo clone OWNER/NAME --ssh`（`ssh://git@HOST:2222/...`，端
 
 ```bash
 # 下载对应架构的 tar.gz 与同一 Release 的 SHA256SUMS
-archive='ifg-0.16.0-<target>.tar.gz'  # 替换为实际文件名
+archive='ifg-0.17.0-<target>.tar.gz'  # 替换为实际文件名
 if awk -v f="$archive" '$2 == f { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > "$archive.sha256" &&
    shasum -a 256 -c "$archive.sha256"; then
   tar xzf "$archive" && sudo mv ifg /usr/local/bin/
@@ -72,7 +72,7 @@ fi
 Windows（PowerShell）：
 
 ```powershell
-$archive = 'ifg-0.16.0-x86_64-pc-windows-msvc.zip'
+$archive = 'ifg-0.17.0-x86_64-pc-windows-msvc.zip'
 $entries = @(Get-Content .\SHA256SUMS | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+\*?' + [regex]::Escape($archive) + '$') })
 if ($entries.Count -ne 1) { throw '找不到唯一的校验记录，停止安装' }
 $expected = ($entries[0] -split '\s+')[0]
@@ -88,9 +88,14 @@ scripts/release.sh   # 构建四架构产物到 dist/
 cargo install --git https://github.com/lengyuqu/ifg.git ifg
 ```
 
-## main 分支未发布功能
+## v0.17.0 新增功能
 
-以下功能需要主线构建。文档历史与恢复需要[对应的服务端构建](docs/ci-e2e-runner.md)。
+服务端功能请配合 [IronForge 0.12.0](docs/ci-e2e-runner.md) 使用。请将批次记录保存在构建目录之外，方便恢复本地工作。
+
+- [批次派工](docs/collab-dispatch.md)后按影响范围[选测留证](docs/collab-checks.md)，集成前做[冲突预检](docs/collab-preflight.md)。
+- 换终端后[查找批次或协作组](docs/collab-discovery.md)，对照[快照差异](docs/collab-snapshot.md)和[资源预算](docs/collab-budget.md)继续工作。
+- 导出[交接包](docs/collab-bundle.md)供[独立审核](docs/collab-audit.md)。预算建议不会自动清理文件或调整并发。
+- 支持请求团队评审、管理组织分支规则以及按 PR 显式授权维护者更新 Fork 分支。
 
 - 用 [`--strict-gh`](docs/p1-cli-automation.md) 在执行前发现常见的脚本迁移错误。jq 表达式用 `--jq`，选择字段用 `--fields`。API 携带字段时显式指定 `-X GET` 或 `-X POST`。
 - [Issue 与 PR 快捷操作](docs/p1-issue-pr-actions.md)支持同源 Issue URL、列表数量 `-L`、合并前核对 `--match-head-commit`，以及用 `--web` 打开 Issue 列表、PR 列表和差异页。

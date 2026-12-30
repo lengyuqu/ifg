@@ -64,7 +64,7 @@ ifg collab batch prepare --spec "$spec" --batch "$records/round-42" --summary
 ifg collab batch integration --batch "$batch" --github --record-observation backend --summary
 ifg collab batch integration --batch "$batch" --github --ironforge \
   --record-baseline backend --baseline-client tool --baseline-container "$container_id" \
-  --baseline-snapshot fixtures/openapi/openapi-v0.11.0.json \
+  --baseline-snapshot fixtures/openapi/openapi-v0.12.0.json \
   --batch-exemptions "$batch_exemptions_file" --e2e-selection collab-context
 ```
 
