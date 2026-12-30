@@ -7,7 +7,7 @@ pub mod prepare;
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(crate) mod run_record;
@@ -28,10 +28,19 @@ pub struct Batch {
     #[serde(default)]
     pub group_id: Option<String>,
     #[serde(default)]
+    pub platform_binding: Option<PlatformBinding>,
+    #[serde(default)]
     pub previous_revision: Option<u64>,
     #[serde(default)]
     pub change_note: Option<String>,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlatformBinding {
+    Optional,
+    Required,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repo {
@@ -110,6 +119,8 @@ pub struct Facts {
     pub digest: Option<String>,
     /// Stable diagnostic codes only. Keep details out of machine output.
     pub issues: Vec<String>,
+    /// A local publication prerequisite for combining this item.
+    pub publication_issue: Option<&'static str>,
     /// Server responses obtained directly for a bound IronForge task.
     pub task: Value,
     pub completion: Value,

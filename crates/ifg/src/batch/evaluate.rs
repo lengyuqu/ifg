@@ -353,6 +353,7 @@ fn next_action(decision: &Decision) -> Option<&'static str> {
     let reason = decision.reasons.first()?;
     Some(match field(reason, "code")? {
         "LOCAL_AHEAD" | "REMOTE_MISSING" => "review_push",
+        "PLATFORM_BINDING_PENDING" | "PLATFORM_PUBLICATION_INCOMPLETE" => "publish_dispatch",
         "REMOTE_MISSING_AT_TARGET" => "review_delivery",
         "NOT_DELIVERED" | "DELIVERY_MISSING" | "CANDIDATE_CONFLICT" => "select_candidate",
         "DEPENDENCY_BLOCKED" | "DEPENDENCY_UNKNOWN" | "DEPENDENCY_STALE" => "await_dependency",
@@ -507,6 +508,16 @@ impl<'a> Own<'a> {
         own.handoff.extend(&own.platform.decision);
         if let Some(warning) = own.platform.warning {
             own.warnings.push(warning);
+        }
+        if let Some(code) = facts.publication_issue {
+            own.combine.code(
+                if code == "PLATFORM_BINDING_PENDING" {
+                    Verdict::Blocked
+                } else {
+                    Verdict::Unknown
+                },
+                code,
+            );
         }
         own.check_delivery(item, repo, facts);
         if facts

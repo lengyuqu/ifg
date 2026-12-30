@@ -18,18 +18,18 @@ const OID: &str = "ce684d4575033e6d7a1ba2bc38ed8493ca5d8d60";
 const TOKEN: &str = "test-account-private-token";
 const SECRET: &str = "test-session-private-secret";
 
-struct Fixture {
+pub(super) struct Fixture {
     _temp: tempfile::TempDir,
-    batch: PathBuf,
-    mapping: PathBuf,
+    pub(super) batch: PathBuf,
+    pub(super) mapping: PathBuf,
     anchor: PathBuf,
-    original: PathBuf,
+    pub(super) original: PathBuf,
     replacement: PathBuf,
-    url: String,
+    pub(super) url: String,
 }
 
 impl Fixture {
-    fn new(url: &str, count: usize) -> Self {
+    pub(super) fn new(url: &str, count: usize) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let batch = temp.path().canonicalize().unwrap();
         let mapping = batch.join("dispatch.json");
@@ -112,7 +112,13 @@ impl Fixture {
         command
     }
 
-    fn run(&self, session: &Path, args: &[&str], expected: i32) -> Value {
+    pub(super) fn run(&self, session: &Path, args: &[&str], expected: i32) -> Value {
+        let output = self.output(session, args);
+        super::status(&output, expected);
+        super::output_json(&output)
+    }
+
+    pub(super) fn output(&self, session: &Path, args: &[&str]) -> Output {
         let output = self
             .command()
             .arg("--mapping")
@@ -123,11 +129,10 @@ impl Fixture {
             .output()
             .unwrap();
         assert_private(&output);
-        super::status(&output, expected);
-        super::output_json(&output)
+        output
     }
 
-    fn preview(&self) -> Value {
+    pub(super) fn preview(&self) -> Value {
         self.run(&self.original, &[], 0)
     }
 }
@@ -157,7 +162,7 @@ struct State {
 }
 
 #[derive(Clone, Default)]
-struct Server(Arc<Mutex<State>>);
+pub(super) struct Server(Arc<Mutex<State>>);
 
 fn uuid(index: usize) -> String {
     format!("40000000-0000-4000-8000-{index:012}")
@@ -188,6 +193,17 @@ fn group(state: &State) -> Value {
 
 fn content() -> Value {
     json!({"title_pattern":"Handle {name}","goal":"Review fixture","deliverables":[],"checklist":[]})
+}
+
+impl Server {
+    pub(super) fn write_count(&self) -> usize {
+        self.0.lock().unwrap().writes.len()
+    }
+
+    pub(super) fn remove_link(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.links.values_mut().next().unwrap()["removed_at"] = json!("removed");
+    }
 }
 
 impl Respond for Server {
@@ -255,16 +271,22 @@ impl Respond for Server {
                 return reply(group(&state));
             }
             if let Some(task) = route.strip_prefix("tasks/") {
-                let id = task.trim_end_matches("/template");
+                let (id, part) = task.split_once('/').unwrap_or((task, ""));
                 if let Some((_, row, source)) = state
                     .tasks
                     .values()
                     .find(|(owner, row, _)| owner == repo && row["id"] == id)
                 {
-                    return reply(if task.ends_with("/template") {
-                        source.clone()
-                    } else {
-                        row.clone()
+                    return reply(match part {
+                        "template" => source.clone(),
+                        "completion-status" => json!({
+                            "task_id":id,"task_version":1,"declared_status":"done","conditions":[]
+                        }),
+                        "dependencies" => json!({
+                            "task_id":id,"graph_version":1,"status_source":"declared",
+                            "dependencies":[],"blocked_by":[]
+                        }),
+                        _ => row.clone(),
                     });
                 }
             }
@@ -299,7 +321,7 @@ impl Respond for Server {
             }
             let id = uuid(state.tasks.len() + 1);
             let task = json!({"id":id,"title":"Handle same","branch":body["branch"],
-                "owner_session_id":session,"paths":body["paths"]});
+                "owner_session_id":session,"paths":body["paths"],"version":1,"status":"done"});
             let source = json!({
                 "task_id":id,"creator_kind":"session","creator_id":session,
                 "rules_commit":body["rules_ref"],"template_id":TEMPLATE,"template_version":body["version"],
@@ -329,7 +351,7 @@ impl Respond for Server {
             let id = uuid(state.links.len() + 100);
             let link = json!({
                 "id":id,"group_id":GROUP,"target_repo":{"id":body["target_repo_id"]},
-                "task":{"id":body["target_task_id"]},"commit":null,"removed_at":null,
+                "task":{"id":body["target_task_id"],"version":1},"commit":null,"removed_at":null,
                 "created_by_kind":"session","created_by_id":session
             });
             state.links.insert(key, link.clone());
@@ -343,7 +365,7 @@ impl Respond for Server {
     }
 }
 
-async fn start() -> (MockServer, Server) {
+pub(super) async fn start() -> (MockServer, Server) {
     let server = MockServer::start().await;
     let state = Server::default();
     Mock::given(|_: &Request| true)

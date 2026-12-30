@@ -33,7 +33,7 @@ pub(super) struct Binding {
     pub remote: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Plan {
     pub batch: PathBuf,
     pub record_root: PathBuf,
@@ -44,7 +44,7 @@ pub(super) struct Plan {
     pub shared_paths: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(super) struct BoundRepo {
     #[serde(flatten)]
     pub binding: Binding,
@@ -54,7 +54,7 @@ pub(super) struct BoundRepo {
     pub target: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Action {
     pub resource: Resource,
     pub items: Vec<String>,
