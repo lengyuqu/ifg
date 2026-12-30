@@ -930,3 +930,104 @@ pub(super) fn confirmed_merge<'a>(
     }
     Ok(oid)
 }
+
+/// Expose the existing offline candidate and validation judgments without an
+/// integration write path or large embedded run transcripts.
+pub(super) fn audit_stages(
+    scope: &Scope,
+    state: &State,
+    selected_repos: &std::collections::BTreeSet<&str>,
+    runs: &[Result<RunRecord, &str>],
+) -> Vec<Value> {
+    let observations = BTreeMap::new();
+    let views = scope
+        .repos()
+        .filter_map(|repo| {
+            scope.integration.repositories.get(&repo.id).map(|plan| {
+                (
+                    repo.id.as_str(),
+                    View::new(scope, state, &observations, repo, plan),
+                )
+            })
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut rows = Vec::new();
+    for (id, view) in &views {
+        if !selected_repos.contains(id) || view.candidate.is_none() {
+            continue;
+        }
+        let record = view.candidate.expect("recorded candidate");
+        let candidate = if record.repo == view.repo.id
+            && crate::batch::observe::records::full_oid(&record.target_oid)
+        {
+            view.candidate_stage(scope)
+        } else {
+            view.stage(
+                "candidate",
+                Verdict::Unknown,
+                "CANDIDATE_RECORD_INVALID",
+                "",
+            )
+        };
+        let docs = view.plan.role != Role::Server
+            && scope.integration.kind != "server_then_client"
+            && view.docs_only();
+        let gate = if view.plan.role == Role::Server {
+            "server_full"
+        } else if docs {
+            "client_docs"
+        } else {
+            "client_full"
+        };
+        let validation = view.validation(gate, runs, None, docs, "");
+        let [pull, ci, _] = view.pull_stages();
+        let candidate_oid =
+            crate::batch::observe::records::full_oid(&record.oid).then_some(&record.oid);
+        let mut stages = vec![candidate, validation, pull.optional(), ci];
+        if let Some(contract) = view
+            .plan
+            .contract
+            .as_ref()
+            .filter(|entry| entry.requires_baseline_evidence())
+        {
+            if let Some(server) = views.get(contract.server.as_str()) {
+                let latest =
+                    state.baselines.iter().rev().find(|entry| {
+                        entry.client_repo == *id && entry.server_repo == contract.server
+                    });
+                let baseline = view.baseline(server, latest);
+                if contract.combined_e2e {
+                    let ready = latest.filter(|_| baseline.verdict == Verdict::Ready);
+                    stages.push(view.validation("client_e2e", runs, ready, false, ""));
+                }
+                if contract.baseline {
+                    stages.push(baseline);
+                }
+            }
+        }
+        rows.extend(stages.into_iter().map(|stage| {
+            let details = &stage.details;
+            let history = view.pr.and_then(|binding| binding.observation.as_ref());
+            let historical = (stage.id == "pull_request").then_some(history).flatten().map(|obs| {
+                let full = crate::batch::observe::records::full_oid;
+                json!({
+                    "source":obs.source.name(), "state":obs.state, "ci":obs.ci,
+                    "head_oid":full(&obs.head_oid).then_some(&obs.head_oid),
+                    "target_oid":full(&obs.target_oid).then_some(&obs.target_oid),
+                    "merge_oid":obs.merge_oid.as_deref().filter(|oid| full(oid)),
+                    "observed_at":crate::time::parse_rfc3339(&obs.observed_at).map(|_| &obs.observed_at),
+                })
+            });
+            json!({
+                "kind":"integration", "repo":stage.repo, "stage":stage.id,
+                "verdict":stage.verdict, "required":stage.required, "source":stage.source,
+                "candidate_oid":candidate_oid, "reason":stage.reasons.first(),
+                "run_id":details["run_id"],
+                "tree_oid":details["tree_oid"].as_str().filter(|oid| crate::batch::observe::records::full_oid(oid)),
+                "target_oid":details["target_oid"].as_str().filter(|oid| crate::batch::observe::records::full_oid(oid)),
+                "pr_number":details["number"], "historical":historical,
+            })
+        }));
+    }
+    rows
+}

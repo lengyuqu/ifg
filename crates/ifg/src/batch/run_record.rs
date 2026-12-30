@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::batch::observe::records::{self, Directory};
+use crate::batch::Batch;
 use crate::error::AppError;
 
 pub(super) const SCHEMA: &str = "ifg.collab.integration-run/1";
@@ -237,25 +238,35 @@ impl RunRecord {
     }
 }
 
-pub(crate) fn load(dir: &Path, run_id: &str) -> Result<RunRecord, AppError> {
+impl RunRecord {
+    pub(super) fn matches_batch(&self, batch: &Batch, manifest_digest: &str) -> bool {
+        self.batch_id == batch.batch_id
+            && self.revision == batch.revision
+            && self.manifest_digest == manifest_digest
+            && batch.repos.iter().any(|repo| repo.id == self.repo)
+    }
+}
+
+pub(super) fn read(directory: &Directory, run_id: &str) -> Result<RunRecord, AppError> {
     if !valid_id(run_id) {
         return Err(invalid());
     }
-    let directory = Directory::open(dir).map_err(|err| err.input("batch directory"))?;
     let (value, _) = directory
         .read(&["p1", "integration-runs", run_id, "result.json"])
         .map_err(|err| err.input("integration run result"))?;
     let record: RunRecord = serde_json::from_value(value).map_err(|_| invalid())?;
     record.validate(run_id)?;
-    let (manifest, bytes) = directory
-        .read(&["batch.json"])
-        .map_err(|err| err.input("batch.json"))?;
-    let batch = records::parse_manifest(manifest)?;
-    if record.batch_id != batch.batch_id
-        || record.revision != batch.revision
-        || record.manifest_digest != hash(&bytes)
-        || !batch.repos.iter().any(|repo| repo.id == record.repo)
-    {
+    Ok(record)
+}
+
+pub(crate) fn load(dir: &Path, run_id: &str) -> Result<RunRecord, AppError> {
+    if !valid_id(run_id) {
+        return Err(invalid());
+    }
+    let directory = Directory::open(dir).map_err(|err| err.input("batch directory"))?;
+    let record = read(&directory, run_id)?;
+    let (batch, bytes) = records::manifest(&directory)?;
+    if !record.matches_batch(&batch, &hash(&bytes)) {
         return Err(invalid());
     }
     Ok(record)

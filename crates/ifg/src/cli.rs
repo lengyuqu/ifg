@@ -237,6 +237,13 @@ impl Cli {
             Command::Collab {
                 command:
                     CollabCommand::Batch {
+                        command: CollabBatchCommand::Audit(_),
+                    },
+                ..
+            } => Some(false),
+            Command::Collab {
+                command:
+                    CollabCommand::Batch {
                         command: CollabBatchCommand::Prepare(args),
                     },
                 ..
@@ -1994,11 +2001,16 @@ pub struct CollabBatchOutput {
     pub summary: bool,
 }
 
+#[path = "batch/audit/args.rs"]
+pub mod audit_args;
+
 #[path = "batch/integration/args.rs"]
 pub mod integration_args;
 
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
+    /// Trace selected local evidence back to its original records
+    Audit(audit_args::AuditArgs),
     #[command(flatten)]
     Prepare(prepare_args::Commands),
     #[command(flatten)]

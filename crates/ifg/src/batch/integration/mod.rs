@@ -6,6 +6,8 @@ mod candidate;
 mod remote;
 mod report;
 
+pub(super) mod audit;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
