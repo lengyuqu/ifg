@@ -2,8 +2,9 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::batch::scope::{self, IntegrationScope};
 use crate::batch::{evaluate, observe, platform};
 use crate::cli::{Cli, CollabBatchOutput, CollabBatchStage, CollabResumeArgs, CollabVerifyArgs};
 use crate::error::{AppError, EXIT_GENERAL};
@@ -91,7 +92,25 @@ async fn run_batch(
     let stage = stage.unwrap_or_default().name();
     let mut snapshot = observe::collect_selected(dir, options.offline, stage, items)?;
     platform::enrich(cli, &mut snapshot, options.offline).await?;
-    let report = evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?;
+    let mut report = evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?;
+    let integration_scope = IntegrationScope::resolve(&snapshot.batch);
+    if stage == "combine" && !integration_scope.resolved() {
+        let across_repositories = {
+            let mut repositories = list(&report["items"])
+                .filter(|item| item["required"] == true)
+                .filter_map(|item| item["repo"].as_str());
+            let first = repositories.next();
+            repositories.any(|repo| Some(repo) != first)
+        };
+        if items.is_empty() || across_repositories {
+            report["verdict"] = json!("blocked");
+            report["complete"] = json!(false);
+            if let Some(reasons) = report["reasons"].as_array_mut() {
+                reasons.push(json!({"code": "INTEGRATION_SCOPE_UNRESOLVED"}));
+            }
+        }
+    }
+    report["integration_scope"] = json!(integration_scope);
     let ready = report["verdict"] == "ready" && report["complete"] == true;
     show(report, options.summary);
     if command == "verify" && !ready {
@@ -233,6 +252,9 @@ fn summary(report: &Value) {
             counts["unknown"],
             counts["optional"],
         );
+        for line in scope::summary(&report["integration_scope"]) {
+            output::line!("{line}");
+        }
         let dependencies = list(&scope["added_dependencies"])
             .filter_map(Value::as_str)
             .collect::<Vec<_>>();

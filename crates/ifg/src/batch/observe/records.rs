@@ -223,6 +223,12 @@ fn windows_open(path: &Path, directory: bool) -> Result<File, RecordError> {
 
 impl Directory {
     pub(crate) fn read(&self, path: &[impl AsRef<OsStr>]) -> Result<(Value, Vec<u8>), RecordError> {
+        let bytes = self.read_bytes(path)?;
+        let json: UniqueJson = serde_json::from_slice(&bytes).map_err(|_| RecordError::Invalid)?;
+        Ok((json.0, bytes))
+    }
+
+    pub(crate) fn read_bytes(&self, path: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, RecordError> {
         let file = self.open_file(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.len() > RECORD_LIMIT {
@@ -233,8 +239,7 @@ impl Directory {
         if bytes.len() as u64 > RECORD_LIMIT {
             return Err(RecordError::Invalid);
         }
-        let json: UniqueJson = serde_json::from_slice(&bytes).map_err(|_| RecordError::Invalid)?;
-        Ok((json.0, bytes))
+        Ok(bytes)
     }
 
     pub(crate) fn optional(&self, name: &str) -> Result<Option<Value>, AppError> {
@@ -357,11 +362,11 @@ impl Local {
     }
 }
 
-pub(crate) fn manifest(directory: &Directory) -> Result<Batch, AppError> {
-    let (value, _) = directory
+pub(crate) fn manifest(directory: &Directory) -> Result<(Batch, Vec<u8>), AppError> {
+    let (value, bytes) = directory
         .read(&["batch.json"])
         .map_err(|err| err.input("batch.json"))?;
-    parse_manifest(value)
+    Ok((parse_manifest(value)?, bytes))
 }
 
 pub(crate) fn parse_manifest(value: Value) -> Result<Batch, AppError> {
@@ -524,6 +529,10 @@ fn valid_repo(repo: &Repo) -> bool {
             .strip_prefix("refs/heads/")
             .is_some_and(branch)
         && full_oid(&repo.base_oid)
+        && repo
+            .contract
+            .as_ref()
+            .is_none_or(|contract| id(&contract.server))
 }
 
 pub(crate) fn full_oid(oid: &str) -> bool {

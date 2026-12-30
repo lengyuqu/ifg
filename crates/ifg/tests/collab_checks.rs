@@ -778,3 +778,6 @@ fn preview_separates_sibling_scopes_without_losing_shared_paths() {
 
 #[path = "batch_p12/resources.rs"]
 mod p12_resources;
+
+#[path = "batch_p0/evidence.rs"]
+mod p0_evidence;

@@ -24,6 +24,8 @@ pub(super) struct Candidate {
     pub extra_paths: BTreeSet<String>,
     pub extra_reason: Option<String>,
     pub delivery_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_scope_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -170,6 +172,7 @@ pub(super) fn record(
         extra_paths: acknowledged,
         extra_reason: extra_reason.map(str::to_owned),
         delivery_ready,
+        integration_scope_digest: Some(scope.integration_digest.clone()),
     })
 }
 

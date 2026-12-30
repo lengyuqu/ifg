@@ -353,12 +353,15 @@ fn next_action(decision: &Decision) -> Option<&'static str> {
     let reason = decision.reasons.first()?;
     Some(match field(reason, "code")? {
         "LOCAL_AHEAD" | "REMOTE_MISSING" => "review_push",
+        "PLATFORM_BINDING_PENDING" | "PLATFORM_PUBLICATION_INCOMPLETE" => "publish_dispatch",
         "REMOTE_MISSING_AT_TARGET" => "review_delivery",
         "NOT_DELIVERED" | "DELIVERY_MISSING" | "CANDIDATE_CONFLICT" => "select_candidate",
         "DEPENDENCY_BLOCKED" | "DEPENDENCY_UNKNOWN" | "DEPENDENCY_STALE" => "await_dependency",
-        "EVIDENCE_OUTDATED" | "BASE_CHANGED" | "CANDIDATE_MOVED" | "CHECK_FAILED" => {
-            "recheck_scope"
-        }
+        "EVIDENCE_OUTDATED"
+        | "BASE_CHANGED"
+        | "CANDIDATE_MOVED"
+        | "CHECK_FAILED"
+        | "DELIVERY_RUN_FAILED" => "recheck_scope",
         "UNDELIVERED_CHANGES"
         | "WORKTREE_UNAVAILABLE"
         | "WORKTREE_WRONG_BRANCH"
@@ -507,6 +510,29 @@ impl<'a> Own<'a> {
         own.handoff.extend(&own.platform.decision);
         if let Some(warning) = own.platform.warning {
             own.warnings.push(warning);
+        }
+        if let Some(code) = facts.publication_issue {
+            own.combine.code(
+                if code == "PLATFORM_BINDING_PENDING" {
+                    Verdict::Blocked
+                } else {
+                    Verdict::Unknown
+                },
+                code,
+            );
+        } else if accepted_delivery
+            && item.required
+            && repo.kind == "ironforge"
+            && batch.platform_binding == Some(super::PlatformBinding::Required)
+            && item.task_id.is_some()
+            && facts.delivery.get("p1_run_ids").is_some()
+            && facts.delivery["revision"]
+                .as_u64()
+                .is_some_and(|rev| rev < batch.revision)
+        {
+            // The published binding changes the manifest covered by a sealed run.
+            // Manual handoffs retain their original revision rules.
+            own.combine.code(Verdict::Stale, "EVIDENCE_OUTDATED");
         }
         own.check_delivery(item, repo, facts);
         if facts

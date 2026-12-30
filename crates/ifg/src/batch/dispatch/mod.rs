@@ -5,18 +5,23 @@ mod journal;
 mod plan;
 mod remote;
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::SystemTime;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::batch::prepare::files;
+use crate::batch::observe::records::{parse_manifest, Directory};
+use crate::batch::prepare::{files, publication};
+use crate::batch::Batch;
 use crate::cli::dispatch_args::*;
 use crate::cli::Cli;
 use crate::error::AppError;
 
 use execute::{Execution, StepError};
 use input::{Binding, Inputs};
+pub(super) use journal::PublishedBindings;
 use journal::{Journal, Writer};
 use plan::{Action, Plan};
 use remote::Remote;
@@ -270,6 +275,9 @@ async fn dispatch(args: &DispatchArgs, cli: &Cli) -> Result<(), AppError> {
 
     if let Some(confirmation) = &args.publish {
         let (mut writer, mut journal) = open_saved(&inputs, &instance_digest)?;
+        if journal.plan.account_id != account {
+            return blocked(args, &inputs, Some(&journal), Failure::ActorChanged, true);
+        }
         if journal.plan.digest() != *confirmation {
             return Err(changed());
         }
@@ -365,8 +373,7 @@ async fn dispatch(args: &DispatchArgs, cli: &Cli) -> Result<(), AppError> {
         let mut value = report(&inputs, Some(&plan), "preview", None, 0, false, rows);
         let already_published = saved
             .as_ref()
-            .and_then(|saved| saved.publication.as_ref())
-            .is_some_and(|publication| publication.manifest_digest == inputs.manifest_digest);
+            .is_some_and(|saved| is_published(saved, &inputs));
         value["publication_pending"] =
             json!(inputs.binding == Binding::Required && !already_published);
         emit(args, value);
@@ -409,7 +416,7 @@ async fn dispatch(args: &DispatchArgs, cli: &Cli) -> Result<(), AppError> {
     };
     execute::validate_bindings(&inputs, Some(&journal))?;
     if update_plan {
-        writer.save(&journal, true)?;
+        writer.save_plan(&mut journal)?;
     }
     let actions = journal.plan.actions.clone();
     let mut work = Execution {
@@ -478,19 +485,161 @@ async fn dispatch(args: &DispatchArgs, cli: &Cli) -> Result<(), AppError> {
         wrote,
         rows,
     );
-    value["publication_pending"] = json!(
-        inputs.binding == Binding::Required
-            && !journal
-                .publication
-                .as_ref()
-                .is_some_and(|publication| publication.manifest_digest == inputs.manifest_digest)
-    );
+    value["publication_pending"] =
+        json!(inputs.binding == Binding::Required && !is_published(&journal, &inputs));
     emit(args, value);
     if failed {
         Err(AppError::Exit(1))
     } else {
         Ok(())
     }
+}
+
+fn is_published(journal: &Journal, inputs: &Inputs) -> bool {
+    journal.publication.as_ref().is_some_and(|published| {
+        published.revision == inputs.revision
+            && published.manifest_digest == inputs.manifest_digest
+            && Directory::open(&inputs.root).is_ok_and(|directory| {
+                publication::complete(
+                    &directory,
+                    &inputs.batch_id,
+                    inputs.revision,
+                    &inputs.manifest_digest,
+                    published.previous_prepare_digest.as_deref(),
+                )
+            })
+    })
+}
+
+pub(super) struct ConfirmedRevision {
+    pub revision: u64,
+    pub previous_prepare_digest: Option<String>,
+    pub bindings: PublishedBindings,
+    pub manifest_bytes: Vec<u8>,
+}
+
+pub(super) fn confirmed_revision(
+    root: &Path,
+    requested: &Batch,
+) -> Result<Option<ConfirmedRevision>, AppError> {
+    let Some(journal) = journal::read(root)? else {
+        return Ok(None);
+    };
+    let Some(published) = &journal.publication else {
+        return Ok(None);
+    };
+    if requested.batch_id != journal.plan.batch_id {
+        return Err(changed());
+    }
+    if requested.revision != published.revision && requested.revision != published.revision - 1 {
+        return Ok(None);
+    }
+    let (current, bytes) = input::read_manifest(root)?;
+    let bindings = if digest(&bytes) == published.manifest_digest {
+        match &published.bindings {
+            Some(bindings) => bindings.clone(),
+            None => PublishedBindings::from_manifest(&parse_manifest(current.clone())?)?,
+        }
+    } else if digest(&bytes) == journal.plan.manifest_digest {
+        published.bindings.clone().ok_or_else(|| {
+            AppError::Other(
+                "PLATFORM_PUBLICATION_INCOMPLETE: repeat the approved dispatch publish".into(),
+            )
+        })?
+    } else {
+        return Err(changed());
+    };
+    let value = bindings.manifest(current, published.revision - 1)?;
+    let manifest_bytes = PublishedBindings::bytes(&value)?;
+    if digest(&manifest_bytes) != published.manifest_digest {
+        return Err(changed());
+    }
+    Ok(Some(ConfirmedRevision {
+        revision: published.revision,
+        previous_prepare_digest: published.previous_prepare_digest.clone(),
+        bindings,
+        manifest_bytes,
+    }))
+}
+
+/// Determine the prerequisite without contacting IronForge or reading a mapping file.
+pub(super) fn publication_issues<'a>(
+    directory: &Directory,
+    batch: &'a Batch,
+    manifest: &[u8],
+) -> (Option<Binding>, BTreeMap<&'a str, &'static str>) {
+    let journal = journal::read_directory(directory);
+    let policy = match &journal {
+        Ok(Some(journal)) if journal.plan.batch_id == batch.batch_id => {
+            // The dispatch receipts cannot downgrade an explicit requirement.
+            if journal.plan.binding == Binding::Required {
+                Some(Binding::Required)
+            } else {
+                batch.platform_binding.or(Some(Binding::Optional))
+            }
+        }
+        _ => batch.platform_binding,
+    };
+    let journal_issue = match &journal {
+        Err(_) => Some("DISPATCH_RECORD_INVALID"),
+        Ok(Some(journal)) if journal.plan.batch_id != batch.batch_id => {
+            Some("DISPATCH_RECORD_INVALID")
+        }
+        Ok(Some(journal)) if journal.plan.binding == Binding::Required => {
+            match &journal.publication {
+                None => Some("PLATFORM_BINDING_PENDING"),
+                Some(published) if batch.revision < published.revision => {
+                    Some("PLATFORM_BINDING_PENDING")
+                }
+                Some(published) if batch.revision == published.revision => {
+                    let current = digest(manifest);
+                    if published.manifest_digest != current {
+                        Some("PLATFORM_BINDING_MISMATCH")
+                    } else if !publication::complete(
+                        directory,
+                        &batch.batch_id,
+                        batch.revision,
+                        &current,
+                        published.previous_prepare_digest.as_deref(),
+                    ) {
+                        Some("PLATFORM_PUBLICATION_INCOMPLETE")
+                    } else {
+                        None
+                    }
+                }
+                Some(published) => published.bindings.as_ref().and_then(|bindings| {
+                    (!bindings.matches_published_batch(batch))
+                        .then_some("PLATFORM_BINDING_MISMATCH")
+                }),
+            }
+        }
+        _ => None,
+    };
+    let issues = batch
+        .items
+        .iter()
+        .filter(|item| {
+            item.required
+                && item.disposition.as_deref().unwrap_or("active") == "active"
+                && batch
+                    .repos
+                    .iter()
+                    .any(|repo| repo.id == item.repo && repo.kind == "ironforge")
+        })
+        .filter_map(|item| {
+            let issue = if policy == Some(Binding::Optional) {
+                None
+            } else {
+                journal_issue.or_else(|| {
+                    (policy == Some(Binding::Required)
+                        && (batch.group_id.is_none() || item.task_id.is_none()))
+                    .then_some("PLATFORM_BINDING_PENDING")
+                })
+            };
+            issue.map(|code| (item.id.as_str(), code))
+        })
+        .collect();
+    (policy, issues)
 }
 
 fn approved_revision(journal: &Journal, inputs: &Inputs) -> Plan {

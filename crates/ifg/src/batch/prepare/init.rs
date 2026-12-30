@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::batch::observe::records::parse_manifest;
+use crate::batch::scope::{IntegrationScope, Profile, Role};
 use crate::cli::prepare_args::{InitArgs, Preset};
 use crate::error::AppError;
 
@@ -27,12 +28,17 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
         Some(match args.preset {
             Some(preset) => preset,
             None => match input
-                .required(None, "--preset", "Example (single-repo or dual-repo)")?
+                .required(
+                    None,
+                    "--preset",
+                    "Example (single-repo, server-only or dual-repo)",
+                )?
                 .as_str()
             {
                 "single-repo" => Preset::SingleRepo,
                 "dual-repo" => Preset::DualRepo,
-                _ => return Err(invalid("choose single-repo or dual-repo")),
+                "server-only" => Preset::ServerOnly,
+                _ => return Err(invalid("choose single-repo, server-only or dual-repo")),
             },
         })
     } else {
@@ -67,12 +73,32 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
         .into_iter()
         .map(|(item, path)| (item, PathBuf::from(path)))
         .collect();
-    let ids: Vec<&str> = match (&imported_batch, preset) {
-        (Some(batch), _) => batch.repos.iter().map(|repo| repo.id.as_str()).collect(),
-        (_, Some(Preset::SingleRepo)) => vec!["cli"],
-        (_, Some(Preset::DualRepo)) => vec!["srv", "cli"],
-        _ => unreachable!("an import or preset is required"),
+    let preset_ids: &[&str] = match preset {
+        Some(Preset::SingleRepo) => &["cli"],
+        Some(Preset::ServerOnly) => &["srv"],
+        Some(Preset::DualRepo) => &["srv", "cli"],
+        None => &[],
     };
+    if args.contract_unchanged && !matches!(preset, Some(Preset::DualRepo)) {
+        return Err(invalid(
+            "--contract-unchanged requires the dual-repo preset",
+        ));
+    }
+    let aliases = assignments(&args.repo_alias, "--repo-alias")?;
+    if let Some(id) = aliases.keys().find(|id| !preset_ids.contains(&id.as_str())) {
+        return Err(invalid(format!(
+            "unknown preset repository {id} in --repo-alias"
+        )));
+    }
+    let alias = |id| aliases.get(id).map_or(id, String::as_str);
+    let ids: Vec<&str> = if let Some(batch) = &imported_batch {
+        batch.repos.iter().map(|repo| repo.id.as_str()).collect()
+    } else {
+        preset_ids.iter().map(|id| alias(id)).collect()
+    };
+    if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+        return Err(invalid("--repo-alias must assign distinct repository IDs"));
+    }
     for (option, values) in [
         ("--repo-root", &roots),
         ("--remote", &remotes),
@@ -84,7 +110,7 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
     }
     let mut repos = BTreeMap::new();
     let mut entries = Vec::new();
-    for id in ids {
+    for (index, id) in ids.into_iter().enumerate() {
         let path = input.required(
             roots.get(id).cloned(),
             "--repo-root",
@@ -105,9 +131,22 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
             };
             let oid = git::commit(&root, &target)?;
             let identity = git_identity(&remote_url)?;
-            entries.push(json!({
-                "id": id, "kind": "git", "identity": identity, "target_ref": target, "base_oid": oid
-            }));
+            let (role, profile) = if preset_ids[index] == "srv" {
+                (Role::Server, Profile::Ironforge)
+            } else {
+                (Role::Client, Profile::Ifg)
+            };
+            let mut entry = json!({
+                "id": id, "kind": "git", "identity": identity, "target_ref": target, "base_oid": oid,
+                "role": role, "validation_profile": profile,
+            });
+            if role == Role::Client && matches!(preset, Some(Preset::DualRepo)) {
+                entry["contract"] = json!({
+                    "server": alias("srv"), "baseline": !args.contract_unchanged,
+                    "combined_e2e": !args.contract_unchanged,
+                });
+            }
+            entries.push(entry);
         }
         repos.insert(
             id.to_owned(),
@@ -139,6 +178,7 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
             &id,
             entries,
             &owners,
+            alias,
         )
     });
     customize(&mut manifest, args)?;
@@ -153,7 +193,11 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
     };
     let contents = json_bytes(&spec)?;
     let (plan, batch) = Plan::build(spec, &record_root.join(&id))?;
+    let integration_scope = json!(IntegrationScope::resolve(&batch));
     if input.interactive {
+        for line in crate::batch::scope::summary(&integration_scope) {
+            eprintln!("{line}");
+        }
         for item in &batch.items {
             eprintln!(
                 "{} {} · {} · {} · owner {} · checks {} · dependencies {}",
@@ -196,7 +240,7 @@ pub(super) fn run(args: &InitArgs, no_input: bool) -> Result<Value, AppError> {
         "schema": "ifg.collab.batch-init/1", "observed_at": observed_at(),
         "batch_id": id, "revision": batch.revision, "spec": out,
         "items": batch.items.len(), "worktrees": plan.worktrees.len(), "groups": groups,
-        "writes_performed": true,
+        "integration_scope": integration_scope, "writes_performed": true,
     }))
 }
 
@@ -339,11 +383,12 @@ fn git_identity(url: &str) -> Result<String, AppError> {
     ))
 }
 
-fn example(
+fn example<'a>(
     preset: Preset,
     id: &str,
     repos: Vec<Value>,
     owners: &BTreeMap<String, String>,
+    alias: impl Fn(&'static str) -> &'a str,
 ) -> Value {
     let (title, layout, dual) = match preset {
         Preset::SingleRepo => (
@@ -352,6 +397,15 @@ fn example(
                 ("A1", "A", "cli", "Document the primary workflow"),
                 ("B1", "B", "cli", "Document the command usage"),
                 ("C1", "C", "cli", "Document verification"),
+            ][..],
+            false,
+        ),
+        Preset::ServerOnly => (
+            "Server-repository documentation example",
+            &[
+                ("A1", "A", "srv", "Document the server workflow"),
+                ("B1", "B", "srv", "Document server verification"),
+                ("C1", "C", "srv", "Document server recovery"),
             ][..],
             false,
         ),
@@ -371,7 +425,7 @@ fn example(
         .iter()
         .map(|(item, group, repo, title)| {
             let mut entry = json!({
-                "id": item, "group": group, "repo": repo, "title": title,
+                "id": item, "group": group, "repo": alias(repo), "title": title,
                 "branch": format!("collab/{id}/{}", group.to_ascii_lowercase()),
                 "delivery": "local", "required": true, "required_checks": [DOCS_CHECK],
                 "paths": [format!("docs/group-{}.md", item.to_ascii_lowercase())],

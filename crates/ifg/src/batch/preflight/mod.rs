@@ -29,6 +29,7 @@ pub(crate) fn run(
         .read(&["batch.json"])
         .map_err(|error| error.input("batch.json"))?;
     let batch = records::parse_manifest(manifest)?;
+    let (_, publication_issues) = super::dispatch::publication_issues(&directory, &batch, &bytes);
     let local = Local::load(&directory, &batch)?;
     let deliveries = inputs::deliveries(&directory, &batch)?;
     let order = Order::load(&directory, &batch, order)?;
@@ -43,7 +44,16 @@ pub(crate) fn run(
                 .collect::<Vec<_>>();
             (!items.is_empty()).then(|| {
                 let entries = order.repos.get(&repo.id).map_or(&[][..], Vec::as_slice);
-                inspect(repo, &items, &local, &deliveries, entries, &order, strict)
+                let mut report =
+                    inspect(repo, &items, &local, &deliveries, entries, &order, strict);
+                if strict {
+                    for item in &items {
+                        if let Some(code) = publication_issues.get(item.id.as_str()) {
+                            report.issue(Verdict::Unknown, code, vec![item.id.as_str()]);
+                        }
+                    }
+                }
+                report
             })
         })
         .collect::<Vec<_>>();

@@ -234,6 +234,9 @@ fn compare_group(snap: &mut Snapshot, links: Read<Links>) {
         else {
             continue;
         };
+        if snap.batch.platform_binding.is_some() && item.task_id.is_none() {
+            continue;
+        }
         let Some(facts) = snap.facts.get_mut(&item.id) else {
             continue;
         };
@@ -274,8 +277,17 @@ fn compare_group(snap: &mut Snapshot, links: Read<Links>) {
             g.tasks.keys().any(|key| !seen.contains(key)) || !g.commits.is_subset(&commits)
         })
     {
-        for facts in snap.facts.values_mut() {
-            facts.issues.push(SCOPE.into());
+        for item in snap.batch.items.iter().filter(|item| {
+            (snap.batch.platform_binding.is_none() || item.task_id.is_some())
+                && snap
+                    .batch
+                    .repos
+                    .iter()
+                    .any(|repo| repo.id == item.repo && repo.kind == "ironforge")
+        }) {
+            if let Some(facts) = snap.facts.get_mut(&item.id) {
+                facts.issues.push(SCOPE.into());
+            }
         }
     }
 }
@@ -306,6 +318,7 @@ pub async fn enrich(cli: &Cli, snap: &mut Snapshot, offline: bool) -> Result<(),
     let group = snap.batch.group_id.clone().filter(|_| {
         snap.batch.items.iter().any(|i| {
             snap.facts.contains_key(&i.id)
+                && (snap.batch.platform_binding.is_none() || i.task_id.is_some())
                 && snap
                     .batch
                     .repos

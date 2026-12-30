@@ -5,6 +5,7 @@ pub(super) mod files;
 mod git;
 mod init;
 mod plan;
+pub(super) mod publication;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::batch::scope::{self, IntegrationScope};
 use crate::batch::Batch;
 use crate::cli::prepare_args::{Commands, PrepareArgs};
 use crate::error::AppError;
@@ -33,6 +35,9 @@ impl Commands {
                         value["items"],
                         value["worktrees"],
                     );
+                    for line in scope::summary(&value["integration_scope"]) {
+                        println!("{line}");
+                    }
                 } else {
                     crate::output::print_json(&value);
                 }
@@ -63,7 +68,7 @@ fn observed_at() -> String {
     crate::time::format_rfc3339(SystemTime::now()).unwrap_or_default()
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     schema: String,
@@ -86,12 +91,42 @@ struct Prepared {
     files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
+impl Saved {
+    fn read(path: &Path, batch_id: &str) -> Result<Option<Self>, AppError> {
+        let Some(value) = files::json_file(path)? else {
+            return Ok(None);
+        };
+        Self::parse(value, batch_id).map(Some)
+    }
+
+    fn parse(value: Value, batch_id: &str) -> Result<Self, AppError> {
+        let saved: Self =
+            serde_json::from_value(value).map_err(|_| invalid("invalid p1/plan.json"))?;
+        if saved.schema != "ifg.collab.prepare-plan/1"
+            || saved.plan_digest != format!("sha256:{}", digest(&json_bytes(&saved.plan)?))
+            || saved.manifest_digest != digest(&json_bytes(&saved.plan["manifest"])?)
+            || saved.batch_id != batch_id
+            || saved.plan["manifest"]["batch_id"] != batch_id
+            || saved.plan["manifest"]["revision"] != saved.revision
+        {
+            return Err(changed(
+                "the persisted plan does not match its batch or digest",
+            ));
+        }
+        Ok(saved)
+    }
+}
+
 impl Prepared {
     fn read(spec: &Path, batch: &Path) -> Result<Self, AppError> {
         let value = files::require_json(spec)?;
         let spec =
             serde_json::from_value(value).map_err(|_| invalid("invalid prepare specification"))?;
         let (plan, batch) = Plan::build(spec, batch)?;
+        Self::from_plan(plan, batch)
+    }
+
+    fn from_plan(plan: Plan, batch: Batch) -> Result<Self, AppError> {
         let value = serde_json::to_value(&plan).map_err(|_| invalid("invalid plan"))?;
         let digest = format!("sha256:{}", digest(&json_bytes(&value)?));
         let files = outputs(&plan, &batch)?;
@@ -105,22 +140,7 @@ impl Prepared {
     }
 
     fn saved(&self) -> Result<Option<Saved>, AppError> {
-        let path = self.plan.batch.join("p1/plan.json");
-        let Some(value) = files::json_file(&path)? else {
-            return Ok(None);
-        };
-        let saved: Saved =
-            serde_json::from_value(value).map_err(|_| invalid("invalid p1/plan.json"))?;
-        if saved.schema != "ifg.collab.prepare-plan/1"
-            || saved.plan_digest != format!("sha256:{}", digest(&json_bytes(&saved.plan)?))
-            || saved.manifest_digest != digest(&json_bytes(&saved.plan["manifest"])?)
-            || saved.batch_id != self.batch.batch_id
-        {
-            return Err(changed(
-                "the persisted plan does not match its batch or digest",
-            ));
-        }
-        Ok(Some(saved))
+        Saved::read(&self.plan.batch.join("p1/plan.json"), &self.batch.batch_id)
     }
 
     fn validate_files(&self, saved: Option<&Saved>) -> Result<(), AppError> {
@@ -239,9 +259,11 @@ impl Prepared {
 
     fn report(&self, apply: bool, writes: bool, failure: Option<&str>) -> Value {
         let worktrees = actions::observations(&self.plan);
-        let blocked = worktrees
-            .iter()
-            .any(|row| row["observation"]["state"] == "blocked");
+        let integration_scope = IntegrationScope::resolve(&self.batch);
+        let blocked = !integration_scope.resolved()
+            || worktrees
+                .iter()
+                .any(|row| row["observation"]["state"] == "blocked");
         let verdict = if blocked || failure.is_some() {
             "blocked"
         } else if apply {
@@ -257,10 +279,11 @@ impl Prepared {
         json!({
             "schema": "ifg.collab.batch-prepare/1", "observed_at": observed_at(),
             "batch_id": self.batch.batch_id, "revision": self.batch.revision,
+            "platform_binding": self.batch.platform_binding,
             "batch": self.plan.batch, "plan_digest": self.digest,
             "manifest": "batch.json", "local": "local.json", "order": "p1/order.json",
             "items": self.batch.items.len(), "briefs": briefs, "worktrees": worktrees,
-            "repositories": self.plan.repos,
+            "repositories": self.plan.repos, "integration_scope": integration_scope,
             "source": "local_git", "mode": if apply { "apply" } else { "preview" },
             "verdict": verdict, "writes_performed": writes, "error": failure,
         })
@@ -270,6 +293,9 @@ impl Prepared {
 fn prepare(args: &PrepareArgs) -> Result<(), AppError> {
     let spec = files::absolute(&args.spec)?;
     let prepared = Prepared::read(&spec, &args.batch)?;
+    if let Some(transition) = publication::for_prepare(&prepared)? {
+        return finish_publication(args, &spec, transition);
+    }
     let saved = prepared.saved()?;
     if let Some(approved) = &args.apply {
         if *approved != prepared.digest {
@@ -284,9 +310,12 @@ fn prepare(args: &PrepareArgs) -> Result<(), AppError> {
     }
     if preview["verdict"] == "blocked" {
         print_report(&preview, args.summary);
-        return Err(AppError::Other(
-            "PREPARE_BLOCKED: resolve the reported resource conflicts".into(),
-        ));
+        let problem = if preview["integration_scope"]["kind"] == "unresolved" {
+            scope::CONFIRM
+        } else {
+            "resolve the reported resource conflicts"
+        };
+        return Err(AppError::Other(format!("PREPARE_BLOCKED: {problem}")));
     }
 
     let batch = &prepared.plan.batch;
@@ -297,6 +326,11 @@ fn prepare(args: &PrepareArgs) -> Result<(), AppError> {
     if current.digest != prepared.digest {
         return Err(changed(
             "input or target changed before taking the batch lock",
+        ));
+    }
+    if publication::for_prepare(&current)?.is_some() {
+        return Err(changed(
+            "the publication changed during preparation; preview again",
         ));
     }
     let saved = current.saved()?;
@@ -330,6 +364,38 @@ fn prepare(args: &PrepareArgs) -> Result<(), AppError> {
     result
 }
 
+fn finish_publication(
+    args: &PrepareArgs,
+    spec: &Path,
+    transition: publication::Transition,
+) -> Result<(), AppError> {
+    let Some(approval) = args.apply.as_deref() else {
+        print_report(
+            &transition.prepared.report(false, false, None),
+            args.summary,
+        );
+        return Ok(());
+    };
+    if approval != transition.prepared.digest {
+        return Err(changed(
+            "the approved digest differs from the published plan",
+        ));
+    }
+    let _lock = files::lock(&transition.prepared.plan.batch.join(".ifg-p1.lock"))?;
+    let current = Prepared::read(spec, &args.batch)?;
+    let transition = publication::for_prepare(&current)?
+        .filter(|transition| transition.prepared.digest == approval)
+        .ok_or_else(|| changed("the publication changed before taking the batch lock"))?;
+    let mut writes = false;
+    let result = transition.apply(&mut writes);
+    let error = result.as_ref().err().map(ToString::to_string);
+    print_report(
+        &transition.prepared.report(true, writes, error.as_deref()),
+        args.summary,
+    );
+    result
+}
+
 fn outputs(plan: &Plan, batch: &Batch) -> Result<BTreeMap<PathBuf, Vec<u8>>, AppError> {
     let mut files = BTreeMap::from([
         (PathBuf::from("batch.json"), json_bytes(&plan.manifest)?),
@@ -340,10 +406,14 @@ fn outputs(plan: &Plan, batch: &Batch) -> Result<BTreeMap<PathBuf, Vec<u8>>, App
     for action in &plan.worktrees {
         let resource = &action.resource;
         let text = briefs.entry(&resource.group).or_insert_with(|| {
-            format!(
+            let mut heading = format!(
                 "# Group {}\n\nBatch `{}` · revision {}\n\n",
                 resource.group, batch.batch_id, batch.revision
-            )
+            );
+            if let Some(group_id) = &batch.group_id {
+                let _ = writeln!(heading, "IronForge group ID: `{group_id}`\n");
+            }
+            heading
         });
         let _ = writeln!(
             text,
@@ -365,6 +435,9 @@ fn outputs(plan: &Plan, batch: &Batch) -> Result<BTreeMap<PathBuf, Vec<u8>>, App
                 item.owner.as_deref().unwrap_or("unassigned"),
                 item.delivery
             );
+            if let Some(task_id) = &item.task_id {
+                let _ = writeln!(text, "    IronForge task ID: {task_id}");
+            }
             for path in &item.paths {
                 let _ = writeln!(text, "    Scope: {path}");
             }
@@ -420,6 +493,9 @@ fn print_report(value: &Value, summary: bool) {
         value["verdict"].as_str().unwrap_or_default(),
         value["plan_digest"].as_str().unwrap_or_default(),
     );
+    for line in scope::summary(&value["integration_scope"]) {
+        println!("{line}");
+    }
     for worktree in value["worktrees"].as_array().into_iter().flatten() {
         let resource = &worktree["resource"];
         let observation = &worktree["observation"];

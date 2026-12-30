@@ -38,7 +38,8 @@ pub(super) struct Baseline {
     pub snapshot_sha256: String,
     pub authenticated_openapi_sha256: String,
     pub exemption_sha256: String,
-    pub e2e_selection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2e_selection: Option<String>,
     pub batch_exemptions: BTreeSet<String>,
     pub contract: Contract,
     pub reasons: Vec<String>,
@@ -67,7 +68,7 @@ pub(super) struct Inputs<'a> {
     pub container_id: &'a str,
     pub snapshot_path: &'a str,
     pub batch_exemptions: &'a PathBuf,
-    pub e2e_selection: &'a str,
+    pub e2e_selection: Option<&'a str>,
     pub time: &'a str,
 }
 
@@ -78,7 +79,10 @@ pub(super) async fn collect(remote: &Remote<'_>, input: Inputs<'_>) -> Result<Ba
 }
 
 async fn collect_inner(remote: &Remote<'_>, input: Inputs<'_>) -> Result<Baseline, AppError> {
-    if !super::run_id(input.e2e_selection) {
+    if input
+        .e2e_selection
+        .is_some_and(|selection| !super::run_id(selection))
+    {
         return Err(AppError::Usage("invalid E2E scenario name".into()));
     }
     let ctx = remote.client().map_err(reject)?;
@@ -176,7 +180,7 @@ async fn collect_inner(remote: &Remote<'_>, input: Inputs<'_>) -> Result<Baselin
             &serde_json::to_vec(&openapi).map_err(|_| reject("OPENAPI_JSON_INVALID"))?,
         ),
         exemption_sha256: hash(&exemptions),
-        e2e_selection: input.e2e_selection.to_owned(),
+        e2e_selection: input.e2e_selection.map(str::to_owned),
         batch_exemptions,
         contract,
         reasons: reasons.into_iter().map(str::to_owned).collect(),

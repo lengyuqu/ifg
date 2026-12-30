@@ -750,3 +750,6 @@ fn isolated_merge_uses_builtin_attributes_from_the_left_input() {
 
 #[path = "batch_p12/integration.rs"]
 mod p12_integration;
+
+#[path = "batch_p0/scope.rs"]
+mod p0_scope;

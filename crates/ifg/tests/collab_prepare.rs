@@ -698,3 +698,6 @@ fn dual_repo_batches_flow_from_preparation_through_review_and_ordered_preflight(
 
 #[path = "batch_p12/dispatch.rs"]
 mod p12_dispatch;
+
+#[path = "batch_p0/binding.rs"]
+mod p0_binding;
