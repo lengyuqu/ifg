@@ -60,10 +60,10 @@ fn read(
         let mut relevant: Vec<_> = full.iter().filter(|stage| {
             stage["repo"].is_null() || stage["repo"] == repo.id
         }).collect();
-        if let Some(contract) = scope.integration.repositories.get(&repo.id)
+        let contract = scope.integration.repositories.get(&repo.id)
             .and_then(|plan| plan.contract.as_ref())
-            .filter(|contract| contract.requires_baseline_evidence())
-        {
+            .filter(|contract| contract.requires_baseline_evidence());
+        if let Some(contract) = contract {
             relevant.extend(full.iter().filter(|stage| stage["repo"] == contract.server));
         }
         let gates: Vec<_> = relevant.iter().filter(|stage| {
@@ -72,6 +72,7 @@ fn read(
             "id":stage["id"], "repository":stage["repo"], "verdict_with_saved_observation":stage["verdict"],
             "source":stage["source"], "required":stage["required"], "reasons":stage["reasons"],
             "run_id":stage["details"]["run_id"], "selection":stage["details"]["selection"],
+            "baseline_reasons":stage["details"]["baseline_reasons"],
             "observed_at":stage["details"]["observed_at"],
         })).collect();
         let missing: Vec<_> = relevant.iter().filter(|stage| {
@@ -116,6 +117,19 @@ fn read(
                 targets
             });
             let mut changed = Vec::new();
+            let baseline_changed = own_stage("baseline").is_some_and(|stage| stage["verdict"] == "stale")
+                || own_stage("client_e2e").and_then(|stage| stage["details"]["baseline_reasons"].as_array())
+                    .is_some_and(|reasons| reasons.iter().any(|reason| matches!(reason.as_str(),
+                        Some("BASELINE_CLIENT_CANDIDATE_CHANGED" | "IMAGE_MERGE_CHANGED"
+                            | "IMAGE_COMMIT_MISMATCH" | "IMAGE_SOURCE_NOT_CLEAN" | "OPENAPI_SNAPSHOT_MISMATCH"
+                            | "BATCH_EXEMPTIONS_REMAIN" | "BATCH_OPERATIONS_MISSING"))));
+            let e2e_changed = own_stage("client_e2e").is_some_and(|stage| stage["verdict"] == "stale");
+            if baseline_changed {
+                changed.push("server_baseline");
+            }
+            if e2e_changed {
+                changed.push("combined_e2e_inputs");
+            }
             if saved_target.is_some_and(|oid| oid != &local_oid) {
                 changed.push("local_target_oid");
             }
@@ -162,18 +176,32 @@ fn read(
             } else if !same_merge_tree && merge_tree.is_some()
                 || !same_target_tree && accepted_merge && !local_behind
                 || full_run.is_some() && ((!lock_matches && !local_behind) || !platform_matches)
+                || baseline_changed || e2e_changed
             {
                 "retest"
             } else {
                 "confirm"
             };
             let action = if gate_equivalence {
-                "refresh_bound_pr_and_target"
+                if contract.is_some() {
+                    "refresh_bound_pr_target_and_server_baseline"
+                } else {
+                    "refresh_bound_pr_and_target"
+                }
+            } else if (baseline_changed || e2e_changed) && same_merge_tree && same_target_tree {
+                "revalidate_baseline_and_combined_e2e"
             } else if status == "retest" {
                 "revalidate_affected_paths_then_full_gate_for_final_candidate"
             } else {
                 "resolve_unproven_gate_then_compare_merge_and_target"
             };
+            let mut unknown_conditions = vec!["LIVE_MERGE_AND_TARGET_UNCONFIRMED"];
+            if contract.is_some() {
+                unknown_conditions.push("CURRENT_SERVER_BASELINE_UNCONFIRMED");
+            }
+            if !gate_equivalence {
+                unknown_conditions.push("GATE_EQUIVALENCE_UNPROVEN");
+            }
             Some(json!({
                 "repository":repo.id, "status":status, "next_action":action,
                 "source":"historical", "observed_at":saved.map(|observation| &observation.observed_at),
@@ -189,20 +217,23 @@ fn read(
                     "same_merge_tree":same_merge_tree,"same_target_tree":same_target_tree,
                     "lock_matches":lock_matches,"platform_matches":platform_matches,"local_sync_matches_observation":sync,
                     "current_remote_merge_and_target":null,
+                    "requires_server_baseline":contract.is_some(),
                 },
-                "unknown_conditions":if gate_equivalence {
-                    vec!["LIVE_MERGE_AND_TARGET_UNCONFIRMED"]
-                } else {
-                    vec!["LIVE_MERGE_AND_TARGET_UNCONFIRMED","GATE_EQUIVALENCE_UNPROVEN"]
-                },
+                "unknown_conditions":unknown_conditions,
             }))
         })();
-        assessment.unwrap_or_else(|| json!({
-            "repository":repo.id, "source":"historical", "status":"confirm", "missing_gates":missing,
-            "gates":gates, "run":full_run.as_ref().map(run_source),
-            "unknown_conditions":["CANDIDATE_OR_LOCAL_TARGET_UNAVAILABLE"],
-            "next_action":"resolve_unproven_gate_then_compare_merge_and_target",
-        }))
+        assessment.unwrap_or_else(|| {
+            let mut unknown_conditions = vec!["CANDIDATE_OR_LOCAL_TARGET_UNAVAILABLE"];
+            if contract.is_some() {
+                unknown_conditions.push("CURRENT_SERVER_BASELINE_UNCONFIRMED");
+            }
+            json!({
+                "repository":repo.id, "source":"historical", "status":"confirm", "missing_gates":missing,
+                "gates":gates, "run":full_run.as_ref().map(run_source),
+                "unknown_conditions":unknown_conditions,
+                "next_action":"resolve_unproven_gate_then_compare_merge_and_target",
+            })
+        })
     }).collect();
     if Scope::fingerprints(&scope.directory).ok() != Some(scope.plan_inputs.clone())
         || scope.load().ok().and_then(|(_, current)| current) != bytes

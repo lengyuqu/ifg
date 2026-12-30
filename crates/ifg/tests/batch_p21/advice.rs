@@ -373,6 +373,12 @@ fn advice_and_summary_do_not_run_collectors_or_change_records_or_git() {
         assert_success(&observed);
         if flag == "--advice" {
             let report = parse(observed, 0);
+            // A seconds-only observation can predate a freshly recorded approval
+            // within the same second. Assert the precision even if the clock rolls
+            // over during this particular run.
+            let observed = report["revalidation"]["observed_at"].as_str().unwrap();
+            let fractional = observed.trim_end_matches('Z').rsplit_once('.').unwrap().1;
+            assert_eq!(fractional.len(), 9);
             let checks = &report["revalidation"]["items"][0]["checks"][0];
             assert_eq!(checks["status"], "reusable", "{report}");
             assert_eq!(checks["original_run"]["id"], run_id);
@@ -649,4 +655,56 @@ fn smoke_requires_gate_parent_chain_same_trees_lock_and_sync() {
     assert_eq!(missing_parent["conditions"]["same_merge_tree"], true);
     assert_eq!(missing_parent["conditions"]["merge_ancestry"], false);
     assert_eq!(missing_parent["status"], "confirm", "{missing_parent}");
+}
+
+#[test]
+fn cross_repository_advice_identifies_the_unconfirmed_server_baseline() {
+    let f = Fixture::new();
+    let server = Fixture::new();
+    let mut manifest = f.manifest(&[("B1", "docs", &[])], docs_check());
+    manifest["repos"][0]["role"] = json!("client");
+    manifest["repos"][0]["validation_profile"] = json!("ifg");
+    manifest["repos"][0]["contract"] = json!({
+        "server":"backend","baseline":true,"combined_e2e":true,
+    });
+    manifest["repos"].as_array_mut().unwrap().push(json!({
+        "id":"backend","kind":"git","identity":server.remote,"base_oid":server.base,
+        "target_ref":"refs/heads/main","role":"server","validation_profile":"ironforge",
+    }));
+    manifest["items"].as_array_mut().unwrap().push(json!({
+        "id":"A1","group":"A","repo":"backend","title":"Server","branch":"topic",
+        "delivery":"local","required":true,"required_checks":["docs"],"paths":[],
+    }));
+    f.write_batch("batch.json", &manifest);
+    let value = advice(&f);
+    let repositories = value["revalidation"]["integration"]["repositories"]
+        .as_array()
+        .unwrap();
+    let cli = repositories
+        .iter()
+        .find(|row| row["repository"] == "cli")
+        .unwrap();
+    let server = repositories
+        .iter()
+        .find(|row| row["repository"] == "backend")
+        .unwrap();
+    assert_eq!(cli["status"], "confirm");
+    assert!(cli["unknown_conditions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("CURRENT_SERVER_BASELINE_UNCONFIRMED")));
+    assert!(cli["missing_gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|gate| gate["stage"] == "baseline"));
+    assert!(cli["missing_gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|gate| gate["stage"] == "client_e2e"));
+    assert!(!server["unknown_conditions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("CURRENT_SERVER_BASELINE_UNCONFIRMED")));
 }

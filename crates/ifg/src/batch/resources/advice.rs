@@ -115,7 +115,7 @@ fn evidence(ctx: &Context, time: &str) -> Value {
         }
     }
     json!({
-        "status":"observed", "source":"offline_verify", "items":items, "integration":integration,
+        "status":"observed", "source":"offline_verify", "observed_at":time, "items":items, "integration":integration,
         "execution_policies": {
             "batch_check":"declared_worktree_selection",
             "integration_run":"isolated_candidate_and_gate",
