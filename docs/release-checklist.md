@@ -42,6 +42,13 @@ python3 scripts/check-release-channels.py 0.17.0 ./release-assets \
 
 GitHub Actions 的 Linux `check` 在 PR 和 `main` push 上执行 `cargo-audit`，审计失败会使检查失败。合并前核对 PR 的检查结果，合并后核对 `main` 上候选 SHA 的检查结果。发布前若出现新的安全公告，重新执行审计。
 
+## v0.17.0 发布验收（2026-12-31）
+
+- [ifg v0.17.0](https://github.com/lengyuqu/ifg/releases/tag/v0.17.0) 指向 `a879229a4608b44992f249a2b0301774db3555ee`，配套 [IronForge v0.12.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.12.0)。[主线 Linux 检查](https://github.com/lengyuqu/ifg/actions/runs/52800778354)通过，可选自托管 E2E 跳过。
+- [候选包](https://github.com/lengyuqu/ifg/actions/runs/52798895040)对本地候选镜像通过 51 组 110 项 E2E。重新下载[正式发布件](https://github.com/lengyuqu/ifg/actions/runs/52819595044)，核对五个归档及校验文件的 GitHub 摘要、45 份手册和五平台版本。Windows 手册为 CRLF，未做完整的 Windows 桌面交互验证。
+- 在 GHCR 镜像复验时，SQLite 上推送后立即索引默认分支可能出现数据库锁，导致 `--exact-search` 返回 HTTP 500。另 50 组通过。详见服务端发布说明。
+- [Homebrew](https://github.com/lengyuqu/homebrew-ifg/commit/a72ab8e433d45cf47a95a21c60db6812fe063802) 在隔离的 macOS ARM64 前缀通过安装和 `brew test`。已核对 [Scoop](https://github.com/lengyuqu/scoop-ifg/commit/cc5b5605e6321b7cc0ef0e43f6fe66bc2d1ab0c8) 的正式 ZIP 和仓库内清单。
+
 ## v0.16.0 发布验收
 
 - [ifg v0.16.0](https://github.com/lengyuqu/ifg/releases/tag/v0.16.0) 指向 `7dc02d5e5291746689ee985e2edeb032e7f21f99`，配套 [IronForge v0.11.0](https://github.com/lengyuqu/ironforge/releases/tag/v0.11.0)。
