@@ -237,7 +237,7 @@ impl Cli {
             Command::Collab {
                 command:
                     CollabCommand::Batch {
-                        command: CollabBatchCommand::Audit(_),
+                        command: CollabBatchCommand::Audit(_) | CollabBatchCommand::Snapshot { .. },
                     },
                 ..
             } => Some(false),
@@ -1960,6 +1960,9 @@ pub struct CollabResumeArgs {
         value_name = "ID"
     )]
     pub for_group: Option<String>,
+    /// Compare this compact view with an explicitly saved local snapshot
+    #[arg(long, requires = "compact", value_name = "FILE")]
+    pub since: Option<PathBuf>,
     /// Continue from the previous page of the same compact view
     #[arg(long, requires = "compact", value_name = "CURSOR")]
     pub cursor: Option<String>,
@@ -2026,6 +2029,18 @@ pub mod integration_args;
 
 #[derive(Debug, Subcommand)]
 pub enum CollabBatchCommand {
+    /// Save a local observation without replacing any existing file
+    Snapshot {
+        /// Directory containing batch.json
+        #[arg(long, value_name = "DIR")]
+        batch: PathBuf,
+        /// Save local observations only
+        #[arg(long, required = true)]
+        offline: bool,
+        /// New snapshot file
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+    },
     /// Trace selected local evidence back to its original records
     Audit(audit_args::AuditArgs),
     #[command(flatten)]

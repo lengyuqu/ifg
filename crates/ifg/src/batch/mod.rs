@@ -3,9 +3,11 @@ pub(crate) mod audit;
 pub mod changes;
 pub(crate) mod compact;
 pub mod dispatch;
+pub(crate) mod handoff;
 pub mod observe;
 /// Explicit local preparation, kept separate from read-only observation.
 pub mod prepare;
+pub(crate) mod snapshot;
 
 use std::collections::BTreeMap;
 
@@ -137,6 +139,7 @@ pub struct Facts {
     pub dependencies: Value,
     /// Metadata obtained from the optional, explicitly requested handoff read.
     pub(crate) handoff: Value,
+    pub(crate) handoff_context: Value,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Relation {
