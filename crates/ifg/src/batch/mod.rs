@@ -1,4 +1,5 @@
 //! Local collaboration batches. Reading a manifest or a review never executes actions.
+pub(crate) mod audit;
 pub mod changes;
 pub mod dispatch;
 pub mod observe;
@@ -123,6 +124,7 @@ pub struct Facts {
     /// Selected delivery record and digest of its exact bytes.
     pub delivery: Value,
     pub digest: Option<String>,
+    pub(in crate::batch) audit_runs: checks::review::AuditRuns,
     pub(in crate::batch) run_evidence: BTreeMap<String, checks::review::RunEvidence>,
     /// Stable diagnostic codes only. Keep details out of machine output.
     pub issues: Vec<String>,

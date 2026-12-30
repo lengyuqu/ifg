@@ -48,6 +48,7 @@ pub(super) struct Inventory {
     // Older intents lack a complete input snapshot. A broken result can only
     // be narrowed to the candidate and selection recorded by such an intent.
     broken: BTreeMap<Subject, Vec<Option<Snapshot>>>,
+    unfinished: BTreeMap<Subject, BTreeSet<String>>,
 }
 
 pub(super) fn epoch(directory: &Directory) -> Result<Option<String>, AppError> {
@@ -61,6 +62,7 @@ impl Inventory {
         batch: &Batch,
         manifest: &str,
         subjects: &BTreeSet<Subject>,
+        audit: bool,
     ) -> Result<Self, AppError> {
         let before = optional_record(directory, &["p1", "runs", "epoch.json"])?;
         let latest = before
@@ -101,6 +103,15 @@ impl Inventory {
             let result = directory.read(&["p1", "runs", id, "result.json"]);
             if matches!(result, Err(RecordError::Missing)) && latest != Some(id) {
                 // An intent can exist before a run finishes or after it is interrupted.
+                if audit {
+                    if let Some(key) = intended {
+                        inventory
+                            .unfinished
+                            .entry(key)
+                            .or_default()
+                            .insert(id.into());
+                    }
+                }
                 continue;
             }
             if let Ok((value, bytes)) = result {
@@ -147,6 +158,17 @@ impl Inventory {
             return Err(changed());
         }
         Ok(inventory)
+    }
+
+    pub(super) fn unfinished_ids<'a>(
+        &'a self,
+        subjects: &'a BTreeSet<Subject>,
+    ) -> impl Iterator<Item = &'a str> {
+        subjects
+            .iter()
+            .filter_map(|key| self.unfinished.get(key))
+            .flatten()
+            .map(String::as_str)
     }
 
     pub(super) fn broken_for(&self, subject: &Subject, snapshot: &Snapshot) -> bool {
