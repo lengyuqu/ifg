@@ -159,6 +159,7 @@ pub enum Worktree {
 pub mod checks;
 pub mod evaluate;
 pub mod integration;
+pub(crate) mod paging;
 pub mod platform;
 pub mod preflight;
 pub mod resources;
