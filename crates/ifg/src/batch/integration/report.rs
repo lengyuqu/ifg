@@ -247,12 +247,27 @@ impl<'a> Report<'a> {
         self.first_incomplete.is_none()
     }
 
+    pub(super) fn snapshot(
+        &self,
+        observed: &Snapshot,
+        deliveries: &Value,
+    ) -> super::snapshot::Document {
+        super::snapshot::Document::collect(
+            observed,
+            deliveries,
+            &self.manifest_digest,
+            self.online_sources.contains(&"ironforge"),
+            self.stages.iter().map(stage_compact),
+        )
+    }
+
     pub(super) fn compact(
         &self,
         snapshot: &Snapshot,
         deliveries: &Value,
         resources: Value,
         cursor: Option<&str>,
+        prior: Option<&super::snapshot::Document>,
     ) -> Result<Value, AppError> {
         let first = self.first_incomplete.map(|index| {
             project(
@@ -313,6 +328,16 @@ impl<'a> Report<'a> {
             );
         }
         rows.extend(compact::deliveries(snapshot, deliveries, false));
+        if let Some(prior) = prior {
+            super::snapshot::append(
+                &mut header,
+                &mut rows,
+                prior,
+                &self.snapshot(snapshot, deliveries),
+                None,
+                None,
+            )?;
+        }
         paging::page(header, "entries", rows, cursor)
     }
 

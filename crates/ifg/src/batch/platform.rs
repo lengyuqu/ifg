@@ -7,7 +7,7 @@ use ifg_client::{collab_segment, Client, Collaboration, Method};
 use serde_json::{json, Value};
 use tokio::time::{timeout_at, Instant};
 
-use super::{Repo, Snapshot};
+use super::{handoff, Repo, Snapshot};
 use crate::{cli::Cli, cmd::bootstrap, config, error::AppError};
 
 type Read<T> = Result<T, &'static str>;
@@ -402,7 +402,11 @@ pub async fn enrich(cli: &Cli, snap: &mut Snapshot, offline: bool) -> Result<(),
 
 /// Read handoff metadata separately from the delivery gate. A denied, slow,
 /// or changing handoff endpoint must not change a formal delivery verdict.
-pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Result<(), AppError> {
+pub(crate) async fn enrich_handoffs(
+    cli: &Cli,
+    snapshot: &mut Snapshot,
+    extended: bool,
+) -> Result<(), AppError> {
     enrich(cli, snapshot, false).await?;
     let ctx = bootstrap(cli).ok().filter(|ctx| ctx.host.token.is_some());
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -412,7 +416,7 @@ pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Resul
         .iter()
         .filter(|repo| repo.kind == "ironforge")
     {
-        let mut tasks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut tasks: BTreeMap<&str, (Value, Vec<&str>)> = BTreeMap::new();
         for item in snapshot
             .batch
             .items
@@ -427,7 +431,11 @@ pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Resul
             };
             facts.handoff = json!({"source":"ironforge","status":"unavailable"});
             if facts.task["id"] == task {
-                tasks.entry(task).or_default().push(&item.id);
+                tasks
+                    .entry(task)
+                    .or_insert_with(|| (facts.task.clone(), Vec::new()))
+                    .1
+                    .push(&item.id);
             }
         }
         let Some(ctx) = ctx.as_ref().filter(|_| !tasks.is_empty()) else {
@@ -436,7 +444,7 @@ pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Resul
         let read = async {
             let collab = repository(&ctx.client, repo, &ctx.host.url).await?;
             let mut results = BTreeMap::new();
-            for id in tasks.keys() {
+            for (&id, (task, _)) in &tasks {
                 let before = handoff_read(&collab, id).await;
                 let after = handoff_read(&collab, id).await;
                 let current = match after {
@@ -445,14 +453,25 @@ pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Resul
                     Ok(_) => Err("HANDOFF_OBSERVATION_CHANGED"),
                     Err(reason) => Err(reason),
                 };
-                results.insert(*id, current);
+                let context = if extended {
+                    handoff_context(&collab, id, task).await
+                } else {
+                    Ok(Value::Null)
+                };
+                let current = if context.is_err() {
+                    Err("HANDOFF_TASK_UNAVAILABLE")
+                } else {
+                    current
+                };
+                results.insert(id, (current, context));
             }
             repository(&ctx.client, repo, &ctx.host.url).await?;
             Ok::<_, &'static str>(results)
         };
         if let Ok(Ok(results)) = timeout_at(deadline, read).await {
-            for (id, items) in tasks {
-                let status = match &results[id] {
+            for (id, (_, items)) in tasks {
+                let (result, context) = &results[id];
+                let status = match result {
                     Ok(value) => value.clone(),
                     Err(reason) => {
                         json!({"source":"ironforge","status":"unavailable","reason":reason})
@@ -461,6 +480,13 @@ pub(crate) async fn enrich_handoffs(cli: &Cli, snapshot: &mut Snapshot) -> Resul
                 for item in items {
                     if let Some(facts) = snapshot.facts.get_mut(item) {
                         facts.handoff = status.clone();
+                        if let Ok(context) = context {
+                            facts.handoff_context = context.clone();
+                        } else {
+                            facts.task = Value::Null;
+                            facts.completion = Value::Null;
+                            facts.dependencies = Value::Null;
+                        }
                     }
                 }
             }
@@ -492,22 +518,16 @@ async fn handoff_read(collab: &Collaboration<'_>, id: &str) -> Read<Value> {
         Some(Value::String(cursor)) if !cursor.is_empty() => false,
         _ => return Err("HANDOFF_RESPONSE_INVALID"),
     };
-    let mut accepted = None;
+    let mut accepted: Option<(&str, Option<std::time::SystemTime>)> = None;
     for item in items {
-        let reference = item["id"]
-            .as_str()
-            .filter(|id| {
-                id.len() <= 128
-                    && !id.is_empty()
-                    && id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-            })
-            .ok_or("HANDOFF_RESPONSE_INVALID")?;
+        let reference = handoff::valid_reference(&item["id"]).ok_or("HANDOFF_RESPONSE_INVALID")?;
         match item["status"].as_str() {
             Some("accepted") if item["task_id"] == id => {
-                if accepted.is_none() {
-                    accepted = Some(reference);
+                let at = item["accepted_at"]
+                    .as_str()
+                    .and_then(crate::time::parse_rfc3339);
+                if accepted.is_none_or(|(_, previous)| at > previous) {
+                    accepted = Some((reference, at));
                 }
             }
             Some("pending" | "cancelled") if item["task_id"] == id => {}
@@ -519,7 +539,188 @@ async fn handoff_read(collab: &Collaboration<'_>, id: &str) -> Read<Value> {
         (None, true) => "no_accepted_handoff",
         (None, false) => "partial",
     };
-    Ok(json!({"source":"ironforge","status":status,"id":accepted,"complete":complete}))
+    Ok(
+        json!({"source":"ironforge","status":status,"id":accepted.map(|(id, _)| id),"complete":complete}),
+    )
+}
+
+async fn handoff_context(collab: &Collaboration<'_>, id: &str, task: &Value) -> Read<Value> {
+    let root = format!("tasks/{}", collab_segment(id));
+    let (owner, questions, decisions, takeovers) = tokio::join!(
+        owner_diagnostics(collab, id, task),
+        context_page(collab, &root, id, "questions", task),
+        context_page(collab, &root, id, "decisions", task),
+        context_page(collab, &root, id, "takeovers", task),
+    );
+    // Do not surface history from a task that changed owner or became unreadable
+    // between the ordinary evaluation and these optional reads.
+    let current = collab
+        .request(Method::GET, &root, None, None)
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    for field in ["id", "version", "status", "owner_session_id"] {
+        if current.get(field) != task.get(field) {
+            return Err(CHANGED);
+        }
+    }
+    let mut context = json!({"questions":questions,"decisions":decisions,"takeovers":takeovers});
+    if let Ok((state, claim)) = owner {
+        context["owner_state"] = json!(state);
+        context["claim"] = json!(claim);
+    } else {
+        context["owner_state"] = json!("unverified");
+        context["claim"] = json!("unverified");
+    }
+    Ok(context)
+}
+
+async fn owner_diagnostics(
+    collab: &Collaboration<'_>,
+    id: &str,
+    task: &Value,
+) -> Read<(&'static str, &'static str)> {
+    let active = matches!(
+        task["status"].as_str(),
+        Some("open" | "in_progress" | "waiting" | "blocked")
+    );
+    if task.get("owner_session_id") == Some(&Value::Null) {
+        let claim = match (active, task["status"].as_str()) {
+            (true, _) => "may_request",
+            (_, Some("done")) => "closed",
+            _ => "unverified",
+        };
+        return Ok(("unassigned", claim));
+    }
+    let owner = handoff::valid_reference(&task["owner_session_id"]).ok_or(UNAVAILABLE)?;
+    let path = format!("diagnostics?task_id={}", collab_segment(id));
+    let result = collab
+        .request(Method::GET, &path, None, None)
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if result["authority"] != "derived_from_records"
+        || result["subject"]["type"] != "task"
+        || result["subject"]["id"] != id
+    {
+        return Err(MISMATCH);
+    }
+    let findings = result["findings"].as_array().ok_or(MISMATCH)?;
+    let trusted = |finding: &Value| finding["confidence"] == "established";
+    if !findings
+        .iter()
+        .filter(|finding| trusted(finding))
+        .any(|finding| {
+            finding["code"] == "TASK_DECLARED_STATE"
+                && finding["source"]["id"] == id
+                && finding["details"]["version"] == task["version"]
+                && finding["details"]["status"] == task["status"]
+        })
+    {
+        return Err(CHANGED);
+    }
+    let state = findings
+        .iter()
+        .filter(|finding| trusted(finding))
+        .find_map(|finding| {
+            if finding["source"]["record"] != "agent_session"
+                || finding["source"]["id"] != owner
+                || finding["details"]["role"] != "owner"
+            {
+                return None;
+            }
+            match finding["code"].as_str() {
+                Some("SESSION_ONLINE") if finding["details"]["state"] == "online" => Some("online"),
+                Some("SESSION_OFFLINE") if finding["details"]["state"] == "offline" => {
+                    Some("offline")
+                }
+                Some("SESSION_ENDED") if finding["details"]["state"] == "ended" => Some("ended"),
+                Some("SESSION_EXPIRED") if finding["details"]["state"] == "expired" => {
+                    Some("expired")
+                }
+                _ => None,
+            }
+        })
+        .ok_or(UNAVAILABLE)?;
+    let claim = if task["status"] == "done" {
+        "closed"
+    } else if !active {
+        "unverified"
+    } else if matches!(state, "ended" | "expired") {
+        "may_request"
+    } else {
+        "coordinate_with_owner"
+    };
+    Ok((state, claim))
+}
+
+async fn context_page(
+    collab: &Collaboration<'_>,
+    root: &str,
+    task_id: &str,
+    section: &str,
+    task: &Value,
+) -> Value {
+    let questions = if section == "questions" {
+        "&status=open"
+    } else {
+        ""
+    };
+    let path = format!("{root}/{section}?limit=10{questions}");
+    let data = match collab.request(Method::GET, &path, None, None).await {
+        Ok(data) => data,
+        Err(error) => {
+            return json!({
+                "status":"unavailable","reason":if error.is_forbidden() || error.is_unauthorized() {
+                    "ACCESS_DENIED"
+                } else { "SOURCE_UNAVAILABLE" },
+            })
+        }
+    };
+    let Some(items) = data["items"].as_array().filter(|items| items.len() <= 10) else {
+        return json!({"status":"unavailable","reason":"INVALID_RESPONSE"});
+    };
+    let status = match data.get("next_cursor") {
+        Some(Value::Null) => "complete",
+        Some(Value::String(cursor)) if !cursor.is_empty() => "partial",
+        _ => return json!({"status":"unavailable","reason":"INVALID_RESPONSE"}),
+    };
+    let mut seen = BTreeSet::new();
+    let mut projected = Vec::new();
+    for item in items {
+        let Some(id) = handoff::valid_reference(&item["id"])
+            .filter(|id| item["task_id"] == task_id && seen.insert(*id))
+        else {
+            return json!({"status":"unavailable","reason":"INVALID_RESPONSE"});
+        };
+        match section {
+            "questions" if item["status"] == "open" => {
+                projected.push(json!({"id":id,"status":"open"}))
+            }
+            "decisions" if item["status"] == "active" => {
+                let freshness = match item["context_freshness"].as_str() {
+                    Some("fresh") => "fresh",
+                    Some("stale") => "stale",
+                    _ => "unknown",
+                };
+                projected.push(json!({"id":id,"status":"active","context_freshness":freshness}));
+            }
+            "takeovers"
+                if matches!(item["outcome"].as_str(), Some("claimed" | "reassigned"))
+                    && item["new_task_version"]
+                        .as_i64()
+                        .zip(task["version"].as_i64())
+                        .is_some_and(|(changed, current)| changed > 0 && changed <= current)
+                    && handoff::valid_reference(&item["to_session_id"]).is_some()
+                    && item["to_session_id"] == task["owner_session_id"] =>
+            {
+                projected.push(
+                    json!({"id":id,"status":"taken_over","outcome":item["outcome"],
+                    "task_version":item["new_task_version"]}),
+                );
+            }
+            _ => {}
+        }
+    }
+    json!({"status":status,"items":projected})
 }
 
 #[cfg(test)]

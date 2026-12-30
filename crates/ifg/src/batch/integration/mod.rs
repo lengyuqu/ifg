@@ -19,7 +19,7 @@ use crate::batch::observe::records::{self, Directory, Local, RecordError};
 use crate::batch::prepare::files;
 use crate::batch::run_record::{self, hash, RunRecord};
 use crate::batch::scope::{self, IntegrationScope};
-use crate::batch::{compact, evaluate, observe, Batch, Relation, Repo, Snapshot};
+use crate::batch::{compact, evaluate, observe, snapshot, Batch, Relation, Repo, Snapshot};
 use crate::cli::integration_args::{Commands, IntegrationArgs};
 use crate::cli::Cli;
 use crate::error::{AppError, EXIT_GENERAL};
@@ -259,10 +259,59 @@ impl State {
     }
 }
 
+pub(super) async fn capture_snapshot(
+    cli: &Cli,
+    batch: &Path,
+) -> Result<snapshot::Document, AppError> {
+    let args = IntegrationArgs {
+        batch: batch.to_owned(),
+        offline: true,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let scope = Scope::open(batch)?;
+        let (state, bytes) = scope.load()?;
+        let time = timestamp()?;
+        let remote = Remote::new(cli, &args);
+        let Some((observed, deliveries)) = delivery_report(&scope, &remote, &time, true).await?
+        else {
+            continue;
+        };
+        let observations = BTreeMap::new();
+        let report = report::Report::make(
+            &scope,
+            &state,
+            &deliveries,
+            &observations,
+            &time,
+            (false, false),
+            false,
+        );
+        if scope_still_current(&scope, bytes.as_deref())? {
+            return Ok(report.snapshot(&observed, &deliveries));
+        }
+    }
+    Err(AppError::Usage(
+        "SNAPSHOT_OBSERVATION_CHANGED: retry the snapshot".into(),
+    ))
+}
+
+fn scope_still_current(scope: &Scope, state: Option<&[u8]>) -> Result<bool, AppError> {
+    let latest = Scope::open(&scope.dir)?;
+    Ok(latest.digest == scope.digest
+        && latest.plan_inputs == scope.plan_inputs
+        && latest.load()?.1.as_deref() == state)
+}
+
 async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
+    let prior = args
+        .since
+        .as_deref()
+        .map(snapshot::Document::read)
+        .transpose()?;
     let attempts = if args.compact { 2 } else { 1 };
     for _ in 0..attempts {
-        if run_once(cli, args).await? {
+        if run_once(cli, args, prior.as_ref()).await? {
             return Ok(());
         }
     }
@@ -273,7 +322,11 @@ async fn run(cli: &Cli, args: &IntegrationArgs) -> Result<(), AppError> {
     })
 }
 
-async fn run_once(cli: &Cli, args: &IntegrationArgs) -> Result<bool, AppError> {
+async fn run_once(
+    cli: &Cli,
+    args: &IntegrationArgs,
+    prior: Option<&snapshot::Document>,
+) -> Result<bool, AppError> {
     let scope = Scope::open(&args.batch)?;
     let records = args.record_candidate.is_some()
         || args.record_pr.is_some()
@@ -327,11 +380,7 @@ async fn run_once(cli: &Cli, args: &IntegrationArgs) -> Result<bool, AppError> {
     );
     if args.compact {
         let resources = super::resources::snapshot_summary(&scope.dir, &scope.digest);
-        let latest = Scope::open(&args.batch)?;
-        if latest.digest != scope.digest
-            || latest.plan_inputs != scope.plan_inputs
-            || latest.load()?.1 != bytes
-        {
+        if !scope_still_current(&scope, bytes.as_deref())? {
             return Ok(false);
         }
         compact::write(&report.compact(
@@ -339,6 +388,7 @@ async fn run_once(cli: &Cli, args: &IntegrationArgs) -> Result<bool, AppError> {
             &deliveries,
             resources,
             args.cursor.as_deref(),
+            prior,
         )?)?;
     } else {
         report.write(args.summary)?;

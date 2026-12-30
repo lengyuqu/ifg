@@ -4,8 +4,9 @@ use std::time::SystemTime;
 
 use serde_json::{json, Value};
 
+use crate::batch::observe::records::{self, Directory};
 use crate::batch::scope::{self, IntegrationScope};
-use crate::batch::{compact, evaluate, observe, platform};
+use crate::batch::{compact, evaluate, handoff, observe, platform, snapshot};
 use crate::cli::{Cli, CollabBatchOutput, CollabBatchStage, CollabResumeArgs, CollabVerifyArgs};
 use crate::error::{AppError, EXIT_GENERAL};
 use crate::output;
@@ -40,6 +41,7 @@ pub(super) async fn resume(
                 group: args.for_group.as_deref(),
                 cursor: args.cursor.as_deref(),
                 ironforge: args.ironforge,
+                since: args.since.as_deref(),
             }),
             cli,
         )
@@ -104,15 +106,64 @@ async fn run_batch(
             "--item needs a nonempty batch item ID".into(),
         ));
     }
+    let prior = compact_options
+        .as_ref()
+        .and_then(|args| args.since)
+        .map(snapshot::Document::read)
+        .transpose()?;
     let observed_at = timestamp()?;
     let stage = stage.unwrap_or_default().name();
     let group = compact_options.as_ref().and_then(|args| args.group);
-    let mut observed = observe::collect_with_scope(dir, options.offline, stage, items, group)?;
+    // A group handoff or saved comparison uses local Git. Its platform
+    // source has separate bindings and must be requested explicitly.
+    let snapshot_view = group.is_some() || prior.is_some();
+    let offline = options.offline
+        || snapshot_view && compact_options.as_ref().is_some_and(|args| !args.ironforge);
+    let collect = || {
+        let result =
+            observe::collect_with_scope(dir, offline || snapshot_view, stage, items, group);
+        match result {
+            Err(AppError::NotFound(_))
+                if group
+                    .zip(prior.as_ref())
+                    .is_some_and(|(group, prior)| prior.contains_group(group)) =>
+            {
+                let directory =
+                    Directory::open(dir).map_err(|error| error.input("batch directory"))?;
+                let (batch, bytes) = records::manifest(&directory)?;
+                if batch
+                    .items
+                    .iter()
+                    .any(|item| Some(item.group.as_str()) == group)
+                {
+                    // The group reappeared during observation. Resolve it against the new manifest.
+                    return observe::collect_with_scope(dir, true, stage, items, group)
+                        .map(|result| (result, false));
+                }
+                Ok((
+                    observe::SelectedSnapshot {
+                        manifest_digest: format!(
+                            "sha256:{}",
+                            crate::batch::run_record::hash(&bytes)
+                        ),
+                        selected_items: Vec::new(),
+                        snapshot: crate::batch::Snapshot {
+                            batch,
+                            ..Default::default()
+                        },
+                    },
+                    true,
+                ))
+            }
+            result => result.map(|value| (value, false)),
+        }
+    };
+    let (mut observed, mut removed_group) = collect()?;
     for attempt in 0..2 {
         if compact_options.as_ref().is_some_and(|args| args.ironforge) {
-            platform::enrich_handoffs(cli, &mut observed.snapshot).await?;
+            platform::enrich_handoffs(cli, &mut observed.snapshot, group.is_some()).await?;
         } else {
-            platform::enrich(cli, &mut observed.snapshot, options.offline).await?;
+            platform::enrich(cli, &mut observed.snapshot, offline).await?;
         }
         if compact_options.is_none() || compact::current_manifest(dir, &observed.manifest_digest)? {
             break;
@@ -122,14 +173,25 @@ async fn run_batch(
                 "COMPACT_OBSERVATION_CHANGED: restart at the first page".into(),
             ));
         }
-        observed = observe::collect_with_scope(dir, options.offline, stage, items, group)?;
+        (observed, removed_group) = collect()?;
     }
     let manifest_digest = observed.manifest_digest;
     let items = &observed.selected_items;
     let snapshot = observed.snapshot;
-    let mut report = evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?;
+    let mut report = if removed_group {
+        let mut empty = crate::batch::Snapshot::default();
+        empty.batch.batch_id.clone_from(&snapshot.batch.batch_id);
+        empty.batch.revision = snapshot.batch.revision;
+        let mut report = evaluate::evaluate(&empty, command, stage, &[], &observed_at)?;
+        report["scope"]["kind"] = json!("subset");
+        report["scope"]["known"] = json!(true);
+        report["reasons"] = json!([{"code":"GROUP_ABSENT_FROM_CURRENT_MANIFEST"}]);
+        report
+    } else {
+        evaluate::evaluate(&snapshot, command, stage, items, &observed_at)?
+    };
     let integration_scope = IntegrationScope::resolve(&snapshot.batch);
-    if stage == "combine" && !integration_scope.resolved() {
+    if !removed_group && stage == "combine" && !integration_scope.resolved() {
         let across_repositories = {
             let mut repositories = list(&report["items"])
                 .filter(|item| item["required"] == true)
@@ -149,12 +211,24 @@ async fn run_batch(
     let ready = report["verdict"] == "ready" && report["complete"] == true;
     if let Some(args) = compact_options {
         clean_report(&mut report, crate::context::env_pat().as_deref());
+        let details = if args.group.is_some() && !removed_group {
+            handoff::local_rows(dir, &snapshot, &report)?
+        } else {
+            Vec::new()
+        };
+        if !compact::current_manifest(dir, &manifest_digest)? {
+            return Err(AppError::Usage(
+                "COMPACT_OBSERVATION_CHANGED: restart at the first page".into(),
+            ));
+        }
         compact::write(&compact::resume(
             &snapshot,
             &report,
             &manifest_digest,
-            options.offline,
+            offline,
             args,
+            prior.as_ref(),
+            details,
         )?)?;
     } else {
         show(report, options.summary);
