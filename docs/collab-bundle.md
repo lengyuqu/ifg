@@ -1,6 +1,6 @@
 # 离线复核材料
 
-`ifg collab batch audit` 可以从已有本地记录生成脱敏交接包。导出时用 `--item` 选择交付，可重复指定。包会带上实际复核需要的依赖闭包。省略 `--item` 会选择全批。目的目录的上一级应已存在，且路径各级应使用真实目录。每次导出使用新的目录名。
+`ifg collab batch audit` 可以从已有本地记录生成脱敏交接包。导出时用 `--item` 选择交付，可重复指定。包会带上实际复核需要的依赖闭包。省略 `--item` 会选择全批。目的目录的上一级应已存在，且路径各级应使用真实目录。每次导出使用新的目录名。若 macOS 临时目录经过 /var 或 /tmp 等符号链接，先在可信的父目录中用 `pwd -P` 核对实际路径，再使用该物理路径导出和读取。
 
 ```bash
 ifg collab batch audit --batch ./batch --offline --item C2a --export ./bundle-c2a

@@ -657,6 +657,18 @@ fn bundles_reject_linked_paths_and_verify_without_invoking_programs() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 
+    let out = f
+        .command("audit")
+        .args(["--batch"])
+        .arg(&f.batch)
+        .args(["--offline", "--export"])
+        .arg(alias.join("new-bundle"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("symbolic links"));
+    assert!(!f.root.join("new-bundle").exists());
+
     let bins = f.root.join("sentinels");
     fs::create_dir(&bins).unwrap();
     let marker = f.root.join("executed");
@@ -708,4 +720,66 @@ fn scope_carries_replacement_and_reevaluates_which_deliveries_are_required() {
         .iter()
         .any(|row| row["kind"] == "item" && row["id"] == "A1" && row["replaced_by"] == "A2"));
     assert!(!verified.to_string().contains(SECRET));
+}
+
+#[test]
+fn shared_run_changes_agree_across_snapshots_budgets_and_bundles() {
+    let f = Fixture::new();
+    let run = f.check(0, None);
+    f.accept_shared(&run);
+    let base = f.call("snapshot", &["--offline", "--out", "baseline.json"], 0);
+    let package = f.export("review", &[]);
+    write(
+        &f.root.join("budget.json"),
+        &json!({
+            "schema":"ifg.collab.resource-budget-input/1","estimates":{"A":1024}
+        }),
+    );
+    let original = f.batch.join(format!("p1/runs/{run}/result.json"));
+    let data = fs::read(&original).unwrap();
+    for available in [true, false, true] {
+        if available {
+            fs::write(&original, &data).unwrap();
+        } else {
+            fs::remove_file(&original).unwrap();
+        }
+        let status = if available { 0 } else { 1 };
+        let review = f.verify(&package, true, &["--strict"], status);
+        let audit = f.call("audit", &["--offline", "--strict", "--recap"], status);
+        let advice = f.call("resources", &["--advice", "--budget", "budget.json"], 0);
+        let delta = f.call(
+            "integration",
+            &["--offline", "--compact", "--since", "baseline.json"],
+            0,
+        );
+        for report in [&review, &audit, &advice, &delta] {
+            assert_eq!(report["manifest_digest"], base["manifest_digest"]);
+        }
+        assert_eq!(review["internal_consistency"]["status"], "consistent");
+        assert_eq!(review["local_site"]["status"] == "consistent", available);
+        assert_eq!(audit["recap"]["deliveries"]["referenced_runs"], 1);
+        assert_eq!(
+            audit["recap"]["executions"]["focused"],
+            u64::from(available)
+        );
+        assert_eq!(audit["counts"], delta["delivery_counts"]);
+        assert_eq!(delta["comparison"]["total"] == 0, available);
+        assert_eq!(
+            advice["revalidation"]["plan"]["branch"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let items = advice["revalidation"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for item in items {
+            assert_eq!(item["formal_verdict"] == "ready", available);
+            assert_eq!(item["checks"][0]["status"] == "reusable", available);
+        }
+        assert!(advice["resources"]["build_budget"]["selected_groups"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 }

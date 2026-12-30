@@ -20,6 +20,11 @@ pub(in crate::batch::audit) fn publish(
     platform::publish(parent, name, files).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
             AppError::Usage("bundle destination already exists".into())
+        } else if error.kind() == io::ErrorKind::InvalidInput {
+            AppError::Usage(
+                "use an existing parent directory without symbolic links or '..' for --export"
+                    .into(),
+            )
         } else {
             AppError::Io(format!("could not publish bundle: {error}"))
         }
@@ -119,7 +124,19 @@ mod platform {
         name: &OsStr,
         files: &[(String, Vec<u8>)],
     ) -> io::Result<()> {
-        let parent = directory(parent)?;
+        // O_NOFOLLOW with O_DIRECTORY can report either ENOTDIR or ELOOP.
+        // Keep the original no-follow walk and explain the rejected input.
+        let parent = directory(parent).map_err(|error| {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) || error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+            {
+                io::Error::from(io::ErrorKind::InvalidInput)
+            } else {
+                error
+            }
+        })?;
         let mut random = [0; 16];
         getrandom::fill(&mut random)
             .map_err(|_| io::Error::other("could not name staging directory"))?;
