@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use serde_json::{json, Value};
 
+use super::super::checks::review::RunEvidence;
 use super::super::{Check, Facts, Item};
 use super::platform::Platform;
 use super::{digest, field, identifier, oid, same_oid, timestamp, Decision, Review, Verdict};
@@ -69,6 +70,28 @@ pub(super) fn evaluate(
 ) -> CheckResult {
     if check.kind == "platform" {
         return platform.check(check);
+    }
+    if accepted_delivery {
+        match facts.run_evidence.get(&check.id) {
+            Some(RunEvidence::Unknown) => {
+                return CheckResult::missing(
+                    &check.id,
+                    Verdict::Unknown,
+                    "RUN_RECORD_UNVERIFIABLE",
+                );
+            }
+            Some(RunEvidence::Failed(ids)) => {
+                let mut decision = Decision::default();
+                decision.add(
+                    Verdict::Blocked,
+                    json!({
+                        "code": "DELIVERY_RUN_FAILED", "check_id": check.id, "run_ids": ids,
+                    }),
+                );
+                return CheckResult::new(&check.id, decision, None, None, Vec::new());
+            }
+            None => {}
+        }
     }
     if !matches!(check.kind.as_str(), "test" | "docs" | "build" | "manual")
         || check

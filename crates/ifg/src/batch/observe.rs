@@ -29,7 +29,7 @@ pub fn collect_selected(
     selected: &[String],
 ) -> Result<Snapshot, AppError> {
     let directory = Directory::open(dir).map_err(|err| err.input("batch directory"))?;
-    let batch = records::manifest(&directory)?;
+    let (batch, bytes) = records::manifest(&directory)?;
     let scope = observation_scope(&batch, stage, selected)?;
     let local = Local::load(&directory, &batch)?;
     let review = directory.optional("review.json")?;
@@ -77,6 +77,8 @@ pub fn collect_selected(
             .collect::<Vec<_>>();
         git::observe(repo, &items, &local, &selections, offline, &mut facts);
     }
+    let manifest_digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    super::checks::review::observe(dir, &batch, &manifest_digest, &mut facts);
     Ok(Snapshot {
         batch,
         review: review.unwrap_or(Value::Null),

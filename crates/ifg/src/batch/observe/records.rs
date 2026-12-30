@@ -357,11 +357,11 @@ impl Local {
     }
 }
 
-pub(crate) fn manifest(directory: &Directory) -> Result<Batch, AppError> {
-    let (value, _) = directory
+pub(crate) fn manifest(directory: &Directory) -> Result<(Batch, Vec<u8>), AppError> {
+    let (value, bytes) = directory
         .read(&["batch.json"])
         .map_err(|err| err.input("batch.json"))?;
-    parse_manifest(value)
+    Ok((parse_manifest(value)?, bytes))
 }
 
 pub(crate) fn parse_manifest(value: Value) -> Result<Batch, AppError> {

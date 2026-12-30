@@ -2,7 +2,7 @@
 
 pub(super) mod execute;
 pub(super) mod impact;
-mod review;
+pub(super) mod review;
 pub(super) mod storage;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -129,10 +129,7 @@ impl Context {
     fn load(path: &Path, item: &str) -> Result<Self, AppError> {
         let path = storage::directory(path)?;
         let directory = Directory::open(&path).map_err(|err| err.input("batch directory"))?;
-        let (manifest, bytes) = directory
-            .read(&["batch.json"])
-            .map_err(|err| err.input("batch.json"))?;
-        let batch = records::parse_manifest(manifest)?;
+        let (batch, bytes) = records::manifest(&directory)?;
         if batch.items.iter().any(|item| {
             batch
                 .items
@@ -262,19 +259,7 @@ impl Context {
             .directory
             .read(&["p1", "runs", id, "result.json"])
             .map_err(|err| err.input("run result"))?;
-        let sealed: Sealed =
-            serde_json::from_value(record).map_err(|_| usage("RUN_RECORD_INVALID"))?;
-        if sealed.result.schema != RUN_SCHEMA
-            || sealed.result.run_id != id
-            || sealed.result.batch_id != self.batch.batch_id
-            || sealed.result.revision != self.batch.revision
-            || sealed.result.manifest_digest != self.manifest_digest
-            || sealed.record_digest != sealed.result.digest()
-        {
-            return Err(usage(
-                "RUN_RECORD_INVALID: digest or batch identity does not match",
-            ));
-        }
+        let sealed = Sealed::validate(record, id, &self.batch, &self.manifest_digest)?;
         Ok(sealed)
     }
 }
@@ -405,6 +390,25 @@ struct Sealed {
     result: Run,
 }
 
+impl Sealed {
+    fn validate(value: Value, id: &str, batch: &Batch, manifest: &str) -> Result<Self, AppError> {
+        let sealed: Self =
+            serde_json::from_value(value).map_err(|_| usage("RUN_RECORD_INVALID"))?;
+        if sealed.result.schema != RUN_SCHEMA
+            || sealed.result.run_id != id
+            || sealed.result.batch_id != batch.batch_id
+            || sealed.result.revision != batch.revision
+            || sealed.result.manifest_digest != manifest
+            || sealed.record_digest != sealed.result.digest()
+        {
+            return Err(usage(
+                "RUN_RECORD_INVALID: digest or batch identity does not match",
+            ));
+        }
+        Ok(sealed)
+    }
+}
+
 fn check(args: &CheckArgs) -> Result<(), AppError> {
     let ctx = Context::load(&args.batch, &args.item)?;
     let checkout = match ctx.binding() {
@@ -522,6 +526,7 @@ fn check(args: &CheckArgs) -> Result<(), AppError> {
                 "batch_id": ctx.batch.batch_id, "revision": ctx.batch.revision,
                 "manifest_digest": ctx.manifest_digest, "item_id": ctx.item_id,
                 "selection": selection.label(), "candidate_oid": snapshot.head,
+                "snapshot": snapshot, "case": args.case,
                 "observed_at": now()?,
             }),
             false,

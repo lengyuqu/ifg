@@ -356,9 +356,11 @@ fn next_action(decision: &Decision) -> Option<&'static str> {
         "REMOTE_MISSING_AT_TARGET" => "review_delivery",
         "NOT_DELIVERED" | "DELIVERY_MISSING" | "CANDIDATE_CONFLICT" => "select_candidate",
         "DEPENDENCY_BLOCKED" | "DEPENDENCY_UNKNOWN" | "DEPENDENCY_STALE" => "await_dependency",
-        "EVIDENCE_OUTDATED" | "BASE_CHANGED" | "CANDIDATE_MOVED" | "CHECK_FAILED" => {
-            "recheck_scope"
-        }
+        "EVIDENCE_OUTDATED"
+        | "BASE_CHANGED"
+        | "CANDIDATE_MOVED"
+        | "CHECK_FAILED"
+        | "DELIVERY_RUN_FAILED" => "recheck_scope",
         "UNDELIVERED_CHANGES"
         | "WORKTREE_UNAVAILABLE"
         | "WORKTREE_WRONG_BRANCH"

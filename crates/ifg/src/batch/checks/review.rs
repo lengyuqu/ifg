@@ -2,6 +2,11 @@ use crate::cli::checks_args::{ReviewArgs, SubmitArgs};
 
 use super::*;
 
+mod delivery;
+mod inventory;
+pub(in crate::batch) use delivery::{observe, RunEvidence};
+use inventory::{epoch, Inventory, Subject};
+
 const DELIVERY_SCHEMA: &str = "ifg.collab.delivery/1";
 const REVIEW_SCHEMA: &str = "ifg.collab.review/1";
 
@@ -167,66 +172,49 @@ impl<'a> Prepared<'a> {
 
         // An otherwise applicable failure for a submitted selection remains
         // visible when that selection is run again, even if the caller omits it.
-        let selections: BTreeSet<_> = runs
+        let subjects: BTreeSet<_> = runs
             .values()
-            .map(|run| run.result.selection.clone())
+            .map(|run| Subject::new(self.ctx.item(), &self.facts.head, &run.result.selection))
             .collect();
         let retries: BTreeSet<_> = runs
             .values()
             .flat_map(|run| run.result.supersedes.iter().cloned())
             .collect();
-        let p1 = storage::directory(&self.ctx.path.join("p1"))?;
-        let path = storage::directory(&p1.join("runs"))?;
-        let directory = Directory::open(&path).map_err(|err| err.input("run inventory"))?;
-        for (index, entry) in directory
-            .children()
-            .map_err(|err| err.input("run inventory"))?
-            .enumerate()
-        {
-            if index >= 4096 {
-                return Err(usage("run inventory exceeds its scan limit"));
+        let inventory = Inventory::scan(
+            &self.ctx.path,
+            &self.ctx.directory,
+            &self.ctx.batch,
+            &self.ctx.manifest_digest,
+            &subjects,
+        )?;
+        for (selection, snapshot) in &self.snapshots {
+            let subject = Subject::new(self.ctx.item(), &self.facts.head, selection);
+            if subjects.contains(&subject) && inventory.broken_for(&subject, snapshot) {
+                return Err(usage(
+                    "RUN_RECORD_INVALID: an applicable result cannot be read",
+                ));
             }
-            let entry = entry.map_err(|err| err.input("run inventory entry"))?;
-            let Some(id) = entry.to_str().filter(|id| record_id(id)) else {
-                continue;
-            };
-            if runs.contains_key(id) {
-                continue;
-            }
-            let Some((raw, _)) =
-                optional_record(&self.ctx.directory, &["p1", "runs", id, "result.json"])?
-            else {
-                continue;
-            };
-            let record = &raw["result"];
-            if record["batch_id"] != self.ctx.batch.batch_id
-                || record["manifest_digest"] != self.ctx.manifest_digest
-                || record["repo"] != self.ctx.item().repo
-                || record["branch"] != self.ctx.item().branch
-                || record["snapshot"]["head"] != self.facts.head
-                || !record["selection"]
-                    .as_str()
-                    .is_some_and(|value| selections.contains(value))
-            {
+        }
+        for (id, old) in inventory.sealed.into_values().flatten() {
+            if runs.contains_key(&id) {
                 continue;
             }
-            let old = self.ctx.run_record(id)?;
-            let mut include = retries.contains(id);
+            let mut include = retries.contains(&id);
             for check_id in &self.ctx.item().required_checks {
                 let check = policy(&self.ctx.batch, check_id).expect("declared check");
                 if self.applicable(&old.result, check)
-                    && policy_outcome(check, &old.result.result)? == "failed"
+                    && make_evidence(&old.result, check, &[])?
+                        .is_some_and(|row| row["outcome"] == "failed")
                 {
                     include = true;
                     break;
                 }
             }
-            if !include {
-                continue;
-            }
-            runs.insert(id.to_owned(), old);
-            if runs.len() > MAX_RUNS {
-                return Err(usage("too many applicable runs for one attempt"));
+            if include {
+                runs.insert(id, old);
+                if runs.len() > MAX_RUNS {
+                    return Err(usage("too many applicable runs for one attempt"));
+                }
             }
         }
         Ok(runs)
@@ -236,37 +224,11 @@ impl<'a> Prepared<'a> {
         let mut rows = Vec::new();
         for id in &self.ctx.item().required_checks {
             let check = policy(&self.ctx.batch, id).expect("declared check");
-            for sealed in runs.values() {
-                let run = &sealed.result;
-                if !self.applicable(run, check) {
-                    continue;
-                }
-                let mut replaces = Vec::new();
-                for old_id in &run.supersedes {
-                    let old = &runs
-                        .get(old_id)
-                        .ok_or_else(|| {
-                            usage("RETRY_SCOPE_MISMATCH: original failure is unavailable")
-                        })?
-                        .result;
-                    if !self.applicable(old, check)
-                        || !covers(&run.result, &old.result)
-                        || run.observed_at <= old.observed_at
-                    {
-                        return Err(usage(
-                            "RETRY_SCOPE_MISMATCH: replacement does not cover the original result",
-                        ));
-                    }
-                    if policy_outcome(check, &run.result)? == "passed"
-                        && policy_outcome(check, &old.result)? == "failed"
-                    {
-                        replaces.push(old_id.clone());
-                    }
-                }
-                rows.extend(make_evidence(run, check, &replaces)?);
-                if rows.len() > MAX_RUNS {
-                    return Err(usage("too many evidence entries for one attempt"));
-                }
+            rows.extend(evidence_for_check(check, runs, |run| {
+                self.applicable(run, check)
+            })?);
+            if rows.len() > MAX_RUNS {
+                return Err(usage("too many evidence entries for one attempt"));
             }
         }
         if rows.is_empty() {
@@ -276,6 +238,53 @@ impl<'a> Prepared<'a> {
         }
         Ok(rows)
     }
+}
+
+fn evidence_for_check(
+    check: &Check,
+    runs: &BTreeMap<String, impl std::borrow::Borrow<Sealed>>,
+    applies: impl Fn(&Run) -> bool,
+) -> Result<Vec<Value>, AppError> {
+    let mut rows = Vec::new();
+    for run in runs
+        .values()
+        .map(|sealed| &sealed.borrow().result)
+        .filter(|run| applies(run))
+    {
+        let mut replaces = Vec::new();
+        for old_id in &run.supersedes {
+            let old = &runs
+                .get(old_id)
+                .ok_or_else(|| usage("RETRY_SCOPE_MISMATCH: original failure is unavailable"))?
+                .borrow()
+                .result;
+            if !applies(old)
+                || !same_run_inputs(run, old)
+                || !covers(&run.result, &old.result)
+                || run.observed_at <= old.observed_at
+            {
+                return Err(usage(
+                    "RETRY_SCOPE_MISMATCH: replacement does not cover the original result",
+                ));
+            }
+            if policy_outcome(check, &run.result)? == "passed"
+                && policy_outcome(check, &old.result)? == "failed"
+            {
+                replaces.push(old_id.clone());
+            }
+        }
+        rows.extend(make_evidence(run, check, &replaces)?);
+    }
+    Ok(rows)
+}
+
+fn same_run_inputs(run: &Run, original: &Run) -> bool {
+    run.repo == original.repo
+        && run.branch == original.branch
+        && run.snapshot == original.snapshot
+        && run.selection == original.selection
+        && run.definition_digest == original.definition_digest
+        && run.document_paths == original.document_paths
 }
 
 fn missing_checks(item: &Item, rows: &[Value]) -> Vec<String> {
@@ -358,16 +367,13 @@ struct Preview {
     run_epoch: Option<String>,
     digest: String,
     evidence: Vec<Value>,
+    failures: BTreeMap<String, Vec<String>>,
     active: Vec<Value>,
     issue: Option<String>,
 }
 
 impl Preview {
-    fn read(
-        ctx: &Context,
-        attempt: &str,
-        prepared: Option<&Prepared<'_>>,
-    ) -> Result<Self, AppError> {
+    fn read(ctx: &Context, attempt: &str) -> Result<Self, AppError> {
         if !record_id(attempt) {
             return Err(usage("invalid delivery attempt ID"));
         }
@@ -413,48 +419,34 @@ impl Preview {
         }
         let active = active_acknowledgements(&review, &ctx.item_id, attempt);
         let run_epoch = ctx.run_epoch()?;
-        let checked = prepared
-            .ok_or_else(|| usage("CHECKOUT_NOT_VERIFIABLE"))
-            .and_then(|prepared| {
-                if delivery["candidate_oid"] != prepared.facts.head {
-                    return Err(usage("DELIVERY_CANDIDATE_CHANGED"));
-                }
-                let ids = delivery["p1_run_ids"]
-                    .as_array()
-                    .and_then(|ids| {
-                        ids.iter()
-                            .map(|id| id.as_str().map(str::to_owned))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .ok_or_else(|| usage("RUN_REFERENCES_INVALID"))?;
-                let runs = prepared.collect_runs(&ids)?;
-                if json!(runs.keys().collect::<Vec<_>>()) != delivery["p1_run_ids"] {
-                    return Err(usage("DELIVERY_RUN_INVENTORY_CHANGED"));
-                }
-                let evidence = prepared.evidence(&runs)?;
-                if json!(evidence) != delivery["evidence"] {
-                    return Err(usage("DELIVERY_EVIDENCE_MISMATCH"));
-                }
-                Ok(evidence)
-            });
+        let checked = delivery::assessment(
+            &ctx.path,
+            &ctx.directory,
+            &ctx.batch,
+            &ctx.manifest_digest,
+            ctx.item(),
+            &delivery,
+        );
         if ctx.run_epoch()? != run_epoch {
             return Err(changed());
         }
-        let (evidence, issue) = match checked {
-            Ok(evidence) => (
-                evidence
+        let (evidence, failures, issue) = match checked {
+            Ok(assessment) => (
+                assessment
+                    .rows
                     .into_iter()
                     .filter(|row| matches!(row["outcome"].as_str(), Some("passed" | "failed")))
                     .collect(),
+                assessment.failures,
                 None,
             ),
-            Err(error) => (Vec::new(), Some(error.to_string())),
+            Err(error) => (Vec::new(), BTreeMap::new(), Some(error.to_string())),
         };
         let digest = json_digest(&json!({
             "schema": "ifg.collab.review-preview/1", "manifest_digest": ctx.manifest_digest,
             "local_digest": ctx.local_digest, "item": ctx.item_id, "attempt": attempt,
             "delivery_digest": delivery_digest, "review_state_digest": review_digest,
-            "evidence": evidence, "active_acknowledgements": active, "issue": issue,
+            "evidence": evidence, "active_acknowledgements": active, "issue": issue, "failures": failures,
         }));
         Ok(Self {
             delivery,
@@ -464,6 +456,7 @@ impl Preview {
             run_epoch,
             digest,
             evidence,
+            failures,
             active,
             issue,
         })
@@ -569,8 +562,7 @@ fn reviewer(ctx: &Context, args: &ReviewArgs) -> Result<String, AppError> {
 
 pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
     let ctx = Context::load(&args.batch, &args.item)?;
-    let prepared = Prepared::new(&ctx).ok();
-    let preview = Preview::read(&ctx, &args.attempt, prepared.as_ref())?;
+    let preview = Preview::read(&ctx, &args.attempt)?;
     let mut output = report(&ctx, "review")?;
     output["attempt_id"] = json!(args.attempt);
     output["candidate_oid"] = preview.delivery["candidate_oid"].clone();
@@ -579,9 +571,12 @@ pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
     output["eligible_evidence"] = json!(preview.evidence);
     output["active_acknowledgements"] = json!(preview.active);
     output["reasons"] = json!(preview.issue.iter().collect::<Vec<_>>());
+    output["unsubmitted_failures"] = json!(preview.failures);
     output["verdict"] = json!(if preview.issue.is_some() || preview.evidence.is_empty() {
         "unknown"
-    } else if !missing_checks(ctx.item(), &preview.evidence).is_empty() {
+    } else if !preview.failures.is_empty()
+        || !missing_checks(ctx.item(), &preview.evidence).is_empty()
+    {
         "blocked"
     } else {
         "ready"
@@ -600,7 +595,20 @@ pub(super) fn review(args: &ReviewArgs) -> Result<(), AppError> {
         .then(|| basis(args, &preview))
         .transpose()?;
     if args.accept.is_some() {
-        prepared.as_ref().ok_or_else(changed)?.unchanged()?;
+        if !preview.failures.is_empty() {
+            return Err(usage(
+                "DELIVERY_RUN_FAILED: submit and review an explicit full retry",
+            ));
+        }
+        let prepared = Prepared::new(&ctx)?;
+        let ids = delivery::run_ids(&preview.delivery)?;
+        let rows = prepared.evidence(&prepared.collect_runs(&ids)?)?;
+        if preview.delivery["candidate_oid"] != prepared.facts.head
+            || json!(rows) != preview.delivery["evidence"]
+        {
+            return Err(changed());
+        }
+        prepared.unchanged()?;
     }
     let writer = Writer::open(&ctx.path)?;
     let _lock = writer.lock(LOCK)?;

@@ -108,6 +108,7 @@ pub struct Facts {
     /// Selected delivery record and digest of its exact bytes.
     pub delivery: Value,
     pub digest: Option<String>,
+    pub(in crate::batch) run_evidence: BTreeMap<String, checks::review::RunEvidence>,
     /// Stable diagnostic codes only. Keep details out of machine output.
     pub issues: Vec<String>,
     /// Server responses obtained directly for a bound IronForge task.
