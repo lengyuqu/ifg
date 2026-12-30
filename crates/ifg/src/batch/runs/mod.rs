@@ -15,8 +15,9 @@ use crate::batch::checks::{
     execute::{cargo_command, fingerprint, markdown},
     impact::Selection,
 };
+use crate::batch::integration::audit::observation_time;
 use crate::batch::observe::records::full_oid;
-use crate::batch::resources::{git_text, now, usage, value, Context};
+use crate::batch::resources::{git_text, usage, value, Context};
 use crate::batch::run_record::{self, required_steps, RunInputs, RunRecord, Step};
 use crate::batch::{changes, targets::TESTS, Repo};
 use crate::cli::resources_args::{RunAction, RunKind, RunSpec, RunsArgs};
@@ -223,7 +224,7 @@ fn record(
         }
         .into(),
         outcome: String::new(),
-        observed_at: now()?,
+        observed_at: observation_time()?,
         steps: Vec::new(),
         build: None,
         inputs: None,
@@ -262,7 +263,7 @@ fn record(
     {
         record.reasons.push("UNAPPROVED_SKIPPED_TESTS".into());
     }
-    record.observed_at = now()?;
+    record.observed_at = observation_time()?;
     record.schema = run_record::SCHEMA.into();
     record.outcome = record.measured_outcome().into();
     record.record_digest = record.digest()?;

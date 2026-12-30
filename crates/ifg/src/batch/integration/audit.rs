@@ -178,9 +178,33 @@ fn run_row(scope: &Scope, state: &State, run: &RunRecord, reference: &RunRef) ->
         "reason":reason, "required":required, "source":run.source, "outcome":run.outcome,
         "candidate_oid":run.candidate_oid, "tree_oid":run.tree_oid, "digest":run.record_digest,
         "selection":run.selection, "run_kind":run.kind, "recorded_at":run.observed_at,
+        "bundle_inputs":{
+            "input_digest":input_digest(run),
+            "input_platform":run.inputs.as_ref().map(|inputs| &inputs.platform),
+            "lock_digest":run.inputs.as_ref().and_then(|inputs| inputs.lock_sha256.as_deref()),
+            "image_id":run.build.as_ref().and_then(|build| build.image_id.as_deref()),
+            "server_commit":run.build.as_ref().and_then(|build| build.server_commit.as_deref()),
+            "binary_digest":run.build.as_ref().and_then(|build| build.binary_sha256.as_deref()),
+        },
     })
 }
 
 fn issue(reason: &str, stage: &str, required: bool) -> Value {
     json!({"kind":"integration", "stage":stage, "reason":reason, "required":required})
+}
+
+/// Compare the captured inputs and execution shape without exporting raw metadata.
+pub(in crate::batch) fn input_digest(run: &RunRecord) -> Option<String> {
+    let inputs = run.inputs.as_ref()?;
+    let policy = run.allowed_skips.keys().collect::<Vec<_>>();
+    let steps = run
+        .steps
+        .iter()
+        .map(|step| step.id.as_str())
+        .collect::<Vec<_>>();
+    let identity = json!([inputs, run.build, steps, policy]);
+    Some(format!(
+        "sha256:{}",
+        run_record::hash(identity.to_string().as_bytes())
+    ))
 }
