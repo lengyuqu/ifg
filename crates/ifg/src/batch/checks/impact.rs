@@ -99,7 +99,10 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
     if is_docs(path) {
         return ("markdown", &["docs"]);
     }
-    if path == "crates/ifg/tests/batch_p12/resources.rs" {
+    if matches!(
+        path,
+        "crates/ifg/tests/batch_p12/resources.rs" | "crates/ifg/tests/batch_p0/evidence.rs"
+    ) {
         return ("test_target", &["ifg:collab_checks"]);
     }
     if path.starts_with("crates/ifg-client/")
@@ -277,4 +280,37 @@ pub(super) fn report(batch: &Batch, item: &Item, paths: &[String]) -> Value {
         "uncovered_paths": unknown,
         "reasons": if unknown.is_empty() {vec![]} else {vec!["IMPACT_REVIEW_REQUIRED"]},
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+
+    #[test]
+    fn nested_batch_tests_select_the_suite_that_includes_them() {
+        for (target, source) in [
+            (
+                "ifg:collab_prepare",
+                include_str!("../../../tests/collab_prepare.rs"),
+            ),
+            (
+                "ifg:collab_checks",
+                include_str!("../../../tests/collab_checks.rs"),
+            ),
+            (
+                "ifg:collab_preflight",
+                include_str!("../../../tests/collab_preflight.rs"),
+            ),
+        ] {
+            for file in source
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("#[path = \"")?.strip_suffix("\"]"))
+                .filter(|file| file.starts_with("batch_"))
+            {
+                let path = format!("crates/ifg/tests/{file}");
+                let (_, suggestions) = classify(&path);
+                assert_eq!(suggestions, [target], "{path}");
+            }
+        }
+    }
 }
