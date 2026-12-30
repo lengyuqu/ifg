@@ -1,5 +1,6 @@
 //! Explicit resource inventory for trusted local batch bindings.
 mod inventory;
+pub(crate) use inventory::snapshot_summary;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
