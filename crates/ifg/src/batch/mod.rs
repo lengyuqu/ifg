@@ -53,6 +53,12 @@ pub struct Repo {
     pub base_oid: String,
     #[serde(default)]
     pub require_local_clean: bool,
+    #[serde(default)]
+    pub(crate) role: Option<scope::Role>,
+    #[serde(default)]
+    pub(crate) validation_profile: Option<scope::Profile>,
+    #[serde(default)]
+    pub(crate) contract: Option<scope::Contract>,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,3 +163,4 @@ pub mod platform;
 pub mod preflight;
 pub mod resources;
 pub mod runs;
+pub(crate) mod scope;

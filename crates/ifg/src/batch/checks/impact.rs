@@ -118,7 +118,10 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
             &["ifg-client:contract", "relevant-isolated-e2e"],
         );
     }
-    if path == "crates/ifg/tests/batch_p12/integration.rs" {
+    if matches!(
+        path,
+        "crates/ifg/tests/batch_p12/integration.rs" | "crates/ifg/tests/batch_p0/scope.rs"
+    ) {
         return ("test_target", &["ifg:collab_preflight"]);
     }
     if let Some(relative) = path.strip_prefix("crates/ifg/src/batch/") {
@@ -128,7 +131,9 @@ fn classify(path: &str) -> (&'static str, &'static [&'static str]) {
             Some("checks") => return ("batch_checks", &["ifg:collab_checks"]),
             Some("resources" | "runs") => return ("batch_resources", &["ifg:collab_checks"]),
             Some("preflight") => return ("batch_preflight", &["ifg:collab_preflight"]),
-            Some("integration") => return ("batch_integration", &["ifg:collab_preflight"]),
+            Some("integration" | "scope.rs") => {
+                return ("batch_integration", &["ifg:collab_preflight"])
+            }
             Some("changes.rs") => {
                 return (
                     "git_changes",

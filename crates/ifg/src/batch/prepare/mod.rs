@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::batch::scope::{self, IntegrationScope};
 use crate::batch::Batch;
 use crate::cli::prepare_args::{Commands, PrepareArgs};
 use crate::error::AppError;
@@ -34,6 +35,9 @@ impl Commands {
                         value["items"],
                         value["worktrees"],
                     );
+                    for line in scope::summary(&value["integration_scope"]) {
+                        println!("{line}");
+                    }
                 } else {
                     crate::output::print_json(&value);
                 }
@@ -255,9 +259,11 @@ impl Prepared {
 
     fn report(&self, apply: bool, writes: bool, failure: Option<&str>) -> Value {
         let worktrees = actions::observations(&self.plan);
-        let blocked = worktrees
-            .iter()
-            .any(|row| row["observation"]["state"] == "blocked");
+        let integration_scope = IntegrationScope::resolve(&self.batch);
+        let blocked = !integration_scope.resolved()
+            || worktrees
+                .iter()
+                .any(|row| row["observation"]["state"] == "blocked");
         let verdict = if blocked || failure.is_some() {
             "blocked"
         } else if apply {
@@ -277,7 +283,7 @@ impl Prepared {
             "batch": self.plan.batch, "plan_digest": self.digest,
             "manifest": "batch.json", "local": "local.json", "order": "p1/order.json",
             "items": self.batch.items.len(), "briefs": briefs, "worktrees": worktrees,
-            "repositories": self.plan.repos,
+            "repositories": self.plan.repos, "integration_scope": integration_scope,
             "source": "local_git", "mode": if apply { "apply" } else { "preview" },
             "verdict": verdict, "writes_performed": writes, "error": failure,
         })
@@ -304,9 +310,12 @@ fn prepare(args: &PrepareArgs) -> Result<(), AppError> {
     }
     if preview["verdict"] == "blocked" {
         print_report(&preview, args.summary);
-        return Err(AppError::Other(
-            "PREPARE_BLOCKED: resolve the reported resource conflicts".into(),
-        ));
+        let problem = if preview["integration_scope"]["kind"] == "unresolved" {
+            scope::CONFIRM
+        } else {
+            "resolve the reported resource conflicts"
+        };
+        return Err(AppError::Other(format!("PREPARE_BLOCKED: {problem}")));
     }
 
     let batch = &prepared.plan.batch;
@@ -484,6 +493,9 @@ fn print_report(value: &Value, summary: bool) {
         value["verdict"].as_str().unwrap_or_default(),
         value["plan_digest"].as_str().unwrap_or_default(),
     );
+    for line in scope::summary(&value["integration_scope"]) {
+        println!("{line}");
+    }
     for worktree in value["worktrees"].as_array().into_iter().flatten() {
         let resource = &worktree["resource"];
         let observation = &worktree["observation"];
