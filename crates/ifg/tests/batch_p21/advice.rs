@@ -5,14 +5,22 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-fn resources(fixture: &Fixture) -> Command {
+// The controlled full gate sets build directory overrides. Compare all
+// read-only views under the same environment as the saved fixture.
+fn read_command(fixture: &Fixture) -> Command {
     let mut command = fixture.command();
     command
-        .args(["batch", "resources", "--batch"])
-        .arg(&fixture.batch)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .env_remove("CARGO_BUILD_BUILD_DIR");
+    command
+}
+
+fn resources(fixture: &Fixture) -> Command {
+    let mut command = read_command(fixture);
+    command
+        .args(["batch", "resources", "--batch"])
+        .arg(&fixture.batch);
     command
 }
 
@@ -711,7 +719,7 @@ fn cross_repository_advice_identifies_the_unconfirmed_server_baseline() {
 
 fn compact_report(f: &Fixture, command: &[&str]) -> Value {
     parse(
-        f.command()
+        read_command(f)
             .args(command)
             .args(["--compact", "--offline", "--batch"])
             .arg(&f.batch)
@@ -762,6 +770,35 @@ fn combined_resource_views_validate_the_same_saved_phases() {
     let mut phase = snapshot("before", json!([]), json!({}), None);
     phase["conflicts"] = json!([]);
     let mut record = stored(&f, phase, Value::Null);
+    let changed_dir = f.path.join("new-build-dir");
+    let full = parse(
+        resources(&f)
+            .arg("--advice")
+            .env("CARGO_BUILD_BUILD_DIR", &changed_dir)
+            .output()
+            .unwrap(),
+        0,
+    );
+    let brief = parse(
+        read_command(&f)
+            .args(["batch", "integration", "--compact", "--offline", "--batch"])
+            .arg(&f.batch)
+            .env("CARGO_BUILD_BUILD_DIR", &changed_dir)
+            .output()
+            .unwrap(),
+        0,
+    );
+    for view in [
+        &full["resources"]["repositories"][0]["before"],
+        &brief["resources"]["cli"]["before"],
+    ] {
+        assert_eq!(view["status"], "observed_with_changes");
+        assert_eq!(
+            view["reasons"],
+            json!(["RESOURCE_DIRECTORY_OVERRIDES_CHANGED"])
+        );
+    }
+    assert!(!changed_dir.exists());
     for expected in [
         "observed",
         "manifest_mismatch",
